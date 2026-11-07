@@ -10,3 +10,10 @@ url=https://github.com/gottyduke/DKUtil.git
 [submodule "Source/External/zydis"]
 	path = Source/External/zydis
 	url = https://github.com/zyantific/zydis.git
+[submodule "Source/External/imgui"]
+	path = Source/External/imgui
+	url = https://github.com/ocornut/imgui.git
+	branch = docking
+[submodule "Source/External/glaze"]
+	path = Source/External/glaze
+	url = https://github.com/stephenberry/glaze.git
