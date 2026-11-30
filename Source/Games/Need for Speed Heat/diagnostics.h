@@ -149,6 +149,8 @@ inline const char* Diagnostics::GetName(SRResult result)
       return "the game's TAA (no camera bound)";
    case SRResult::Unfit:
       return "the game's TAA (the resolve's textures don't fit)";
+   case SRResult::NoOutputShader:
+      return "the game's TAA (the mod's output shader isn't loaded, see the log)";
    case SRResult::Failed:
       return "the game's TAA (SR failed, see the log)";
    }
