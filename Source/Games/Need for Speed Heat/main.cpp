@@ -229,12 +229,13 @@ void NeedForSpeedHeat::SetLumaGlobals()
    samplers_upgrade_mode = 4;
 }
 
-// Once, when Luma starts. No shaders are replaced, so no Luma constant buffers are needed.
+// Once, when Luma starts. No game shaders are replaced, so no Luma constant buffers are needed.
 void NeedForSpeedHeat::OnInit(bool async)
 {
    luma_settings_cbuffer_index = -1;
    luma_data_cbuffer_index = -1;
    luma_ui_cbuffer_index = -1;
+   native_shaders_definitions.emplace(kTaaOutputShader, ShaderDefinition{"Luma_NFSHeat_TaaOutput", D3D11_SHVER_COMPUTE_SHADER});
 }
 
 // The mod's state for the game's device
