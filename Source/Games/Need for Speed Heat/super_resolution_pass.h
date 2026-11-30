@@ -92,7 +92,7 @@ inline SRResult SuperResolutionPass::Draw(ID3D11DeviceContext* context, const De
    if (!UpdateSettings(sr, instance, context, render_size))
       return SRResult::Failed;
 
-   const bool reset = device_data.force_reset_sr || render_size != last_size;
+   const bool reset = device_data.force_reset_sr || render_size != last_size || pre_exposure.Drifts(taa.exposure_ratio);
    const DrawData draw_data = MakeDrawData(resources, *camera, render_size, reset, taa, pre_exposure.Update(taa.exposure_ratio, reset));
    if (!DrawPreservingState(sr, instance, context, device_data.uav_max_count, draw_data, resources.history.get(), output_shader))
       return SRResult::Failed;
