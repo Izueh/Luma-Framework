@@ -15,6 +15,16 @@
 *.so
 *.dylib
 *.dll
+!/Source/External/XeSS/bin/libxess_fg.dll
+!/Source/External/XeSS/bin/libxell.dll
+!/Luma2/External/Streamline/bin/x64/sl.interposer.dll
+!/Luma2/External/Streamline/bin/x64/sl.common.dll
+!/Luma2/External/Streamline/bin/x64/sl.dlss_g.dll
+!/Luma2/External/Streamline/bin/x64/sl.reflex.dll
+!/Luma2/External/Streamline/bin/x64/sl.pcl.dll
+!/Luma2/External/Streamline/bin/x64/nvngx_dlssg.dll
+!/Source/External/FidelityFX/FG/Kits/FidelityFX/signedbin/amd_fidelityfx_loader_dx12.dll
+!/Source/External/FidelityFX/FG/Kits/FidelityFX/signedbin/amd_fidelityfx_framegeneration_dx12.dll
 
 # Fortran module files
 *.mod
@@ -28,6 +38,7 @@
 
 # Executables
 *.exe
+!Luma2/External/Decompilers/cmd_Decompiler.exe
 *.out
 *.app
 
@@ -39,6 +50,7 @@
 *.exp
 *.vcxproj.user
 Source/Games/**/vcpkg_installed/**
+Luma2/Source/Games/**/vcpkg_installed/**
 
 # JetBrains
 .idea/

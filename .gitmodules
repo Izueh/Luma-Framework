@@ -7,10 +7,13 @@ url=https://github.com/gottyduke/DKUtil.git
 [submodule "Source/External/zydis"]
 	path = Source/External/zydis
 	url = https://github.com/zyantific/zydis.git
-[submodule "Source/External/imgui"]
-	path = Source/External/imgui
+[submodule "Luma2/External/imgui"]
+	path = Luma2/External/imgui
 	url = https://github.com/ocornut/imgui.git
 	branch = docking
-[submodule "Source/External/glaze"]
-	path = Source/External/glaze
+[submodule "Luma2/External/glaze"]
+	path = Luma2/External/glaze
 	url = https://github.com/stephenberry/glaze.git
+[submodule "Luma2/External/concurrentqueue"]
+	path = Luma2/External/concurrentqueue
+	url = https://github.com/cameron314/concurrentqueue.git

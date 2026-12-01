@@ -64,9 +64,9 @@
     <LumaSafetyHookRoot>$(MSBuildThisFileDirectory)..\External\safetyhook</LumaSafetyHookRoot>
     <LumaZydisRoot>$(MSBuildThisFileDirectory)..\External\zydis</LumaZydisRoot>
     <LumaCoreRoot>$(MSBuildThisFileDirectory)..\Core</LumaCoreRoot>
-    <LumaGlazeRoot>$(MSBuildThisFileDirectory)..\External\glaze</LumaGlazeRoot>
-    <LumaImGuiRoot>$(MSBuildThisFileDirectory)..\External\imgui</LumaImGuiRoot>
-    <LumaFontsRoot>$(MSBuildThisFileDirectory)..\External\Fonts</LumaFontsRoot>
+    <LumaGlazeRoot>$(MSBuildThisFileDirectory)..\..\Luma2\External\glaze</LumaGlazeRoot>
+    <LumaImGuiRoot>$(MSBuildThisFileDirectory)..\..\Luma2\External\imgui</LumaImGuiRoot>
+    <LumaFontsRoot>$(MSBuildThisFileDirectory)..\..\Luma2\External\Fonts</LumaFontsRoot>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(UseLumaSafetyHook)'=='true' and '$(UseLumaNativeHooks)'=='true'">
