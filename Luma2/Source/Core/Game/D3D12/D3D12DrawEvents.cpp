@@ -12,6 +12,7 @@
 #include "Game/GameRegistry.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Hooks/ObjectLifetime.hpp"
+#include "Log/Log.hpp"
 #include "Resources/D3D12/D3D12Mirrors.hpp"
 #include "Resources/D3D12/D3D12ResourceDatabase.hpp"
 #include "Resources/LumaCBuffers.hpp"
@@ -256,8 +257,13 @@ bool Game::DrawFullscreenToEntry(const Game::D3D12::Call& call, uint64_t vertex_
       desc.RTVFormats[0] = target_format;
       desc.SampleDesc.Count = 1;
       Hooks::Scope::Guard scope;
-      if (FAILED(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pso))))
+      if (const HRESULT hr = device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pso)); FAILED(hr))
+      {
+         static bool logged = false;
+         if (!std::exchange(logged, true))
+            Log::Warning("DrawFullscreenToEntry: CreateGraphicsPipelineState failed (0x{:08X}) for ps 0x{:016X} format {}", uint32_t(hr), pixel_shader_hash, uint32_t(target_format));
          return false;
+      }
       std::scoped_lock lock(cache->mutex);
       cache->psos.emplace(key, pso);
    }

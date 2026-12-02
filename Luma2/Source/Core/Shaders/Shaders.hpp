@@ -19,6 +19,20 @@ using Bytecode = std::vector<uint8_t>;
 
 struct Store;
 
+// Startup shader compilation mode (default of the Luma.Shaders.CompileMode setting)
+enum class CompileMode : uint8_t
+{
+   Synchronous = 0, // All shaders synchronously on device creation (Luma 1.0 behavior)
+   Hybrid = 1,      // Core Luma/ shaders synchronously so the first frame is never black; game shaders asynchronously
+};
+
+struct Options
+{
+   CompileMode compile_mode = CompileMode::Synchronous;
+};
+
+void SetOptions(const Options& options);
+
 // A resource a compiled shader reads from Luma: a Resources::Database entry, at a register of its stage. Known from its
 // reflection (a cbuffer named like an entry); patches add theirs from their recipe.
 struct Request

@@ -997,6 +997,7 @@ void Luma::Game::Init()
       .textures = {.load = true},
       .samplers = {.upgrade = true},
       .scaling = {.mode = Resources::Scaling::Mode::ViewportsOnly},
+      .shaders = {.compile_mode = Shaders::CompileMode::Hybrid},
       .swapchain = {.mode = Display::Swapchain::Mode::Mirror, .hdr_output = Display::Swapchain::OutputMode::Hdr10},
       .composition = {
          .post_process_space = 1,

@@ -142,6 +142,7 @@ void SetOptions(const Options& options)
    Luma::Resources::LumaCBuffers::SetOptions(options.cbuffers);
    Luma::Resources::Bindings::SetOptions(options.bindings);
    Luma::Resources::Textures::SetOptions(options.textures);
+   Luma::Shaders::SetOptions(options.shaders);
    Luma::Shaders::Patching::SetOptions(options.patching);
    Luma::Resources::Samplers::SetOptions(options.samplers);
    Luma::Resources::Chains::SetOptions(options.chains);

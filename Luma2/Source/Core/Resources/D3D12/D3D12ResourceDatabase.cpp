@@ -807,7 +807,10 @@ ID3D12Resource* FindBoundRTV(ID3D12GraphicsCommandList* list, UINT slot)
    const CommandListBindingState* bindings = GetCommandListBindings(list);
    if (!bindings || slot >= bindings->rtv_count)
       return nullptr;
-   if (const std::optional<Descriptors::D3D12::Descriptor> desc = Descriptors::D3D12::Read(bindings->rtvs[slot]);
+   D3D12_CPU_DESCRIPTOR_HANDLE handle = bindings->rtvs[slot];
+   if (const D3D12_CPU_DESCRIPTOR_HANDLE original = Mirrors::D3D12::FindOriginalHandle(handle); original.ptr != 0)
+      handle = original;
+   if (const std::optional<Descriptors::D3D12::Descriptor> desc = Descriptors::D3D12::Read(handle);
       desc && desc->kind == Descriptors::D3D12::Kind::RenderTarget && desc->resource)
       return ResolveActiveResource(desc->resource);
    return nullptr;
@@ -818,7 +821,10 @@ ID3D12Resource* FindBoundDSV(ID3D12GraphicsCommandList* list)
    const CommandListBindingState* bindings = GetCommandListBindings(list);
    if (!bindings || !bindings->has_dsv)
       return nullptr;
-   if (const std::optional<Descriptors::D3D12::Descriptor> desc = Descriptors::D3D12::Read(bindings->dsv);
+   D3D12_CPU_DESCRIPTOR_HANDLE handle = bindings->dsv;
+   if (const D3D12_CPU_DESCRIPTOR_HANDLE original = Mirrors::D3D12::FindOriginalHandle(handle); original.ptr != 0)
+      handle = original;
+   if (const std::optional<Descriptors::D3D12::Descriptor> desc = Descriptors::D3D12::Read(handle);
       desc && desc->kind == Descriptors::D3D12::Kind::DepthStencil && desc->resource)
       return ResolveActiveResource(desc->resource);
    return nullptr;

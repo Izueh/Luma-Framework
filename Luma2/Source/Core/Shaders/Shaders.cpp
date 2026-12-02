@@ -202,45 +202,56 @@ void AddReplaced(const std::vector<Files::File>& files)
    }
 }
 
-// Worker thread. Stops when the device is released.
-Build Run(std::vector<Compiler::Define> defines, Api build_api, const std::weak_ptr<Store>& store)
+// Worker thread (or device creation when `core_only` is true). Stops when the device is released.
+Build Run(std::vector<Compiler::Define> defines, Api build_api, const std::weak_ptr<Store>& store, bool core_only = false)
 {
    const std::span<const std::filesystem::path> roots = System::Paths::GetShaderRoots();
    const std::vector<Files::File> files = Files::Scan(roots);
-   AddReplaced(files);
+   if (!core_only)
+      AddReplaced(files);
    Build build;
    uint32_t total = 0;
    for (const Files::File& file : files)
-      total += uint32_t(file.hashes.size() + file.declarations.size());
-   uint32_t done = 0;
-   System::Jobs::SetProgress(done, total);
-
-   for (const Files::File& file : files)
    {
-      if (file.kind != Files::Kind::Replacement)
+      if (core_only && (file.kind != Files::Kind::Custom || !file.path.starts_with("Luma/")))
          continue;
-      for (const Files::Hash& hash : file.hashes)
+      total += uint32_t((core_only ? 0 : file.hashes.size()) + file.declarations.size());
+   }
+   uint32_t done = 0;
+   if (!core_only)
+      System::Jobs::SetProgress(done, total);
+
+   if (!core_only)
+   {
+      for (const Files::File& file : files)
       {
-         if (store.expired())
-            return build;
-         // The hash being compiled, for a file of several
-         std::vector<Compiler::Define> hash_defines = defines;
-         hash_defines.push_back({"_" + hash.text, "1"});
-         Result result = Compile(roots, file.path, hash_defines, file.target, build_api, "main", build.info);
-         AddMessages(build.info, file.name, result);
-         build.replacements.push_back({.hash = hash.value,
-            .source = Variants::Source::File,
-            .priority = Variants::FILE_PRIORITY,
-            .file = file.path,
-            .compiled = std::move(result.compiled),
-            .messages = std::move(result.messages),
-            .failed = result.failed});
-         System::Jobs::SetProgress(++done, total);
+         if (file.kind != Files::Kind::Replacement)
+            continue;
+         for (const Files::Hash& hash : file.hashes)
+         {
+            if (store.expired())
+               return build;
+            // The hash being compiled, for a file of several
+            std::vector<Compiler::Define> hash_defines = defines;
+            hash_defines.push_back({"_" + hash.text, "1"});
+            Result result = Compile(roots, file.path, hash_defines, file.target, build_api, "main", build.info);
+            AddMessages(build.info, file.name, result);
+            build.replacements.push_back({.hash = hash.value,
+               .source = Variants::Source::File,
+               .priority = Variants::FILE_PRIORITY,
+               .file = file.path,
+               .compiled = std::move(result.compiled),
+               .messages = std::move(result.messages),
+               .failed = result.failed});
+            System::Jobs::SetProgress(++done, total);
+         }
       }
    }
 
    for (const Files::File& file : files)
    {
+      if (core_only && (file.kind != Files::Kind::Custom || !file.path.starts_with("Luma/")))
+         continue;
       for (const Files::Declaration& declared : file.declarations)
       {
          // Registered by Start: a program declared since needs a restart
@@ -257,13 +268,21 @@ Build Run(std::vector<Compiler::Define> defines, Api build_api, const std::weak_
          Result result = Compile(roots, file.path, shader_defines, declared.target, build_api, declared.entry, build.info);
          AddMessages(build.info, file.name, result);
          build.luma_shaders.push_back({*entry, {std::move(result.compiled), std::move(result.messages), result.failed}});
-         System::Jobs::SetProgress(++done, total);
+         if (!core_only)
+            System::Jobs::SetProgress(++done, total);
       }
    }
    return build;
 }
 
-void StartBuild(const std::shared_ptr<Store>& store);
+enum class BuildMode
+{
+   Async,       // Full build on a worker thread (live reloads)
+   Hybrid,      // Core Luma/ shaders synchronously, then full build asynchronously
+   Synchronous, // All shaders synchronously on device creation (Luma 1.0 behavior)
+};
+
+void StartBuild(const std::shared_ptr<Store>& store, BuildMode mode = BuildMode::Async);
 
 // Presenting thread
 System::Jobs::Outcome Publish(const std::shared_ptr<Store>& alive, Build build, const std::vector<Compiler::Define>& compiled_defines)
@@ -314,7 +333,7 @@ System::Jobs::Outcome Publish(const std::shared_ptr<Store>& alive, Build build, 
 }
 
 // The presenting thread, or a creation before the store is shared
-void StartBuild(const std::shared_ptr<Store>& shared)
+void StartBuild(const std::shared_ptr<Store>& shared, BuildMode mode)
 {
    Store& store = *shared;
    if (store.api == Api::Vulkan)
@@ -328,7 +347,6 @@ void StartBuild(const std::shared_ptr<Store>& shared)
       return;
    }
    store.building = true;
-   auto build = std::make_shared<Build>();
    std::vector<Compiler::Define> defines = Defines::Collect();
    std::vector<Compiler::Define> compiled_defines = defines;
    // The registers of Luma's cbuffers depend on the API, and D3D12 has its own (LUMA_TEXTURE_SPACE)
@@ -345,6 +363,20 @@ void StartBuild(const std::shared_ptr<Store>& shared)
    defines.push_back({"_D3D12", store.api == Api::D3D12 ? "1" : "0"});
    defines.push_back({"_VULKAN", store.api == Api::Vulkan ? "1" : "0"});
    std::weak_ptr<Store> weak = shared;
+   if (mode == BuildMode::Synchronous)
+   {
+      Build completed = Run(defines, store.api, weak);
+      Publish(shared, std::move(completed), compiled_defines);
+      return;
+   }
+   // Core shaders (DisplayComposition, Copy) compile synchronously on device creation so Mirror mode never presents black while game shaders build
+   if (mode == BuildMode::Hybrid)
+   {
+      Build core = Run(defines, store.api, weak, true);
+      if (!core.luma_shaders.empty())
+         Resources::Database::PublishShaders(store, std::move(core.luma_shaders));
+   }
+   auto build = std::make_shared<Build>();
    System::Jobs::Queue(
       "Compiling shaders", [build, defines = std::move(defines), api = store.api, weak] { *build = Run(defines, api, weak); },
       [build, compiled_defines = std::move(compiled_defines), weak] {
@@ -363,6 +395,11 @@ void OnSettingChanged(const Settings::Setting& setting, const Settings::Value& v
       Reload();
 }
 } // namespace
+
+void SetOptions(const Options& options)
+{
+   Settings::SetDefault(Settings::Core::COMPILE_MODE, Settings::EnumIndex{uint32_t(options.compile_mode)});
+}
 
 void Register()
 {
@@ -456,7 +493,7 @@ void CreateStore(Device device, Api api)
    if (!device_stores.Emplace(Hooks::DeviceProxy::GetDeviceKey(device), store))
       return;
    if (started && builds)
-      StartBuild(store);
+      StartBuild(store, Settings::Get(Settings::Core::COMPILE_MODE) == Settings::EnumIndex{uint32_t(CompileMode::Hybrid)} ? BuildMode::Hybrid : BuildMode::Synchronous);
    std::scoped_lock lock(stores_mutex);
    std::erase_if(stores, [](const std::weak_ptr<Store>& weak) { return weak.expired(); });
    stores.push_back(store);
