@@ -5,7 +5,7 @@
 
 #include "Includes/Color/Color.hlsl"
 #include "Includes/Core/Math.hlsl"
-#include "Game/renodx/random.hlsl"
+#include "Includes/renodx/random.hlsl"
 
 namespace renodx {
 namespace effects {

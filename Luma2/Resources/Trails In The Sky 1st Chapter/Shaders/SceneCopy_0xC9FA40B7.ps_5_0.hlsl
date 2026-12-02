@@ -9,11 +9,11 @@
 //     and FinalSDR (0x14DAB5E7) can scale both cleanly into linear space for Luma Display Composition.
 
 // clang-format off
-#include "Game/Common.hlsl"
+#include "Includes/Common.hlsl"
 #include "Includes/Color/Color.hlsl"
 #include "Includes/Color/MacLeodBoynton.hlsl"
 #include "Includes/Tonemap/CInfinityRolloff.hlsl"
-#include "Game/PsychoV35.hlsli"
+#include "Includes/PsychoV35.hlsli"
 // clang-format on
 
 #pragma warning(disable : 4000)

@@ -7,7 +7,7 @@
 //   - Outputs unscaled linear RGB (1.0 = GamePaperWhiteNits) so Luma Display Composition handles paper white scaling and
 //     HDR10 / scRGB / SDR-on-HDR / SDR swapchain encoding.
 
-#include "Game/Common.hlsl"
+#include "Includes/Common.hlsl"
 
 cbuffer Constants : register(b0)
 {

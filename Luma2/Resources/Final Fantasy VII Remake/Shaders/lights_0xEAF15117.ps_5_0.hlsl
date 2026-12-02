@@ -1,4 +1,4 @@
-#include "Game/Common.hlsl"
+#include "Includes/Common.hlsl"
 
 Texture2D<float4> t6 : register(t6);
 

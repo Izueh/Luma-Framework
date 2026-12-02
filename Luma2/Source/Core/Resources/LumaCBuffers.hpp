@@ -23,13 +23,13 @@ using uint = uint32_t;
 
 // The structs of the cbuffers, shared with the shaders: the game's parts from its Shaders folder, when it has
 // them (CBuffers.hlsl defines empty ones otherwise, as in HLSL), then Luma's with the game's parts in them
-#if __has_include("Game/GameCBuffers.hlsl")
-#include "Game/GameCBuffers.hlsl"
+#if __has_include("Includes/GameCBuffers.hlsl")
+#include "Includes/GameCBuffers.hlsl"
 #endif
 #include "Includes/Core/CBuffers.hlsl"
 
 // HLSL starts a struct on a new 16 byte register, C++ after the member before it: what comes before a game's part is a multiple
-// of 16 bytes on both sides (CBuffers.hlsl), and a game's part is made of 32 bit scalars and vectors (Game/GameCBuffers.hlsl)
+// of 16 bytes on both sides (CBuffers.hlsl), and a game's part is made of 32 bit scalars and vectors (Includes/GameCBuffers.hlsl)
 static_assert(std::is_standard_layout_v<CB::DisplayCompositionSettings> && std::is_trivially_copyable_v<CB::DisplayCompositionSettings>);
 static_assert(sizeof(CB::DisplayCompositionSettings) % 16 == 0, "DisplayCompositionSettings must be a multiple of 16 bytes");
 static_assert(std::is_standard_layout_v<CB::LumaGlobalSettings> && std::is_trivially_copyable_v<CB::LumaGlobalSettings>);

@@ -282,6 +282,51 @@ enum class BuildMode
    Synchronous, // All shaders synchronously on device creation (Luma 1.0 behavior)
 };
 
+// Per-process in-memory cache of compiled bytecode (immutable CompiledShader shared_ptrs) keyed by (api, defines, core_only).
+// Device-specific GPU shader/PSO objects are still created per device inside Publish(), so multi-device engines (e.g. UE4 probe
+// devices) only preprocess/compile once per process. Cleared on Reload() so disk edits are picked up.
+struct ProcessBuildEntry
+{
+   Api api = Api::D3D11;
+   std::vector<Compiler::Define> defines;
+   bool core_only = false;
+   Build build;
+};
+
+std::mutex process_builds_mutex;
+std::vector<ProcessBuildEntry> process_builds;
+
+std::optional<Build> FindProcessBuild(Api api, const std::vector<Compiler::Define>& defines, bool core_only)
+{
+   std::scoped_lock lock(process_builds_mutex);
+   for (const ProcessBuildEntry& entry : process_builds)
+   {
+      if (entry.api == api && entry.defines == defines && (entry.core_only == core_only || (core_only && !entry.core_only)))
+         return entry.build;
+   }
+   return std::nullopt;
+}
+
+void StoreProcessBuild(Api api, const std::vector<Compiler::Define>& defines, bool core_only, const Build& build)
+{
+   std::scoped_lock lock(process_builds_mutex);
+   for (ProcessBuildEntry& entry : process_builds)
+   {
+      if (entry.api == api && entry.defines == defines && entry.core_only == core_only)
+      {
+         entry.build = build;
+         return;
+      }
+   }
+   process_builds.push_back({api, defines, core_only, build});
+}
+
+void ClearProcessBuilds()
+{
+   std::scoped_lock lock(process_builds_mutex);
+   process_builds.clear();
+}
+
 void StartBuild(const std::shared_ptr<Store>& store, BuildMode mode = BuildMode::Async);
 
 // Presenting thread
@@ -363,22 +408,46 @@ void StartBuild(const std::shared_ptr<Store>& shared, BuildMode mode)
    defines.push_back({"_D3D12", store.api == Api::D3D12 ? "1" : "0"});
    defines.push_back({"_VULKAN", store.api == Api::Vulkan ? "1" : "0"});
    std::weak_ptr<Store> weak = shared;
+   // Reuse a completed process-wide build for this (api, defines) on device creation (0 ms for subsequent devices)
+   if (mode != BuildMode::Async)
+   {
+      if (std::optional<Build> cached = FindProcessBuild(store.api, defines, false))
+      {
+         Publish(shared, std::move(*cached), compiled_defines);
+         return;
+      }
+   }
    if (mode == BuildMode::Synchronous)
    {
       Build completed = Run(defines, store.api, weak);
+      if (!weak.expired())
+         StoreProcessBuild(store.api, defines, false, completed);
       Publish(shared, std::move(completed), compiled_defines);
       return;
    }
    // Core shaders (DisplayComposition, Copy) compile synchronously on device creation so Mirror mode never presents black while game shaders build
    if (mode == BuildMode::Hybrid)
    {
-      Build core = Run(defines, store.api, weak, true);
+      Build core;
+      if (std::optional<Build> cached_core = FindProcessBuild(store.api, defines, true))
+         core = std::move(*cached_core);
+      else
+      {
+         core = Run(defines, store.api, weak, true);
+         if (!weak.expired())
+            StoreProcessBuild(store.api, defines, true, core);
+      }
       if (!core.luma_shaders.empty())
          Resources::Database::PublishShaders(store, std::move(core.luma_shaders));
    }
    auto build = std::make_shared<Build>();
    System::Jobs::Queue(
-      "Compiling shaders", [build, defines = std::move(defines), api = store.api, weak] { *build = Run(defines, api, weak); },
+      "Compiling shaders",
+      [build, defines, api = store.api, weak] {
+         *build = Run(defines, api, weak);
+         if (!weak.expired())
+            StoreProcessBuild(api, defines, false, *build);
+      },
       [build, compiled_defines = std::move(compiled_defines), weak] {
          const std::shared_ptr<Store> alive = weak.lock();
          return alive ? Publish(alive, std::move(*build), compiled_defines) : System::Jobs::Outcome{};
@@ -410,6 +479,7 @@ void Register()
 
 void Start()
 {
+   ClearProcessBuilds();
    std::vector<std::string> overridden;
    const std::vector<Files::File> files = Files::Scan(System::Paths::GetShaderRoots(), &overridden);
    AddReplaced(files);
@@ -560,6 +630,7 @@ void Reload()
 {
    if (!builds)
       return;
+   ClearProcessBuilds();
    for (const std::shared_ptr<Store>& store : GetStores())
       StartBuild(store);
 }

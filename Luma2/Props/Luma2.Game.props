@@ -59,7 +59,7 @@
 
   <ItemDefinitionGroup>
     <ClCompile>
-      <!-- The game's shaders, for the cbuffer structs Core and the game share with them ("Game/GameCBuffers.hlsl"): before Global's,
+      <!-- The game's shaders, for the cbuffer structs Core and the game share with them ("Includes/GameCBuffers.hlsl"): before Global's,
            as the game's files win a name clash at runtime -->
       <AdditionalIncludeDirectories>$(Luma2Root)Resources\$(ProjectName)\Shaders;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>LUMA_PROJECT_NAME="$(ProjectName)";%(PreprocessorDefinitions)</PreprocessorDefinitions>

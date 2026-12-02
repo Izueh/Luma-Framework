@@ -11,7 +11,7 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <!-- Core's folders, then Global's shaders after the project's own (a game's "Resources\<Game>\Shaders", Tests' stand-in): Core
-           includes "Game/GameCBuffers.hlsl" and "Includes/Core/CBuffers.hlsl", the cbuffer structs shared with the shaders -->
+           includes "Includes/GameCBuffers.hlsl" and "Includes/Core/CBuffers.hlsl", the cbuffer structs shared with the shaders -->
       <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory);%(AdditionalIncludeDirectories);$(Luma2ExternalDir)Vulkan;$(Luma2Root)Resources\Global\Shaders</AdditionalIncludeDirectories>
       <!-- "Pch.hpp" is forced into every source and parsed once per project (see its comment for what it holds). Third party code opts out below. -->
       <PrecompiledHeader>Use</PrecompiledHeader>

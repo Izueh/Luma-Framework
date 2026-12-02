@@ -72,7 +72,7 @@ void AddRedirect(std::string_view name, std::span<const uint32_t> hashes)
 
 std::optional<File> Parse(std::string_view path, std::span<const Redirect> declared)
 {
-   if (StartsWithIgnoreCase(path, "Includes/") || StartsWithIgnoreCase(path, "Game/") || !path.ends_with(EXTENSION))
+   if (StartsWithIgnoreCase(path, "Includes/") || !path.ends_with(EXTENSION))
       return std::nullopt;
    const size_t slash = path.rfind('/');
    std::string_view name = path.substr(slash == std::string_view::npos ? 0 : slash + 1);

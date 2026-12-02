@@ -5,7 +5,7 @@
 //       match the SDR intensity with subtle HDR headroom instead of washing out the sky.
 
 // clang-format off
-#include "Game/Common.hlsl"
+#include "Includes/Common.hlsl"
 #include "Includes/Tonemap/CInfinityRolloff.hlsl"
 // clang-format on
 

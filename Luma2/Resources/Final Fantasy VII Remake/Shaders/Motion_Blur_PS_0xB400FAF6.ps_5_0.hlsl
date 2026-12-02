@@ -1,4 +1,4 @@
-#include "Game/Common.hlsl"
+#include "Includes/Common.hlsl"
 
 cbuffer cb0_buf : register(b0)
 {

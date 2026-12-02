@@ -1,5 +1,5 @@
 // Luma: ps_5_0
-#include "Game/Common.hlsl"
+#include "Includes/Common.hlsl"
 
 Texture2D<float4> MotionVectorTex : register(t4); // Velocity texture
 Texture2D<float4> t3 : register(t3); // Previous frame color

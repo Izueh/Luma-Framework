@@ -1,7 +1,7 @@
 // Trails in the Sky 1st Chapter: Auto-exposure luminance extraction (0x8916CA39).
 // Luma: Caps luminance fed to the exposure histogram so boosting the HDR sun doesn't over-darken the scene.
 
-#include "Game/Common.hlsl"
+#include "Includes/Common.hlsl"
 
 SamplerState samLinear : register(s0);
 Texture2D<float4> colorTexture : register(t0);

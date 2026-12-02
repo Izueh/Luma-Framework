@@ -3,7 +3,7 @@
 
 /////////////////////////////////////////
 // The structs of Luma's cbuffers ("LumaSettings" in "Settings.hlsl", "LumaData" in "Common.hlsl"), each with the game's part.
-// c++ compiles this file too (Luma's core, with the game's "Game/GameCBuffers.hlsl" before it), so both sides share one layout:
+// c++ compiles this file too (Luma's core, with the game's "Includes/GameCBuffers.hlsl" before it), so both sides share one layout:
 // keep it valid c++ (no semantics, no hlsl only keywords) and keep what is before a game's part a multiple of 16 bytes,
 // as hlsl starts a struct on a new register and c++ doesn't.
 /////////////////////////////////////////

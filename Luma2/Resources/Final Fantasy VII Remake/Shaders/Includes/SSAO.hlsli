@@ -114,7 +114,7 @@ float CalculateOriginalGameSSAO(float2 blueNoise, float centerZ, float2 viewNdc,
 }
 
 #if SSAO_ALGORITHM == 1
-#include "Game/VBAO.hlsli"
+#include "Includes/VBAO.hlsli"
 #endif
 
 #endif // SSAO_COMMON_HLSLI

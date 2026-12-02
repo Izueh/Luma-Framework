@@ -28,7 +28,7 @@ cbuffer cb0 : register(b0)
   float4 cb0[21];
 }
 
-#include "Game/SSAO.hlsli"
+#include "Includes/SSAO.hlsli"
 
 #define cmp -
 

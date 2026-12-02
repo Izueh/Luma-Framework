@@ -1,7 +1,7 @@
 // Example custom Luma shader (bound via Game::D3D11::BindLumaShader).
 // Remove the leading "// " below to enable compilation:
 // // Luma: ps_5_0
-#include "Game/Common.hlsl"
+#include "Includes/Common.hlsl"
 
 Texture2D<float4> source : register(t0);
 

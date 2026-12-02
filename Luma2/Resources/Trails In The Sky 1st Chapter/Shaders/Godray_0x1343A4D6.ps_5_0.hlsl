@@ -2,7 +2,7 @@
 // Vanilla: Screen blend in gamma space: c += (godray * godrayColor_g) * max(1.0 - c, 0.0).
 // Luma: Matches vanilla Screen blend below 1.0 in linear space and smoothly transitions to linear additive HDR godrays above 1.0.
 
-#include "Game/Common.hlsl"
+#include "Includes/Common.hlsl"
 
 cbuffer cb_godray : register(b2)
 {

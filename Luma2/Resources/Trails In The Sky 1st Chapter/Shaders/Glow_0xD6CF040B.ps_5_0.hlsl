@@ -7,7 +7,7 @@
 //     keep the SDR color grading instead of turning dark/oversaturated.
 
 // clang-format off
-#include "Game/Common.hlsl"
+#include "Includes/Common.hlsl"
 #include "Includes/Color/Color.hlsl"
 #include "Includes/Color/MacLeodBoynton.hlsl"
 // clang-format on

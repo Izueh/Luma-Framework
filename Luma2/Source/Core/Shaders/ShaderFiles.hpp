@@ -11,7 +11,7 @@
 #include <cstdint>
 
 // The shader files in the Shaders roots, and what each is from its place and name. Nothing under Includes/ or
-// Game/ is compiled on its own.
+// Includes/ is compiled on its own.
 namespace Luma {
 namespace Shaders {
 namespace Files {

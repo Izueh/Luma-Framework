@@ -1,7 +1,7 @@
 // Trails in the Sky 1st Chapter: Procedural sky and sun disk (0xA663A400).
 // Luma: Boosts the isolated sun disk term in HDR mode to increase outdoor dynamic range without lifting sky/scene exposure.
 
-#include "Game/Common.hlsl"
+#include "Includes/Common.hlsl"
 
 cbuffer cb_scene : register(b0)
 {
