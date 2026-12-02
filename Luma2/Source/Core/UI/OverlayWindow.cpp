@@ -35,6 +35,7 @@
 #include "UI/Overlay.hpp"
 #include "UI/OverlayInput.hpp"
 #include "UI/Panels/PatchesPanel.hpp"
+#include "UI/Panels/ProfilePanel.hpp"
 #include "UI/Panels/ResourcesPanel.hpp"
 #include "UI/Panels/ShadersPanel.hpp"
 #include "UI/Panels/TracePanel.hpp"
@@ -59,6 +60,7 @@ enum class Tab : uint8_t
    Patches,
    Resources,
    Trace,
+   Profile,
 #endif
 #if DEVELOPMENT || TEST
    Info,
@@ -605,6 +607,7 @@ bool IsTabVisible(Tab tab)
    case Tab::Patches: return Shaders::Patching::IsSupported();
    case Tab::Resources: return Resources::Mirrors::IsSupported();
    case Tab::Trace: return Game::Registry::HasSupportedApi({Api::D3D11, Api::D3D12});
+   case Tab::Profile: return true;
 #endif
 #if DEVELOPMENT || TEST
    case Tab::Info: return true;
@@ -637,6 +640,7 @@ void DrawTabBar()
       TabItem{Tab::Patches, "Patches", Icons::PATCH},
       TabItem{Tab::Resources, "Resources", Icons::LAYERS},
       TabItem{Tab::Trace, "Trace", Icons::LIST},
+      TabItem{Tab::Profile, "Profile", Icons::PERFORMANCE},
 #endif
 #if DEVELOPMENT || TEST
       TabItem{Tab::Info, "Info", Icons::INFO},
@@ -699,6 +703,7 @@ void DrawContent()
    case Tab::Patches: Panels::DrawPatches(); break;
    case Tab::Resources: Panels::DrawResources(); break;
    case Tab::Trace: Panels::DrawTrace(); break;
+   case Tab::Profile: Panels::DrawProfile(); break;
 #endif
 #if DEVELOPMENT || TEST
    case Tab::Info: DrawInfo(Trace::GetStatus()); break;

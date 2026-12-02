@@ -16,6 +16,7 @@
 #include "Hooks/Detours.hpp"
 #include "Hooks/ThirdPartyModules.hpp"
 #include "Hooks/VtableSlots.h"
+#include "Profile/HitchRecorder.hpp"
 #include "Resources/D3D12/D3D12Descriptors.hpp"
 
 using Microsoft::WRL::ComPtr;
@@ -43,7 +44,12 @@ HRESULT CreatePipeline(Handler handler, ID3D12Device* device, bool from_library,
    DepthGuard guard(device_depth);
    if (!Detours::IsGameCall(guard, caller) || !desc)
       return call(desc);
-   return Detours::Report(handler, device, desc, from_library, pipeline, std::function<HRESULT(const Desc*)>(call));
+   const bool recording = Profile::HitchRecorder::IsRecording();
+   const int64_t start = recording ? Profile::HitchRecorder::GetTicks() : 0;
+   const HRESULT result = Detours::Report(handler, device, desc, from_library, pipeline, std::function<HRESULT(const Desc*)>(call));
+   if (recording)
+      Profile::HitchRecorder::RecordEvent(from_library ? "pipeline_library" : "pipeline", caller, start, Profile::HitchRecorder::GetTicks());
+   return result;
 }
 
 ComPtr<ID3D12Device> GetDevice(ID3D12DeviceChild* child)

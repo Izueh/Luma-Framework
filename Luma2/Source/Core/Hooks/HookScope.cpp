@@ -1,5 +1,6 @@
 #include "Hooks/HookScope.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -21,6 +22,44 @@ struct ModuleRange
 
 thread_local uint32_t depth = 0;
 thread_local bool third_party_work = false;
+
+#if DEVELOPMENT
+// One slot per thread that ever opened a scope, never freed (a thread that exits leaves its slot behind; a later thread with the same id
+// gets a new one and FindPublishedDepth searches newest-first).
+struct PublishedDepth
+{
+   std::atomic<uint32_t> thread_id = 0;
+   std::atomic<uint32_t> depth = 0;
+};
+
+constexpr size_t MAX_PUBLISHED_THREADS = 4096;
+std::array<PublishedDepth, MAX_PUBLISHED_THREADS> published;
+std::atomic<uint32_t> published_count = 0;
+thread_local PublishedDepth* published_slot = nullptr;
+thread_local bool published_full = false;
+
+void Publish()
+{
+   if (!published_slot)
+   {
+      if (published_full)
+         return;
+      const uint32_t index = published_count.fetch_add(1, std::memory_order_relaxed);
+      if (index >= MAX_PUBLISHED_THREADS)
+      {
+         published_full = true;
+         return;
+      }
+      published_slot = &published[index];
+      published_slot->thread_id.store(GetCurrentThreadId(), std::memory_order_release);
+   }
+   // Guard against underflow when Suspension sets depth = 0 while third_party_work is active
+   const uint32_t luma_depth = (third_party_work && depth > 0) ? depth - 1u : depth;
+   published_slot->depth.store(luma_depth, std::memory_order_relaxed);
+}
+#else
+void Publish() {}
+#endif
 std::atomic<bool> bypass = false;
 std::atomic<CallerFilter> caller_filter = nullptr;
 std::mutex ignored_modules_mutex;
@@ -46,21 +85,25 @@ bool GetModuleImageRange(void* module_handle, uintptr_t& begin, uintptr_t& end)
 Guard::Guard()
 {
    depth++;
+   Publish();
 }
 
 Guard::~Guard()
 {
    depth--;
+   Publish();
 }
 
 Suspension::Suspension() : depth(Scope::depth)
 {
    Scope::depth = 0;
+   Publish();
 }
 
 Suspension::~Suspension()
 {
    Scope::depth = depth;
+   Publish();
 }
 
 bool IsActive()
@@ -85,6 +128,7 @@ void BeginThirdPartyWork()
       return;
    third_party_work = true;
    depth++;
+   Publish();
 }
 
 void EndThirdPartyWork()
@@ -93,6 +137,7 @@ void EndThirdPartyWork()
       return;
    third_party_work = false;
    depth--;
+   Publish();
 }
 
 bool IsThirdPartyWorkOpen()
@@ -151,6 +196,17 @@ void RemoveIgnoredModule(void* module_handle)
          return;
       }
    }
+}
+
+const std::atomic<uint32_t>* FindPublishedDepth([[maybe_unused]] uint32_t thread_id)
+{
+#if DEVELOPMENT
+   const uint32_t count = std::min<uint32_t>(published_count.load(std::memory_order_acquire), uint32_t(MAX_PUBLISHED_THREADS));
+   for (uint32_t i = count; i-- > 0;)
+      if (published[i].thread_id.load(std::memory_order_acquire) == thread_id)
+         return &published[i].depth;
+#endif
+   return nullptr;
 }
 
 bool IsIgnoredCaller(const void* caller)

@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -16,6 +17,7 @@
 #include <nvapi.h>
 #endif
 
+#include "Log/Log.hpp"
 #include "System/Modules.hpp"
 #include "Utils/Strings.hpp"
 
@@ -171,32 +173,57 @@ bool GetNvapiHdrCapabilities(NvU32 display_id, NV_HDR_CAPABILITIES& capabilities
    return false;
 }
 
-void EngageHdr10PlusGaming(HMONITOR monitor, std::optional<float>& out_hdr10_plus_peak_nits)
+// Cached NVAPI display capabilities and HDR10+ Gaming engagement state per monitor. Looking up display IDs enumerates displays
+// and opens device contexts (milliseconds), and re-engaging on every Query caused present-thread stalls when DXGI's factory went stale.
+struct NvapiDisplay
 {
-   const NvU32 display_id = GetNvapiDisplayId(monitor);
+   HMONITOR monitor = nullptr;
+   NvU32 display_id = 0;
+   std::optional<float> hdr10_plus_peak_nits;
+   bool hdr10_plus_supported = false;
+   bool engaged = false;
+};
+
+// Lock order: never held with another lock
+std::mutex nvapi_mutex;
+std::vector<NvapiDisplay> nvapi_displays;
+
+NvapiDisplay& FindNvapiDisplay(HMONITOR monitor)
+{
+   if (const auto it = std::ranges::find(nvapi_displays, monitor, &NvapiDisplay::monitor); it != nvapi_displays.end())
+      return *it;
+   NvapiDisplay& display = nvapi_displays.emplace_back(NvapiDisplay{.monitor = monitor, .display_id = GetNvapiDisplayId(monitor)});
    NV_HDR_CAPABILITIES capabilities = {};
-   if (!GetNvapiHdrCapabilities(display_id, capabilities))
-      return;
-   if (capabilities.isHdr10PlusGamingSupported)
+   if (GetNvapiHdrCapabilities(display.display_id, capabilities) && capabilities.isHdr10PlusGamingSupported)
    {
+      display.hdr10_plus_supported = true;
       // HDR10+ Gaming index-to-nits mapping from Samsung VSVDB specification
       static constexpr std::array<float, 16> NIT_VALUES = {
          100.f, 200.f, 300.f, 400.f, 500.f, 600.f, 800.f, 1000.f, 1200.f, 1500.f, 2000.f, 2500.f, 3000.f, 4000.f, 6000.f, 8000.f};
       const size_t index = capabilities.hdr10plus_vsvdb.peak_luminance_index;
       if (index < NIT_VALUES.size() && NIT_VALUES[index] > 0.f)
-         out_hdr10_plus_peak_nits = NIT_VALUES[index];
+         display.hdr10_plus_peak_nits = NIT_VALUES[index];
    }
-   const NV_DISPLAY_OUTPUT_MODE target_mode =
-      capabilities.isHdr10PlusGamingSupported ? NV_DISPLAY_OUTPUT_MODE_HDR10PLUS_GAMING : NV_DISPLAY_OUTPUT_MODE_HDR10;
+   return display;
+}
+
+void EngageHdr10PlusGaming(HMONITOR monitor, std::optional<float>& out_hdr10_plus_peak_nits)
+{
+   std::scoped_lock lock(nvapi_mutex);
+   NvapiDisplay& display = FindNvapiDisplay(monitor);
+   out_hdr10_plus_peak_nits = display.hdr10_plus_peak_nits;
+   if (display.display_id == 0 || std::exchange(display.engaged, true))
+      return;
+   const NV_DISPLAY_OUTPUT_MODE target_mode = display.hdr10_plus_supported ? NV_DISPLAY_OUTPUT_MODE_HDR10PLUS_GAMING : NV_DISPLAY_OUTPUT_MODE_HDR10;
    NV_DISPLAY_OUTPUT_MODE current_mode = NV_DISPLAY_OUTPUT_MODE_SDR;
-   if (NvAPI_Disp_GetOutputMode(display_id, &current_mode) == NVAPI_OK && current_mode == target_mode)
+   if (NvAPI_Disp_GetOutputMode(display.display_id, &current_mode) == NVAPI_OK && current_mode == target_mode)
       return;
    NV_DISPLAY_OUTPUT_MODE requested_mode = target_mode;
-   const NvAPI_Status status = NvAPI_Disp_SetOutputMode(display_id, &requested_mode);
+   const NvAPI_Status status = NvAPI_Disp_SetOutputMode(display.display_id, &requested_mode);
    if (status != NVAPI_OK && target_mode == NV_DISPLAY_OUTPUT_MODE_HDR10PLUS_GAMING && status != NVAPI_RESOURCE_IN_USE)
    {
       requested_mode = NV_DISPLAY_OUTPUT_MODE_HDR10;
-      NvAPI_Disp_SetOutputMode(display_id, &requested_mode);
+      NvAPI_Disp_SetOutputMode(display.display_id, &requested_mode);
    }
 }
 #endif
@@ -259,6 +286,13 @@ Info Query(HWND window, IDXGIOutput* output)
       if (hdr10_plus_peak_nits && *hdr10_plus_peak_nits >= MIN_PEAK_NITS && (!path || !HasUserHdrColorProfile(*path)))
          info.peak_nits = *hdr10_plus_peak_nits;
    }
+   else
+   {
+      // Re-engage when HDR is next turned on
+      std::scoped_lock lock(nvapi_mutex);
+      if (const auto it = std::ranges::find(nvapi_displays, info.monitor, &NvapiDisplay::monitor); it != nvapi_displays.end())
+         it->engaged = false;
+   }
 #endif
    return info;
 }
@@ -266,9 +300,21 @@ Info Query(HWND window, IDXGIOutput* output)
 bool HasChanged()
 {
    const bool first = std::exchange(first_change_query, false);
-   if (!first && factory && factory->IsCurrent())
+   // Without a factory there is no change signal: avoid re-querying on every present
+   if (!first && (!factory || factory->IsCurrent()))
       return false;
    EnsureFactory();
+   static uint64_t window_start = 0;
+   static uint32_t changes = 0;
+   static bool reported = false;
+   const uint64_t now = GetTickCount64();
+   if (now - window_start > 1000)
+   {
+      window_start = now;
+      changes = 0;
+   }
+   if (++changes == 10 && !std::exchange(reported, true))
+      Log::Warning("Display: the display configuration changed 10 times in a second (DXGI's factory keeps going stale), each change queries the display again");
    return true;
 }
 

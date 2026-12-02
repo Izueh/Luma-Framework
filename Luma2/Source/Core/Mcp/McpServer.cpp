@@ -217,9 +217,15 @@ std::string Answer(const Request& request)
       return Tools::DevValues(request);
    if (request.tool == "set_dev_value")
       return RunOnRenderThread([request] { return Tools::SetDevValue(request); }, GetTimeout(request));
+   if (request.tool == "profile")
+      return Tools::Profile(request);
+   if (request.tool == "hitch_list")
+      return Tools::HitchList(request);
+   if (request.tool == "hitch_get")
+      return Tools::HitchGet(request);
 #endif
    return Error(std::format("unknown tool '{}' (Luma 2 serves status, get_settings, set_setting, shader_list, shader_state, dump_shader, reload_shaders, dump_stats, "
-                            "patch_state, set_recipe, reload_patches, trace_capture, trace_list, trace_get, read_resource and read_cbuffer so far; luma_log, luma_compare"
+                            "patch_state, set_recipe, reload_patches, trace_capture, trace_list, trace_get, read_resource, read_cbuffer, profile, hitch_list and hitch_get so far; luma_log, luma_compare"
                             " and luma_golden are the bridge's)",
       request.tool));
 }

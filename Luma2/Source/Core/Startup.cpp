@@ -42,6 +42,7 @@
 #include "Trace/FrameCapture.hpp"
 #include "Trace/D3D12/D3D12Stats.hpp"
 #endif
+#include "Profile/ThreadNames.hpp"
 #include "Trace/RuntimeStatus.hpp"
 #include "Mcp/McpServer.hpp"
 #include "UI/OverlayInput.hpp"
@@ -166,6 +167,7 @@ void Initialize()
       Notifications::Post(Notifications::Kind::Warning, "Your game has a custom version of \"msvcp140.dll\" in its path, please remove it and restart the game or Luma "
                                                         "will possibly crash (there are no other side effects).");
    Hooks::ThirdPartyModules::ScanLoadedModules();
+   Profile::ThreadNames::Install();
 
    // Core's settings first: the game's Init changes their defaults (Settings::SetDefault) and adds its own
    Settings::Register(SETTINGS, Settings::Kind::Luma);

@@ -269,6 +269,34 @@ TOOLS = [
     tool("luma_reload_patches", "Reload the recipes from disk and rebuild the patch clones (lazily, on each pipeline's next bind), like the dev UI's "
          "Reload Patches. unload=true unloads the patch clones instead (files are untouched).",
          {"unload": {"type": "boolean", "description": "Unload the patch clones instead"}}, annotations=LIVE_WRITE),
+    tool(
+        "luma_profile",
+        "Luma 2 CPU profiler (Development builds). record=true starts the hitch recorder (~1 kHz sampling of main, presenting, and busiest threads) "
+        "and reports frames exceeding factor x median and +min_extra_ms with per-thread busy/wait functions (module+0xRVA or dll!Export). "
+        "mark=true reports the last 'seconds' (for non-hitching slowdowns). Without args: status, frame times, causes, culprits, and D3D12 deferred-release stats.",
+        {"record": {"type": "boolean", "description": "Start (true, restarts with config) or stop (false) the hitch recorder"},
+         "factor": {"type": "number", "description": "Hitch threshold: frame > factor x median (default 2)"},
+         "min_extra_ms": {"type": "number", "description": "Hitch threshold: frame > median + this (default 8)"},
+         "rate": {"type": "integer", "description": "Samples per second per thread (default 1000)"},
+         "threads": {"type": "integer", "description": "Threads sampled (default 16): main, presenting, then busiest"},
+         "mark": {"type": "boolean", "description": "Report the last 'seconds' now"},
+         "seconds": {"type": "number", "description": "With mark (default 1, max 4)"}},
+        annotations=LIVE_WRITE,
+    ),
+    tool("luma_hitch_list", "Hitch recorder reports, newest first: frame/median ms, classified cause with evidence, per-thread busy %, top busy/wait, "
+         "timed events, JSON path, and session causes/culprits.",
+         {"limit": {"type": "integer", "description": "Default 20"}, "offset": {"type": "integer", "description": "Reports to skip, for paging"},
+          "kind": {"type": "string", "description": "hitch or mark"}}),
+    tool("luma_hitch_get", "One report (default: newest): cause, evidence, per-thread self/inclusive/wait functions and modules, top stacks, and "
+         "recorded events in the window and 2 s before it.",
+         {"id": {"type": "integer", "description": "Report id from luma_hitch_list (default: newest)"},
+          "thread": {"type": "string", "description": "Thread id, role (main/present) or name substring"},
+          "top": {"type": "integer", "description": "Entries per list (default 12)"},
+          "stacks": {"type": "integer", "description": "Stacks per thread (default 3)"},
+          "frames": {"type": "integer", "description": "Frames per stack (default 40)"},
+          "max_threads": {"type": "integer", "description": "Default 4"},
+          "events": {"type": "integer", "description": "Latest recorded calls returned (default 40, max 300)"},
+          "event_kind": {"type": "string", "description": "Only recorded calls of this kind (see event_summary)"}}),
     tool("luma_get_settings", "Luma global settings (display mode, peak/paper white), the 10 dev settings with names/ranges, raw game settings slots, and shader defines."),
     tool(
         "luma_set_setting",

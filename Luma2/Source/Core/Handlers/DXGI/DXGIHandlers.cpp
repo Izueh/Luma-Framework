@@ -55,6 +55,7 @@
 #include "Resources/D3D12/D3D12Descriptors.hpp"
 #include "Trace/D3D12/D3D12Stats.hpp"
 #endif
+#include "Profile/HitchRecorder.hpp"
 #include "Trace/Performance.hpp"
 #include "Trace/RuntimeStatus.hpp"
 #include "Mcp/McpServer.hpp"
@@ -655,6 +656,7 @@ void PostPresent(IDXGISwapChain* swapchain)
       Effects::FG::D3D12::EndPresent(*queue, swapchain);
    // After FG's status: how many frames this present put on screen
    Trace::Performance::RecordPresent(Effects::FG::GetRuntimeInfo().presented_frames);
+   Profile::HitchRecorder::OnPresent();
    Display::Swapchain::DXGI::AdvanceBuffer(swapchain);
    UI::DXGI::RenderDetachedOverlay(swapchain);
 }

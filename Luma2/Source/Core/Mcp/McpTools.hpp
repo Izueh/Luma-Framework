@@ -66,6 +66,10 @@ std::string FgState(const Request& request);
 // McpDevTools.cpp
 std::string DevValues(const Request& request);
 std::string SetDevValue(const Request& request);
+// McpProfileTools.cpp
+std::string Profile(const Request& request);
+std::string HitchList(const Request& request);
+std::string HitchGet(const Request& request);
 } // namespace Tools
 } // namespace Mcp
 } // namespace Luma

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 
 namespace Luma {
@@ -46,6 +47,10 @@ void SetCallerFilter(CallerFilter filter);
 void AddIgnoredModule(void* module_handle);
 void RemoveIgnoredModule(void* module_handle);
 bool IsIgnoredCaller(const void* caller);
+
+// Development builds: published Luma scope depth of another thread (ReShade's third-party work excluded), so the hitch recorder
+// can distinguish Luma's own work from forwarded game calls. Null for threads that never opened a scope, or in Publishing builds.
+const std::atomic<uint32_t>* FindPublishedDepth(uint32_t thread_id);
 } // namespace Scope
 } // namespace Hooks
 } // namespace Luma
