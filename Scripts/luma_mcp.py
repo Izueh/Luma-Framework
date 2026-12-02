@@ -120,16 +120,21 @@ TOOLS = [
     tool(
         "luma_trace_list",
         "List entries of the last capture (compact). Hides VS entries, bindings and buffer writes by default (like the dev UI). "
+        "Luma 2 lists each draw or dispatch once, by its primary shader (PS, else VS, else CS), with all its stages in 'stages'. "
         "Fields: index, type, stage, hash, replaced (none/file/patch_*), variant (what ran for a cloned shader: original/file/patch, original when a "
         "recipe resource was missing or the game picked it), cancelled_or_replaced (the draw callbacks didn't let the draw through), updated (they changed its bindings, see luma_trace_get), upgrade_flags (^ input upgraded, v output upgraded, \\ / scaled), rt0, depth, "
         "copy_kind, note (the game's own per draw decision, e.g. mv / jitter / unpatched / mv_reject=N).",
         {"type": {"type": "string", "description": "shader, custom, copy, clear, present, cpu_read, cpu_write, ..."},
          "variant": {"type": "string", "description": "Only shader entries that ran this variant: original, file, patch"},
          "cancelled_only": {"type": "boolean", "description": "Only shader entries the draw callbacks cancelled or replaced"},
-         "hash": {"type": "string", "description": "Only entries of this shader (0x12345678)"}, "stage": {"type": "string", "description": "PS, VS, CS, GS"},
+         "hash": {"type": "string", "description": "Only entries of this shader (0x12345678); Luma 2: a call with it at any stage"},
+         "stage": {"type": "string", "description": "PS, VS, CS, GS (any case); Luma 2: a call with a shader of that stage (a draw is one entry with all its stages)"},
+         "filter": {"type": "string", "description": "Luma 2: part of a shader hash or debug name at any stage of the call, or of a Luma pass name, any case"},
          "resource": {"type": "string", "description": "Resource id (the 'resource' field of luma_trace_get) read or written by the entry"},
          "replaced_only": {"type": "boolean", "description": "Only entries whose shader Luma replaced or patched"},
-         "include_vs": {"type": "boolean", "description": "Also list vertex shader entries"},
+         "upgraded_only": {"type": "boolean", "description": "Luma 2: only entries reading or writing an upgraded/mirrored resource"},
+         "scaled_only": {"type": "boolean", "description": "Luma 2: only entries with scaled mirrors, viewports, scissors, or copies"},
+         "include_vs": {"type": "boolean", "description": "Also list vertex shader entries (Luma 2: the draws without a pixel shader, e.g. depth only passes)"},
          "include_bindings": {"type": "boolean", "description": "Also list resource binding entries"},
          "include_buffer_writes": {"type": "boolean", "description": "Also list buffer map/update entries"},
          "offset": {"type": "integer", "description": "First filtered entry returned, for paging"}, "limit": {"type": "integer", "description": "Default 300"}},
@@ -197,6 +202,7 @@ TOOLS = [
         "Read a constant buffer bound to a pass at draw time (VS, PS or CS, Luma passes included by index). Returns float4 rows with float and uint views. "
         "With 'frames' it reads it on N consecutive frames (jitter sequences, camera latches, half rate updates) and reports which rows change.",
         {**TARGET, "slot": {"type": "integer", "description": "Constant buffer register b<slot>"},
+         "space": {"type": "integer", "description": "D3D12 register space (default 0). Use the capture index and the shown space for LumaData or LumaSettings."},
          "frames": {"type": "integer", "description": "Consecutive frames to read (default 1)"},
          "rows": {"type": "string", "description": "With frames: float4 rows to print per frame, e.g. \"0-3,12\" (default: the rows that change)"}},
         ["slot"],
@@ -222,6 +228,7 @@ TOOLS = [
         {"max_frames": {"type": "integer", "description": "Frames to wait for an upscaler draw (default 30)"},
          **OUT_DIR, **ANALYSIS},
     ),
+    tool("luma_fg_state", "Active frame generation backend, SDK version, low latency, captured inputs, and presented frames."),
     tool("luma_shader_list", "Live shaders the game created: hash, stage, replaced, pipelines, shader model, size, and used slots (cbs/srvs/uavs/rtvs/samplers) from reflection.",
          {"stage": {"type": "string", "description": "VS, PS, CS, GS"},
           "replaced_only": {"type": "boolean", "description": "Only shaders Luma replaced or patched"},
@@ -232,8 +239,12 @@ TOOLS = [
     tool(
         "luma_shader_state",
         "Without hash: every replaced pipeline (file or patch) and the compilation error log. With hash: its pipelines, replacement kind, custom shader file and errors.",
-        {"hash": {"type": "string", "description": "Shader hash (0x12345678)"}, "disasm": {"type": "boolean", "description": "Include the replacement's disassembly"}},
+        {"hash": {"type": "string", "description": "Shader hash (0x12345678)"}, "disasm": {"type": "boolean", "description": "Include the replacement's disassembly"},
+         "variant": {"type": "string", "description": "Luma 2, with hash: force what its binds take from now on (original, file, patch), auto to clear"}},
     ),
+    tool("luma_dump_stats", "Luma 2, D3D12, Development: writes Luma/Dump/D3D12Stats.json now (also written with each frame capture): the game's D3D12 "
+         "pipelines, root signatures, descriptor heaps, bind order before draws, per frame averages and maxima, and its shader lists, for porting research. "
+         "luma_status.d3d12 has the live counters.", annotations=LIVE_WRITE),
     tool("luma_reload_shaders", "Recompile and reload Luma's custom shaders (like the dev UI button) and return the compilation error log.",
          {"unload": {"type": "boolean", "description": "Unload them instead. Shader objects a game mod keeps itself (e.g. XeGTAO's compute shaders) keep running: "
                                                        "test a missing-shader fallback with the feature's dev toggle"}}, annotations=LIVE_WRITE),
