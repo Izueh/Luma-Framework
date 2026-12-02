@@ -1,0 +1,10 @@
+<Solution>
+  <Configurations>
+    <BuildType Name="Development-Debug" />
+    <BuildType Name="Development-Release" />
+    <BuildType Name="Test-Release" />
+    <BuildType Name="Publishing-Release" />
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="Source/Core/Core.vcxitems" Id="90863f95-7fb1-4575-86f4-005003b20d8a" />
+</Solution>

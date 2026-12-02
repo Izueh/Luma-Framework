@@ -1,0 +1,1109 @@
+#include "Shaders/ShaderPatching.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <deque>
+#include <expected>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+
+#if LUMA_USE_DXP
+#include <dxp/RecipeReport.hpp>
+#include <dxp/Version.hpp>
+#include <dxp/sm5/Recipe.hpp>
+#include <dxp/sm6/Recipe.hpp>
+#endif
+
+#include "Resources/ResourceBindings.hpp"
+#include "Resources/LumaCBuffers.hpp"
+#include "Resources/ResourceDatabase.hpp"
+#include "Settings/SettingKeys.hpp"
+#include "Settings/SettingsRegistry.hpp"
+#include "Shaders/ShaderCache.hpp"
+#include "Shaders/ShaderCompiler.hpp"
+#include "Shaders/ShaderContainer.hpp"
+#include "Shaders/ShaderDatabase.hpp"
+#include "Shaders/ShaderInvariants.hpp"
+#include "Shaders/Shaders.hpp"
+#include "Shaders/ShaderStore.hpp"
+#include "Shaders/ShaderVariants.hpp"
+#include "System/JobQueue.hpp"
+#include "System/Paths.hpp"
+#include "Utils/Debug.hpp"
+#include "Utils/Hash.hpp"
+#include "Utils/Json.hpp"
+#include "Log/Log.hpp"
+#include "Utils/Strings.hpp"
+
+namespace Luma {
+namespace Shaders {
+namespace Patching {
+// The patch index in the cache, by patch key. Not in an anonymous namespace: glaze can't reflect types with internal linkage.
+struct IndexBinding
+{
+   std::string handle;
+   std::string kind;
+   uint32_t slot = 0;
+   uint32_t space = 0;
+};
+
+struct IndexEntry
+{
+   bool modified = false;
+   std::vector<std::string> recipes;
+   std::vector<IndexBinding> bindings;
+};
+
+namespace {
+// The env variable a recipe takes Luma's space from (DXP's docs/sm51_upgrade.md)
+constexpr std::string_view LUMA_SPACE = "LUMA_SPACE";
+// Written in Init, read without a lock after
+Options options;
+// Decided by Register
+bool needed = false;
+std::atomic<bool> loaded = true;
+
+#if DEVELOPMENT || TEST
+std::string GetDumpName(const Database::Shader& shader)
+{
+   return std::format("0x{:08X}.patched{}{}.cso", shader.hash, shader.target.empty() ? "" : ".", shader.target);
+}
+
+// The patched shader next to the game's dumps
+void Dump(const Database::Shader& shader, std::span<const uint8_t> bytecode)
+{
+   if (!Settings::Get(Settings::Core::DUMP_SHADERS))
+      return;
+   const std::filesystem::path directory = System::Paths::GetDump();
+   std::error_code error;
+   std::filesystem::create_directories(directory, error);
+   std::ofstream stream(directory / GetDumpName(shader), std::ios::binary | std::ios::trunc);
+   stream.write(reinterpret_cast<const char*>(bytecode.data()), std::streamsize(bytecode.size()));
+}
+#endif
+
+// The game's bytecode patch on `shader`: its container with the new instructions, empty if the game left it as it is
+std::vector<uint8_t> RunCallback(BytecodePatcher patcher, const Database::Shader& shader)
+{
+   const std::span<const uint8_t> code = Container::GetProgramCode(shader.bytecode);
+   if (code.empty())
+      return {};
+   const std::optional<std::vector<uint8_t>> patched = patcher(shader.stage, shader.hash, code, shader.bytecode);
+   if (!patched)
+      return {};
+   std::vector<uint8_t> container = Container::ReplaceProgramCode(shader.bytecode, *patched);
+   if (container.empty())
+      Log::Error("Shaders: the game's patch of 0x{:08X} isn't a whole number of tokens, it's ignored", shader.hash);
+   return container;
+}
+
+Variants::Variant MakeVariant(uint32_t hash, std::string file, std::shared_ptr<const CompiledShader> compiled)
+{
+   return {.hash = hash, .source = Variants::Source::Patch, .priority = Variants::PATCH_PRIORITY, .file = std::move(file), .compiled = std::move(compiled)};
+}
+
+#if LUMA_USE_DXP
+enum class ShaderModel : uint8_t
+{
+   Sm5,
+   Sm6,
+};
+
+using ParsedRecipe = std::variant<std::shared_ptr<const dxp::sm5::Recipe>, std::shared_ptr<const dxp::sm6::Recipe>>;
+
+// One recipe file, read at boot. Its strings are what its settings point at: a deque, they never move.
+struct Recipe
+{
+   struct Env
+   {
+      std::string name;
+      std::string label;
+      std::string tooltip;
+      std::string key;
+      Settings::Visibility visibility = Settings::Visibility::Development;
+      dxp::PrimitiveValue default_value = false;
+   };
+
+   std::string identity;
+   std::filesystem::path path;
+   ShaderModel model = ShaderModel::Sm5;
+   std::optional<ShaderStage> stage;
+   std::string stage_name;
+   std::string name;
+   std::string description;
+   std::string key;
+   bool registered = false;
+   Settings::Visibility visibility = Settings::Visibility::Development;
+   bool default_enabled = true;
+   std::vector<Env> env;
+   // The recipe's LUMA_SPACE, typed by its default: the host's value, not a setting (Luma's space on D3D12, 0 on D3D11)
+   std::optional<dxp::PrimitiveValue> luma_space;
+   // Replaced by a reload. Lock order: `recipes_mutex` guards these three.
+   std::optional<ParsedRecipe> parsed;
+   uint64_t content = 0; // FNV-1a of the file: a changed recipe misses the cache
+   std::string error;
+};
+
+std::mutex recipes_mutex;
+std::deque<Recipe> recipes;
+std::deque<Settings::Setting> recipe_settings;
+
+// The index of what recipe chains did to shaders, by patch key. Lock order: never held with another lock.
+std::mutex index_mutex;
+std::unordered_map<std::string, IndexEntry> index;
+bool index_loaded = false;
+bool index_dirty = false;
+
+// The enabled recipes as a job sees them: copied on the presenting thread when it's queued
+struct Link
+{
+   std::string identity;
+   ShaderModel model = ShaderModel::Sm5;
+   std::optional<ShaderStage> stage;
+   ParsedRecipe recipe;
+   dxp::PatchOptions options;
+   std::string key; // What the recipe and its environment are, for the cache key
+};
+
+using Chain = std::vector<Link>;
+
+constexpr std::pair<std::string_view, ShaderStage> SM5_STAGE_FOLDERS[] = {{"VS", ShaderStage::Vertex}, {"HS", ShaderStage::Hull}, {"DS", ShaderStage::Domain},
+   {"GS", ShaderStage::Geometry}, {"PS", ShaderStage::Pixel}, {"CS", ShaderStage::Compute}};
+constexpr std::pair<std::string_view, ShaderStage> SM6_STAGE_FOLDERS[] = {{"VS", ShaderStage::Vertex}, {"HS", ShaderStage::Hull}, {"DS", ShaderStage::Domain},
+   {"GS", ShaderStage::Geometry}, {"PS", ShaderStage::Pixel}, {"CS", ShaderStage::Compute}, {"AS", ShaderStage::Amplification}, {"MS", ShaderStage::Mesh}};
+
+std::optional<std::string> ReadFile(const std::filesystem::path& path)
+{
+   std::ifstream stream(path, std::ios::binary);
+   if (!stream)
+      return std::nullopt;
+   return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+}
+
+Settings::Visibility ParseVisibility(const dxp::MetaValue* value, Settings::Visibility fallback)
+{
+   const std::string* text = value ? value->AsString() : nullptr;
+   if (!text)
+      return fallback;
+   if (*text == "release")
+      return Settings::Visibility::Release;
+   if (*text == "test")
+      return Settings::Visibility::Test;
+   if (*text == "development")
+      return Settings::Visibility::Development;
+   Log::Warning("Shaders: unknown recipe visibility \"{}\" (release, test, development)", *text);
+   return fallback;
+}
+
+std::string ToText(const dxp::PrimitiveValue& value)
+{
+   return std::visit(
+      [](const auto& typed) -> std::string {
+         if constexpr (std::is_same_v<std::decay_t<decltype(typed)>, bool>)
+            return typed ? "true" : "false";
+         else
+            return std::format("{}", typed);
+      },
+      value);
+}
+
+Settings::Value ToSetting(const dxp::PrimitiveValue& value)
+{
+   return std::visit(
+      [](const auto& typed) -> Settings::Value {
+         using T = std::decay_t<decltype(typed)>;
+         if constexpr (std::is_same_v<T, bool>)
+            return typed;
+         else if constexpr (std::is_same_v<T, double>)
+            return float(typed);
+         else
+            return int32_t(typed);
+      },
+      value);
+}
+
+// The setting's value with the type of the recipe's default (DXP compares immediates by type)
+dxp::PrimitiveValue FromSetting(const Settings::Value& value, const dxp::PrimitiveValue& type_of)
+{
+   double number = 0.0;
+   if (const bool* typed = std::get_if<bool>(&value))
+      number = *typed ? 1.0 : 0.0;
+   else if (const int32_t* typed_int = std::get_if<int32_t>(&value))
+      number = double(*typed_int);
+   else if (const float* typed_float = std::get_if<float>(&value))
+      number = double(*typed_float);
+   return std::visit([number](const auto& typed) -> dxp::PrimitiveValue { return std::decay_t<decltype(typed)>(number); }, type_of);
+}
+
+// Parses the file into `recipe`. Presenting thread or Register.
+void Parse(Recipe& recipe)
+{
+   const std::optional<std::string> text = ReadFile(recipe.path);
+   std::scoped_lock lock(recipes_mutex);
+   if (!text)
+   {
+      recipe.error = "The file is gone";
+      recipe.parsed.reset();
+      return;
+   }
+   // Before DXP runs: a crash inside it (it can't report one) then names the recipe
+   Log::Info("Shaders: parsing {} recipe {}", recipe.model == ShaderModel::Sm6 ? "SM6" : "SM5", recipe.identity);
+   if (recipe.model == ShaderModel::Sm6)
+   {
+      auto parsed = dxp::sm6::Recipe::ParseFromText(*text, recipe.identity);
+      if (!parsed)
+      {
+         recipe.error = parsed.error();
+         recipe.parsed.reset();
+         Log::Error("Shaders: SM6 recipe {} doesn't parse: {}", recipe.identity, recipe.error);
+         return;
+      }
+      recipe.parsed = std::make_shared<const dxp::sm6::Recipe>(std::move(*parsed));
+   }
+   else
+   {
+      auto parsed = dxp::sm5::Recipe::ParseFromText(*text, recipe.identity);
+      if (!parsed)
+      {
+         // Its shaders go back to the game's until it's fixed and reloaded
+         recipe.error = parsed.error();
+         recipe.parsed.reset();
+         Log::Error("Shaders: SM5 recipe {} doesn't parse: {}", recipe.identity, recipe.error);
+         return;
+      }
+      recipe.parsed = std::make_shared<const dxp::sm5::Recipe>(std::move(*parsed));
+   }
+   recipe.error.clear();
+   recipe.content = Utils::Hash::Name(*text);
+}
+
+// The recipe files under Recipes/SM5 and Recipes/SM6: each model root for any stage, its stage folders for one.
+void Scan(std::deque<Recipe>& found)
+{
+   const std::filesystem::path root = System::Paths::GetRecipes();
+   const auto scan_folder = [&](const std::filesystem::path& folder, ShaderModel model, std::optional<ShaderStage> stage, std::string_view stage_name) {
+      std::error_code error;
+      std::vector<std::filesystem::path> files;
+      for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error))
+      {
+         const std::wstring name = it->path().filename().wstring();
+         if (it->is_regular_file(error) && name.ends_with(L".recipe.yml"))
+            files.push_back(it->path());
+      }
+      std::ranges::sort(files, {}, [](const std::filesystem::path& path) { return path.filename().wstring(); });
+      for (const std::filesystem::path& path : files)
+      {
+         Recipe& recipe = found.emplace_back();
+         recipe.identity = Utils::Strings::ToUtf8(std::filesystem::path(std::filesystem::relative(path, root, error).generic_wstring()));
+         recipe.path = path;
+         recipe.model = model;
+         recipe.stage = stage;
+         recipe.stage_name = stage_name;
+      }
+   };
+   const auto scan_model = [&](const std::filesystem::path& model_root, ShaderModel model, std::span<const std::pair<std::string_view, ShaderStage>> stages) {
+      scan_folder(model_root, model, std::nullopt, {});
+      for (const auto& [name, stage] : stages)
+         scan_folder(model_root / name, model, stage, name);
+      std::error_code error;
+      for (std::filesystem::directory_iterator it(model_root, error), end; !error && it != end; it.increment(error))
+      {
+         const std::string name = Utils::Strings::ToUtf8(it->path().filename());
+         if (it->is_directory(error) && !std::ranges::contains(stages, name, &std::pair<std::string_view, ShaderStage>::first))
+            Log::Warning("Shaders: recipe folder {}/{} isn't a valid stage, it's ignored", model == ShaderModel::Sm6 ? "SM6" : "SM5", name);
+      }
+   };
+   scan_model(root / "SM5", ShaderModel::Sm5, SM5_STAGE_FOLDERS);
+   scan_model(root / "SM6", ShaderModel::Sm6, SM6_STAGE_FOLDERS);
+   std::error_code error;
+   for (std::filesystem::directory_iterator it(root, error), end; !error && it != end; it.increment(error))
+   {
+      const std::string name = Utils::Strings::ToUtf8(it->path().filename());
+      if (it->is_directory(error) && name != "SM5" && name != "SM6")
+         Log::Warning("Shaders: recipe folder {} must live under Recipes/SM5 or Recipes/SM6, it's ignored", name);
+      else if (it->is_regular_file(error) && name.ends_with(".recipe.yml"))
+         Log::Warning("Shaders: recipe {} must live under Recipes/SM5 or Recipes/SM6, it's ignored", name);
+   }
+}
+
+// The recipe's own description (its `meta:`), which DXP reports without reading: name, description, default_enabled, visibility,
+// env: {VAR: {label, tooltip, visibility}}
+void ReadMeta(Recipe& recipe)
+{
+   const std::optional<dxp::MetaValue> meta = recipe.parsed ? std::visit([](const auto& r) { return r->GetMeta(); }, *recipe.parsed) : std::nullopt;
+   recipe.name = recipe.identity;
+   if (!meta)
+      return;
+   if (const dxp::MetaValue* name = meta->Find("name"); name && name->AsString())
+   {
+      recipe.name = *name->AsString();
+      recipe.registered = true;
+      recipe.visibility = Settings::Visibility::Release;
+   }
+   if (const dxp::MetaValue* description = meta->Find("description"); description && description->AsString())
+      recipe.description = *description->AsString();
+   if (const dxp::MetaValue* enabled = meta->Find("default_enabled"); enabled && enabled->AsBool())
+      recipe.default_enabled = *enabled->AsBool();
+   recipe.visibility = ParseVisibility(meta->Find("visibility"), recipe.visibility);
+}
+
+void RegisterSettings(Recipe& recipe)
+{
+   recipe.key = "Recipes." + recipe.identity;
+   recipe_settings.push_back({.key = recipe.key,
+      .label = recipe.name,
+      .tooltip = recipe.description,
+      .category = "Recipes",
+      .visibility = recipe.visibility,
+      .default_value = recipe.default_enabled,
+      .source = Settings::Sources::Recipe{recipe.identity, {}}});
+   Settings::Register(std::span(&recipe_settings.back(), 1), Settings::Kind::Recipe);
+   if (!recipe.parsed)
+      return;
+   const std::optional<dxp::MetaValue> meta = std::visit([](const auto& r) { return r->GetMeta(); }, *recipe.parsed);
+   const dxp::MetaValue* env_meta = meta ? meta->Find("env") : nullptr;
+   const auto& env_map = std::visit([](const auto& r) -> const std::unordered_map<std::string, dxp::PrimitiveValue>& { return r->GetEnv(); }, *recipe.parsed);
+   std::vector<std::pair<std::string, dxp::PrimitiveValue>> env(env_map.begin(), env_map.end());
+   std::ranges::sort(env, {}, &std::pair<std::string, dxp::PrimitiveValue>::first);
+   recipe.luma_space.reset();
+   for (auto& [name, value] : env)
+   {
+      if (name == LUMA_SPACE)
+      {
+         recipe.luma_space = value;
+         continue;
+      }
+      Recipe::Env& variable = recipe.env.emplace_back();
+      variable.name = name;
+      variable.label = name;
+      variable.default_value = value;
+      variable.key = std::format("Recipes.{}.{}", recipe.identity, name);
+      // An environment value the recipe doesn't describe is a developer's knob
+      if (const dxp::MetaValue* described = env_meta ? env_meta->Find(name) : nullptr)
+      {
+         if (const dxp::MetaValue* label = described->Find("label"); label && label->AsString())
+            variable.label = *label->AsString();
+         if (const dxp::MetaValue* tooltip = described->Find("tooltip"); tooltip && tooltip->AsString())
+            variable.tooltip = *tooltip->AsString();
+         variable.visibility = ParseVisibility(described->Find("visibility"), recipe.visibility);
+      }
+   }
+   for (const Recipe::Env& variable : recipe.env)
+   {
+      recipe_settings.push_back({.key = variable.key,
+         .label = variable.label,
+         .tooltip = variable.tooltip,
+         .category = "Recipes",
+         .visibility = variable.visibility,
+         .default_value = ToSetting(variable.default_value),
+         .source = Settings::Sources::Recipe{recipe.identity, variable.name}});
+      Settings::Register(std::span(&recipe_settings.back(), 1), Settings::Kind::Recipe);
+   }
+}
+
+// Presenting thread: the enabled recipes and their environment as set now, for a device of `api`
+Chain MakeChain(Api api)
+{
+   Chain chain;
+   std::scoped_lock lock(recipes_mutex);
+   for (const Recipe& recipe : recipes)
+   {
+      if (!recipe.parsed || !Settings::Get<bool>(recipe.key))
+         continue;
+      Link& link = chain.emplace_back();
+      link.identity = recipe.identity;
+      link.model = recipe.model;
+      link.stage = recipe.stage;
+      link.recipe = *recipe.parsed;
+      link.key = std::format("{}#{:016X}", recipe.identity, recipe.content);
+      for (const Recipe::Env& variable : recipe.env)
+      {
+         const dxp::PrimitiveValue value = FromSetting(Settings::GetValue(variable.key).value_or(ToSetting(variable.default_value)), variable.default_value);
+         link.options.SetEnv(variable.name, value);
+         link.key += std::format(";{}={}", variable.name, ToText(value));
+      }
+      // D3D12 gets the recipe's additions in Luma's space (SM5.1 with `upgrade_to_sm51: auto`), D3D11 keeps SM5.0 in space 0. In the
+      // key, so the two APIs never share a cache entry.
+      if (recipe.luma_space)
+      {
+         const int32_t space = api == Api::D3D12 ? int32_t(Resources::Bindings::GetOptions().d3d12_space) : 0;
+         const dxp::PrimitiveValue value = FromSetting(Settings::Value(space), *recipe.luma_space);
+         link.options.SetEnv(std::string(LUMA_SPACE), value);
+         link.key += std::format(";{}={}", LUMA_SPACE, ToText(value));
+      }
+   }
+   return chain;
+}
+
+std::string_view GetKindName(dxp::BindingClass kind)
+{
+   switch (kind)
+   {
+   case dxp::BindingClass::Texture: return "texture";
+   case dxp::BindingClass::TextureUav: return "texture uav";
+   case dxp::BindingClass::RawResource: return "raw buffer";
+   case dxp::BindingClass::StructuredResource: return "structured buffer";
+   case dxp::BindingClass::CBuffer: return "cbuffer";
+   case dxp::BindingClass::Sampler: return "sampler";
+   case dxp::BindingClass::Uav: return "uav";
+   default: return "other";
+   }
+}
+
+void LoadIndex()
+{
+   std::scoped_lock lock(index_mutex);
+   if (index_loaded)
+      return;
+   index_loaded = true;
+   if (const std::optional<std::string> text = Cache::ReadPatchIndex())
+   {
+      if (auto parsed = Utils::Json::Read<decltype(index)>(*text))
+         index = std::move(*parsed);
+      else
+      {
+         Log::Warning("Shaders: the patch index in the cache doesn't read, patching again");
+         index.clear();
+      }
+   }
+}
+
+void SaveIndex()
+{
+   std::string text;
+   {
+      std::scoped_lock lock(index_mutex);
+      if (!index_dirty)
+         return;
+      index_dirty = false;
+      text = Utils::Json::Write(index);
+   }
+   Cache::WritePatchIndex(text);
+}
+
+// What the recipe chain makes of one shader: from the index and the cache, or by running it (and writing both)
+struct ChainResult
+{
+   std::vector<uint8_t> bytecode; // Empty when no recipe changed it
+   IndexEntry entry;
+   bool ran = false; // A recipe applies to the shader's stage
+   bool cached = false;
+   std::string error;
+   std::string report;
+};
+
+ChainResult RunChain(const Database::Shader& shader, const Chain& chain, bool dxil)
+{
+   ChainResult result;
+   const ShaderModel target_model = dxil ? ShaderModel::Sm6 : ShaderModel::Sm5;
+   std::string chain_key = std::format("dxp {}", DXP_VERSION_STRING);
+   std::vector<const Link*> links;
+   for (const Link& link : chain)
+   {
+      if (link.model != target_model || (link.stage && *link.stage != shader.stage))
+         continue;
+      links.push_back(&link);
+      chain_key += "|" + link.key;
+   }
+   if (links.empty())
+      return result;
+   result.ran = true;
+   const uint64_t key = Cache::GetPatchKey(shader.hash, chain_key);
+   const std::string key_text = std::format("{:016X}", key);
+   {
+      std::scoped_lock lock(index_mutex);
+      if (const auto it = index.find(key_text); it != index.end())
+      {
+         result.entry = it->second;
+         result.cached = true;
+      }
+   }
+   if (result.cached)
+   {
+      if (!result.entry.modified)
+         return result;
+      if (std::optional<Bytecode> bytecode = Cache::ReadShader(key))
+      {
+         result.bytecode = std::move(*bytecode);
+         return result;
+      }
+      // The index outlived its bytecode (a cleared folder): patched again
+      result.cached = false;
+      result.entry = {};
+   }
+
+   // Each enabled recipe patches the previous one's output
+   std::vector<uint8_t> code;
+   std::map<std::string, dxp::ResourceBinding> bindings;
+   for (const Link* link : links)
+   {
+      dxp::PatchOptions link_options = link->options;
+      link_options.logger = [identity = link->identity, hash = shader.hash](dxp::LogLevel level, const std::string& message) {
+         if (level == dxp::LogLevel::Error)
+            Log::Error("Shaders: recipe {} on 0x{:08X}: {}", identity, hash, message);
+         else if (level == dxp::LogLevel::Warning)
+            Log::Warning("Shaders: recipe {} on 0x{:08X}: {}", identity, hash, message);
+      };
+      const std::span<const uint8_t> input = code.empty() ? std::span<const uint8_t>(shader.bytecode) : std::span<const uint8_t>(code);
+      std::expected<dxp::RecipeReport, std::string> report;
+      try
+      {
+         report = std::visit([&](const auto& recipe) { return recipe->Execute(input, link_options); }, link->recipe);
+      }
+      catch (const std::exception& exception)
+      {
+         report = std::unexpected(std::string(exception.what()));
+      }
+      if (!report)
+      {
+         // Not cached: a failure may be the recipe's, fixed by editing it, which changes its key anyway
+         result.error += std::format("{}: {}\n", link->identity, report.error());
+         continue;
+      }
+#if DEVELOPMENT
+      for (const dxp::StepReport& step : report->steps)
+      {
+         if (const dxp::ApplyRuleResults* rule = std::get_if<dxp::ApplyRuleResults>(&step.results))
+            result.report += std::format("{} {}: {} matched, {} applied\n", link->identity, step.name, rule->match_count, rule->applied_count);
+         else
+            result.report += std::format("{} {}: {}\n", link->identity, step.name, step.success ? "done" : "skipped");
+      }
+#endif
+      if (!report->modified || report->output_bytes.empty())
+         continue;
+      code = std::move(report->output_bytes);
+      result.entry.recipes.push_back(link->identity);
+      for (auto& [handle, binding] : report->new_bindings)
+         bindings.insert_or_assign(handle, binding);
+   }
+   if (!result.error.empty())
+      return result;
+   if (dxil && !code.empty() && !Compiler::IsSignedDxil(code))
+   {
+      if (std::expected<Bytecode, std::string> signed_dxil = Compiler::SignDxil(code))
+         code = std::move(*signed_dxil);
+      else
+      {
+         result.error += std::format("DXIL signing failed: {}\n", signed_dxil.error());
+         return result;
+      }
+   }
+   result.entry.modified = !code.empty();
+   for (const auto& [handle, binding] : bindings)
+      result.entry.bindings.push_back({handle, std::string(GetKindName(binding.binding_class)), binding.register_index, binding.space});
+   if (result.entry.modified)
+   {
+      Cache::WriteShader(key, code);
+      result.bytecode = std::move(code);
+   }
+   std::scoped_lock lock(index_mutex);
+   index.insert_or_assign(key_text, result.entry);
+   index_dirty = true;
+   return result;
+}
+#endif
+
+// A job's answer for one shader
+struct Outcome
+{
+   PatchInfo info;
+   bool considered = false; // A callback or a recipe applied: it has an entry in the dev tools
+   std::shared_ptr<const CompiledShader> compiled; // Null when it isn't patched (or can't be used)
+};
+
+struct Job
+{
+   std::weak_ptr<Store> store;
+   Api api = Api::D3D11;
+   std::vector<const Database::Shader*> shaders;
+   bool all = false;
+#if LUMA_USE_DXP
+   Chain chain;
+#endif
+   std::vector<Outcome> outcomes;
+};
+
+// D3D12 binds Luma's cbuffers at their root slots and its textures through its table, all in its space: a binding elsewhere can't be
+// read. An empty string when it's where D3D12 has it.
+std::string CheckD3D12Register(const BindingInfo& binding, uint32_t entry)
+{
+   const uint32_t space = Resources::Bindings::GetOptions().d3d12_space;
+   if (binding.kind == "cbuffer")
+   {
+      const std::optional<uint32_t> root_index = Resources::LumaCBuffers::GetRootIndex(entry);
+      const Resources::LumaCBuffers::Options& cbuffers = Resources::LumaCBuffers::GetOptions();
+      const uint32_t slot = root_index == 0 ? cbuffers.settings_slot : cbuffers.data_slot;
+      if (root_index && binding.slot == slot && binding.space == space)
+         return {};
+      return std::format("cbuffer \"{}\" is at b{} space{}, D3D12 binds it at b{} space{} (the recipe's `space: LUMA_SPACE`)\n", binding.handle, binding.slot,
+         binding.space, slot, space);
+   }
+   const uint32_t first = Resources::Bindings::D3D12_FIRST_TEXTURE_REGISTER;
+   const uint32_t last = first + Resources::Bindings::D3D12_TEXTURE_REGISTERS - 1;
+   if (binding.space == space && binding.slot >= first && binding.slot <= last)
+      return {};
+   return std::format("texture \"{}\" is at t{} space{}, D3D12 reads Luma's textures at t{} to t{} space{} (`space: LUMA_SPACE` and `reverse_bind`)\n",
+      binding.handle, binding.slot, binding.space, first, last, space);
+}
+
+// The requests of a patch's bindings, by Resources::Database name. False, with `info.error`, when one can't be had.
+bool ResolveBindings(PatchInfo& info, std::vector<Request>& requests, bool d3d12)
+{
+   bool usable = true;
+   for (BindingInfo& binding : info.bindings)
+   {
+      const std::optional<uint32_t> entry = Resources::Database::Find(Utils::Hash::Name(binding.handle));
+      const Resources::Database::Kind expected = binding.kind == "cbuffer" ? Resources::Database::Kind::ConstantBuffer : Resources::Database::Kind::Texture;
+      binding.resolved = entry && (binding.kind == "cbuffer" || binding.kind == "texture") && Resources::Database::Get(*entry).kind == expected;
+      if (!binding.resolved)
+      {
+         info.error += std::format("No {} named \"{}\" in Luma's resources (register {})\n", binding.kind, binding.handle, binding.slot);
+         usable = false;
+         continue;
+      }
+      if (d3d12)
+      {
+         if (const std::string error = CheckD3D12Register(binding, *entry); !error.empty())
+         {
+            info.error += error;
+            usable = false;
+            continue;
+         }
+      }
+      requests.push_back({*entry, binding.slot});
+   }
+   return usable;
+}
+
+// Worker thread
+Outcome Patch(const Database::Shader& shader, const Job& job)
+{
+   Outcome outcome;
+   PatchInfo& info = outcome.info;
+   info.hash = shader.hash;
+   info.stage = shader.stage;
+   if (shader.bytecode.empty())
+      return outcome;
+   // The game's patches win over recipes. The sync one runs here too when everything is patched again (a load).
+   std::vector<uint8_t> bytecode;
+   for (const BytecodePatcher patcher : {options.patch_sync, options.patch_async})
+   {
+      if (patcher && bytecode.empty())
+         bytecode = RunCallback(patcher, shader);
+   }
+   info.callback = !bytecode.empty();
+   outcome.considered = info.callback;
+#if LUMA_USE_DXP
+   if (bytecode.empty() && !job.chain.empty())
+   {
+      const std::optional<Container::Program> program = Container::GetProgram(shader.bytecode);
+      const bool dxil = program && program->dxil;
+      ChainResult result = RunChain(shader, job.chain, dxil);
+      outcome.considered = result.ran;
+      info.cached = result.cached;
+      info.recipes = std::move(result.entry.recipes);
+      info.error = std::move(result.error);
+      info.report = std::move(result.report);
+      for (IndexBinding& binding : result.entry.bindings)
+         info.bindings.push_back({std::move(binding.handle), std::move(binding.kind), binding.slot, binding.space});
+      bytecode = std::move(result.bytecode);
+   }
+#endif
+   if (bytecode.empty())
+      return outcome;
+   std::vector<Request> requests;
+   if (!info.error.empty() || !ResolveBindings(info, requests, job.api == Api::D3D12))
+      return outcome;
+#if DEVELOPMENT || TEST
+   if (!info.cached)
+      Dump(shader, bytecode);
+#endif
+   auto compiled = std::make_shared<CompiledShader>();
+   compiled->bytecode = std::move(bytecode);
+   compiled->requests = std::move(requests);
+   outcome.compiled = std::move(compiled);
+   info.patched = true;
+   return outcome;
+}
+
+// Presenting thread
+System::Jobs::Outcome Publish(Store& store, Job& job)
+{
+   State& state = store.patching;
+   std::vector<Variants::Variant> changed;
+   std::vector<uint32_t> removed;
+   uint32_t patched = 0;
+   uint32_t cached = 0;
+   uint32_t failed = 0;
+   {
+      std::scoped_lock lock(state.patches_mutex);
+      for (Outcome& outcome : job.outcomes)
+      {
+         const uint32_t hash = outcome.info.hash;
+         if (state.sync_patched.contains(hash))
+            continue;
+         const bool considered = outcome.considered;
+#if DEVELOPMENT || TEST
+         if (outcome.compiled)
+         {
+            if (std::string errors = Invariants::CheckVariant(store.api, hash, outcome.info.callback ? "the game's bytecode patch" : "a recipe's patch", *outcome.compiled);
+               !errors.empty())
+            {
+               outcome.compiled.reset();
+               outcome.info.patched = false;
+               outcome.info.error = std::move(errors);
+            }
+         }
+#endif
+         if (outcome.compiled && loaded)
+         {
+            std::string file = outcome.info.callback ? "the game's bytecode patch" : "";
+            for (const std::string& recipe : outcome.info.recipes)
+               file += (file.empty() ? "" : ", ") + recipe;
+            changed.push_back(MakeVariant(hash, std::move(file), std::move(outcome.compiled)));
+            patched++;
+            cached += outcome.info.cached;
+         }
+         else
+         {
+            removed.push_back(hash);
+            failed += !outcome.info.error.empty();
+         }
+         if (considered)
+            state.patches.insert_or_assign(hash, std::move(outcome.info));
+         else
+            state.patches.erase(hash);
+      }
+   }
+   Variants::Update(store, Variants::Source::Patch, std::move(changed), removed);
+   state.generation.fetch_add(1, std::memory_order_release);
+   state.running = false;
+   if (failed)
+      return {true, std::format("{} shader patch{} failed, see the Patches tab", failed, failed == 1 ? "" : "es")};
+   // A job for shaders the game just created has nothing to say: only a job patching everything again reports
+   if (!job.all)
+      return {};
+   return {false, std::format("Patches ready: {} shader{} patched, {} from the cache", patched, patched == 1 ? "" : "s", cached)};
+}
+
+void PatchAllAgain()
+{
+   for (const std::shared_ptr<Store>& store : GetStores())
+      store->patching.patch_all = true;
+}
+
+void OnSettingChanged(const Settings::Setting& setting, const Settings::Value&)
+{
+   if (std::holds_alternative<Settings::Sources::Recipe>(setting.source))
+      PatchAllAgain();
+}
+
+// Presenting thread
+void QueueJob(const std::shared_ptr<Store>& store)
+{
+   State& state = store->patching;
+   if (state.running)
+      return;
+   auto job = std::make_shared<Job>();
+   job->store = store;
+   job->api = store->api;
+   job->all = state.patch_all.exchange(false, std::memory_order_acq_rel);
+   {
+      std::scoped_lock lock(state.shaders_mutex);
+      if (job->all)
+      {
+         state.pending.clear();
+         job->shaders = state.created;
+      }
+      else
+         job->shaders.swap(state.pending);
+   }
+   if (job->shaders.empty())
+      return;
+#if LUMA_USE_DXP
+   job->chain = MakeChain(store->api);
+#endif
+   state.running = true;
+   System::Jobs::Queue(
+      "Patching shaders",
+      [job] {
+#if LUMA_USE_DXP
+         LoadIndex();
+#endif
+         const uint32_t total = uint32_t(job->shaders.size());
+         System::Jobs::SetProgress(0, total);
+         job->outcomes.reserve(total);
+         for (const Database::Shader* shader : job->shaders)
+         {
+            if (job->store.expired())
+               break;
+            job->outcomes.push_back(Patch(*shader, *job));
+            System::Jobs::SetProgress(uint32_t(job->outcomes.size()), total);
+         }
+#if LUMA_USE_DXP
+         SaveIndex();
+#endif
+      },
+      [job] {
+         const std::shared_ptr<Store> store = job->store.lock();
+         return store ? Publish(*store, *job) : System::Jobs::Outcome{};
+      });
+}
+} // namespace
+
+void SetOptions(const Options& set)
+{
+   options = set;
+}
+
+const Options& GetOptions()
+{
+   return options;
+}
+
+void Register()
+{
+#if LUMA_USE_DXP
+   Scan(recipes);
+   for (Recipe& recipe : recipes)
+   {
+      Parse(recipe);
+      ReadMeta(recipe);
+      RegisterSettings(recipe);
+   }
+   if (!recipes.empty())
+      Log::Info("Shaders: {} recipe{} in {}", recipes.size(), recipes.size() == 1 ? "" : "s", Utils::Strings::ToUtf8(System::Paths::GetRecipes()));
+   needed = !recipes.empty();
+#else
+   std::error_code error;
+   if (std::filesystem::exists(System::Paths::GetRecipes(), error) && !std::filesystem::is_empty(System::Paths::GetRecipes(), error))
+      Log::Warning("Shaders: this build has no DXP (UseLumaDXP), the recipes are ignored");
+#endif
+   needed |= options.patch_sync != nullptr || options.patch_async != nullptr;
+   if (needed)
+      Settings::AddChangeListener(&OnSettingChanged);
+}
+
+bool IsSupported()
+{
+#ifdef LUMA_USE_DXP
+   return Shaders::IsSupported();
+#else
+   return Shaders::IsSupported() && IsNeeded();
+#endif
+}
+
+bool IsNeeded()
+{
+   return needed;
+}
+
+void TrackShader(Store& store, const Database::Shader& shader)
+{
+   if (!needed || shader.bytecode.empty())
+      return;
+   State& state = store.patching;
+   {
+      std::scoped_lock lock(state.shaders_mutex);
+      if (!state.created_hashes.insert(shader.hash).second)
+         return;
+      state.created.push_back(&shader);
+   }
+   if (options.patch_sync && loaded)
+   {
+      std::vector<uint8_t> bytecode = RunCallback(options.patch_sync, shader);
+      if (!bytecode.empty())
+      {
+#if DEVELOPMENT || TEST
+         Dump(shader, bytecode);
+#endif
+         auto compiled = std::make_shared<CompiledShader>();
+         compiled->bytecode = std::move(bytecode);
+#if DEVELOPMENT || TEST
+         if (std::string errors = Invariants::CheckVariant(store.api, shader.hash, "the game's bytecode patch", *compiled); !errors.empty())
+         {
+            std::scoped_lock lock(state.patches_mutex);
+            state.sync_patched.insert(shader.hash);
+            state.patches.insert_or_assign(shader.hash, PatchInfo{.hash = shader.hash, .stage = shader.stage, .callback = true, .error = std::move(errors)});
+            return;
+         }
+#endif
+         {
+            std::scoped_lock lock(state.patches_mutex);
+            state.sync_patched.insert(shader.hash);
+            state.patches.insert_or_assign(shader.hash, PatchInfo{.hash = shader.hash, .stage = shader.stage, .patched = true, .callback = true});
+         }
+         // Now, in the creation call: the variant is there when the object attaches to its hash's variants
+         Variants::Update(store, Variants::Source::Patch, {MakeVariant(shader.hash, "the game's bytecode patch", std::move(compiled))}, {});
+         return;
+      }
+   }
+   std::scoped_lock lock(state.shaders_mutex);
+   state.pending.push_back(&shader);
+}
+
+void PublishCompleted()
+{
+   if (!needed || !loaded)
+      return;
+   for (const std::shared_ptr<Store>& store : GetStores())
+      QueueJob(store);
+}
+
+void Reload()
+{
+#if LUMA_USE_DXP
+   std::vector<std::filesystem::path> known;
+   for (Recipe& recipe : recipes)
+   {
+      Parse(recipe);
+      known.push_back(recipe.path);
+   }
+   // A recipe added since boot has no settings yet: found by a scan, reported, not loaded
+   std::deque<Recipe> scanned;
+   Scan(scanned);
+   for (const Recipe& recipe : scanned)
+   {
+      if (!std::ranges::contains(known, recipe.path))
+         Log::Warning("Shaders: recipe {} is new, restart the game to load it", recipe.identity);
+   }
+#endif
+   PatchAllAgain();
+   Log::Info("Shaders: reloading the patches");
+}
+
+void SetLoaded(bool value)
+{
+   if (loaded.exchange(value) == value)
+      return;
+   if (value)
+   {
+      PatchAllAgain();
+      Log::Info("Shaders: patches loaded");
+      return;
+   }
+   for (const std::shared_ptr<Store>& store : GetStores())
+   {
+      State& state = store->patching;
+      std::vector<uint32_t> removed;
+      {
+         std::scoped_lock lock(state.patches_mutex);
+         for (auto& [hash, info] : state.patches)
+         {
+            removed.push_back(hash);
+            info.patched = false;
+         }
+         state.sync_patched.clear();
+      }
+      Variants::Update(*store, Variants::Source::Patch, {}, removed);
+      state.generation.fetch_add(1, std::memory_order_release);
+   }
+   Log::Info("Shaders: patches unloaded");
+}
+
+bool IsLoaded()
+{
+   return loaded.load(std::memory_order_acquire);
+}
+
+Status GetStatus(const Store* store)
+{
+   Status status = {.needed = needed, .loaded = loaded};
+#if LUMA_USE_DXP
+   {
+      std::scoped_lock lock(recipes_mutex);
+      status.recipes = uint32_t(recipes.size());
+      status.broken_recipes = uint32_t(std::ranges::count_if(recipes, [](const Recipe& recipe) { return !recipe.error.empty(); }));
+   }
+#endif
+   if (!store)
+      return status;
+   const State& state = store->patching;
+   status.running = state.running;
+   status.generation = state.generation.load(std::memory_order_acquire);
+   {
+      std::scoped_lock lock(state.shaders_mutex);
+      status.pending = uint32_t(state.pending.size());
+   }
+   std::scoped_lock lock(state.patches_mutex);
+   status.shaders = uint32_t(state.patches.size());
+   for (const auto& [hash, info] : state.patches)
+   {
+      if (info.patched)
+         status.patched++;
+      else if (!info.error.empty())
+         status.failed++;
+      else
+         status.unmatched++;
+   }
+   return status;
+}
+
+std::vector<RecipeInfo> GetRecipes([[maybe_unused]] const Store* store)
+{
+   std::vector<RecipeInfo> list;
+#if LUMA_USE_DXP
+   {
+      std::scoped_lock lock(recipes_mutex);
+      for (const Recipe& recipe : recipes)
+      {
+         RecipeInfo& info = list.emplace_back();
+         info.identity = recipe.identity;
+         info.name = recipe.name;
+         info.description = recipe.description;
+         info.shader_model = recipe.model == ShaderModel::Sm6 ? "SM6" : "SM5";
+         info.stage = recipe.stage_name;
+         info.key = recipe.key;
+         info.enabled = Settings::Get<bool>(recipe.key);
+         info.registered = recipe.registered;
+         info.error = recipe.error;
+         for (const Recipe::Env& variable : recipe.env)
+         {
+            const std::optional<Settings::Value> value = Settings::GetValue(variable.key);
+            info.env.push_back({variable.name, variable.label, variable.key, ToText(variable.default_value),
+               value ? ToText(FromSetting(*value, variable.default_value)) : ToText(variable.default_value)});
+         }
+      }
+   }
+   if (!store)
+      return list;
+   std::scoped_lock lock(store->patching.patches_mutex);
+   for (const auto& [hash, patch] : store->patching.patches)
+   {
+      for (const std::string& identity : patch.recipes)
+      {
+         if (const auto it = std::ranges::find(list, identity, &RecipeInfo::identity); it != list.end() && patch.patched)
+            it->matched++;
+      }
+   }
+#endif
+   return list;
+}
+
+std::vector<PatchInfo> GetPatches(const Store& store)
+{
+   std::scoped_lock lock(store.patching.patches_mutex);
+   std::vector<PatchInfo> list;
+   list.reserve(store.patching.patches.size());
+   for (const auto& [hash, info] : store.patching.patches)
+      list.push_back(info);
+   return list;
+}
+
+std::optional<PatchInfo> FindPatch(const Store& store, uint32_t hash)
+{
+   std::scoped_lock lock(store.patching.patches_mutex);
+   const auto it = store.patching.patches.find(hash);
+   return it != store.patching.patches.end() ? std::optional(it->second) : std::nullopt;
+}
+} // namespace Patching
+} // namespace Shaders
+} // namespace Luma
