@@ -346,10 +346,8 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const Config& conf
       flags |= FFX_FRAMEGENERATION_ENABLE_MOTION_VECTORS_JITTER_CANCELLATION;
    if (inputs.hdr)
       flags |= FFX_FRAMEGENERATION_ENABLE_HIGH_DYNAMIC_RANGE;
-   const D3D12_RESOURCE_DESC vectors = inputs.motion_vectors->GetDesc();
-   const bool display_vectors = vectors.Width == state.desc.Width && vectors.Height == state.desc.Height;
-   if (display_vectors)
-      flags |= FFX_FRAMEGENERATION_ENABLE_DISPLAY_RESOLUTION_MOTION_VECTORS;
+   // Luma's motion vectors are always rendered into the top-left render_size sub-rect in render-pixel units,
+   // even when the backing texture is display-sized for dynamic resolution.
    const Math::uint2 max_size = {std::max(state.desc.Width, frame.render_size.x), std::max(state.desc.Height, frame.render_size.y)};
    if ((!state.generation_context || state.context_flags != flags || state.active_version != provider ||
           state.max_render_size.x < frame.render_size.x || state.max_render_size.y < frame.render_size.y) &&
@@ -385,10 +383,7 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const Config& conf
    prepare.commandList = list;
    prepare.renderSize = {frame.render_size.x, frame.render_size.y};
    prepare.jitterOffset = {frame.jitter_x, frame.jitter_y};
-   // Luma's motion vectors are in render pixels. The display-resolution path expects display pixels.
-   const float scale_x = display_vectors ? float(state.desc.Width) / float(frame.render_size.x) : 1.f;
-   const float scale_y = display_vectors ? float(state.desc.Height) / float(frame.render_size.y) : 1.f;
-   prepare.motionVectorScale = {frame.mvs_x_scale * scale_x, frame.mvs_y_scale * scale_y};
+   prepare.motionVectorScale = {frame.mvs_x_scale, frame.mvs_y_scale};
    prepare.frameTimeDelta = std::max(0.1f, frame.time_delta * 1000.f);
    prepare.reset = frame.reset || state.reset;
    prepare.cameraNear = frame.near_plane;

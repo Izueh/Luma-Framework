@@ -788,7 +788,7 @@ std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab)
          {
             if (setting.key == Settings::Core::AUTO_COMPILE.key)
                defines.settings.insert(defines.settings.begin(), &setting);
-            else if (category != "Luma" && category != "Display" && category != "Overlay" && category != "Upscaling" && category != "Frame Generation")
+            else if (category != "Luma" && category != "Display" && category != "Overlay" && category != "Upscaling" && category != "Frame Generation" && category != "Resolution")
                add(framework, category, Role::Settings, false, &setting);
          }
          else if (setting.kind == Settings::Kind::Development && is_framework_dev_category(category))
@@ -805,12 +805,13 @@ std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab)
       return sections;
    }
 
-   // SettingsTab::Settings: Upscaling + Frame Generation + Display + Game categories + user/game-exposed Recipes (expanded).
+   // SettingsTab::Settings: Upscaling + Frame Generation + Display + Resolution + Game categories + user/game-exposed Recipes (expanded).
    // Luma.Enabled and Luma.EnabledKey live in the header bar, so no General category is needed.
    // In non-Development builds (no Framework tab), user/test-visible defines and extra framework settings appear under Advanced Settings.
    SettingsSection upscaling = {"Upscaling", {}, Role::Settings, true};
    SettingsSection frame_generation = {"Frame Generation", {}, Role::Settings, true};
    SettingsSection display = {"Display", {}, Role::Settings, true};
+   SettingsSection resolution = {"Resolution", {}, Role::Settings, true};
    std::vector<SettingsSection> game;
    SettingsSection recipes = {"Recipes", {}, Role::Game, true};
 #if !DEVELOPMENT
@@ -838,6 +839,8 @@ std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab)
             frame_generation.settings.push_back(&setting);
          else if (category == "Display")
             display.settings.push_back(&setting);
+         else if (category == "Resolution")
+            resolution.settings.push_back(&setting);
 #if !DEVELOPMENT
          else if (setting.key == Settings::Core::AUTO_COMPILE.key)
             advanced.settings.insert(advanced.settings.begin(), &setting);
@@ -853,6 +856,7 @@ std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab)
    append(upscaling);
    append(frame_generation);
    append(display);
+   append(resolution);
    for (SettingsSection& section : game)
       append(section);
    append(recipes);

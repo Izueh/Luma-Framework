@@ -106,6 +106,12 @@ inline constexpr Id<Settings::EnumIndex> FG_FSR_FG_DEBUG_VIEW = {"Luma.Developme
 // Game-shipped SR/FG middleware compatibility (Compat::Middleware)
 inline constexpr Id<bool> MIDDLEWARE_MIRROR_RESOURCES = {"Luma.Middleware.MirrorResources"};
 inline constexpr Id<Settings::EnumIndex> MIDDLEWARE_FORCE_HDR = {"Luma.Middleware.ForceHdr"};
+// Unreal Engine resolution and dynamic resolution controls (Engine::UE)
+inline constexpr Id<Settings::EnumIndex> UE_DYNAMIC_RESOLUTION = {"Luma.Resolution.DynamicResolution"};
+inline constexpr Id<float> UE_DRS_MIN_SCALE = {"Luma.Resolution.MinScale"};
+inline constexpr Id<float> UE_DRS_MAX_SCALE = {"Luma.Resolution.MaxScale"};
+// Unreal Engine native in-game console enabler (Engine::UE::EnableNativeConsole)
+inline constexpr Id<bool> UE_CONSOLE = {"Luma.UnrealEngine.Console"};
 // Compiles the shaders as soon as a define changes
 inline constexpr Id<bool> AUTO_COMPILE = {"Luma.Shaders.AutoCompile"};
 // Startup shader compilation mode: 0 = Synchronous (all sync on device creation), 1 = Hybrid (Core sync, game async)

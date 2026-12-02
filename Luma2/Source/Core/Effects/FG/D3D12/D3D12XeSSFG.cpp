@@ -296,25 +296,27 @@ void TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const FrameInputs&
    if (const xefg_swapchain_result_t result = api->tag_constants(handle, present_id, &data); result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
       Warn(state, "xefgSwapChainTagFrameConstants", result);
 
-   const auto tag = [&](xefg_swapchain_resource_type_t type, ID3D12Resource* resource) {
+   const auto tag = [&](xefg_swapchain_resource_type_t type, ID3D12Resource* resource, bool clamp_to_render) {
       if (!resource)
          return;
       const D3D12_RESOURCE_DESC desc = resource->GetDesc();
+      const uint32_t width = clamp_to_render && constants.render_size.x > 0 ? std::min(uint32_t(desc.Width), constants.render_size.x) : uint32_t(desc.Width);
+      const uint32_t height = clamp_to_render && constants.render_size.y > 0 ? std::min(desc.Height, constants.render_size.y) : desc.Height;
       const xefg_swapchain_d3d12_resource_data_t resource_data = {
          .type = type,
          .validity = inputs.list ? XEFG_SWAPCHAIN_RV_ONLY_NOW : XEFG_SWAPCHAIN_RV_UNTIL_NEXT_PRESENT,
          .resourceBase = {0, 0},
-         .resourceSize = {uint32_t(desc.Width), desc.Height},
+         .resourceSize = {width, height},
          .pResource = resource,
          .incomingState = D3D12_RESOURCE_STATE_COMMON,
       };
       if (const xefg_swapchain_result_t result = api->tag_resource(handle, inputs.list, present_id, &resource_data); result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
          Warn(state, "xefgSwapChainD3D12TagFrameResource", result);
    };
-   tag(XEFG_SWAPCHAIN_RES_DEPTH, inputs.depth);
-   tag(XEFG_SWAPCHAIN_RES_MOTION_VECTOR, inputs.motion_vectors);
-   tag(XEFG_SWAPCHAIN_RES_HUDLESS_COLOR, inputs.hudless);
-   tag(XEFG_SWAPCHAIN_RES_UI, inputs.ui);
+   tag(XEFG_SWAPCHAIN_RES_DEPTH, inputs.depth, true);
+   tag(XEFG_SWAPCHAIN_RES_MOTION_VECTOR, inputs.motion_vectors, true);
+   tag(XEFG_SWAPCHAIN_RES_HUDLESS_COLOR, inputs.hudless, false);
+   tag(XEFG_SWAPCHAIN_RES_UI, inputs.ui, false);
    api->set_present_id(handle, present_id);
 #endif
 }

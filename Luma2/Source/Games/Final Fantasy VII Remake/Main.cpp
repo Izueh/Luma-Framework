@@ -231,6 +231,8 @@ void OnInitSwapchain(Device device)
    static std::once_flag ue_stutter_once;
    std::call_once(ue_stutter_once, [] {
       Engine::UE::ApplyStutterFixes();
+      Engine::UE::ApplyResolutionControls();
+      Engine::UE::ApplyNativeConsole();
       FF7R::LevelStreamingCache::SetEnabled(Settings::Get<bool>("ResidentLevelCache"));
       FF7R::LevelStreamingCache::SetPreloadZoneCount(Settings::Get<int32_t>("PreloadAdjacentZones"));
       FF7R::LevelStreamingCache::SetMaxCachedLevels(Settings::Get<int32_t>("ResidentCacheMaxLevels"));
@@ -980,6 +982,7 @@ void Luma::Game::Init()
       .default_value = 1,
       .range = Range{0, 1},
    });
+   Engine::UE::EnableResolutionControls();
    Settings::Register(SETTINGS);
    Settings::AddChangeListener(&OnGameSettingChanged);
    Settings::Compatibility::Register(RULES);
