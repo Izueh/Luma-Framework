@@ -1,8 +1,12 @@
-version: 1
+version: 2
 env:
   # Cbuffer element offset for luma_settings (cb13[3].y = frame counter)
   # FFXV supplies this from the FrameIndex struct offset through PatchOptions.
   frame_index_offset: 3
+  # Layered dithering (see the steps at the end): 0 = screen-space FAST; 1 = FAST + per-layer offset on the hair opacity gates.
+  material_noise_mode: 1
+  # Device depth bits dropped for the layer cells: 23 minus the mantissa bits kept (16 is cells of 1/128 of the distance).
+  material_layer_depth_shift: 16
 steps:
   # Probe: detect the original 16-phase procedural bayer usage without
   # mutating. The mul/round_ne/ftou/ult window is the bayer quantization used
@@ -200,13 +204,6 @@ steps:
             - type: input
               immediates_u32: [0]
               components: { selection_mode: swizzle, value: xyxx }
-        - opcode: mov
-          operands:
-            - type: temp
-              handle: { name: noise_uv }
-              components: { selection_mode: mask, value: w }
-            - type: immediate32
-              immediates_u32: [0]
         - opcode: and
           operands:
             - type: temp
@@ -227,6 +224,13 @@ steps:
               components: { selection_mode: swizzle, value: xyxx }
             - type: immediate32
               immediates_u32: [127, 127, 0, 0]
+        - opcode: mov
+          operands:
+            - type: temp
+              handle: { name: noise_uv }
+              components: { selection_mode: mask, value: w }
+            - type: immediate32
+              immediates_u32: [1280658753]
         - opcode: ld
           extended_opcodes:
             - type: resource_dim
@@ -296,13 +300,6 @@ steps:
             - type: input
               immediates_u32: [0]
               components: { selection_mode: swizzle, value: xyxx }
-        - opcode: mov
-          operands:
-            - type: temp
-              handle: { name: noise_uv }
-              components: { selection_mode: mask, value: w }
-            - type: immediate32
-              immediates_u32: [0]
         - opcode: and
           operands:
             - type: temp
@@ -323,6 +320,13 @@ steps:
               components: { selection_mode: swizzle, value: xyxx }
             - type: immediate32
               immediates_u32: [127, 127, 0, 0]
+        - opcode: mov
+          operands:
+            - type: temp
+              handle: { name: noise_uv }
+              components: { selection_mode: mask, value: w }
+            - type: immediate32
+              immediates_u32: [1280658753]
         - opcode: ld
           extended_opcodes:
             - type: resource_dim
@@ -360,3 +364,218 @@ steps:
             - type: temp
               handle: { name: noise_uv }
               components: { selection_mode: select, value: x }
+
+  # Layered dithering (ported from the FF7 Rebirth recipe). The hair branches (2, 3) compare the noise against a per-pixel hair
+  # opacity: their FAST read is offset in X/Y/slice by a hash of a coarse depth cell, so overlapping hair layers get independent
+  # thresholds instead of the same screen pattern. Branch 1 (bayer fades: constant or computed per draw, LOD and distance fades)
+  # keeps the screen-space read, as Rebirth keeps its fade gates. The hash only depends on SV_Position.z, which the depth
+  # prepass and the G-buffer pass share, so both make the same coverage decision. The branches leave a marker where the noise
+  # coordinates are complete (noise_uv.w = 'LUMA'), which the steps below replace.
+  - kind: add_resource
+    name: add_layer_resources
+    condition:
+      and:
+        - eq: { lhs: material_noise_mode, rhs: 1 }
+        - or:
+            - is: replace_hair_dither_sample
+            - is: replace_clamped_bayer_discard
+    temps: [layer_hash]
+
+  # Depth cell hash: the bits of min(z, 1 - z) of the device depth (proportional to 1 / view depth with either depth direction)
+  # shifted right, so cells are relative to the distance. h is murmur3 finalized (cell times a large prime plus the golden ratio);
+  # the offsets are (h, h >> 7, h >> 14), wrapped to the 128x128 tile and the 32 slices.
+  - kind: apply_rule
+    name: layer_hash_depth
+    required: false
+    condition: { is: add_layer_resources }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - &layer_marker
+          opcode: mov
+          operands:
+            - type: temp
+            - type: immediate32
+              immediates_u32: [1280658753]
+      emit:
+        - opcode: add
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: y }
+            - type: input
+              modifier: neg
+              immediates_u32: [0]
+              components: { selection_mode: select, value: z }
+            - type: immediate32
+              immediates_f32: [1.0]
+        - opcode: min
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: x }
+            - type: input
+              immediates_u32: [0]
+              components: { selection_mode: select, value: z }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: select, value: y }
+        - opcode: ushr
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: x }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_u32: [material_layer_depth_shift]
+        - opcode: imad
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: x }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_u32: [1597334677]
+            - type: immediate32
+              immediates_u32: [2654435769]
+        - &fin_shr16
+          opcode: ushr
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: y }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_u32: [16]
+        - &fin_xor
+          opcode: xor
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: x }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: select, value: x }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: select, value: y }
+        - opcode: imad
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: x }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_u32: [2246822519]
+            - type: immediate32
+              immediates_u32: [0]
+        - opcode: ushr
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: y }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_u32: [13]
+        - *fin_xor
+        - opcode: imad
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: x }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_u32: [3266489917]
+            - type: immediate32
+              immediates_u32: [0]
+        - *fin_shr16
+        - *fin_xor
+        - opcode: ushr
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: xyz }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: swizzle, value: xxxx }
+            - type: immediate32
+              immediates_u32: [0, 7, 14, 0]
+        - opcode: iadd
+          operands:
+            - type: temp
+              handle: { name: noise_uv }
+              components: { selection_mode: mask, value: xyz }
+            - type: temp
+              handle: { name: noise_uv }
+              components: { selection_mode: swizzle, value: xyzx }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: swizzle, value: xyzx }
+        - opcode: and
+          operands:
+            - type: temp
+              handle: { name: noise_uv }
+              components: { selection_mode: mask, value: xyz }
+            - type: temp
+              handle: { name: noise_uv }
+              components: { selection_mode: swizzle, value: xyzx }
+            - type: immediate32
+              immediates_u32: [127, 127, 31, 0]
+        - &clear_w
+          opcode: mov
+          operands:
+            - type: temp
+              handle: { name: noise_uv }
+              components: { selection_mode: mask, value: w }
+            - type: immediate32
+              immediates_u32: [0]
+
+  # material_noise_mode 0: the screen-space read, as before
+  - kind: apply_rule
+    name: layer_marker_screen
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - *layer_marker
+      emit:
+        - *clear_w
+
+  # The hash reads SV_Position.z, which most passes don't declare (v0.xy): widen the declaration (the input signature always
+  # carries xyzw), keeping its interpolation.
+  - kind: apply_rule
+    name: layer_position_z
+    required: false
+    condition: { is: layer_hash_depth }
+    rewrite_mode: replace
+    rule:
+      match:
+        - opcode: dcl_input_ps_siv
+          interpolation: linear_noperspective
+          operands:
+            - type: input
+              capture: layer_position_dcl
+              decl: { semantic: position }
+            - capture: layer_position_name
+      emit:
+        - opcode: dcl_input_ps_siv
+          interpolation: linear_noperspective
+          operands:
+            - type: input
+              capture: layer_position_dcl
+              components: { selection_mode: mask, value: xyzw }
+            - capture: layer_position_name

@@ -397,6 +397,10 @@ public:
          .description = "Fixes issues with low quality dithering. (Noisy transparency, etc...)",
          .default_enabled = true,
          .visibility = Patch::RecipeVisibility::Always,
+         .options = {
+            {.env = "material_noise_mode", .label = "Layered Dithering", .tooltip = "0: one screen-space noise for every layer.\n1: overlapping hair layers get independent noise."},
+            {.env = "material_layer_depth_shift", .label = "Layer Depth Shift", .tooltip = "The device depth bits dropped for the layer cells. Higher gives larger cells.", .visibility = Patch::RecipeVisibility::Development},
+         },
       });
 #endif
 #if DEVELOPMENT
