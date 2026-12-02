@@ -86,6 +86,7 @@ struct Binding
    uint32_t space = 0;
    uint32_t base = 0;
    uint32_t count = 1; // UINT32_MAX for an unbounded array
+   uint32_t size = 0; // Declared constant buffer size in bytes (from dcl_constantbuffer, 0 when unknown)
 };
 
 struct Bindings

@@ -47,6 +47,40 @@ uint32_t GetInstance(const Frame& frame, size_t index, ShaderStage stage, uint32
    return instance;
 }
 
+uint32_t GetPassInstance(const Frame& frame, size_t index, ShaderStage stage, uint64_t pipeline_hash, uint32_t shader_hash, uintptr_t native_object,
+   bool match_native_object, uint32_t thread_id)
+{
+   uint32_t instance = 0;
+   for (size_t i = 0; i < index && i < frame.events.size(); i++)
+   {
+      const Event& other = frame.events[i];
+      if (other.type != EventType::Draw && other.type != EventType::Dispatch)
+         continue;
+      if (thread_id != 0 && other.thread != thread_id)
+         continue;
+      if (match_native_object && native_object != 0 && other.native_object != native_object)
+         continue;
+      if (pipeline_hash != 0)
+      {
+         if (other.pipeline_hash != pipeline_hash)
+            continue;
+         instance++;
+      }
+      else if (shader_hash != 0)
+      {
+         for (const Shader& shader : other.shaders)
+         {
+            if (shader.stage == stage && shader.hash == shader_hash && shader.luma_shader.empty())
+            {
+               instance++;
+               break;
+            }
+         }
+      }
+   }
+   return instance;
+}
+
 bool IsResourceEvent(const Event& event)
 {
    return event.type == EventType::Copy || event.type == EventType::Clear || event.type == EventType::CpuWrite || event.type == EventType::CpuRead;

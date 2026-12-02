@@ -12,6 +12,7 @@ namespace Track {
 namespace {
 std::atomic<bool> active = false;
 std::atomic<uint32_t> calls = 0;
+std::atomic<uint64_t> generation = 1;
 // Never held with another lock
 std::mutex mutex;
 std::optional<Target> target;
@@ -28,6 +29,7 @@ void SetTarget(std::optional<Target> value)
    last.reset();
    frame = 0;
    calls = 0;
+   generation.fetch_add(1, std::memory_order_release);
    active = target.has_value();
 }
 
@@ -45,6 +47,16 @@ bool IsActive()
 uint32_t CountCall()
 {
    return calls.fetch_add(1, std::memory_order_relaxed);
+}
+
+uint32_t AdvanceCalls(uint32_t count)
+{
+   return calls.fetch_add(count, std::memory_order_relaxed);
+}
+
+uint64_t GetGeneration()
+{
+   return generation.load(std::memory_order_acquire);
 }
 
 void SetReading(std::optional<Reading> reading, const Target* recorded_target)
@@ -91,15 +103,32 @@ uint64_t GetFrame()
    return frame;
 }
 
-std::optional<MatchedCall> MatchCall(std::span<const Shaders::Database::Shader* const> shaders, Shaders::StageSet stages)
+std::optional<MatchedCall> MatchPass(std::span<const Shaders::Database::Shader* const> shaders, Shaders::StageSet stages, uint64_t pipeline_hash)
 {
    const std::optional<Target> current = GetTarget();
    if (!current || !stages.Has(current->stage) || size_t(current->stage) >= shaders.size())
       return std::nullopt;
    const Shaders::Database::Shader* shader = shaders[size_t(current->stage)];
-   if (!shader || shader->hash != current->hash || CountCall() != current->instance)
+   if (!shader)
       return std::nullopt;
+   if (current->pipeline_hash != 0 && pipeline_hash != 0)
+   {
+      if (pipeline_hash != current->pipeline_hash)
+         return std::nullopt;
+   }
+   else if (shader->hash != current->hash)
+   {
+      return std::nullopt;
+   }
    return MatchedCall{*current, shader};
+}
+
+std::optional<MatchedCall> MatchCall(std::span<const Shaders::Database::Shader* const> shaders, Shaders::StageSet stages, uint64_t pipeline_hash)
+{
+   const std::optional<MatchedCall> matched = MatchPass(shaders, stages, pipeline_hash);
+   if (!matched || CountCall() != matched->target.instance)
+      return std::nullopt;
+   return matched;
 }
 } // namespace Track
 } // namespace Trace

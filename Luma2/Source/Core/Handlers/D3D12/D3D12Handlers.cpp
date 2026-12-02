@@ -187,6 +187,8 @@ void PostExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12Comman
    Trace::Capture::D3D12::RecordExecute(queue, count, lists);
    Trace::Readback::D3D12::CommitExecuted(queue, count, lists);
    Trace::Stats::D3D12::RecordExecute(count);
+   if (Trace::DebugDraw::IsActive())
+      Trace::DebugDraw::ExecuteCommandListsD3D12(queue, count, lists);
 #endif
 }
 
@@ -513,6 +515,7 @@ void PreReset(ID3D12GraphicsCommandList* list, ID3D12PipelineState*& pipeline)
 #if DEVELOPMENT
    Trace::Capture::D3D12::RecordReset(list);
    Trace::Stats::D3D12::RecordReset(list);
+   Trace::DebugDraw::ResetCommandListD3D12(list);
    if (pipeline)
       Trace::Stats::D3D12::RecordBind(list, Trace::Stats::D3D12::Bind::PipelineState);
 #endif

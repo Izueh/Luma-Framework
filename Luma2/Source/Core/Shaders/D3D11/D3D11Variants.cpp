@@ -199,6 +199,7 @@ void SwapInVariant(ID3D11DeviceContext* context, ShaderStage stage, ID3D11Device
    if (BoundShaders* state = Hooks::Lifetime::GetOrCreateStateCached<BoundShaders>(context))
    {
       state->shaders[size_t(stage)] = game_shader;
+      state->game_shaders[size_t(stage)] = shader;
       state->originals[size_t(stage)] = replacement ? shader : nullptr;
       state->compiled[size_t(stage)] = replacement ? replacement->compiled : nullptr;
       state->sources[size_t(stage)] = source;

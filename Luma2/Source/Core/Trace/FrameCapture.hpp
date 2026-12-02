@@ -233,6 +233,10 @@ struct Event
    std::string list;
    std::string name; // A Luma pass's name, or the native function
    std::vector<Shader> shaders;
+   // API-agnostic pass hash: D3D12 64-bit PSO hash, or D3D11 primary shader's 32-bit hash (0 when unknown)
+   uint64_t pipeline_hash = 0;
+   // Exact native COM object identity (ID3D11DeviceChild* in D3D11, ID3D12PipelineState* in D3D12) for Heavy Rain / exact-object matching
+   uintptr_t native_object = 0;
    Outcome outcome = Outcome::Ran;
 
    // Draw arguments, dispatch group counts
@@ -295,6 +299,9 @@ struct Frame
 const Shader* GetPrimaryShader(const Event& event);
 // The instance of the `stage` shader `hash` at `index` in the frame: how many calls of it came before (Track's and readbacks' instance)
 uint32_t GetInstance(const Frame& frame, size_t index, ShaderStage stage, uint32_t hash);
+// The instance of a game draw/dispatch pass at `index` using API-agnostic pipeline/shader identity and optional object/thread filtering
+uint32_t GetPassInstance(const Frame& frame, size_t index, ShaderStage stage, uint64_t pipeline_hash, uint32_t shader_hash, uintptr_t native_object,
+   bool match_native_object, uint32_t thread_id = 0);
 
 // What the trace list shows, in the overlay and through MCP's trace_list. A call is one event with all its stages: the shader
 // conditions match any of them.

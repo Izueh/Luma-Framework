@@ -90,6 +90,8 @@ struct Pipeline
    bool embedded_root_signature = false; // No root signature in the desc: it's in the bytecode
    // What variants are created from: copied when the pipeline may get one (Development: always)
    std::shared_ptr<const DescCopy> desc;
+   // Deterministic 64-bit PSO hash (fixed-function state + all stage shader hashes) for API-agnostic pass targeting
+   uint64_t pipeline_hash = 0;
 };
 
 // The bytecode of each stage of a pipeline desc, the root signature it names

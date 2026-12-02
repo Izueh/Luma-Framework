@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -94,23 +95,37 @@ std::optional<Trace::DebugDraw::PassTarget> MakeBasePassTarget(const Event& even
 {
    if (!frame)
       return std::nullopt;
+   const Trace::DebugDraw::Options opts = Trace::DebugDraw::GetOptions();
+   const uint32_t thread_filter = opts.filter_by_thread ? event.thread : 0;
    if (event.type == EventType::LumaPass)
    {
-      uint32_t instance = 0;
+      int32_t instance = 0;
       for (size_t i = 0; i < index && i < frame->events.size(); i++)
       {
-         if (frame->events[i].type == EventType::LumaPass && frame->events[i].name == event.name)
+         const Event& other = frame->events[i];
+         if (thread_filter != 0 && other.thread != thread_filter)
+            continue;
+         if (other.type == EventType::LumaPass && other.name == event.name)
             instance++;
       }
-      return Trace::DebugDraw::PassTarget{.stage = ShaderStage::Pixel, .luma_pass = event.name, .instance = instance};
+      return Trace::DebugDraw::PassTarget{.stage = ShaderStage::Pixel, .luma_pass = event.name, .instance = instance, .thread_id = thread_filter};
    }
    if (event.type == EventType::Draw || event.type == EventType::Dispatch)
    {
       const Trace::Capture::Shader* shader = Trace::Capture::GetPrimaryShader(event);
       if (!shader || shader->hash == 0 || !shader->luma_shader.empty())
          return std::nullopt;
-      const uint32_t instance = Trace::Capture::GetInstance(*frame, index, shader->stage, shader->hash);
-      return Trace::DebugDraw::PassTarget{.hash = shader->hash, .stage = shader->stage, .instance = instance};
+      const uint64_t pipeline_hash = event.pipeline_hash != 0 ? event.pipeline_hash : uint64_t(shader->hash);
+      const uint32_t instance = Trace::Capture::GetPassInstance(*frame, index, shader->stage, pipeline_hash, shader->hash, event.native_object,
+         opts.match_native_object, thread_filter);
+      return Trace::DebugDraw::PassTarget{
+         .hash = pipeline_hash,
+         .shader_hash = shader->hash,
+         .native_object = event.native_object,
+         .stage = shader->stage,
+         .instance = int32_t(instance),
+         .thread_id = thread_filter,
+      };
    }
    return std::nullopt;
 }
@@ -155,6 +170,7 @@ bool SelectPassDebugDraw(const Event& event, size_t index, bool keep_mode)
          }
          return false;
       case Trace::DebugDraw::ViewMode::Depth:
+      case Trace::DebugDraw::ViewMode::Stencil:
          out_mip = 0;
          return event.depth_stencil_view.has_value();
       default: return false;
@@ -887,7 +903,8 @@ void DrawConstantBuffers(const Event& event, size_t index)
       ImGui::PushID(int(shader.stage));
       auto& open_slot = open_cb_slots[size_t(shader.stage)];
       const bool trackable = shader.luma_shader.empty() && shader.hash != 0;
-      const uint32_t instance = trackable ? Trace::Capture::GetInstance(*frame, index, shader.stage, shader.hash) : 0;
+      const uint64_t track_pipeline_hash = !event.list.empty() ? event.pipeline_hash : 0;
+      const uint32_t instance = trackable ? Trace::Capture::GetPassInstance(*frame, index, shader.stage, track_pipeline_hash, shader.hash, 0, false, 0) : 0;
 
       // Compact stage tag + wrapping CB mini-cards (3-4 per row)
       ImGui::AlignTextToFramePadding();
@@ -905,8 +922,13 @@ void DrawConstantBuffers(const Event& event, size_t index)
          const std::string chip_title = is_luma ? std::format("{} {}", slot_name, buffer->luma_name) : std::format("{} {}", slot_name, FormatByteSize(buffer->size));
          const std::pair location = {buffer->space, buffer->slot};
          const bool viewing = open_slot == location;
-         const Trace::Track::Target target = {
-            .hash = shader.hash, .stage = shader.stage, .slot = buffer->slot, .instance = instance, .space = buffer->space, .luma_name = buffer->luma_name};
+         const Trace::Track::Target target = {.hash = shader.hash,
+            .pipeline_hash = track_pipeline_hash,
+            .stage = shader.stage,
+            .slot = buffer->slot,
+            .instance = instance,
+            .space = buffer->space,
+            .luma_name = buffer->luma_name};
          const bool tracking = trackable && tracked_target == target;
          const bool highlighted = !is_luma && !buffer->id.empty() && highlighted_res == buffer->id;
 
@@ -1588,40 +1610,159 @@ void DrawFilters()
 
 void DrawDebugDrawBar()
 {
+   static char hash_input[9] = {};
+   const std::optional<Trace::DebugDraw::PassTarget> current_pass = Trace::DebugDraw::GetPassTarget();
+   if (current_pass && current_pass->shader_hash != 0 && !ImGui::IsAnyItemActive())
+      std::snprintf(hash_input, sizeof(hash_input), "%08X", current_pass->shader_hash);
+   else if (!Trace::DebugDraw::IsActive() && !ImGui::IsAnyItemActive())
+      hash_input[0] = '\0';
+
+   ImGui::AlignTextToFramePadding();
+   Widgets::Text(std::format("{} Debug Draw Hash:", Icons::DISPLAY), Tone::Injected);
+   ImGui::SameLine();
+   ImGui::SetNextItemWidth(Style::Scale(92.f));
+   constexpr ImGuiInputTextFlags HEX_FLAGS = ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsNoBlank | ImGuiInputTextFlags_EnterReturnsTrue;
+   if (ImGui::InputTextWithHint("##DebugDrawHash", "12345678", hash_input, sizeof(hash_input), HEX_FLAGS))
+   {
+      if (std::strlen(hash_input) == 8)
+      {
+         uint32_t parsed = 0;
+         const auto [ptr, ec] = std::from_chars(hash_input, hash_input + 8, parsed, 16);
+         if (ec == std::errc() && ptr == hash_input + 8 && parsed != 0)
+            Trace::DebugDraw::SetShaderHashTarget(parsed, ShaderStage::Pixel);
+      }
+      else if (hash_input[0] == '\0')
+      {
+         Trace::DebugDraw::Clear();
+      }
+   }
+   ImGui::SetItemTooltip("Enter an 8-hex-digit shader hash and press Enter to debug draw it directly (matches any PSO/object with that hash).");
+
    if (!Trace::DebugDraw::IsActive())
       return;
+
    if (Widgets::Banner(Tone::Injected, std::format("Debug Draw active on {}", Trace::DebugDraw::DescribeTarget()), "Stop", "Stops live texture preview"))
    {
       Trace::DebugDraw::Clear();
+      hash_input[0] = '\0';
       return;
    }
+
    Trace::DebugDraw::Options opts = Trace::DebugDraw::GetOptions();
-   bool changed = false;
-   ImGui::AlignTextToFramePadding();
-   const std::string debug_label = std::format("{} Debug Draw:", Icons::DISPLAY);
-   Widgets::Text(debug_label, Tone::Injected);
-   ImGui::SetItemTooltip("Display options for the active Debug Draw texture preview");
-   float line_used = ImGui::GetItemRectSize().x;
+   bool opts_changed = false;
+
+   if (current_pass)
+   {
+      Trace::DebugDraw::PassTarget edited = *current_pass;
+      bool target_changed = false;
+      constexpr const char* MODE_LABELS[] = {"RTV", "SRV", "UAV", "Depth", "Stencil"};
+      int mode_idx = int(edited.mode) - 1;
+      if (mode_idx >= 0 && mode_idx < int(std::size(MODE_LABELS)))
+      {
+         ImGui::SetNextItemWidth(Style::Scale(78.f));
+         if (ImGui::Combo("##DebugMode", &mode_idx, MODE_LABELS, int(std::size(MODE_LABELS))))
+         {
+            edited.mode = Trace::DebugDraw::ViewMode(mode_idx + 1);
+            edited.slot = 0;
+            target_changed = true;
+         }
+         ImGui::SetItemTooltip("Debug Draw Mode (RTV / SRV / UAV / Depth / Stencil)");
+      }
+      if (edited.mode == Trace::DebugDraw::ViewMode::RenderTarget || edited.mode == Trace::DebugDraw::ViewMode::ShaderResource ||
+         edited.mode == Trace::DebugDraw::ViewMode::UnorderedAccess)
+      {
+         const int max_slot = edited.mode == Trace::DebugDraw::ViewMode::RenderTarget ? 7 : (edited.mode == Trace::DebugDraw::ViewMode::UnorderedAccess ? 63 : 127);
+         int slot = int(edited.slot);
+         ImGui::SameLine();
+         ImGui::SetNextItemWidth(Style::Scale(72.f));
+         if (Widgets::Slider("Slot##DebugSlot", slot, 0, max_slot))
+         {
+            edited.slot = uint32_t(slot);
+            target_changed = true;
+         }
+         ImGui::SetItemTooltip("Bound view slot index");
+      }
+      int instance = edited.instance;
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(Style::Scale(86.f));
+      if (Widgets::Slider("Inst##DebugInst", instance, -1, 100))
+      {
+         edited.instance = instance;
+         target_changed = true;
+      }
+      ImGui::SetItemTooltip("Target pass instance in frame (-1 = all/last instance, 0+ = specific call index)");
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(Style::Scale(72.f));
+      if (Widgets::Slider("Mip##DebugMip", opts.mip_level, 0, 14))
+         opts_changed = true;
+      ImGui::SetItemTooltip("Texture mip level");
+      if (target_changed)
+         Trace::DebugDraw::SetPassTarget(std::move(edited));
+   }
+   else
+   {
+      ImGui::SetNextItemWidth(Style::Scale(80.f));
+      if (Widgets::Slider("Mip##DebugMip", opts.mip_level, 0, 14))
+         opts_changed = true;
+      ImGui::SetItemTooltip("Texture mip level");
+   }
+
+   // Snapshot format & dimensions info (matching Luma 1.0)
+   if (const Trace::DebugDraw::SnapshotInfo info = Trace::DebugDraw::GetSnapshotInfo(); info.valid || opts.auto_clear_texture)
+   {
+      ImGui::SameLine();
+      Widgets::TextDim(std::format("{} {}x{}x{}x{}", Utils::Format::GetName(uint32_t(info.format)), info.size[0], info.size[1], info.size[2], info.size[3]));
+   }
+
+   float line_used = 0.f;
    const auto flag_chip = [&](std::string_view label, bool& value, std::string_view tooltip) {
-      line_used = Widgets::WrapSameLine(line_used, ImGui::CalcTextSize(label.data(), label.data() + label.size()).x + ImGui::GetStyle().FramePadding.x * 2.f);
-      changed |= Widgets::FilterChip(label, value, tooltip);
+      if (line_used > 0.f)
+         line_used = Widgets::WrapSameLine(line_used, ImGui::CalcTextSize(label.data(), label.data() + label.size()).x + ImGui::GetStyle().FramePadding.x * 2.f);
+      else
+         line_used = ImGui::CalcTextSize(label.data(), label.data() + label.size()).x + ImGui::GetStyle().FramePadding.x * 2.f;
+      opts_changed |= Widgets::FilterChip(label, value, tooltip);
    };
    flag_chip("Fullscreen", opts.fullscreen, "Stretches the preview across the full screen");
+   flag_chip("Render Res", opts.render_resolution_scale, "Scales preview to render resolution");
+   flag_chip("Bg Passthrough", opts.background_passthrough, "True: Background passes through edges\nFalse: forces black outside the debugged texture range");
    flag_chip("Alpha", opts.show_alpha, "Displays the alpha channel");
-   flag_chip("Tonemap", opts.tonemap, "Applies Reinhard tonemapping to HDR values");
-   flag_chip("Lin->Gamma", opts.linear_to_gamma, "Encodes linear values to gamma");
-   flag_chip("Gamma->Lin", opts.gamma_to_linear, "Decodes gamma values to linear");
-   flag_chip("Zoom 4x", opts.zoom_4x, "4x zoom");
+   ImGui::BeginDisabled(opts.show_alpha);
+   flag_chip("Red Only", opts.red_only, "Shows single-channel textures (e.g. red, alpha, depth, stencil) as greyscale instead of red");
+   ImGui::EndDisabled();
+   flag_chip("Premul Alpha", opts.premultiply_alpha, "Premultiplies RGB by alpha");
+   flag_chip("Invert", opts.invert_colors, "Inverts colors");
+   flag_chip("Auto Gamma", opts.auto_gamma, "Automatically linearizes non-linear formats");
+   if (!opts.auto_gamma)
+   {
+      flag_chip("Gamma->Lin", opts.gamma_to_linear, "Decodes gamma values to linear");
+      flag_chip("Lin->Gamma", opts.linear_to_gamma, "Encodes linear values to gamma");
+      ImGui::BeginDisabled(!opts.linear_to_gamma && !opts.gamma_to_linear);
+      flag_chip("sRGB", opts.srgb, "Force sRGB gamma conversions (instead of 2.2 power gamma)");
+      ImGui::EndDisabled();
+   }
    flag_chip("Flip Y", opts.flip_y, "Flips the preview vertically");
-   flag_chip("Abs", opts.do_abs, "Displays absolute value (useful for motion vectors / signed normals)");
-   flag_chip("Red Only", opts.red_only, "Replicates red channel to RGB (useful for depth / single-channel textures)");
-   flag_chip("Bilinear", opts.bilinear, "Uses bilinear filtering instead of point sampling");
-   ImGui::SameLine();
-   ImGui::SetNextItemWidth(Style::Scale(80.f));
-   if (Widgets::Slider("DebugMip", opts.mip_level, 0, 12))
-      changed = true;
-   ImGui::SetItemTooltip("Mip level");
-   if (changed)
+   flag_chip("Abs", opts.do_abs, "Displays absolute value (useful for motion vectors / film grain)");
+   flag_chip("Saturate", opts.do_saturate, "Clamps values to 0..1");
+   flag_chip("Tonemap", opts.tonemap, "Applies Reinhard tonemapping to HDR float values");
+   flag_chip("UV->Pixel", opts.uv_to_pixel_space, "Scales UV-space motion vectors to pixel space");
+   flag_chip("Denormalize", opts.denormalize, "Converts from 0..1 back to -1..+1 (useful for encoded motion vectors/normals)");
+   flag_chip("Zoom 4x", opts.zoom_4x, "4x zoom");
+   flag_chip("Bilinear", opts.bilinear, "Bilinear instead of Nearest Neighbor sampling");
+   flag_chip("Auto Clear", opts.auto_clear_texture, "Clear snapshot each frame if the target pass stops drawing");
+   if (current_pass)
+   {
+      const std::shared_ptr<Shaders::Store> store = Shaders::GetShownStore();
+      const bool is_d3d11 = store && store->api == Api::D3D11;
+      if (is_d3d11)
+      {
+         flag_chip("Freeze Inputs", opts.freeze_inputs, "Freezes the pass inputs/cbuffers so you can live-edit the shader");
+         flag_chip("Disable Blends", opts.disable_blends, "Disables HW blending on the target draw to inspect raw PS output");
+         flag_chip("Replaced Pass", opts.replaced_pass, "Inspect the replaced pass output instead of the original game pass");
+      }
+      flag_chip("Exact Object", opts.match_native_object, "Require matching exact native shader/PSO COM object in addition to hash (for duplicate/stripped shaders)");
+      flag_chip("Filter Thread", opts.filter_by_thread, "Filter target instances by recording thread (off by default as games rotate render threads)");
+   }
+   if (opts_changed)
       Trace::DebugDraw::SetOptions(opts);
 }
 

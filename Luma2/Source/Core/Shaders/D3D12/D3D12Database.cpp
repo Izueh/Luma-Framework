@@ -852,6 +852,19 @@ const Pipeline* TrackPipeline(ID3D12Device* device, const PipelineDesc& desc, st
       if (!desc.stages[i].empty())
          tracked.shaders[i] = &Track(store.get(), ShaderStage(i), desc.stages[i]);
    }
+   // Deterministic 64-bit PSO hash: fixed-function state (content_hash) + all stage shader hashes (and root layout blob if desc wasn't copied)
+   uint64_t hash = 0xCBF29CE484222325ull;
+   const auto mix = [&](uint64_t value) {
+      hash ^= value;
+      hash *= 0x100000001B3ull;
+   };
+   mix(uint64_t(tracked.kind));
+   mix(tracked.desc ? tracked.desc->content_hash : 0ull);
+   for (const Shader* shader : tracked.shaders)
+      mix(shader ? uint64_t(shader->hash) : 0ull);
+   if (!tracked.desc && tracked.root_layout && !tracked.root_layout->blob.empty())
+      mix(uint64_t(Utils::Hash::CRC32(tracked.root_layout->blob)));
+   tracked.pipeline_hash = hash != 0 ? hash : 1ull;
    const PipelineState* state = Hooks::Lifetime::SetState<PipelineState>(pipeline, std::move(tracked));
    return state ? &state->pipeline : nullptr;
 }

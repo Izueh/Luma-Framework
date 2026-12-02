@@ -26,6 +26,8 @@ struct BoundShaders
 {
    // Null for no shader, or one created before Luma tracked it
    std::array<const Database::Shader*, 6> shaders = {};
+   // The game's bound shader COM pointer per stage (identity only, even when no variant runs; valid while bound)
+   std::array<ID3D11DeviceChild*, 6> game_shaders = {};
    // Where a variant runs: the game's shader it stands for (UseOriginal binds it back), its compiled shader (its requests) and source
    std::array<Microsoft::WRL::ComPtr<ID3D11DeviceChild>, 6> originals;
    std::array<std::shared_ptr<const CompiledShader>, 6> compiled;

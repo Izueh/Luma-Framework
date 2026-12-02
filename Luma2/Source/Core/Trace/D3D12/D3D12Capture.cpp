@@ -57,6 +57,14 @@ struct RootArgument
    std::vector<uint32_t> constants;
 };
 
+struct TrackedReading
+{
+   Track::Target target;
+   Track::Reading reading;
+};
+
+constexpr size_t MAX_TRACK_CANDIDATES = 64;
+
 // What the game set on a list. A list is recorded by one thread at a time, and executed only once closed.
 struct ListState
 {
@@ -76,6 +84,10 @@ struct ListState
    std::vector<std::pair<ID3D12Resource*, D3D12_RESOURCE_STATES>> resource_states;
    // Recorded while capturing, until the list is reset
    std::vector<Event> events;
+   // Per-list live cbuffer tracking candidates, resolved in GPU submission order inside RecordExecute
+   uint64_t track_generation = 0;
+   uint32_t track_match_count = 0;
+   std::vector<std::optional<TrackedReading>> track_candidates;
 };
 
 // What a capture may copy of cbuffer contents, so a frame of thousands of draws doesn't run out of memory
@@ -86,12 +98,6 @@ constexpr uint32_t MAX_CONSTANT_BUFFER_BYTES = D3D12_REQ_CONSTANT_BUFFER_ELEMENT
 // Registers read of a range without the shader's declarations (an unbounded range has UINT_MAX), and with them (bindless arrays)
 constexpr uint32_t MAX_UNREFLECTED_REGISTERS = 128;
 constexpr uint32_t MAX_DECLARED_REGISTERS = 1024;
-
-struct TrackedReading
-{
-   Track::Target target;
-   Track::Reading reading;
-};
 
 // Readings are handed to Track outside this lock.
 std::mutex tracked_mutex;
@@ -345,22 +351,30 @@ bool IsLumaParameter(const RootLayout& layout, size_t index)
    return index >= layout.luma_parameter;
 }
 
-// The cbuffer size the shader declares at `slot`, 0 when its reflection doesn't say
-uint32_t GetDeclaredSize(const Shaders::Database::Shader* shader, uint32_t slot)
+// The cbuffer size the shader declares at `(space, slot)` from reflection, else from dcl_constantbuffer bytecode (works on stripped shaders)
+uint32_t GetDeclaredSize(const Shaders::Database::Shader* shader, uint32_t space, uint32_t slot)
 {
    if (!shader)
       return 0;
-   for (const Shaders::Compiler::ConstantBuffer& buffer : shader->reflection.constant_buffer_layouts)
+   if (space == 0)
    {
-      if (buffer.slot == slot)
-         return buffer.size;
+      for (const Shaders::Compiler::ConstantBuffer& buffer : shader->reflection.constant_buffer_layouts)
+      {
+         if (buffer.slot == slot)
+            return buffer.size;
+      }
+   }
+   for (const Shaders::Container::Binding& binding : shader->bindings.bindings)
+   {
+      if (binding.size > 0 && Shaders::Container::Covers(binding, BindingType::ConstantBuffer, space, slot))
+         return binding.size;
    }
    return 0;
 }
 
-std::vector<std::byte> CopyContents(const std::byte* source, size_t size)
+std::vector<std::byte> CopyContents(const std::byte* source, size_t size, bool enforce_limit = true)
 {
-   if (copied_bytes.fetch_add(size, std::memory_order_relaxed) + size > MAX_COPIED_BYTES)
+   if (enforce_limit && copied_bytes.fetch_add(size, std::memory_order_relaxed) + size > MAX_COPIED_BYTES)
       return {};
    return std::vector<std::byte>(source, source + size);
 }
@@ -379,7 +393,8 @@ std::string GetHeapTypeName(D3D12_HEAP_TYPE type)
 }
 
 // A cbuffer at a GPU address, `size` bytes when the binding says (a CBV), otherwise what the shader declares
-ConstantBuffer DescribeConstantBuffer(ShaderStage stage, uint32_t slot, uint32_t space, D3D12_GPU_VIRTUAL_ADDRESS address, uint32_t size, uint32_t declared)
+ConstantBuffer DescribeConstantBuffer(ShaderStage stage, uint32_t slot, uint32_t space, D3D12_GPU_VIRTUAL_ADDRESS address, uint32_t size, uint32_t declared,
+   bool enforce_limit = true)
 {
    ConstantBuffer buffer = {.stage = stage, .slot = slot, .contents_ranged = true, .space = space};
    const std::optional<ResourceInfo> info = Resources::Descriptors::D3D12::FindBuffer(address);
@@ -402,7 +417,7 @@ ConstantBuffer DescribeConstantBuffer(ShaderStage stage, uint32_t slot, uint32_t
    buffer.first_constant = uint32_t(offset / 16);
    buffer.constant_count = uint32_t((bound + 15) / 16);
    if (info->mapped)
-      buffer.contents = CopyContents(info->mapped + offset, size_t(bound));
+      buffer.contents = CopyContents(info->mapped + offset, size_t(bound), enforce_limit);
    return buffer;
 }
 
@@ -413,11 +428,12 @@ void AddConstantBuffers(std::vector<ConstantBuffer>& buffers, const ListState& s
    const RootLayout* layout = state.layouts[compute];
    if (!layout)
       return;
+   const bool enforce_limit = target == nullptr;
    const std::vector<RootArgument>& arguments = state.arguments[compute];
    const auto wanted = [&](uint32_t space, uint32_t reg) {
       return (!target || (target->slot == reg && target->space == space)) && Reads(shader, BindingType::ConstantBuffer, space, reg);
    };
-   const auto declared = [&](uint32_t space, uint32_t reg) { return space == 0 ? GetDeclaredSize(shader, reg) : 0u; };
+   const auto declared = [&](uint32_t space, uint32_t reg) { return GetDeclaredSize(shader, space, reg); };
    for (size_t index = 0; index < layout->parameters.size() && index < arguments.size(); index++)
    {
       const RootParameter& parameter = layout->parameters[index];
@@ -428,7 +444,8 @@ void AddConstantBuffers(std::vector<ConstantBuffer>& buffers, const ListState& s
       {
       case D3D12_ROOT_PARAMETER_TYPE_CBV:
          if (wanted(parameter.space, parameter.shader_register))
-            buffers.push_back(DescribeConstantBuffer(stage, parameter.shader_register, parameter.space, argument.value, 0, declared(parameter.space, parameter.shader_register)));
+            buffers.push_back(DescribeConstantBuffer(stage, parameter.shader_register, parameter.space, argument.value, 0,
+               declared(parameter.space, parameter.shader_register), enforce_limit));
          break;
       case D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS:
          if (wanted(parameter.space, parameter.shader_register))
@@ -452,7 +469,7 @@ void AddConstantBuffers(std::vector<ConstantBuffer>& buffers, const ListState& s
                const std::optional<Descriptor> descriptor = Resources::Descriptors::D3D12::Read(D3D12_GPU_DESCRIPTOR_HANDLE{argument.value}, range.OffsetInDescriptorsFromTableStart + i);
                if (descriptor && descriptor->kind == Kind::ConstantBuffer && descriptor->desc.constant_buffer.BufferLocation)
                   buffers.push_back(DescribeConstantBuffer(stage, reg, range.RegisterSpace, descriptor->desc.constant_buffer.BufferLocation,
-                     descriptor->desc.constant_buffer.SizeInBytes, declared(range.RegisterSpace, reg)));
+                     descriptor->desc.constant_buffer.SizeInBytes, declared(range.RegisterSpace, reg), enforce_limit));
             }
          }
          break;
@@ -651,6 +668,8 @@ Recording BeginGameCall(ID3D12GraphicsCommandList* list, EventType type, Shaders
       if (stage == ShaderStage::Pixel)
          main_stage = stage;
    }
+   event.pipeline_hash = bound.tracked ? bound.tracked->pipeline_hash : 0;
+   event.native_object = reinterpret_cast<uintptr_t>(bound.game);
    const Shaders::Database::Shader* main_shader = bound.tracked ? bound.tracked->shaders[size_t(main_stage)] : nullptr;
    AddViews(event, *state, compute, main_stage, main_shader);
    if (!compute)
@@ -931,9 +950,13 @@ void RecordExecuteBundle(ID3D12GraphicsCommandList* list, ID3D12GraphicsCommandL
 
 void RecordExecute(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists)
 {
-   if (!IsCapturing())
+   const bool capturing = IsCapturing();
+   const bool tracking = Track::IsActive();
+   if (!capturing && !tracking)
       return;
-   const std::string queue_id = GetObjectId(queue);
+   const std::string queue_id = capturing ? GetObjectId(queue) : std::string();
+   const uint64_t track_gen = tracking ? Track::GetGeneration() : 0;
+   const std::optional<Track::Target> track_target = tracking ? Track::GetTarget() : std::nullopt;
    for (UINT i = 0; i < count; i++)
    {
       Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> list;
@@ -941,6 +964,21 @@ void RecordExecute(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* con
          continue;
       const ListState* state = Hooks::Lifetime::GetState<ListState>(list.Get());
       if (!state)
+         continue;
+      if (tracking && track_target && state->track_generation == track_gen && state->track_match_count > 0)
+      {
+         const uint32_t start = Track::AdvanceCalls(state->track_match_count);
+         if (track_target->instance >= start && track_target->instance < start + state->track_match_count)
+         {
+            const size_t offset = size_t(track_target->instance - start);
+            if (offset < state->track_candidates.size() && state->track_candidates[offset])
+            {
+               std::scoped_lock lock(tracked_mutex);
+               tracked_reading = *state->track_candidates[offset];
+            }
+         }
+      }
+      if (!capturing)
          continue;
       const std::string list_id = GetObjectId(list.Get());
       // A list can be executed again: its events are copied
@@ -1037,22 +1075,37 @@ bool IsSkipped(ID3D12GraphicsCommandList* list, Shaders::StageSet stages)
 std::optional<Track::Target> TrackCall(ID3D12GraphicsCommandList* list, Shaders::StageSet stages)
 {
    const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(list);
-   const std::optional<Track::MatchedCall> matched = bound.tracked ? Track::MatchCall(bound.tracked->shaders, stages) : std::nullopt;
+   const std::optional<Track::MatchedCall> matched = bound.tracked ? Track::MatchPass(bound.tracked->shaders, stages, bound.tracked->pipeline_hash) : std::nullopt;
    if (!matched)
       return std::nullopt;
-   if (!matched->target.luma_name.empty())
-      return matched->target;
-   const ListState* state = GetState(list);
+   ListState* state = GetState(list);
    if (!state)
       return std::nullopt;
+   const uint64_t generation = Track::GetGeneration();
+   if (state->track_generation != generation)
+   {
+      state->track_generation = generation;
+      state->track_match_count = 0;
+      state->track_candidates.clear();
+   }
+   const uint32_t local_index = state->track_match_count++;
+   if (local_index > matched->target.instance || size_t(local_index) >= MAX_TRACK_CANDIDATES)
+      return std::nullopt;
+   if (!matched->target.luma_name.empty())
+   {
+      if (state->track_candidates.size() <= size_t(local_index))
+         state->track_candidates.resize(size_t(local_index) + 1);
+      return matched->target;
+   }
    std::vector<ConstantBuffer> buffers;
    AddConstantBuffers(buffers, *state, matched->target.stage == ShaderStage::Compute, matched->target.stage, matched->shader, &matched->target);
    if (buffers.empty() || buffers.front().contents.empty())
       return std::nullopt;
    ConstantBuffer& buffer = buffers.front();
    Track::Reading reading = {.buffer = std::move(buffer.id), .first_constant = buffer.first_constant, .constant_count = buffer.constant_count, .contents = std::move(buffer.contents)};
-   std::scoped_lock lock(tracked_mutex);
-   tracked_reading = TrackedReading{matched->target, std::move(reading)};
+   if (state->track_candidates.size() <= size_t(local_index))
+      state->track_candidates.resize(size_t(local_index) + 1);
+   state->track_candidates[size_t(local_index)] = TrackedReading{matched->target, std::move(reading)};
    return std::nullopt;
 }
 
@@ -1073,7 +1126,7 @@ void ReadLumaCbuffers(ID3D12GraphicsCommandList* list, Recording* recording, con
          if (!buffer.luma_name.empty())
          {
             const std::span<const std::byte> bytes = read(buffer.stage, buffer.slot, buffer.luma_name);
-            if (!bytes.empty() && copied_bytes.fetch_add(bytes.size(), std::memory_order_relaxed) + bytes.size() <= MAX_COPIED_BYTES)
+            if (!bytes.empty())
                buffer.contents.assign(bytes.begin(), bytes.end());
          }
    if (target && target->space == Resources::Bindings::GetOptions().d3d12_space)
@@ -1081,9 +1134,11 @@ void ReadLumaCbuffers(ID3D12GraphicsCommandList* list, Recording* recording, con
       const std::span<const std::byte> bytes = read(target->stage, target->slot, target->luma_name);
       if (bytes.empty())
          return;
-      Track::Reading reading = {.buffer = target->luma_name, .contents = {bytes.begin(), bytes.end()}};
-      std::scoped_lock lock(tracked_mutex);
-      tracked_reading = TrackedReading{*target, std::move(reading)};
+      if (ListState* state = GetState(list); state && !state->track_candidates.empty())
+      {
+         Track::Reading reading = {.buffer = target->luma_name, .contents = {bytes.begin(), bytes.end()}};
+         state->track_candidates.back() = TrackedReading{*target, std::move(reading)};
+      }
    }
 }
 

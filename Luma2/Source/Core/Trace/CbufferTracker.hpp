@@ -21,11 +21,11 @@ namespace Track {
 struct Target
 {
    uint32_t hash = 0;
+   // API-agnostic pass hash (D3D12 64-bit PSO hash, or 0 to match any PSO/object with `hash`)
+   uint64_t pipeline_hash = 0;
    ShaderStage stage = ShaderStage::Pixel;
    uint32_t slot = 0;
-   // The target instance: the n-th call of the shader (at `stage`) to reach Luma's draw or dispatch hook in the frame, present to
-   // present, across all contexts in the order the hooks ran. That is the order of the captured list, Luma's passes not counted; on
-   // a deferred context it is the recording order, not the execution order.
+   // The target instance: the n-th call of the pass in GPU submission order (D3D12) or draw-hook order (D3D11)
    uint32_t instance = 0;
    uint32_t space = 0;
    std::string luma_name;
@@ -55,6 +55,10 @@ std::optional<Target> GetTarget();
 bool IsActive();
 
 uint32_t CountCall();
+// Advances the submission-order call counter by `count` and returns the starting index
+uint32_t AdvanceCalls(uint32_t count);
+// Incremented whenever SetTarget changes the active target, so stale command-list candidates are ignored
+uint64_t GetGeneration();
 
 struct MatchedCall
 {
@@ -62,7 +66,9 @@ struct MatchedCall
    const Shaders::Database::Shader* shader = nullptr;
 };
 
-std::optional<MatchedCall> MatchCall(std::span<const Shaders::Database::Shader* const> shaders, Shaders::StageSet stages);
+// Matches pass identity without advancing `calls` (for D3D12 command lists resolved in ExecuteCommandLists submission order)
+std::optional<MatchedCall> MatchPass(std::span<const Shaders::Database::Shader* const> shaders, Shaders::StageSet stages, uint64_t pipeline_hash = 0);
+std::optional<MatchedCall> MatchCall(std::span<const Shaders::Database::Shader* const> shaders, Shaders::StageSet stages, uint64_t pipeline_hash = 0);
 // Presenting thread, before the overlay draws: the contents read back for this frame, or none if the call didn't happen
 void SetReading(std::optional<Reading> reading, const Target* recorded_target = nullptr);
 // The last reading, empty before the first

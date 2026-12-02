@@ -589,6 +589,12 @@ Recording BeginGameCall(ID3D11DeviceContext* context, EventType type, Shaders::S
       if (stage == ShaderStage::Pixel)
          main_stage = stage;
    }
+   if (bound)
+   {
+      if (const Shaders::Database::Shader* main_shader = bound->shaders[size_t(main_stage)])
+         recording.event.pipeline_hash = uint64_t(main_shader->hash);
+      recording.event.native_object = reinterpret_cast<uintptr_t>(bound->game_shaders[size_t(main_stage)]);
+   }
    DescribeState(recording, main_stage, true);
    return recording;
 }
@@ -796,7 +802,7 @@ void ReadLumaCbuffers(ID3D11DeviceContext* context, Recording* recording, const 
          if (!buffer.luma_name.empty())
          {
             const std::span<const std::byte> bytes = read(buffer.stage, buffer.slot, buffer.luma_name);
-            if (!bytes.empty() && copied_bytes.fetch_add(bytes.size(), std::memory_order_relaxed) + bytes.size() <= MAX_COPIED_BYTES)
+            if (!bytes.empty())
                buffer.contents.assign(bytes.begin(), bytes.end());
          }
    if (target)

@@ -769,6 +769,10 @@ bool RunCall(ID3D11DeviceContext* context, const Call& call)
       if (Resources::Mirrors::IsNeeded())
          Resources::Mirrors::PrepareDrawOrDispatch(context, dispatch);
       const Shaders::StageSet before = FulfilBeforeEvents(context, stages);
+#if DEVELOPMENT
+      Trace::DebugDraw::D3D11DrawGuard debug_draw_guard =
+         Trace::DebugDraw::IsActive() ? Trace::DebugDraw::BeginCallD3D11(context, stages, dispatch) : Trace::DebugDraw::D3D11DrawGuard{};
+#endif
       const Game::DrawEvents::D3D11::Result events =
          Game::Registry::HasDrawCallbacks<Api::D3D11>() ? Game::DrawEvents::D3D11::Run(context, call) : Game::DrawEvents::D3D11::Result();
       result = events.result;
@@ -780,10 +784,14 @@ bool RunCall(ID3D11DeviceContext* context, const Call& call)
       if ((recording || tracked_luma) && result == Game::DrawResult::None && !skipped)
          Trace::Capture::D3D11::ReadLumaCbuffers(context, recording, tracked_luma);
 #endif
-      bool handled = RestoreGameBuffers(original, bound, result != Game::DrawResult::None || skipped);
+      const bool replaced = result != Game::DrawResult::None || skipped;
+      bool handled = RestoreGameBuffers(original, bound, replaced);
 #if DEVELOPMENT
-      if (Trace::DebugDraw::IsActive())
-         handled = Trace::DebugDraw::CaptureCallD3D11(original, stages, handled);
+      if (Trace::DebugDraw::IsActive() || debug_draw_guard.disabled_blends)
+      {
+         debug_draw_guard.replaced = replaced;
+         handled = Trace::DebugDraw::CaptureCallD3D11(original, stages, handled, debug_draw_guard);
+      }
 #endif
       return handled;
    };
@@ -849,6 +857,8 @@ void PostFinishCommandList(ID3D11DeviceContext* context, BOOL restore, ID3D11Com
 #if DEVELOPMENT
    if (Trace::Track::IsActive())
       Trace::Capture::D3D11::FinishCommandList(context, list);
+   if (Trace::DebugDraw::IsActive())
+      Trace::DebugDraw::FinishCommandListD3D11(context, list);
 #endif
    Game::Registry::Call(GameEvents().on_finish_command_list, context, restore, list);
 }
@@ -864,6 +874,8 @@ bool PreExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* list
    // Executed right after this, before the present reads the copy back
    if (Trace::Track::IsActive())
       Trace::Capture::D3D11::MergeCommandList(context, list);
+   if (Trace::DebugDraw::IsActive())
+      Trace::DebugDraw::ExecuteCommandListD3D11(context, list);
 #endif
    // Without restoring, the execution leaves the context's state at the defaults
    if (!restore)

@@ -233,10 +233,16 @@ std::optional<Binding> ReadDeclaration(std::span<const uint32_t> instruction, Bi
    {
       binding.base = indices[1];
       binding.count = indices[2] == UINT32_MAX ? UINT32_MAX : indices[2] - indices[1] + 1;
+      if (type == BindingType::ConstantBuffer && position + 1 < instruction.size())
+         binding.size = instruction[position] * 16;
       binding.space = instruction.back();
    }
    else if (dimensions >= 1)
+   {
       binding.base = indices[0];
+      if (type == BindingType::ConstantBuffer && dimensions == 2)
+         binding.size = indices[1] * 16;
+   }
    else
       return std::nullopt;
    return binding;
