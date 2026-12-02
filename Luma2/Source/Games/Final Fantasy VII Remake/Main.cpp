@@ -1,4 +1,6 @@
 #include "Luma.hpp"
+#include "D3D12QueryPool.hpp"
+#include "LevelStreamingCache.hpp"
 
 #include <array>
 #include <atomic>
@@ -165,6 +167,17 @@ void UpdateLumaInstanceDataCB(CB::LumaInstanceData& data, const GameDeviceData* 
 
 void OnInitSwapchain(Device device)
 {
+   static std::once_flag ue_stutter_once;
+   std::call_once(ue_stutter_once, [] {
+      Engine::UE::ApplyStutterFixes();
+      FF7R::LevelStreamingCache::SetEnabled(Settings::Get<bool>("ResidentLevelCache"));
+      FF7R::LevelStreamingCache::SetPreloadZoneCount(Settings::Get<int32_t>("PreloadAdjacentZones"));
+      FF7R::LevelStreamingCache::SetMaxCachedLevels(Settings::Get<int32_t>("ResidentCacheMaxLevels"));
+      FF7R::LevelStreamingCache::Install();
+      FF7R::D3D12QueryPool::SetEnabled(Settings::Get<bool>("D3D12QueryReadbackPool"));
+      FF7R::D3D12QueryPool::Install();
+   });
+
    DeviceData* device_data = Game::GetDeviceData(device);
    if (!device_data || !device_data->game)
       return;
@@ -683,7 +696,71 @@ const std::array SETTINGS = {
       .source = Binding{&cb_luma_global_settings.GameSettings.flare, [](float value) { return value * 0.02f; }},
       .is_visible = &IsHdrMode,
    },
+   Setting{
+      .key = "ResidentLevelCache",
+      .label = "Resident Level Cache",
+      .tooltip = "Keeps recently visited open-area geometry and character splits loaded in RAM while hidden to avoid traversal unload/reload hitches. Automatically flushes on area changes.",
+      .category = "Performance",
+      .visibility = Settings::Visibility::Test,
+      .default_value = true,
+      .source = Settings::Sources::Value{},
+   },
+   Setting{
+      .key = "PreloadAdjacentZones",
+      .label = "Preload Adjacent Zones",
+      .tooltip = "Number of closest connected zones in the current area to asynchronously preload into RAM while hidden (0 = Off). Higher values reduce first-visit traversal hitches at the cost of RAM.",
+      .category = "Performance",
+      .visibility = Settings::Visibility::Test,
+      .default_value = int32_t(2),
+      .range = Range{int32_t(0), int32_t(32)},
+      .format = "%d",
+      .source = Settings::Sources::Value{},
+   },
+   Setting{
+      .key = "ResidentCacheMaxLevels",
+      .label = "Resident Cache Max Levels",
+      .tooltip = "Maximum number of hidden levels kept resident in RAM before LRU eviction. Increase when preloading more adjacent zones; lowering evicts excess levels immediately.",
+      .category = "Performance",
+      .visibility = Settings::Visibility::Test,
+      .default_value = int32_t(128),
+      .range = Range{int32_t(64), int32_t(2048)},
+      .format = "%d",
+      .source = Settings::Sources::Value{},
+   },
+   Setting{
+      .key = "D3D12QueryReadbackPool",
+      .label = "DX12 Query Readback Pool",
+      .tooltip = "Pools and persistently maps UE 4.18 D3D12 occlusion query readback buffers instead of creating and destroying a committed buffer every frame.",
+      .category = "Performance",
+      .visibility = Settings::Visibility::Test,
+      .default_value = true,
+      .source = Settings::Sources::Value{},
+   },
 };
+
+void OnGameSettingChanged(const Settings::Setting& setting, const Settings::Value& value)
+{
+   if (setting.key == "ResidentLevelCache")
+   {
+      if (const bool* enabled = std::get_if<bool>(&value))
+         FF7R::LevelStreamingCache::SetEnabled(*enabled);
+   }
+   else if (setting.key == "PreloadAdjacentZones")
+   {
+      if (const int32_t* count = std::get_if<int32_t>(&value))
+         FF7R::LevelStreamingCache::SetPreloadZoneCount(*count);
+   }
+   else if (setting.key == "ResidentCacheMaxLevels")
+   {
+      if (const int32_t* max_levels = std::get_if<int32_t>(&value))
+         FF7R::LevelStreamingCache::SetMaxCachedLevels(*max_levels);
+   }
+   else if (setting.key == "D3D12QueryReadbackPool")
+   {
+      if (const bool* enabled = std::get_if<bool>(&value))
+         FF7R::D3D12QueryPool::SetEnabled(*enabled);
+   }
+}
 } // namespace
 
 void Luma::Game::Init()
@@ -725,6 +802,7 @@ void Luma::Game::Init()
       .range = Range{0, 1},
    });
    Settings::Register(SETTINGS);
+   Settings::AddChangeListener(&OnGameSettingChanged);
    Settings::Compatibility::Register(RULES);
    Settings::SetDefault(Settings::Core::PAPER_WHITE, 250.f);
    Settings::SetDefault(Settings::Core::UI_PAPER_WHITE, 250.f);

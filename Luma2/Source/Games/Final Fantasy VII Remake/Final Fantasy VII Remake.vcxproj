@@ -30,7 +30,11 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <ItemGroup>
+    <ClCompile Include="D3D12QueryPool.cpp" />
+    <ClCompile Include="LevelStreamingCache.cpp" />
     <ClCompile Include="Main.cpp" />
+    <ClInclude Include="D3D12QueryPool.hpp" />
+    <ClInclude Include="LevelStreamingCache.hpp" />
     <None Include="vcpkg.json" />
     <None Include="vcpkg-configuration.json" />
     <None Include="$(Luma2Root)Resources\$(ProjectName)\**\*" Exclude="$(Luma2Root)Resources\$(ProjectName)\**\.gitkeep">
