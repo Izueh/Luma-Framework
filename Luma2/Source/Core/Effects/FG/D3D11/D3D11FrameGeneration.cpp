@@ -179,7 +179,9 @@ void CaptureHudless(ID3D11DeviceContext* context, ID3D11Resource* hudless, ID3D1
    if (!interop)
       return;
    state->captured_hudless = CopyToShared(*interop, TextureSlot::FgHudless, context, hudless);
-   state->captured_ui = CopyToShared(*interop, TextureSlot::FgUi, context, ui);
+   // Display composition's hudless comes without a UI: one captured or tagged this frame stays
+   if (ui)
+      state->captured_ui = CopyToShared(*interop, TextureSlot::FgUi, context, ui);
 }
 
 void UpdateAtPresent(ID3D11Device* device, ID3D11DeviceContext* context)
@@ -190,7 +192,8 @@ void UpdateAtPresent(ID3D11Device* device, ID3D11DeviceContext* context)
    std::scoped_lock lock(state->mutex);
    if (state->released)
       return;
-   // Optional inputs a mod tagged in the resource database
+   // Optional inputs a mod tagged in the resource database. Its "fg_hudless" is in the game's encoding and size: display composition
+   // composes it for FG after this (Display::Swapchain::Compose, Game::Effects::FG::MarkHudlessDrawn).
    if (ShouldGenerate() && context)
    {
       if (D3D12Interop::Context* interop = GetInterop(device))
@@ -199,7 +202,6 @@ void UpdateAtPresent(ID3D11Device* device, ID3D11DeviceContext* context)
             if (!captured)
                captured = CopyToShared(*interop, slot, context, Resources::Database::GetResource(device, key));
          };
-         capture(state->captured_hudless, TextureSlot::FgHudless, Resources::Database::Fg::HUDLESS);
          capture(state->captured_ui, TextureSlot::FgUi, Resources::Database::Fg::UI);
       }
    }

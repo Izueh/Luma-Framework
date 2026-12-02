@@ -137,7 +137,7 @@ std::set<std::pair<uint32_t, uint32_t>> unbound_reported;
 void ReportUnbound(uint32_t entry, const Database::Shader* shader)
 {
    const Resources::Database::Entry& described = Resources::Database::Get(entry);
-   if (described.kind == Resources::Database::Kind::Texture || Resources::LumaCBuffers::GetRootIndex(entry))
+   if (Resources::Database::IsTexture(described.kind) || Resources::LumaCBuffers::GetRootIndex(entry))
       return;
    const uint32_t hash = shader ? shader->hash : 0;
    {
@@ -152,7 +152,7 @@ void ReportUnbound(uint32_t entry, const Database::Shader* shader)
 
 bool ReadsTextures(const CompiledShader& compiled)
 {
-   return std::ranges::any_of(compiled.requests, [](const Request& request) { return Resources::Database::Get(request.entry).kind == Resources::Database::Kind::Texture; });
+   return std::ranges::any_of(compiled.requests, [](const Request& request) { return Resources::Database::IsTexture(Resources::Database::Get(request.entry).kind); });
 }
 
 // Per stage, the variant a bind takes: the forced one (trace), else the highest-priority one that compiled. Null for the game's. One
@@ -509,7 +509,7 @@ void Publish(const std::shared_ptr<Core>& core, Key key, const std::array<Source
          {
             for (const Request& request : compiled ? compiled->requests : std::vector<Request>())
             {
-               if (Resources::Database::Get(request.entry).kind != Resources::Database::Kind::Texture)
+               if (!Resources::Database::IsTexture(Resources::Database::Get(request.entry).kind))
                   continue;
                // Only Luma's table is bound on D3D12: a texture elsewhere (a shader built without LUMA_TEXTURE_SPACE) isn't
                const uint32_t table_index = request.slot - Resources::Bindings::D3D12_FIRST_TEXTURE_REGISTER;

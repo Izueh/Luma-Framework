@@ -357,8 +357,10 @@ LoadedDdsTexture LoadDdsTexture(ID3D12Device* device, uint32_t index)
    return texture;
 }
 
+// `runtime`: per register, the runtime texture of an entry there (a table that has some is written at each bind)
 void WriteTable(ID3D12Device* device, const DeviceResources& device_resources, const TextureEntriesBySlot* entries, D3D12_CPU_DESCRIPTOR_HANDLE start, uint32_t increment,
-   ID3D12Resource* copy_source = nullptr, const D3D12_SHADER_RESOURCE_VIEW_DESC* copy_source_desc = nullptr)
+   ID3D12Resource* copy_source = nullptr, const D3D12_SHADER_RESOURCE_VIEW_DESC* copy_source_desc = nullptr,
+   const std::array<ID3D12Resource*, Bindings::D3D12_TEXTURE_REGISTERS>* runtime = nullptr)
 {
    D3D12_SHADER_RESOURCE_VIEW_DESC null_view = {DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
    null_view.Texture2D.MipLevels = 1;
@@ -369,6 +371,11 @@ void WriteTable(ID3D12Device* device, const DeviceResources& device_resources, c
       if (i == 0 && copy_source)
       {
          device->CreateShaderResourceView(copy_source, copy_source_desc, handle);
+         continue;
+      }
+      if (runtime && (*runtime)[i])
+      {
+         device->CreateShaderResourceView((*runtime)[i], nullptr, handle);
          continue;
       }
       const LoadedDdsTexture* texture = entries && (*entries)[i] < device_resources.dds_textures.size() ? &device_resources.dds_textures[(*entries)[i]] : nullptr;
@@ -397,9 +404,47 @@ bool HasTextures(const DeviceResources& device_resources, const TextureEntriesBy
 {
    for (const uint32_t entry : entries)
    {
-      if (entry != UINT32_MAX && (entry >= device_resources.dds_textures.size() || !device_resources.dds_textures[entry].resource))
+      if (entry != UINT32_MAX && Get(entry).kind == Kind::Texture &&
+         (entry >= device_resources.dds_textures.size() || !device_resources.dds_textures[entry].resource))
          return false;
    }
+   return true;
+}
+
+ID3D12Resource* ReferenceRuntimeResource(ID3D12GraphicsCommandList* list, DeviceResources& device_resources, uint64_t name_hash);
+
+// A layout with runtime textures ("fg_hudless") is written in the list's ring at each bind: they're recreated on resizes and change state
+// within the frame. Each is moved to a shader resource state first (managed ones: a tagged one is the game's, in its own state). Null
+// ones read zero.
+bool BindRuntimeTable(ID3D12GraphicsCommandList* list, CommandListBindingState& bindings, bool compute, const TextureEntriesBySlot& entries)
+{
+   auto* device = std::get<ID3D12Device*>(bindings.target.device);
+   DeviceResources& device_resources = *bindings.device_resources;
+   std::array<ID3D12Resource*, Bindings::D3D12_TEXTURE_REGISTERS> runtime = {};
+   {
+      std::scoped_lock lock(device_resources.mutex);
+      for (uint32_t i = 0; i < Bindings::D3D12_TEXTURE_REGISTERS; i++)
+      {
+         if (entries[i] == UINT32_MAX || Get(entries[i]).kind != Kind::RuntimeTexture || entries[i] >= device_resources.runtime.size())
+            continue;
+         RuntimeSlot& slot = device_resources.runtime[entries[i]];
+         runtime[i] = ReferenceRuntimeResource(list, device_resources, Get(entries[i]).name_hash);
+         constexpr D3D12_RESOURCE_STATES READ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+         if (!runtime[i] || slot.tagged || (slot.managed_state & READ) == READ)
+            continue;
+         D3D12_RESOURCE_BARRIER barrier = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION};
+         barrier.Transition = {runtime[i], D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, slot.managed_state, READ};
+         Hooks::Scope::Guard scope;
+         list->ResourceBarrier(1, &barrier);
+         slot.managed_state = READ;
+      }
+   }
+   const std::optional<HeapTail::D3D12::RingRange> range = HeapTail::D3D12::AllocateRing(list, bindings.heap, Bindings::D3D12_TEXTURE_REGISTERS);
+   if (!range)
+      return false;
+   WriteTable(device, device_resources, &entries, range->cpu, range->increment, nullptr, nullptr, &runtime);
+   view_tables++;
+   SetTable(list, bindings, compute, range->gpu);
    return true;
 }
 
@@ -412,6 +457,8 @@ bool BindTable(ID3D12GraphicsCommandList* list, CommandListBindingState& binding
    const TextureEntriesBySlot& entries = tables[table];
    if (!HasTextures(*bindings.device_resources, entries))
       return false;
+   if (std::ranges::any_of(entries, [](uint32_t entry) { return entry != UINT32_MAX && Get(entry).kind == Kind::RuntimeTexture; }))
+      return BindRuntimeTable(list, bindings, compute, entries);
    auto* device = std::get<ID3D12Device*>(bindings.target.device);
    const D3D12_GPU_DESCRIPTOR_HANDLE gpu = HeapTail::D3D12::GetRange(bindings.heap, table * Bindings::D3D12_TEXTURE_REGISTERS, Bindings::D3D12_TEXTURE_REGISTERS, table,
       [&](D3D12_CPU_DESCRIPTOR_HANDLE start, uint32_t increment) { WriteTable(device, *bindings.device_resources, &entries, start, increment); });
@@ -1064,7 +1111,7 @@ bool D3D12::BindRequested(ID3D12GraphicsCommandList* list, bool compute, std::sp
    for (const uint32_t entry_index : entries)
    {
       // Textures are in the table
-      if (Get(entry_index).kind == Kind::Texture)
+      if (IsTexture(Get(entry_index).kind))
          continue;
       // Other kinds were reported when the variant was made
       const std::optional<uint32_t> index = LumaCBuffers::GetRootIndex(entry_index);

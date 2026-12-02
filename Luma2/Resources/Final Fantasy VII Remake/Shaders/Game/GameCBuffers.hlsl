@@ -36,6 +36,7 @@ namespace CB
 		uint4 ViewportRect;
 #endif
 		float2 ResolutionScale; //Scale, InvScale
+		uint HudlessDrawn; // "fg_hudless" holds the output pass's scene this frame: the pass only adds the UI (PostProcessDevicemap.hlsli)
 #ifdef LUMA_FF7R_LEGACY_GAME_DATA
 		uint DrewUpscaling;
 #endif

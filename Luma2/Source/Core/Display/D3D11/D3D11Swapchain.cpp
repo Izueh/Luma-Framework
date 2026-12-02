@@ -4,6 +4,7 @@
 
 #include "Display/D3D11/D3D11Composition.hpp"
 #include "Resources/D3D11/D3D11Mirrors.hpp"
+#include "Resources/D3D11/D3D11ResourceDatabase.hpp"
 #include "Resources/ResourceMirrors.hpp"
 #include "Utils/DXGI/DXGIFormat.hpp"
 #include "Log/Log.hpp"
@@ -139,6 +140,55 @@ bool Compose(IDXGISwapChain* swapchain, ID3D11Device* device, ID3D11Texture2D* g
    if (game_buffer)
       Fallback(device, context.Get(), source, target.Get());
    return false;
+}
+
+ID3D11Texture2D* ComposeHudless(IDXGISwapChain* swapchain, ID3D11Device* device, UINT game_width, UINT game_height, Composition& composition,
+   const Display::Composition::Pass& pass)
+{
+   ComPtr<ID3D11Texture2D> source;
+   ID3D11Resource* const tagged = Resources::Database::GetResource(device, Resources::Database::Fg::HUDLESS);
+   if (!tagged || FAILED(tagged->QueryInterface(IID_PPV_ARGS(&source))))
+      return nullptr;
+   D3D11_TEXTURE2D_DESC source_desc;
+   source->GetDesc(&source_desc);
+   // Scaled like the game's image: it must be its size
+   if (source_desc.Width != game_width || source_desc.Height != game_height || source_desc.SampleDesc.Count != 1)
+      return nullptr;
+   ComPtr<ID3D11Texture2D> real;
+   if (FAILED(swapchain->GetBuffer(0, IID_PPV_ARGS(&real))))
+      return nullptr;
+   D3D11_TEXTURE2D_DESC real_desc;
+   real->GetDesc(&real_desc);
+   D3D11_TEXTURE2D_DESC target_desc = {};
+   if (composition.hudless)
+      composition.hudless->GetDesc(&target_desc);
+   if (target_desc.Width != real_desc.Width || target_desc.Height != real_desc.Height || target_desc.Format != real_desc.Format)
+   {
+      composition.hudless.Reset();
+      target_desc = {.Width = real_desc.Width,
+         .Height = real_desc.Height,
+         .MipLevels = 1,
+         .ArraySize = 1,
+         .Format = real_desc.Format,
+         .SampleDesc = {1, 0},
+         .Usage = D3D11_USAGE_DEFAULT,
+         .BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE};
+      if (FAILED(device->CreateTexture2D(&target_desc, nullptr, &composition.hudless)))
+         return nullptr;
+      composition.hudless->SetPrivateData(WKPDID_D3DDebugObjectName, sizeof("Luma FG hudless") - 1, "Luma FG hudless");
+   }
+   if (composition.hudless_viewed.Get() != source.Get() || !composition.hudless_view)
+   {
+      composition.hudless_view.Reset();
+      composition.hudless_viewed = source;
+      if (FAILED(device->CreateShaderResourceView(source.Get(), nullptr, &composition.hudless_view)))
+         return nullptr;
+   }
+   ComPtr<ID3D11DeviceContext> context;
+   device->GetImmediateContext(&context);
+   if (!Display::Composition::D3D11::Compose(context.Get(), composition.hudless_view.Get(), composition.hudless.Get(), pass))
+      return nullptr;
+   return composition.hudless.Get();
 }
 
 void PrepareResize(ID3D11Device* device, Composition& composition)

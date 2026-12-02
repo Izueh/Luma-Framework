@@ -202,6 +202,9 @@ Math::uint2 FindClosestIntegerResolutionForAspectRatio(double target_width, doub
 
 namespace FG {
 using Luma::Effects::FG::ShouldGenerate;
+// After drawing Resources::Database::Fg::HUDLESS this frame, like the game's image (its encoding and size) without the UI: Core composes
+// it like the game's image at the present for FG. Not called in a frame, FG interpolates the whole image (UI included).
+using Luma::Effects::FG::MarkHudlessDrawn;
 } // namespace FG
 } // namespace Effects
 

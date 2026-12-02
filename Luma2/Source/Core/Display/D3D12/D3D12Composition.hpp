@@ -30,8 +30,10 @@ void WaitIdle(Renderer& renderer);
 
 // Inside a Luma scope, on the queue: `source` (the game's image, in the common state, as a back buffer is at present) into the whole of
 // `target` (a real back buffer, in the present state); both are left as they were. `source` equal to `target` composes a copy of it
-// (in place). False when Luma's shaders aren't compiled yet.
-bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target, const Pass& pass);
+// (in place). False when Luma's shaders aren't compiled yet. `source_state`: where a source that isn't a back buffer is (a game mod's
+// texture), left there too.
+bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target, const Pass& pass,
+   D3D12_RESOURCE_STATES source_state = D3D12_RESOURCE_STATE_COMMON);
 } // namespace D3D12
 } // namespace Composition
 } // namespace Display

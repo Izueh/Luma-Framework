@@ -186,6 +186,11 @@ bool IsSelected();
 bool ShouldGenerate();
 // A D3D11 game presents through the D3D12 swapchain proxy
 bool WantsD3D12Proxy();
+// Any thread: the game mod drew Resources::Database's "fg_hudless" this frame, like the game's image without its UI (its encoding and
+// size). At the present, display composition composes it like the game's image and gives it to FG. One that wasn't drawn again is stale.
+void MarkHudlessDrawn();
+// Presenting thread, once per present: whether MarkHudlessDrawn was called since the last one
+bool TakeHudlessDrawn();
 Provider GetProvider();
 // The multiplier's generated frames, capped at what the running backend can do
 uint32_t GetRequestedGeneratedFrames();

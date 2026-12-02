@@ -102,7 +102,7 @@ std::string_view GetStageDefine(ShaderStage stage)
 
 // What the bytecode requests from Resources::Database: Luma's cbuffers at the game's slots whatever its reflection says (they're
 // bound to every stage running a Luma shader), and the other entries its cbuffers and textures are named after, at their registers (a
-// texture on D3D12 in Luma's table: LUMA_TEXTURE_SPACE)
+// texture on D3D12 in Luma's table: LUMA_TEXTURE_SPACE). A texture is a .dds one or a runtime one (a game pass's, "fg_hudless").
 std::shared_ptr<const CompiledShader> MakeCompiledShader(Bytecode bytecode)
 {
    auto compiled = std::make_shared<CompiledShader>();
@@ -117,7 +117,7 @@ std::shared_ptr<const CompiledShader> MakeCompiledShader(Bytecode bytecode)
    for (const Compiler::Binding& binding : Compiler::ReflectTextureBindings(bytecode))
    {
       const std::optional<uint32_t> entry = Resources::Database::Find(Utils::Hash::Name(binding.name));
-      if (entry && Resources::Database::Get(*entry).kind == Resources::Database::Kind::Texture && !std::ranges::contains(compiled->requests, *entry, &Request::entry))
+      if (entry && Resources::Database::IsTexture(Resources::Database::Get(*entry).kind) && !std::ranges::contains(compiled->requests, *entry, &Request::entry))
          compiled->requests.push_back({*entry, binding.slot});
    }
    compiled->bytecode = std::move(bytecode);

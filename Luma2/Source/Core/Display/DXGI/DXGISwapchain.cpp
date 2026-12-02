@@ -19,6 +19,8 @@
 #include "Display/D3D11/D3D12SwapchainProxy.hpp"
 #include "Display/D3D12/D3D12Swapchain.hpp"
 #include "Effects/FG/FrameGeneration.hpp"
+#include "Effects/FG/D3D11/D3D11FrameGeneration.hpp"
+#include "Effects/FG/D3D12/D3D12FrameGeneration.hpp"
 #include "System/MonitorDisplay.hpp"
 #include "System/WindowPolicy.hpp"
 #if DEVELOPMENT
@@ -78,6 +80,8 @@ struct State
    DXGI_COLOR_SPACE_TYPE color_space = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
    System::Display::Info display;
    D3D11::Composition d3d11;
+   // Frame generation's hudless image (D3D12::ComposeHudless): before the renderer, which waits for its work when it's destroyed
+   ComPtr<ID3D12Resource> d3d12_hudless;
    Display::Composition::D3D12::RendererPtr d3d12;
    bool composed = false;
    bool switch_failed_logged = false;
@@ -357,6 +361,7 @@ void ReleaseRealBuffers(State& state)
          [&](ID3D12CommandQueue*) {
             if (state.d3d12)
                Display::Composition::D3D12::WaitIdle(*state.d3d12);
+            state.d3d12_hudless.Reset();
          },
       },
       state.presenter);
@@ -954,6 +959,8 @@ void Compose(IDXGISwapChain* swapchain)
          mirror ? float(state->game.height) / float(std::max(state->real.height, 1u)) : 1.f},
    };
    state->composed = false;
+   // The game drew "fg_hudless" this frame: composed like its image, without the UI, for FG (Mirror, where the game's size is known)
+   const bool hudless = Effects::FG::TakeHudlessDrawn() && mirror && Effects::FG::ShouldGenerate();
    if (const std::optional<Display::Composition::Pass> pass = Display::Composition::Plan(inputs))
    {
       ComPtr<IUnknown> game_buffer = mirror ? GetGameBuffer(swapchain) : nullptr;
@@ -963,11 +970,31 @@ void Compose(IDXGISwapChain* swapchain)
                ComPtr<ID3D11Texture2D> texture;
                if (!mirror || (game_buffer && SUCCEEDED(game_buffer.As(&texture))))
                   state->composed = D3D11::Compose(swapchain, device, texture.Get(), state->d3d11, *pass);
+               if (state->composed && hudless)
+               {
+                  if (ID3D11Texture2D* composed = D3D11::ComposeHudless(swapchain, device, state->game.width, state->game.height, state->d3d11,
+                         Display::Composition::MakeHudlessPass(*pass)))
+                  {
+                     ComPtr<ID3D11DeviceContext> context;
+                     device->GetImmediateContext(&context);
+                     Effects::FG::CaptureHudless(context.Get(), composed);
+                  }
+               }
             },
             [&](ID3D12CommandQueue*) {
                ComPtr<ID3D12Resource> resource;
                if (state->d3d12 && (!mirror || (game_buffer && SUCCEEDED(game_buffer.As(&resource)))))
                   state->composed = D3D12::Compose(swapchain, *state->d3d12, resource.Get(), *pass);
+               if (state->composed && hudless)
+               {
+                  if (ID3D12Resource* composed = D3D12::ComposeHudless(swapchain, *state->d3d12, state->game.width, state->game.height,
+                         state->d3d12_hudless, Display::Composition::MakeHudlessPass(*pass)))
+                  {
+                     ComPtr<ID3D12Device> device;
+                     if (SUCCEEDED(composed->GetDevice(IID_PPV_ARGS(&device))))
+                        Effects::FG::SetComposedHudless(device.Get(), composed);
+                  }
+               }
             },
          },
          state->presenter);

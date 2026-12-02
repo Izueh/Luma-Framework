@@ -59,8 +59,8 @@ struct DeviceResources
    // One per entry, the entries being fixed before any device
    uint32_t count = 0;
    std::unique_ptr<DeviceEntryObjects[]> objects;
-   // Lock order: before Database's publication lock (GetShader)
-   std::mutex mutex;
+   // Lock order: before Database's publication lock (GetShader). Mutable: binding a runtime texture reads it.
+   mutable std::mutex mutex;
    Shaders::D3D11::Retired retired;
    uint64_t generation = UINT64_MAX; // Of the publication applied
    bool released = false;
@@ -469,13 +469,20 @@ bool BindAvailableRequests(ID3D11DeviceContext* context, ContextUploadState& upl
       if (request.entry >= device_resources.count)
          continue;
       const Entry& entry = Get(request.entry);
-      if (entry.kind == Kind::Texture)
+      if (IsTexture(entry.kind))
       {
-         if (ID3D11ShaderResourceView* view = device_resources.objects[request.entry].view.Get())
+         // A runtime texture is the one Luma made for it (EnsureTexture): it changes size, so it's read under the lock. Null until then.
+         ComPtr<ID3D11ShaderResourceView> view;
+         if (entry.kind == Kind::RuntimeTexture)
          {
-            Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() { (context->*Hooks::D3D11::StageTraits<Stage>::SetShaderResources)(request.slot, 1, &view); });
-            bound = true;
+            std::scoped_lock lock(device_resources.mutex);
+            view = device_resources.objects[request.entry].runtime.managed_srv;
          }
+         else
+            view = device_resources.objects[request.entry].view;
+         ID3D11ShaderResourceView* const raw = view.Get();
+         Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() { (context->*Hooks::D3D11::StageTraits<Stage>::SetShaderResources)(request.slot, 1, &raw); });
+         bound = bound || raw != nullptr;
          continue;
       }
       ID3D11Buffer* buffer = device_resources.objects[request.entry].buffer.Get();
@@ -509,7 +516,8 @@ std::expected<bool, D3D11::BindError> D3D11::BindPatchRequests(ID3D11DeviceConte
          return std::unexpected(BindError::MissingResource);
       const DeviceEntryObjects& object = device_resources->objects[request.entry];
       const Kind kind = Get(request.entry).kind;
-      if ((kind != Kind::ConstantBuffer || !object.buffer) && (kind != Kind::Texture || !object.view))
+      // A runtime texture may not exist yet: the shader reads zero until it does
+      if ((kind != Kind::ConstantBuffer || !object.buffer) && (kind != Kind::Texture || !object.view) && kind != Kind::RuntimeTexture)
          return std::unexpected(BindError::MissingResource);
    }
    return Settings::IsEnabled() && BindAvailableRequests(context, *upload_state, *device_resources, stage, compiled.requests, {});

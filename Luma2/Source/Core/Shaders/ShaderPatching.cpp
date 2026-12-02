@@ -661,8 +661,11 @@ bool ResolveBindings(PatchInfo& info, std::vector<Request>& requests, bool d3d12
    for (BindingInfo& binding : info.bindings)
    {
       const std::optional<uint32_t> entry = Resources::Database::Find(Utils::Hash::Name(binding.handle));
-      const Resources::Database::Kind expected = binding.kind == "cbuffer" ? Resources::Database::Kind::ConstantBuffer : Resources::Database::Kind::Texture;
-      binding.resolved = entry && (binding.kind == "cbuffer" || binding.kind == "texture") && Resources::Database::Get(*entry).kind == expected;
+      const auto kind_matches = [&](Resources::Database::Kind kind) {
+         return (binding.kind == "cbuffer" && kind == Resources::Database::Kind::ConstantBuffer) ||
+            (binding.kind == "texture" && Resources::Database::IsTexture(kind));
+      };
+      binding.resolved = entry && kind_matches(Resources::Database::Get(*entry).kind);
       if (!binding.resolved)
       {
          info.error += std::format("No {} named \"{}\" in Luma's resources (register {})\n", binding.kind, binding.handle, binding.slot);

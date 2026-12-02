@@ -36,6 +36,12 @@ enum class Kind : uint8_t
    RuntimeTexture, // Tagged from a game pass or lazily created/copied at runtime
 };
 
+// What a shader can request by its name as a shader resource view (Shaders::Request)
+constexpr bool IsTexture(Kind kind)
+{
+   return kind == Kind::Texture || kind == Kind::RuntimeTexture;
+}
+
 enum class Invalidation : uint8_t
 {
    None = 0,

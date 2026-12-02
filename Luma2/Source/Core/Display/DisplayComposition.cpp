@@ -354,6 +354,13 @@ std::optional<Pass> Plan(const Inputs& inputs)
    return pass;
 }
 
+Pass MakeHudlessPass(const Pass& pass)
+{
+   Pass hudless = pass;
+   hudless.data.Stages &= ~((1u << uint32_t(Stage::UI)) | (1u << uint32_t(Stage::DevelopmentViews)));
+   return hudless;
+}
+
 void SetCurrent(const Pass& pass)
 {
    std::scoped_lock lock(current_mutex);

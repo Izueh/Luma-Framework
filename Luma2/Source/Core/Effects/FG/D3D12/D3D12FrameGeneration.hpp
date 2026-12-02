@@ -24,6 +24,9 @@ void CaptureHudless(ID3D12GraphicsCommandList* list, ID3D12Resource* hudless, D3
    D3D12_RESOURCE_STATES ui_state = D3D12_RESOURCE_STATE_COMMON);
 // A D3D12 game's present work: its snapshots for BeginPresent
 void UpdateAtPresent(ID3D12Device* device, IDXGISwapChain* swapchain);
+// Display composition's hudless image for this present (Display::Swapchain::D3D12::ComposeHudless), in the common state on the presenting
+// queue. A hudless snapshot (CaptureHudless) wins over it.
+void SetComposedHudless(ID3D12Device* device, ID3D12Resource* hudless);
 
 namespace D3D12 {
 // The real swapchain an FG backend creates in place of DXGI, for the game's D3D12 queue or the D3D11 proxy's

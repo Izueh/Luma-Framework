@@ -133,7 +133,7 @@ std::string CheckVariant(Api api, uint32_t hash, std::string_view source, const 
    std::vector<uint32_t> textures;
    for (const Request& request : compiled.requests)
    {
-      if (Resources::Database::Get(request.entry).kind == Resources::Database::Kind::Texture)
+      if (Resources::Database::IsTexture(Resources::Database::Get(request.entry).kind))
          textures.push_back(request.slot);
    }
    const Resources::LumaCBuffers::Options& cbuffers = Resources::LumaCBuffers::GetOptions();

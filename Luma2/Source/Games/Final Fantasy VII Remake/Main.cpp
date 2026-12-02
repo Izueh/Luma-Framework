@@ -29,6 +29,8 @@ struct Luma::Game::GameDeviceData
 
    std::atomic<bool> drs_active = false;
    std::atomic<bool> found_per_view_globals = false;
+   // The output pass's scene was drawn into "fg_hudless" (LumaData.GameData.HudlessDrawn): its draw adds only the UI
+   std::atomic<bool> hudless_drawn = false;
    Microsoft::WRL::ComPtr<ID3D11SamplerState> linear_sampler;
 
    UpscalingState GetUpscaling() const
@@ -57,6 +59,8 @@ constexpr float PI = 3.14159265358979323846f;
 constexpr uint32_t CB_PER_VIEW_GLOBAL_SIZE = 4096;
 constexpr uint64_t DECODE_MVS_HASH = "Luma_MotionVec_UE4_Decode"_h;
 constexpr uint64_t COPY_VS_HASH = "Luma_Copy_VS"_h;
+// The output pass's target (D3D12), tagged for its size and format
+constexpr uint64_t OUTPUT_TARGET = "ff7r_output_target"_h;
 
 std::atomic<bool> can_sharpen_atomic = true;
 
@@ -97,8 +101,64 @@ constexpr std::array<uint32_t, 1> SHADER_HASHES_TONEMAP = {0xF68D39B5};
 constexpr std::array<uint32_t, 1> SHADER_HASHES_VELOCITY_FLATTEN = {0x4EB2EA5B};
 constexpr std::array<uint32_t, 1> SHADER_HASHES_VELOCITY_GATHER = {0xFEE03685};
 constexpr std::array<uint32_t, 1> SHADER_HASHES_SSAO_TEMPORAL = {0x04BFE575};
-constexpr std::array<uint32_t, 8> SHADER_HASHES_OUTPUT_HDR = {0xA8EB118F, 0x922A71D1, 0x3A4D858E, 0xD950DA01, 0x5CD12E67, 0x3B489929, 0x8D04181D, 0x6846FF90};
-constexpr std::array<uint32_t, 8> SHADER_HASHES_OUTPUT_SDR = {0x506D5998, 0xF68D39B5, 0xBBB9CE42, 0x51E2B894, 0x803889E8, 0xD96EF76D, 0x5C2D3A71, 0x66162229};
+
+// The final output shader (FPostProcessDevicemapPS), all its permutations. One that writes an sRGB or PQ target can draw its scene
+// into "fg_hudless" first (Luma_FF7R_PostProcess_Scene_<hash>), for FG, and then only add the UI.
+struct PostProcessPermutation
+{
+   uint32_t hash = 0;
+   bool is_hdr = false;
+   uint64_t scene_shader = 0; // 0 when it can't split
+};
+
+constexpr PostProcessPermutation POSTPROCESS_PERMUTATIONS[] = {
+#define FF7R_POSTPROCESS_SPLIT(hash, is_hdr) {0x##hash, is_hdr, "Luma_FF7R_PostProcess_Scene_" #hash ""_h},
+#define FF7R_POSTPROCESS(hash, is_hdr) {0x##hash, is_hdr, 0},
+#include "PostProcessPermutations.inl"
+#undef FF7R_POSTPROCESS_SPLIT
+#undef FF7R_POSTPROCESS
+};
+
+constexpr size_t CountPostProcess(bool is_hdr)
+{
+   size_t count = 0;
+   for (const PostProcessPermutation& permutation : POSTPROCESS_PERMUTATIONS)
+      count += permutation.is_hdr == is_hdr ? 1 : 0;
+   return count;
+}
+
+template <bool IsHdr>
+constexpr std::array<uint32_t, CountPostProcess(IsHdr)> MakePostProcessHashes()
+{
+   std::array<uint32_t, CountPostProcess(IsHdr)> hashes = {};
+   size_t count = 0;
+   for (const PostProcessPermutation& permutation : POSTPROCESS_PERMUTATIONS)
+      if (permutation.is_hdr == IsHdr)
+         hashes[count++] = permutation.hash;
+   return hashes;
+}
+
+constexpr std::array<uint32_t, std::size(POSTPROCESS_PERMUTATIONS)> MakeAllPostProcessHashes()
+{
+   std::array<uint32_t, std::size(POSTPROCESS_PERMUTATIONS)> hashes = {};
+   for (size_t i = 0; i < hashes.size(); i++)
+      hashes[i] = POSTPROCESS_PERMUTATIONS[i].hash;
+   return hashes;
+}
+
+constexpr auto SHADER_HASHES_OUTPUT_HDR = MakePostProcessHashes<true>();
+constexpr auto SHADER_HASHES_OUTPUT_SDR = MakePostProcessHashes<false>();
+constexpr auto SHADER_HASHES_OUTPUT = MakeAllPostProcessHashes();
+static_assert(SHADER_HASHES_OUTPUT.size() == 256 && SHADER_HASHES_OUTPUT_HDR.size() + SHADER_HASHES_OUTPUT_SDR.size() == SHADER_HASHES_OUTPUT.size());
+
+// The scene shader of the permutation `hash` (0 if it has none)
+uint64_t FindPostProcessSceneShader(uint32_t hash)
+{
+   for (const PostProcessPermutation& permutation : POSTPROCESS_PERMUTATIONS)
+      if (permutation.hash == hash)
+         return permutation.scene_shader;
+   return 0;
+}
 constexpr std::array<uint32_t, 1> SHADER_HASHES_DOWNSAMPLE_BLOOM_2 = {0xA77F0B56};
 constexpr std::array<uint32_t, 2> SHADER_HASHES_UPSCALE_BLOOM = {0xD9E87012, 0x46727E9A};
 constexpr std::array<uint32_t, 2> SHADER_HASHES_BLUR_BLOOM = {0xCCD7FA05, 0x69467442};
@@ -163,6 +223,7 @@ void UpdateLumaInstanceDataCB(CB::LumaInstanceData& data, const GameDeviceData* 
    data.GameData.OutputResolution = {upscaling.output_resolution.x, upscaling.output_resolution.y,
       1.0f / upscaling.output_resolution.x, 1.0f / upscaling.output_resolution.y};
    data.GameData.ResolutionScale = {upscaling.resolution_scale, 1.0f / upscaling.resolution_scale};
+   data.GameData.HudlessDrawn = game_data->hudless_drawn.load(std::memory_order_relaxed) ? 1u : 0u;
 }
 
 void OnInitSwapchain(Device device)
@@ -191,21 +252,38 @@ void OnInitSwapchain(Device device)
 void OnPresent(Device device)
 {
    if (GameDeviceData* data = Game::GetGameDeviceData(device))
+   {
       data->found_per_view_globals = false;
+      data->hudless_drawn = false;
+   }
    static std::mt19937 random_generator(uint32_t(std::chrono::system_clock::now().time_since_epoch().count()));
    static auto random_range = static_cast<float>((std::mt19937::max)() - (std::mt19937::min)());
    cb_luma_global_settings.GameSettings.custom_random = static_cast<float>(random_generator() + (std::mt19937::min)()) / random_range;
 }
 
-Game::DrawResult OnDrawOutputPass(DeviceData* device_data, bool is_hdr)
+// Whether this is the frame's output pass. Every output draw starts without the hudless split (its callback may add it).
+bool BeginOutputPass(DeviceData* device_data, bool is_hdr)
 {
-   if (!device_data || device_data->HasPass(PassMarker::MainPostProcessing) || !device_data->HasPass(PassMarker::Taa))
-      return Game::DrawResult::None;
+   if (!device_data)
+      return false;
+   if (device_data->game)
+      device_data->game->hudless_drawn = false;
+   if (device_data->HasPass(PassMarker::MainPostProcessing) || !device_data->HasPass(PassMarker::Taa))
+      return false;
    Game::Resources::Scaling::End(device_data->device);
    device_data->MarkPass(PassMarker::Upscaling);
    device_data->MarkPass(PassMarker::MainPostProcessing);
    Game::Display::SetHdr(is_hdr);
-   return Game::DrawResult::None;
+   return true;
+}
+
+// The scene shader the output pass draws into "fg_hudless" first, for FG. 0 if it doesn't split.
+template <size_t N>
+uint64_t GetHudlessSceneShader(const std::array<uint32_t, N>& hashes)
+{
+   if (!Game::Effects::FG::ShouldGenerate())
+      return 0;
+   return FindPostProcessSceneShader(hashes[size_t(ShaderStage::Pixel)]);
 }
 
 Game::Effects::SR::DrawOverrides PrepareTaaSr(DeviceData& device_data, uint2 render_size, uint2 upscaled_size)
@@ -417,14 +495,83 @@ Game::DrawResult OnDrawDofAndMotionBlur(const Game::D3D11::Call& call)
    return Game::DrawResult::None;
 }
 
+// Call 1 draws the scene into "fg_hudless" (Luma_FF7R_PostProcess_Scene_<hash>). Call 2 is the game's: its shader reads it and adds
+// only the UI (LumaData.GameData.HudlessDrawn). Core composes "fg_hudless" for FG at the present.
+Game::DrawResult OnDrawOutputPass(const Game::D3D11::Call& call, bool is_hdr)
+{
+   if (!::BeginOutputPass(call.device_data, is_hdr) || !call.device || !call.draw)
+      return Game::DrawResult::None;
+   const uint64_t scene_shader = GetHudlessSceneShader(call.hashes);
+   GameDeviceData* const data = call.device_data->game;
+   if (!scene_shader || !data || !Game::HasLumaShader(call.device, scene_shader) || !Game::HasLumaShader(call.device, COPY_VS_HASH))
+      return Game::DrawResult::None;
+
+   Microsoft::WRL::ComPtr<ID3D11RenderTargetView> prev_rtv;
+   Microsoft::WRL::ComPtr<ID3D11DepthStencilView> prev_dsv;
+   call.context->OMGetRenderTargets(1, &prev_rtv, &prev_dsv);
+   if (!prev_rtv)
+      return Game::DrawResult::None;
+   D3D11_RENDER_TARGET_VIEW_DESC rtv_desc = {};
+   prev_rtv->GetDesc(&rtv_desc);
+   Microsoft::WRL::ComPtr<ID3D11Resource> output_res;
+   prev_rtv->GetResource(&output_res);
+   Microsoft::WRL::ComPtr<ID3D11Texture2D> output_tex;
+   if (rtv_desc.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || !output_res || FAILED(output_res.As(&output_tex)))
+      return Game::DrawResult::None;
+   D3D11_TEXTURE2D_DESC output_desc = {};
+   output_tex->GetDesc(&output_desc);
+   if (!Game::EnsureTexture(call.device, Game::Resources::Database::Fg::HUDLESS, output_desc.Width, output_desc.Height, rtv_desc.Format,
+          D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE))
+      return Game::DrawResult::None;
+   ID3D11RenderTargetView* const hudless_rtv = Game::GetRTV(call.device, Game::Resources::Database::Fg::HUDLESS);
+   ID3D11ShaderResourceView* const hudless_srv = Game::GetSRV(call.device, Game::Resources::Database::Fg::HUDLESS);
+   if (!hudless_rtv || !hudless_srv)
+      return Game::DrawResult::None;
+
+   // LumaData, written at the scene shader's bind, stays bound for the game's draw: the flag is set first
+   data->hudless_drawn = true;
+   {
+      Microsoft::WRL::ComPtr<ID3D11VertexShader> prev_vs;
+      Microsoft::WRL::ComPtr<ID3D11PixelShader> prev_ps;
+      D3D11_PRIMITIVE_TOPOLOGY prev_topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+      call.context->VSGetShader(&prev_vs, nullptr, nullptr);
+      call.context->PSGetShader(&prev_ps, nullptr, nullptr);
+      call.context->IAGetPrimitiveTopology(&prev_topology);
+
+      call.context->OMSetRenderTargets(1, &hudless_rtv, nullptr);
+      call.context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+      Game::BindLumaShader(call.context, COPY_VS_HASH);
+      Game::BindLumaShader(call.context, scene_shader);
+      call.context->Draw(4, 0);
+
+      ID3D11RenderTargetView* restore_rtv = prev_rtv.Get();
+      call.context->OMSetRenderTargets(1, &restore_rtv, prev_dsv.Get());
+      call.context->VSSetShader(prev_vs.Get(), nullptr, 0);
+      call.context->PSSetShader(prev_ps.Get(), nullptr, 0);
+      call.context->IASetPrimitiveTopology(prev_topology);
+   }
+
+   // The game's draw. After a callback's Luma shader Core binds none of the game shader's requests: "fg_hudless" (t15) is bound here.
+   constexpr UINT HUDLESS_SLOT = 15;
+   Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> prev_srv;
+   call.context->PSGetShaderResources(HUDLESS_SLOT, 1, &prev_srv);
+   ID3D11ShaderResourceView* srv = hudless_srv;
+   call.context->PSSetShaderResources(HUDLESS_SLOT, 1, &srv);
+   Game::RunOriginal(call);
+   srv = prev_srv.Get();
+   call.context->PSSetShaderResources(HUDLESS_SLOT, 1, &srv);
+   Game::Effects::FG::MarkHudlessDrawn();
+   return Game::DrawResult::Replaced;
+}
+
 Game::DrawResult OnDrawOutputHdr(const Game::D3D11::Call& call)
 {
-   return ::OnDrawOutputPass(call.device_data, true);
+   return OnDrawOutputPass(call, true);
 }
 
 Game::DrawResult OnDrawOutputSdr(const Game::D3D11::Call& call)
 {
-   return ::OnDrawOutputPass(call.device_data, false);
+   return OnDrawOutputPass(call, false);
 }
 } // namespace D3D11Events
 
@@ -474,14 +621,46 @@ Game::DrawResult OnDrawTaa(const Game::D3D12::Call& call)
    return Game::DrawResult::None;
 }
 
+// As D3D11's: the scene into "fg_hudless", then the game's draw, whose shader requests it (Core binds it), adds the UI
+Game::DrawResult OnDrawOutputPass(const Game::D3D12::Call& call, bool is_hdr)
+{
+   if (!::BeginOutputPass(call.device_data, is_hdr) || !call.device || !call.draw)
+      return Game::DrawResult::None;
+   const uint64_t scene_shader = GetHudlessSceneShader(call.hashes);
+   GameDeviceData* const data = call.device_data->game;
+   if (!scene_shader || !data)
+      return Game::DrawResult::None;
+
+   // The game's target: its size and format (a typeless one gets no render target view: no split)
+   ID3D12Resource* const output_res = Game::TagBoundRTV(call, 0, OUTPUT_TARGET);
+   if (!output_res)
+      return Game::DrawResult::None;
+   const D3D12_RESOURCE_DESC output_desc = output_res->GetDesc();
+   const uint2 output_size = {uint32_t(output_desc.Width), output_desc.Height};
+   if (output_desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || output_desc.SampleDesc.Count != 1)
+      return Game::DrawResult::None;
+   if (!Game::EnsureTexture(call.device, Game::Resources::Database::Fg::HUDLESS, output_size.x, output_size.y, output_desc.Format,
+          D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET))
+      return Game::DrawResult::None;
+
+   data->hudless_drawn = true;
+   if (!Game::DrawFullscreenToEntry(call, COPY_VS_HASH, scene_shader, Game::Resources::Database::Fg::HUDLESS, output_desc.Format, output_size))
+   {
+      data->hudless_drawn = false;
+      return Game::DrawResult::None;
+   }
+   Game::Effects::FG::MarkHudlessDrawn();
+   return Game::DrawResult::None;
+}
+
 Game::DrawResult OnDrawOutputHdr(const Game::D3D12::Call& call)
 {
-   return ::OnDrawOutputPass(call.device_data, true);
+   return OnDrawOutputPass(call, true);
 }
 
 Game::DrawResult OnDrawOutputSdr(const Game::D3D12::Call& call)
 {
-   return ::OnDrawOutputPass(call.device_data, false);
+   return OnDrawOutputPass(call, false);
 }
 
 void OnInitSwapchain(IDXGISwapChain*, ID3D12CommandQueue* queue, bool)
@@ -791,8 +970,8 @@ void Luma::Game::Init()
    Shaders::SetDebugName("Ambient Occlusion Denoise 2", SHADER_HASHES_AMBIENT_OCCLUSION_DENOISE_2);
    Shaders::SetDebugName("Output HDR", SHADER_HASHES_OUTPUT_HDR);
    Shaders::SetDebugName("Output SDR", SHADER_HASHES_OUTPUT_SDR);
-   Shaders::RedirectHashes("Output_HDR", SHADER_HASHES_OUTPUT_HDR);
-   Shaders::RedirectHashes("Output_SDR", SHADER_HASHES_OUTPUT_SDR);
+   Shaders::RedirectHashes("PostProcess_Final", SHADER_HASHES_OUTPUT);
+   Resources::Database::RegisterRuntimeTexture("ff7r_output_target");
 
    Shaders::AddDefine({
       .name = "SSAO_ALGORITHM",

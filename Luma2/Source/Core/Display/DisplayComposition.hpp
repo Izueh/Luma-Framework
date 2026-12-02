@@ -83,6 +83,9 @@ void RegisterResources();
 std::optional<Pass> Plan(const Inputs& inputs);
 // Presenting thread, before drawing `pass`: what its cbuffer is written with
 void SetCurrent(const Pass& pass);
+// The pass a frame generation hudless image ("fg_hudless", drawn like the game's image without its UI) is composed with: `pass` without
+// the UI and the development views, so it matches the image FG interpolates everywhere but the UI
+Pass MakeHudlessPass(const Pass& pass);
 // Whether Luma is enabled and at least one game shader variant is loaded
 bool IsModActive();
 } // namespace Composition

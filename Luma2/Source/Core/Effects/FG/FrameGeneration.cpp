@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -322,6 +323,20 @@ bool IsSelected()
 bool ShouldGenerate()
 {
    return IsSelected() && Settings::IsEnabled();
+}
+
+namespace {
+std::atomic<bool> hudless_drawn = false;
+} // namespace
+
+void MarkHudlessDrawn()
+{
+   hudless_drawn.store(true, std::memory_order_release);
+}
+
+bool TakeHudlessDrawn()
+{
+   return hudless_drawn.exchange(false, std::memory_order_acq_rel);
 }
 
 bool WantsD3D12Proxy()

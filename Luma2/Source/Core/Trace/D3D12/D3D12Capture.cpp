@@ -629,8 +629,8 @@ void AddLumaBindings(Event& event, const Shaders::Variants::D3D12::Built* built)
          const Resources::Database::Entry& entry = Resources::Database::Get(request.entry);
          if (entry.kind == Resources::Database::Kind::ConstantBuffer)
             event.constant_buffers.push_back({.stage = ShaderStage(stage), .slot = request.slot, .id = entry.name, .size = entry.size, .space = space, .luma_name = entry.name});
-         else if (entry.kind == Resources::Database::Kind::Texture)
-            event.shader_resources.push_back({.slot = request.slot, .resource = {.id = entry.name, .type = "Luma texture", .debug_name = entry.name}, .space = space});
+         else if (Resources::Database::IsTexture(entry.kind))
+            event.shader_resources.push_back({.slot = request.slot, .resource = {.id = entry.name, .type = entry.kind == Resources::Database::Kind::Texture ? "Luma texture" : "Luma runtime texture", .debug_name = entry.name}, .space = space});
       }
    }
 }

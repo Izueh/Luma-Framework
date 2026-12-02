@@ -161,6 +161,8 @@ struct DeviceState
    bool captured_mvs = false;
    bool captured_hudless = false;
    bool captured_ui = false;
+   // Display composition's (SetComposedHudless), for one present
+   ComPtr<ID3D12Resource> composed_hudless;
    bool dynamic_resolution = false;
    FrameConstants pending_constants;
    std::optional<Session> session;
@@ -416,6 +418,18 @@ void CaptureHudless(ID3D12GraphicsCommandList* list, ID3D12Resource* hudless, D3
    state.captured_ui = CopySnapshot(found.device.Get(), list, state.ui, ui, ui_state);
 }
 
+void SetComposedHudless(ID3D12Device* device, ID3D12Resource* hudless)
+{
+   if (!ShouldGenerate() || !device)
+      return;
+   DeviceState* state = Hooks::Lifetime::GetState<DeviceState>(device);
+   if (!state)
+      return;
+   std::scoped_lock lock(state->mutex);
+   if (!state->released)
+      state->composed_hudless = hudless;
+}
+
 std::expected<ComPtr<IDXGISwapChain1>, HRESULT> D3D12::CreateSwapchain(const SwapchainRequest& request)
 {
    if (!IsSelected())
@@ -504,7 +518,7 @@ void D3D12::BeginPresent(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain, b
                                     .constants = state->pending_constants,
                                     .depth = get(state->captured_depth, state->depth),
                                     .motion_vectors = get(state->captured_mvs, state->motion_vectors),
-                                    .hudless = get(state->captured_hudless, state->hudless),
+                                    .hudless = state->captured_hudless ? get(true, state->hudless) : state->composed_hudless.Get(),
                                     .ui = get(state->captured_ui, state->ui),
                                     .hdr = hdr,
                                  });
@@ -512,6 +526,7 @@ void D3D12::BeginPresent(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain, b
    state->captured_mvs = false;
    state->captured_hudless = false;
    state->captured_ui = false;
+   state->composed_hudless.Reset();
    state->dynamic_resolution = false;
 }
 
@@ -573,6 +588,7 @@ void D3D12::SuspendSwapchain(ID3D12CommandQueue* queue, IDXGISwapChain* swapchai
    state->captured_mvs = false;
    state->captured_hudless = false;
    state->captured_ui = false;
+   state->composed_hudless.Reset();
 }
 
 bool D3D12::OwnsSwapchain(IDXGISwapChain* swapchain)

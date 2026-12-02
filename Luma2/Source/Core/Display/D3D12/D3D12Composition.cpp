@@ -276,7 +276,7 @@ void WaitIdle(Renderer& renderer)
    Wait(renderer, renderer.fence_value);
 }
 
-bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target, const Pass& pass)
+bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target, const Pass& pass, D3D12_RESOURCE_STATES source_state)
 {
    const D3D12_RESOURCE_DESC target_desc = target->GetDesc();
    const Pipeline* pipeline = GetPipeline(renderer, target_desc.Format);
@@ -340,8 +340,10 @@ bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target,
    }
    else
    {
-      barriers = {Transition(target, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET),
-         Transition(source, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)};
+      barriers = {Transition(target, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET)};
+      // A source already readable by pixel shaders stays where it is
+      if ((source_state & D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) == 0)
+         barriers.push_back(Transition(source, source_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
    }
    list->ResourceBarrier(UINT(barriers.size()), barriers.data());
 
@@ -363,7 +365,8 @@ bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target,
    for (D3D12_RESOURCE_BARRIER& barrier : barriers)
       std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
    barriers[0].Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
-   barriers[1].Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
+   if (barriers.size() > 1)
+      barriers[1].Transition.StateAfter = in_place ? D3D12_RESOURCE_STATE_COMMON : source_state;
    list->ResourceBarrier(UINT(barriers.size()), barriers.data());
    list->Close();
 

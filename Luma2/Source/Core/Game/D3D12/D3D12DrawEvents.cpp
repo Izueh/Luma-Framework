@@ -287,11 +287,12 @@ bool Game::DrawFullscreenToEntry(const Game::D3D12::Call& call, uint64_t vertex_
    call.list->SetPipelineState(pso.Get());
    call.list->DrawInstanced(4, 1, 0, 0);
 
+   constexpr D3D12_RESOURCE_STATES after_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
    D3D12_RESOURCE_BARRIER to_srv = {};
    to_srv.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-   to_srv.Transition = {target, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE};
+   to_srv.Transition = {target, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_RENDER_TARGET, after_state};
    call.list->ResourceBarrier(1, &to_srv);
-   Luma::Resources::Database::D3D12::SetManagedState(device.Get(), target_entry_hash, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+   Luma::Resources::Database::D3D12::SetManagedState(device.Get(), target_entry_hash, after_state);
 
    Luma::Resources::Database::D3D12::RestoreListState(call.list);
    return true;
