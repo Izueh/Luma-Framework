@@ -10,8 +10,8 @@
 
 #include <cstdint>
 
-// The shader files in the Shaders roots, and what each is from its place and name. Nothing under Includes/ or
-// Includes/ is compiled on its own.
+// The shader files in the Shaders roots, and what each is from its place and name. Nothing under Includes/ is compiled on
+// its own.
 namespace Luma {
 namespace Shaders {
 namespace Files {
@@ -19,7 +19,7 @@ enum class Kind : uint8_t
 {
    // "Name_0x12345678.ps_5_0.hlsl": replaces the game shaders of its hashes
    Replacement,
-   // "Luma_Name.hlsl" (or any file under Luma/): Luma's own shaders, the programs its declaration lines name
+   // "Luma_Name.hlsl" (or any file under Core/): Luma's own shaders, the programs its declaration lines name
    Custom,
 };
 

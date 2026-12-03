@@ -82,8 +82,8 @@ std::optional<File> Parse(std::string_view path, std::span<const Redirect> decla
    ASSERT_ONCE_MSG(!is_luma || !has_hash, "Luma's own shaders start with \"Luma_\" and have no hash, a replacement doesn't start with it");
 
    File file = {.path = std::string(path), .name = std::string(name)};
-   // Luma's passes, by their name: anything under Luma/, or a game's "Luma_" file
-   if (StartsWithIgnoreCase(path, "Luma/") || (is_luma && !has_hash))
+   // Luma's passes, by their name: anything under Core/, or a game's "Luma_" file
+   if (StartsWithIgnoreCase(path, "Core/") || (is_luma && !has_hash))
    {
       file.kind = Kind::Custom;
       return file;
