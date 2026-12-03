@@ -2,6 +2,7 @@
 #include "D3D12QueryPool.hpp"
 #include "LevelStreamingCache.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cfloat>
@@ -14,6 +15,7 @@
 #include <shared_mutex>
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include <wrl/client.h>
 
@@ -227,11 +229,81 @@ void UpdateLumaInstanceDataCB(CB::LumaInstanceData& data, const GameDeviceData* 
    data.GameData.HudlessDrawn = game_data->hudless_drawn.load(std::memory_order_relaxed) ? 1u : 0u;
 }
 
+constexpr std::array<Engine::UE::Console::CVar, 9> STREAMING_CVARS = {{
+   {L"r.Streaming.AmortizeCPUToGPUCopy", int32_t(1)},
+   {L"r.Streaming.MaxNumTexturesToStreamPerFrame", int32_t(4)},
+   {L"r.Streaming.NumStaticComponentsProcessedPerFrame", int32_t(10)},
+   {L"r.NumBufferedOcclusionQueries", int32_t(4), Engine::UE::Console::ApplyMode::AtLeast},
+   {L"s.ForceGCAfterLevelStreamedOut", int32_t(0)},
+   {L"s.LevelStreamingActorsUpdateTimeLimit", 2.0f},
+   {L"s.UnregisterComponentsTimeLimit", 1.0f},
+   {L"s.LevelStreamingComponentsRegistrationGranularity", int32_t(5)},
+   {L"s.LevelStreamingComponentsUnregistrationGranularity", int32_t(5)},
+}};
+
+int32_t ComputeStreamingPoolMb(uint64_t vram_budget_mb, int32_t current_pool_mb)
+{
+   if (vram_budget_mb == 0)
+      return current_pool_mb;
+
+   double target = 0.0;
+   if (vram_budget_mb <= 4096)
+      target = double(vram_budget_mb) * 0.50;
+   else if (vram_budget_mb <= 8192)
+      target = double(vram_budget_mb) * 0.55;
+   else
+   {
+      // Leave at least 3.5 GB (or 35% of budget) for render targets, DLSS/FG, OS, and non-streaming textures
+      const double by_fraction = double(vram_budget_mb) * 0.65;
+      const double by_reserve = double(vram_budget_mb) - 3584.0;
+      target = std::min(by_fraction, by_reserve);
+   }
+
+   int32_t computed = int32_t(std::floor(target / 64.0) * 64.0);
+   computed = std::clamp(computed, 1024, 10240);
+   return std::max(computed, current_pool_mb);
+}
+
+void ApplyStreamingCVars()
+{
+   if (!Engine::UE::Console::GetManager())
+      return;
+
+   const int32_t current_pool = Engine::UE::Console::GetInt(L"r.Streaming.PoolSize").value_or(0);
+   uint64_t vram_budget_mb = 0;
+   int32_t target_pool = 0;
+   if (const auto mem = System::DXGI::QueryVideoMemory())
+   {
+      vram_budget_mb = mem->budget_mb;
+      target_pool = ComputeStreamingPoolMb(mem->budget_mb, current_pool);
+   }
+
+   std::vector<Engine::UE::Console::CVar> cvars;
+   cvars.reserve(STREAMING_CVARS.size() + 4);
+   if (target_pool > 0)
+   {
+      cvars.push_back({L"r.Streaming.UseFixedPoolSize", int32_t(0)});
+      cvars.push_back({L"r.Streaming.LimitPoolSizeToVRAM", int32_t(0)});
+      cvars.push_back({L"r.Streaming.PoolSize", target_pool});
+   }
+   const int32_t effective_pool = target_pool > 0 ? target_pool : current_pool;
+   const float hidden_scale = effective_pool >= 6144 ? 1.0f : 0.75f;
+   cvars.push_back({L"r.Streaming.HiddenPrimitiveScale", hidden_scale});
+   cvars.insert(cvars.end(), STREAMING_CVARS.begin(), STREAMING_CVARS.end());
+
+   const Engine::UE::Console::ApplyResult result = Engine::UE::Console::Apply(cvars);
+   if (result.applied > 0)
+   {
+      Log::Info("FF7R: applied {} streaming/stutter cvars (VRAM budget {} MB, PoolSize {} -> {} MB)",
+         result.applied, vram_budget_mb, current_pool, target_pool);
+   }
+}
+
 void OnInitSwapchain(Device device)
 {
-   static std::once_flag ue_stutter_once;
-   std::call_once(ue_stutter_once, [] {
-      Engine::UE::ApplyStutterFixes();
+   static std::once_flag ue_init_once;
+   std::call_once(ue_init_once, [] {
+      ApplyStreamingCVars();
       Engine::UE::ApplyResolutionControls();
       Engine::UE::ApplyNativeConsole();
       FF7R::LevelStreamingCache::SetEnabled(Settings::Get<bool>("ResidentLevelCache"));

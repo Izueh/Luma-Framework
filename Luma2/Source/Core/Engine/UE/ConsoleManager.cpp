@@ -9,6 +9,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -110,8 +111,8 @@ std::vector<uintptr_t> FindWideStrings(const ImageLayout& layout, std::wstring_v
             break;
          const auto* candidate = static_cast<const uint8_t*>(match);
          if (std::memcmp(candidate, needle, text.size() * sizeof(wchar_t)) == 0 &&
-             candidate[text.size() * sizeof(wchar_t)] == 0 &&
-             candidate[text.size() * sizeof(wchar_t) + 1] == 0)
+            candidate[text.size() * sizeof(wchar_t)] == 0 &&
+            candidate[text.size() * sizeof(wchar_t) + 1] == 0)
          {
             // Ensure it isn't the suffix of a longer wide string
             const bool starts_clean = candidate < section.begin + 2 || (candidate[-2] == 0 && candidate[-1] == 0);
@@ -440,6 +441,48 @@ bool SetFloat(std::wstring_view name, float value)
    std::atomic_ref<int32_t>(slots[0]).store(bits, std::memory_order_relaxed);
    std::atomic_ref<int32_t>(slots[1]).store(bits, std::memory_order_relaxed);
    return true;
+}
+
+ApplyResult Apply(std::span<const CVar> cvars)
+{
+   ApplyResult result;
+   if (cvars.empty() || !GetManager())
+      return result;
+
+   auto apply_typed = [](std::wstring_view name, auto target, ApplyMode mode, auto getter, auto setter) -> bool {
+      const auto prev = getter(name);
+      if (!prev)
+         return false;
+      if (mode == ApplyMode::AtLeast && *prev >= target)
+         return false;
+      if (mode == ApplyMode::AtMost && *prev <= target)
+         return false;
+      if (!setter(name, target))
+         return false;
+      if constexpr (std::is_same_v<decltype(target), int32_t>)
+         Log::Info("UE::Console: {} {} -> {}", Utils::Strings::ToUtf8(name), *prev, target);
+      else
+         Log::Info("UE::Console: {} {:.2f} -> {:.2f}", Utils::Strings::ToUtf8(name), *prev, target);
+      return true;
+   };
+
+   for (const CVar& cvar : cvars)
+   {
+      if (cvar.name.empty())
+         continue;
+      result.attempted++;
+      const bool updated = std::visit(
+         [&](auto target) {
+            if constexpr (std::is_same_v<decltype(target), int32_t>)
+               return apply_typed(cvar.name, target, cvar.mode, &GetInt, &SetInt);
+            else
+               return apply_typed(cvar.name, target, cvar.mode, &GetFloat, &SetFloat);
+         },
+         cvar.value);
+      if (updated)
+         result.applied++;
+   }
+   return result;
 }
 } // namespace Console
 } // namespace UE
