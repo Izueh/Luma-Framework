@@ -283,6 +283,10 @@ void Parse(Recipe& recipe)
    }
    recipe.error.clear();
    recipe.content = Utils::Hash::Name(*text);
+   recipe.luma_space.reset();
+   const auto& env_map = std::visit([](const auto& r) -> const std::unordered_map<std::string, dxp::PrimitiveValue>& { return r->GetEnv(); }, *recipe.parsed);
+   if (const auto it = env_map.find(std::string(LUMA_SPACE)); it != env_map.end())
+      recipe.luma_space = it->second;
 }
 
 // The recipe files under Recipes/SM5 and Recipes/SM6: each model root for any stage, its stage folders for one.
