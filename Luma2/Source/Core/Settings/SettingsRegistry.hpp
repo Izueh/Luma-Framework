@@ -78,18 +78,18 @@ using Source = std::variant<Sources::Value, Sources::Binding, Sources::Define, S
 // Who registered a setting, by the call it used. The settings view and the TOML file group by it.
 enum class Kind : uint8_t
 {
-   Game, // Settings::Register: [<Category>] in the file
-   Luma, // Core's own: [Luma.<Category>]
+   Game, // Settings::Register: [Game.<Category>] in the file
+   Luma, // Core's own: [Luma.<Module>] (or [Luma] for top-level keys)
    Define, // A shader define, Luma's or the game's (Game::Shaders::AddDefine): [Defines], by the define's name
    Recipe, // A recipe's switch or environment value (Shaders::Patching): [Recipes."<identity>"]
-   Development, // The dev sliders and Development tools: [Development], in the settings view's Development Settings section
+   Development, // The dev sliders and Development tools: [Development] / [Development.<Module>], in the Development tab
 };
 
 // Declare as static arrays: the registry doesn't copy the strings. The value lives in the registry.
 struct Setting
 {
    // Unique across categories. Luma's own start with "Luma.", defines' with "Defines.", which games don't use. In the file, the
-   // table's prefix isn't repeated: "Luma.Overlay.Key" is Key in [Luma.Overlay], "Defines.UI_DRAW_TYPE" UI_DRAW_TYPE in [Defines].
+   // dotted hierarchy maps to nested tables: "Luma.Overlay.Key" is Key in [Luma.Overlay], "Defines.UI_DRAW_TYPE" UI_DRAW_TYPE in [Defines].
    std::string_view key;
    std::string_view label;
    std::string_view tooltip;

@@ -114,8 +114,6 @@ inline constexpr Id<float> UE_DRS_MAX_SCALE = {"Luma.Resolution.MaxScale"};
 inline constexpr Id<bool> UE_CONSOLE = {"Luma.UnrealEngine.Console"};
 // Compiles the shaders as soon as a define changes
 inline constexpr Id<bool> AUTO_COMPILE = {"Luma.Shaders.AutoCompile"};
-// Startup shader compilation mode: 0 = Synchronous (all sync on device creation), 1 = Hybrid (Core sync, game async)
-inline constexpr Id<Settings::EnumIndex> COMPILE_MODE = {"Luma.Shaders.CompileMode"};
 // Development and Test builds: writes the game's shaders to Luma/Dump
 inline constexpr Id<bool> DUMP_SHADERS = {"Luma.Development.DumpShaders"};
 // Development builds: D3D11/D3D12 debug layer, from the game's next start

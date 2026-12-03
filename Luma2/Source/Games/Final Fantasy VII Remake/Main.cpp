@@ -159,6 +159,7 @@ uint64_t FindPostProcessSceneShader(uint32_t hash)
          return permutation.scene_shader;
    return 0;
 }
+
 constexpr std::array<uint32_t, 1> SHADER_HASHES_DOWNSAMPLE_BLOOM_2 = {0xA77F0B56};
 constexpr std::array<uint32_t, 2> SHADER_HASHES_UPSCALE_BLOOM = {0xD9E87012, 0x46727E9A};
 constexpr std::array<uint32_t, 2> SHADER_HASHES_BLUR_BLOOM = {0xCCD7FA05, 0x69467442};
@@ -1000,7 +1001,6 @@ void Luma::Game::Init()
       .textures = {.load = true},
       .samplers = {.upgrade = true},
       .scaling = {.mode = Resources::Scaling::Mode::ViewportsOnly},
-      .shaders = {.compile_mode = Shaders::CompileMode::Hybrid},
       .swapchain = {.mode = Display::Swapchain::Mode::Mirror, .hdr_output = Display::Swapchain::OutputMode::Hdr10},
       .composition = {
          .post_process_space = 1,

@@ -1,5 +1,6 @@
 #include "Utils/Toml.hpp"
 
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 
@@ -43,11 +44,17 @@ void WriteTable(std::string& text, const std::string& path, const Table& table)
    {
       if (!value.is_object())
          continue;
+      const Table& child_table = value.get_object();
       const std::string child_path = path.empty() ? FormatKey(key) : std::format("{}.{}", path, FormatKey(key));
-      if (!text.empty())
-         text += '\n';
-      text += std::format("[{}]\n", child_path);
-      WriteTable(text, child_path, value.get_object());
+      const bool has_direct_values = child_table.empty() ||
+         std::ranges::any_of(child_table, [](const auto& entry) { return !entry.second.is_object(); });
+      if (has_direct_values)
+      {
+         if (!text.empty())
+            text += '\n';
+         text += std::format("[{}]\n", child_path);
+      }
+      WriteTable(text, child_path, child_table);
    }
 }
 } // namespace

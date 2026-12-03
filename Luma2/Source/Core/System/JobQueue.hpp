@@ -23,9 +23,18 @@ enum class Priority : uint8_t
    Low,
 };
 
+enum class Concurrency : uint8_t
+{
+   Background, // Respects WorkerThreads (SetThreadCount) and runs pool workers at below-normal priority
+   Burst, // Temporarily raises the pool cap to max(WorkerThreads, hardware_concurrency) at normal priority (for synchronous startup)
+};
+
 // `work` runs on a worker, `done` on the presenting thread at the first present after the work finished. Any thread. A job that
 // calls the graphics API opens a Hooks::Scope::Guard in `work`.
 void Queue(std::string name, std::function<void()> work, std::function<Outcome()> done, Priority priority = Priority::Normal);
+// Runs `body(0..count-1)` across the pool and the calling thread, returning once all items finish.
+// Safe to call from inside a Queue() job even when WorkerThreads == 1 (the calling thread participates).
+void ParallelFor(size_t count, const std::function<void(size_t)>& body, Concurrency concurrency = Concurrency::Background);
 // From inside a job's work, for that job
 void SetProgress(uint32_t done, uint32_t total);
 // Presenting thread: the `done` of the jobs whose work finished

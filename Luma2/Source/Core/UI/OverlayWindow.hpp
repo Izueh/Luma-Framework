@@ -10,8 +10,8 @@ namespace Luma {
 namespace UI {
 enum class SettingsTab : uint8_t
 {
-   Settings, // General (Luma.Enabled/Hotkey) + Display + Game (+ Release/Test fallback categories)
-   Framework, // Development builds: Swapchain, ReShade, Shader Defines, Recipes, Advanced/Resources
+   Settings, // Upscaling, Frame Generation, Display, Resolution, Game categories, and non-dev Recipes
+   Framework, // Development: "Framework" tab; Test/Release: "Advanced Settings" tab (Swapchain, ReShade, Shader Defines, etc.)
    Overlay, // Overlay appearance, keybind, and layout reset
    Development, // Development builds: dev-only settings and game development panel
 };

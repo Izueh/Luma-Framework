@@ -114,9 +114,30 @@ std::string_view WithoutPrefix(std::string_view key, std::string_view prefix)
    return key;
 }
 
-// Where a setting is in the file, by its kind: a game's in [<Category>], Luma's in [Luma.<Category>] ([Luma] for its "Luma"
-// category), defines in [Defines] by their name, recipes in [Recipes."<identity>"], development ones in [Development]. The key leaves out
-// what the table already says: "Luma.Overlay.Key" is Key in [Luma.Overlay].
+std::vector<std::string_view> SplitKey(std::string_view dotted)
+{
+   std::vector<std::string_view> parts;
+   while (!dotted.empty())
+   {
+      const size_t dot = dotted.find('.');
+      if (dot == std::string_view::npos)
+      {
+         parts.push_back(dotted);
+         break;
+      }
+      if (dot > 0)
+         parts.push_back(dotted.substr(0, dot));
+      dotted.remove_prefix(dot + 1);
+   }
+   return parts;
+}
+
+// Where a setting is in the file, by its kind and module hierarchy:
+// - Game settings in [Game.<Category>] (and any further dot-separated sub-tables)
+// - Luma settings by dotted key path: "Luma.Enabled" -> [Luma] Enabled, "Luma.FG.Type" -> [Luma.FG] Type
+// - Defines in [Defines] by their name
+// - Recipes in [Recipes."<identity>"]
+// - Development settings by dotted module path under [Development]: "Luma.Development.FG.XeSSFG.DebugView" -> [Development.FG.XeSSFG] DebugView
 struct Place
 {
    std::vector<std::string_view> tables;
@@ -130,10 +151,19 @@ Place GetPlace(const Setting& setting)
    {
    case Kind::Luma:
    {
-      const std::string_view key = WithoutPrefix(setting.key, "Luma");
-      if (category == "Luma")
-         return {{"Luma"}, key};
-      return {{"Luma", category}, WithoutPrefix(key, category)};
+      const std::vector<std::string_view> parts = SplitKey(setting.key);
+      if (parts.size() >= 2 && parts.front() == "Luma")
+         return {{parts.begin(), parts.end() - 1}, parts.back()};
+      if (parts.size() >= 2)
+      {
+         std::vector<std::string_view> tables = {"Luma"};
+         tables.insert(tables.end(), parts.begin(), parts.end() - 1);
+         return {std::move(tables), parts.back()};
+      }
+      std::vector<std::string_view> tables = {"Luma"};
+      if (category != "Luma")
+         tables.push_back(category);
+      return {std::move(tables), parts.empty() ? setting.key : parts.back()};
    }
    case Kind::Define:
    {
@@ -147,8 +177,26 @@ Place GetPlace(const Setting& setting)
          return {{"Recipes", recipe->identity}, recipe->env.empty() ? std::string_view("Enabled") : recipe->env};
       return {{"Recipes"}, WithoutPrefix(setting.key, "Recipes")};
    }
-   case Kind::Development: return {{"Development"}, WithoutPrefix(WithoutPrefix(setting.key, "Luma"), "Development")};
-   default: return {{category}, WithoutPrefix(setting.key, category)};
+   case Kind::Development:
+   {
+      std::vector<std::string_view> parts = SplitKey(WithoutPrefix(setting.key, "Luma"));
+      if (parts.empty())
+         return {{"Development"}, setting.key};
+      if (parts.front() != "Development")
+         parts.insert(parts.begin(), "Development");
+      if (parts.size() == 1)
+         return {{"Development"}, parts.back()};
+      return {{parts.begin(), parts.end() - 1}, parts.back()};
+   }
+   default:
+   {
+      std::vector<std::string_view> tables = {"Game", category};
+      const std::vector<std::string_view> parts = SplitKey(WithoutPrefix(setting.key, category));
+      if (parts.empty())
+         return {std::move(tables), setting.key};
+      tables.insert(tables.end(), parts.begin(), parts.end() - 1);
+      return {std::move(tables), parts.back()};
+   }
    }
 }
 

@@ -15,22 +15,10 @@
 
 // FXC (D3DCompiler_47.dll) for DXBC targets ("ps_5_0", "ps_5_1") and DXC (dxcompiler.dll + dxil.dll) for DXIL targets
 // ("ps_6_0".."lib_6_8"), both loaded on first use. Files and their #include lines are named from the Shaders root
-// ("Includes/Color/Color.hlsl") and found through `roots`, the first holding them winning. FXC is used by one thread at a
-// time (it isn't thread safe): each FXC call takes the Lock for its duration.
+// ("Includes/Color/Color.hlsl") and found through `roots`, the first holding them winning. Both FXC and DXC are thread-safe.
 namespace Luma {
 namespace Shaders {
 namespace Compiler {
-// Held while FXC, or an interface it returned (a reflector), is in use. Recursive: a caller that uses the reflector `Reflect`
-// gave it holds one across that use, and releases the reflector before it ends. Nothing else is locked while it's held.
-class Lock
-{
-public:
-   Lock();
-   ~Lock();
-   Lock(const Lock&) = delete;
-   Lock& operator=(const Lock&) = delete;
-};
-
 struct DxcStatus
 {
    bool loaded = false;

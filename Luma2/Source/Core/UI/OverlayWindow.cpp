@@ -50,9 +50,7 @@ using Widgets::Tone;
 enum class Tab : uint8_t
 {
    Settings,
-#if DEVELOPMENT
    Framework,
-#endif
    Overlay,
 #if DEVELOPMENT
    Development,
@@ -597,9 +595,7 @@ bool IsTabVisible(Tab tab)
    switch (tab)
    {
    case Tab::Settings: return !CollectSettingsSections(SettingsTab::Settings).empty() || Game::Registry::GetPanels().settings != nullptr;
-#if DEVELOPMENT
    case Tab::Framework: return !CollectSettingsSections(SettingsTab::Framework).empty();
-#endif
    case Tab::Overlay: return true;
 #if DEVELOPMENT
    case Tab::Development: return !CollectSettingsSections(SettingsTab::Development).empty() || Game::Registry::GetPanels().development != nullptr;
@@ -632,6 +628,8 @@ void DrawTabBar()
       TabItem{Tab::Settings, "Settings", Icons::SLIDERS},
 #if DEVELOPMENT
       TabItem{Tab::Framework, "Framework", Icons::TOOLS},
+#else
+      TabItem{Tab::Framework, "Advanced Settings", Icons::TOOLS},
 #endif
       TabItem{Tab::Overlay, "Overlay", Icons::OVERLAY},
 #if DEVELOPMENT
@@ -693,9 +691,7 @@ void DrawContent()
    switch (current_tab)
    {
    case Tab::Settings: DrawSettingsTab(SettingsTab::Settings); break;
-#if DEVELOPMENT
    case Tab::Framework: DrawSettingsTab(SettingsTab::Framework); break;
-#endif
    case Tab::Overlay: DrawSettingsTab(SettingsTab::Overlay); break;
 #if DEVELOPMENT
    case Tab::Development: DrawSettingsTab(SettingsTab::Development); break;
@@ -771,14 +767,18 @@ std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab)
    {
       std::vector<SettingsSection> framework;
       SettingsSection defines = {"Shader Defines", {}, Role::Defines, false};
+#if DEVELOPMENT
       SettingsSection recipes = {"Recipes", {}, Role::Settings, false};
+#endif
       Settings::ForEach([&](const Settings::Setting& setting, const Settings::Value&) {
+#if DEVELOPMENT
          // Recipes remain toggleable in Framework even when not exposed as user/game settings
          if (setting.kind == Settings::Kind::Recipe)
          {
             recipes.settings.push_back(&setting);
             return;
          }
+#endif
          if (!IsShown(setting))
             return;
          const std::string_view category = Settings::GetCategory(setting);
@@ -801,23 +801,20 @@ std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab)
       for (SettingsSection& section : framework)
          append(section);
       append(defines);
+#if DEVELOPMENT
       append(recipes);
+#endif
       return sections;
    }
 
    // SettingsTab::Settings: Upscaling + Frame Generation + Display + Resolution + Game categories + user/game-exposed Recipes (expanded).
    // Luma.Enabled and Luma.EnabledKey live in the header bar, so no General category is needed.
-   // In non-Development builds (no Framework tab), user/test-visible defines and extra framework settings appear under Advanced Settings.
    SettingsSection upscaling = {"Upscaling", {}, Role::Settings, true};
    SettingsSection frame_generation = {"Frame Generation", {}, Role::Settings, true};
    SettingsSection display = {"Display", {}, Role::Settings, true};
    SettingsSection resolution = {"Resolution", {}, Role::Settings, true};
    std::vector<SettingsSection> game;
    SettingsSection recipes = {"Recipes", {}, Role::Game, true};
-#if !DEVELOPMENT
-   SettingsSection advanced = {"Advanced Settings", {}, Role::Defines, false};
-   std::vector<SettingsSection> extra;
-#endif
    Settings::ForEach([&](const Settings::Setting& setting, const Settings::Value&) {
       if (!IsShown(setting))
          return;
@@ -841,17 +838,7 @@ std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab)
             display.settings.push_back(&setting);
          else if (category == "Resolution")
             resolution.settings.push_back(&setting);
-#if !DEVELOPMENT
-         else if (setting.key == Settings::Core::AUTO_COMPILE.key)
-            advanced.settings.insert(advanced.settings.begin(), &setting);
-         else if (category != "Luma" && category != "Overlay")
-            add(extra, category, Role::Settings, false, &setting);
-#endif
       }
-#if !DEVELOPMENT
-      else if (setting.kind == Settings::Kind::Define)
-         advanced.settings.push_back(&setting);
-#endif
    });
    append(upscaling);
    append(frame_generation);
@@ -860,13 +847,6 @@ std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab)
    for (SettingsSection& section : game)
       append(section);
    append(recipes);
-#if !DEVELOPMENT
-   if (std::ranges::none_of(advanced.settings, [](const Settings::Setting* setting) { return setting->kind == Settings::Kind::Define; }))
-      advanced.settings.clear();
-   append(advanced);
-   for (SettingsSection& section : extra)
-      append(section);
-#endif
    return sections;
 }
 

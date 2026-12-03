@@ -46,6 +46,7 @@ struct State
    // One environment per priority, the Priority's value indexing them
    TP_CALLBACK_ENVIRON environments[2] = {};
    std::atomic<uint32_t> threads = 1;
+   std::atomic<uint32_t> burst_count = 0;
 };
 
 // Leaked: a worker may still be running while the dll unloads
@@ -58,10 +59,20 @@ State& GetState()
 // The job this worker is running
 thread_local Job* current_job = nullptr;
 
+uint32_t GetBurstThreadCount(const State& state)
+{
+   return std::max(state.threads.load(std::memory_order_relaxed), std::max(1u, std::thread::hardware_concurrency()));
+}
+
 void ApplyThreadCount(State& state)
 {
    if (PTP_POOL pool = state.pool.load(std::memory_order_acquire))
-      SetThreadpoolThreadMaximum(pool, state.threads.load(std::memory_order_relaxed));
+   {
+      const uint32_t limit = state.burst_count.load(std::memory_order_acquire) > 0
+         ? GetBurstThreadCount(state)
+         : state.threads.load(std::memory_order_relaxed);
+      SetThreadpoolThreadMaximum(pool, limit);
+   }
 }
 
 void CreatePool(State& state)
@@ -121,6 +132,98 @@ void Queue(std::string name, std::function<void()> work, std::function<Outcome()
       return;
    // No pool: never joined, like the MCP server's
    std::thread([job] { Run(nullptr, job); }).detach();
+}
+
+namespace {
+struct ParallelContext
+{
+   const std::function<void(size_t)>* body = nullptr;
+   size_t count = 0;
+   std::atomic<size_t> next = 0;
+   bool burst = false;
+};
+
+void RunParallelSlice(ParallelContext& ctx)
+{
+   for (;;)
+   {
+      const size_t i = ctx.next.fetch_add(1, std::memory_order_relaxed);
+      if (i >= ctx.count)
+         return;
+      (*ctx.body)(i);
+   }
+}
+
+void CALLBACK RunParallelWork(PTP_CALLBACK_INSTANCE, void* context, PTP_WORK)
+{
+   auto* ctx = static_cast<ParallelContext*>(context);
+   SetThreadPriority(GetCurrentThread(), ctx->burst ? THREAD_PRIORITY_NORMAL : THREAD_PRIORITY_BELOW_NORMAL);
+   RunParallelSlice(*ctx);
+}
+
+struct BurstGuard
+{
+   State& state;
+   bool active = false;
+
+   BurstGuard(State& state_, bool enable) : state(state_), active(enable)
+   {
+      if (active)
+      {
+         state.burst_count.fetch_add(1, std::memory_order_acq_rel);
+         ApplyThreadCount(state);
+      }
+   }
+
+   ~BurstGuard()
+   {
+      if (active)
+      {
+         state.burst_count.fetch_sub(1, std::memory_order_acq_rel);
+         ApplyThreadCount(state);
+      }
+   }
+
+   BurstGuard(const BurstGuard&) = delete;
+   BurstGuard& operator=(const BurstGuard&) = delete;
+};
+} // namespace
+
+void ParallelFor(size_t count, const std::function<void(size_t)>& body, Concurrency concurrency)
+{
+   if (count == 0)
+      return;
+   if (count == 1)
+   {
+      body(0);
+      return;
+   }
+   State& state = GetState();
+   std::call_once(state.pool_created, &CreatePool, std::ref(state));
+   const bool burst = concurrency == Concurrency::Burst;
+   const BurstGuard burst_guard(state, burst);
+   const uint32_t max_workers = burst ? GetBurstThreadCount(state) : state.threads.load(std::memory_order_relaxed);
+   const size_t workers = std::min<size_t>(count, std::max<size_t>(1, max_workers));
+   if (workers <= 1 || !state.pool.load(std::memory_order_acquire))
+   {
+      for (size_t i = 0; i < count; i++)
+         body(i);
+      return;
+   }
+
+   ParallelContext ctx{&body, count, 0, burst};
+   PTP_WORK work = CreateThreadpoolWork(&RunParallelWork, &ctx, &state.environments[size_t(Priority::Normal)]);
+   if (!work)
+   {
+      for (size_t i = 0; i < count; i++)
+         body(i);
+      return;
+   }
+   for (size_t w = 1; w < workers; w++)
+      SubmitThreadpoolWork(work);
+   RunParallelSlice(ctx);
+   WaitForThreadpoolWorkCallbacks(work, TRUE);
+   CloseThreadpoolWork(work);
 }
 
 void SetProgress(uint32_t done, uint32_t total)

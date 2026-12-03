@@ -28,8 +28,6 @@ using Settings::Sources::Define;
 
 constexpr std::string_view CATEGORY = "Shader Defines";
 
-constexpr std::array<std::string_view, 2> COMPILE_MODES = {"Synchronous", "Hybrid"};
-
 const std::array SETTINGS = {
    Setting{
       .key = Settings::Core::AUTO_COMPILE.key,
@@ -41,18 +39,6 @@ const std::array SETTINGS = {
 #else
       .default_value = true,
 #endif
-      .is_visible = &Shaders::IsSupported,
-   },
-   Setting{
-      .key = Settings::Core::COMPILE_MODE.key,
-      .label = "Startup Compilation",
-      .tooltip = "Synchronous - All shaders compile synchronously on device creation (Luma 1.0 behavior; avoids unreplaced frames at startup).\n"
-                 "Hybrid - Core shaders (display composition, copy) compile synchronously so the first frame is never black; game shaders compile asynchronously.",
-      .category = "Shaders",
-      .visibility = Visibility::Test,
-      .default_value = Settings::EnumIndex{0},
-      .enum_labels = COMPILE_MODES,
-      .requires_restart = &Settings::ChangedSinceLaunch,
       .is_visible = &Shaders::IsSupported,
    },
 };

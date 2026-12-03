@@ -87,8 +87,6 @@ void SetInfo(const Info& info);
 // Shaders. The spans and strings must outlive Luma (static arrays, literals), but AddDefine's.
 namespace Shaders {
 namespace Defines = Luma::Shaders::Defines;
-using CompileMode = Luma::Shaders::CompileMode;
-using Options = Luma::Shaders::Options;
 
 // In the dev tools, and for a draw callback's hash list
 void SetDebugName(std::string_view name, std::span<const uint32_t> hashes);
@@ -140,8 +138,6 @@ struct Options
    Luma::Resources::Chains::Options chains;
    // Resolution scaling for mirrors, viewports, scissors and copies
    Luma::Resources::Scaling::Options scaling;
-   // Startup shader compilation mode (default of Luma.Shaders.CompileMode)
-   Luma::Shaders::Options shaders;
    // The game's own bytecode patches (recipes are files in the Recipes folder)
    Luma::Shaders::Patching::Options patching;
    // How Luma presents: Mirror (the game draws to Luma's buffers) or in place, the HDR output mode, borderless

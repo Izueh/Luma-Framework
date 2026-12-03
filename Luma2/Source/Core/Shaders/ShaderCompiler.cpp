@@ -47,9 +47,6 @@ Library library;
 std::once_flag load_once;
 DxcLibrary dxc_library;
 std::once_flag dxc_load_once;
-// FXC is used by one thread at a time: it isn't thread safe. Recursive, so a caller holds a Lock across the use of
-// the reflector it got. Innermost: nothing else is locked while it's held, and each call holds it only for its own duration.
-std::recursive_mutex fxc_mutex;
 
 uint64_t GetProductVersion(const std::filesystem::path& path)
 {
@@ -513,16 +510,6 @@ DxcStatus GetDxcStatus()
    return GetDxc().status;
 }
 
-Lock::Lock()
-{
-   fxc_mutex.lock();
-}
-
-Lock::~Lock()
-{
-   fxc_mutex.unlock();
-}
-
 Preprocessed Preprocess(std::span<const std::filesystem::path> roots, std::string_view file, std::span<const Define> defines, std::string_view target)
 {
    if (IsDxilTarget(target))
@@ -534,8 +521,6 @@ Preprocessed Preprocess(std::span<const std::filesystem::path> roots, std::strin
    const std::string name(file);
    const std::vector<D3D_SHADER_MACRO> macros = GetMacros(defines);
    Include include(roots);
-   // Before the blobs, which are released inside it
-   const Lock lock;
    ComPtr<ID3DBlob> text;
    ComPtr<ID3DBlob> messages;
    const HRESULT result = fxc.preprocess(source.data(), source.size(), name.c_str(), macros.data(), &include, &text, &messages);
@@ -560,7 +545,6 @@ Compiled Compile(std::span<const std::filesystem::path> roots, std::string_view 
    const std::string target_name(target);
    const std::vector<D3D_SHADER_MACRO> macros = GetMacros(defines);
    Include include(roots);
-   const Lock lock;
    ComPtr<ID3DBlob> code;
    ComPtr<ID3DBlob> messages;
    const HRESULT result =
@@ -581,7 +565,6 @@ Compiled Compile(std::span<const std::filesystem::path> roots, std::string_view 
 bool Reflect(std::span<const uint8_t> bytecode, REFIID iid, void** reflector)
 {
    const Library& fxc = GetLibrary();
-   const Lock lock;
    return fxc.reflect && SUCCEEDED(fxc.reflect(bytecode.data(), bytecode.size(), iid, reflector));
 }
 
@@ -619,7 +602,6 @@ std::optional<std::string> Disassemble(std::span<const uint8_t> bytecode)
       return std::string(text->GetStringPointer(), text->GetStringLength());
    }
    const Library& fxc = GetLibrary();
-   const Lock lock;
    ComPtr<ID3DBlob> text;
    if (!fxc.disassemble ||
       FAILED(fxc.disassemble(bytecode.data(), bytecode.size(),
@@ -645,7 +627,6 @@ std::vector<Binding> ReflectConstantBufferBindings(std::span<const uint8_t> byte
       }
       return bindings;
    }
-   const Lock lock;
    ComPtr<ID3D11ShaderReflection> reflector;
    D3D11_SHADER_DESC desc = {};
    if (!Reflect(bytecode, __uuidof(ID3D11ShaderReflection), &reflector) || FAILED(reflector->GetDesc(&desc)))
@@ -676,7 +657,6 @@ std::vector<Binding> ReflectTextureBindings(std::span<const uint8_t> bytecode)
       }
       return bindings;
    }
-   const Lock lock;
    ComPtr<ID3D11ShaderReflection> reflector;
    D3D11_SHADER_DESC desc = {};
    if (!Reflect(bytecode, __uuidof(ID3D11ShaderReflection), &reflector) || FAILED(reflector->GetDesc(&desc)))
@@ -787,7 +767,6 @@ std::vector<ConstantBuffer> ReflectConstantBuffers(std::span<const uint8_t> byte
    if (Container::HasChunk(bytecode, "DXIL"))
       return ReflectDxilConstantBuffers(bytecode);
    std::vector<ConstantBuffer> buffers;
-   const Lock lock;
    ComPtr<ID3D11ShaderReflection> reflector;
    D3D11_SHADER_DESC desc = {};
    if (!Reflect(bytecode, __uuidof(ID3D11ShaderReflection), &reflector) || FAILED(reflector->GetDesc(&desc)))

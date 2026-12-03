@@ -5,6 +5,7 @@
 #include <format>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -202,74 +203,123 @@ void AddReplaced(const std::vector<Files::File>& files)
    }
 }
 
-// Worker thread (or device creation when `core_only` is true). Stops when the device is released.
-Build Run(std::vector<Compiler::Define> defines, Api build_api, const std::weak_ptr<Store>& store, bool core_only = false)
+// Worker threads (all shaders in parallel via System::Jobs). Stops when the device is released.
+Build Run(std::vector<Compiler::Define> defines, Api build_api, const std::weak_ptr<Store>& store, System::Jobs::Concurrency concurrency)
 {
    const std::span<const std::filesystem::path> roots = System::Paths::GetShaderRoots();
    const std::vector<Files::File> files = Files::Scan(roots);
-   if (!core_only)
-      AddReplaced(files);
+   AddReplaced(files);
    Build build;
-   uint32_t total = 0;
+
+   struct Task
+   {
+      bool is_replacement = false;
+      std::string_view file_path;
+      std::string_view file_name;
+      std::string_view target;
+      std::string_view entry;
+      uint32_t hash_value = 0;
+      uint32_t entry_index = 0;
+      std::vector<Compiler::Define> task_defines;
+   };
+
+   struct TaskResult
+   {
+      bool completed = false;
+      Result result;
+      BuildInfo stats;
+   };
+
+   std::vector<Task> tasks;
    for (const Files::File& file : files)
    {
-      if (core_only && (file.kind != Files::Kind::Custom || !file.path.starts_with("Luma/")))
-         continue;
-      total += uint32_t((core_only ? 0 : file.hashes.size()) + file.declarations.size());
-   }
-   uint32_t done = 0;
-   if (!core_only)
-      System::Jobs::SetProgress(done, total);
-
-   if (!core_only)
-   {
-      for (const Files::File& file : files)
+      if (file.kind == Files::Kind::Replacement)
       {
-         if (file.kind != Files::Kind::Replacement)
-            continue;
          for (const Files::Hash& hash : file.hashes)
          {
-            if (store.expired())
-               return build;
-            // The hash being compiled, for a file of several
             std::vector<Compiler::Define> hash_defines = defines;
             hash_defines.push_back({"_" + hash.text, "1"});
-            Result result = Compile(roots, file.path, hash_defines, file.target, build_api, "main", build.info);
-            AddMessages(build.info, file.name, result);
-            build.replacements.push_back({.hash = hash.value,
-               .source = Variants::Source::File,
-               .priority = Variants::FILE_PRIORITY,
-               .file = file.path,
-               .compiled = std::move(result.compiled),
-               .messages = std::move(result.messages),
-               .failed = result.failed});
-            System::Jobs::SetProgress(++done, total);
+            tasks.push_back({
+               .is_replacement = true,
+               .file_path = file.path,
+               .file_name = file.name,
+               .target = file.target,
+               .entry = "main",
+               .hash_value = hash.value,
+               .task_defines = std::move(hash_defines),
+            });
          }
       }
-   }
-
-   for (const Files::File& file : files)
-   {
-      if (core_only && (file.kind != Files::Kind::Custom || !file.path.starts_with("Luma/")))
-         continue;
       for (const Files::Declaration& declared : file.declarations)
       {
          // Registered by Start: a program declared since needs a restart
          const std::optional<uint32_t> entry = Resources::Database::Find(Utils::Hash::Name(declared.name));
          if (!entry)
             continue;
-         if (store.expired())
-            return build;
          std::vector<Compiler::Define> shader_defines = defines;
          if (const std::string_view stage = GetStageDefine(GetStage(declared.target)); !stage.empty())
             shader_defines.push_back({std::string(stage), "1"});
          for (const auto& [name, value] : declared.defines)
             shader_defines.push_back({name, value});
-         Result result = Compile(roots, file.path, shader_defines, declared.target, build_api, declared.entry, build.info);
-         AddMessages(build.info, file.name, result);
-         build.luma_shaders.push_back({*entry, {std::move(result.compiled), std::move(result.messages), result.failed}});
-         if (!core_only)
-            System::Jobs::SetProgress(++done, total);
+         tasks.push_back({
+            .is_replacement = false,
+            .file_path = file.path,
+            .file_name = file.name,
+            .target = declared.target,
+            .entry = declared.entry,
+            .entry_index = *entry,
+            .task_defines = std::move(shader_defines),
+         });
+      }
+   }
+
+   const uint32_t total = uint32_t(tasks.size());
+   System::Jobs::SetProgress(0, total);
+   if (tasks.empty())
+      return build;
+
+   std::vector<TaskResult> results(tasks.size());
+   std::atomic<uint32_t> done{0};
+   const std::thread::id calling_thread = std::this_thread::get_id();
+
+   System::Jobs::ParallelFor(
+      tasks.size(),
+      [&](size_t i) {
+         if (store.expired())
+            return;
+         const Task& task = tasks[i];
+         TaskResult& out = results[i];
+         out.result = Compile(roots, task.file_path, task.task_defines, task.target, build_api, task.entry, out.stats);
+         out.completed = true;
+         const uint32_t finished = done.fetch_add(1, std::memory_order_relaxed) + 1;
+         if (std::this_thread::get_id() == calling_thread)
+            System::Jobs::SetProgress(finished, total);
+      },
+      concurrency);
+
+   for (size_t i = 0; i < tasks.size(); i++)
+   {
+      if (!results[i].completed)
+         continue;
+      const Task& task = tasks[i];
+      TaskResult& out = results[i];
+      build.info.compiled += out.stats.compiled;
+      build.info.cached += out.stats.cached;
+      build.info.failed += out.stats.failed;
+      AddMessages(build.info, task.file_name, out.result);
+      if (task.is_replacement)
+      {
+         build.replacements.push_back({.hash = task.hash_value,
+            .source = Variants::Source::File,
+            .priority = Variants::FILE_PRIORITY,
+            .file = std::string(task.file_path),
+            .compiled = std::move(out.result.compiled),
+            .messages = std::move(out.result.messages),
+            .failed = out.result.failed});
+      }
+      else
+      {
+         build.luma_shaders.push_back({task.entry_index, {std::move(out.result.compiled), std::move(out.result.messages), out.result.failed}});
       }
    }
    return build;
@@ -277,48 +327,46 @@ Build Run(std::vector<Compiler::Define> defines, Api build_api, const std::weak_
 
 enum class BuildMode
 {
-   Async,       // Full build on a worker thread (live reloads)
-   Hybrid,      // Core Luma/ shaders synchronously, then full build asynchronously
+   Async, // Full build on a worker thread (live reloads)
    Synchronous, // All shaders synchronously on device creation (Luma 1.0 behavior)
 };
 
-// Per-process in-memory cache of compiled bytecode (immutable CompiledShader shared_ptrs) keyed by (api, defines, core_only).
+// Per-process in-memory cache of compiled bytecode (immutable CompiledShader shared_ptrs) keyed by (api, defines).
 // Device-specific GPU shader/PSO objects are still created per device inside Publish(), so multi-device engines (e.g. UE4 probe
 // devices) only preprocess/compile once per process. Cleared on Reload() so disk edits are picked up.
 struct ProcessBuildEntry
 {
    Api api = Api::D3D11;
    std::vector<Compiler::Define> defines;
-   bool core_only = false;
    Build build;
 };
 
 std::mutex process_builds_mutex;
 std::vector<ProcessBuildEntry> process_builds;
 
-std::optional<Build> FindProcessBuild(Api api, const std::vector<Compiler::Define>& defines, bool core_only)
+std::optional<Build> FindProcessBuild(Api api, const std::vector<Compiler::Define>& defines)
 {
    std::scoped_lock lock(process_builds_mutex);
    for (const ProcessBuildEntry& entry : process_builds)
    {
-      if (entry.api == api && entry.defines == defines && (entry.core_only == core_only || (core_only && !entry.core_only)))
+      if (entry.api == api && entry.defines == defines)
          return entry.build;
    }
    return std::nullopt;
 }
 
-void StoreProcessBuild(Api api, const std::vector<Compiler::Define>& defines, bool core_only, const Build& build)
+void StoreProcessBuild(Api api, const std::vector<Compiler::Define>& defines, const Build& build)
 {
    std::scoped_lock lock(process_builds_mutex);
    for (ProcessBuildEntry& entry : process_builds)
    {
-      if (entry.api == api && entry.defines == defines && entry.core_only == core_only)
+      if (entry.api == api && entry.defines == defines)
       {
          entry.build = build;
          return;
       }
    }
-   process_builds.push_back({api, defines, core_only, build});
+   process_builds.push_back({api, defines, build});
 }
 
 void ClearProcessBuilds()
@@ -411,7 +459,7 @@ void StartBuild(const std::shared_ptr<Store>& shared, BuildMode mode)
    // Reuse a completed process-wide build for this (api, defines) on device creation (0 ms for subsequent devices)
    if (mode != BuildMode::Async)
    {
-      if (std::optional<Build> cached = FindProcessBuild(store.api, defines, false))
+      if (std::optional<Build> cached = FindProcessBuild(store.api, defines))
       {
          Publish(shared, std::move(*cached), compiled_defines);
          return;
@@ -419,34 +467,19 @@ void StartBuild(const std::shared_ptr<Store>& shared, BuildMode mode)
    }
    if (mode == BuildMode::Synchronous)
    {
-      Build completed = Run(defines, store.api, weak);
+      Build completed = Run(defines, store.api, weak, System::Jobs::Concurrency::Burst);
       if (!weak.expired())
-         StoreProcessBuild(store.api, defines, false, completed);
+         StoreProcessBuild(store.api, defines, completed);
       Publish(shared, std::move(completed), compiled_defines);
       return;
-   }
-   // Core shaders (DisplayComposition, Copy) compile synchronously on device creation so Mirror mode never presents black while game shaders build
-   if (mode == BuildMode::Hybrid)
-   {
-      Build core;
-      if (std::optional<Build> cached_core = FindProcessBuild(store.api, defines, true))
-         core = std::move(*cached_core);
-      else
-      {
-         core = Run(defines, store.api, weak, true);
-         if (!weak.expired())
-            StoreProcessBuild(store.api, defines, true, core);
-      }
-      if (!core.luma_shaders.empty())
-         Resources::Database::PublishShaders(store, std::move(core.luma_shaders));
    }
    auto build = std::make_shared<Build>();
    System::Jobs::Queue(
       "Compiling shaders",
       [build, defines, api = store.api, weak] {
-         *build = Run(defines, api, weak);
+         *build = Run(defines, api, weak, System::Jobs::Concurrency::Background);
          if (!weak.expired())
-            StoreProcessBuild(api, defines, false, *build);
+            StoreProcessBuild(api, defines, *build);
       },
       [build, compiled_defines = std::move(compiled_defines), weak] {
          const std::shared_ptr<Store> alive = weak.lock();
@@ -464,11 +497,6 @@ void OnSettingChanged(const Settings::Setting& setting, const Settings::Value& v
       Reload();
 }
 } // namespace
-
-void SetOptions(const Options& options)
-{
-   Settings::SetDefault(Settings::Core::COMPILE_MODE, Settings::EnumIndex{uint32_t(options.compile_mode)});
-}
 
 void Register()
 {
@@ -563,7 +591,7 @@ void CreateStore(Device device, Api api)
    if (!device_stores.Emplace(Hooks::DeviceProxy::GetDeviceKey(device), store))
       return;
    if (started && builds)
-      StartBuild(store, Settings::Get(Settings::Core::COMPILE_MODE) == Settings::EnumIndex{uint32_t(CompileMode::Hybrid)} ? BuildMode::Hybrid : BuildMode::Synchronous);
+      StartBuild(store, BuildMode::Synchronous);
    std::scoped_lock lock(stores_mutex);
    std::erase_if(stores, [](const std::weak_ptr<Store>& weak) { return weak.expired(); });
    stores.push_back(store);
