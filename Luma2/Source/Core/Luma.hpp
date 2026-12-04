@@ -8,7 +8,6 @@
 #include "Draw/Draw.hpp"
 #include "Engine/UE/ConsoleManager.hpp"
 #include "Engine/UE/EngineVersion.hpp"
-#include "Engine/UE/NativeConsole.hpp"
 #include "Engine/UE/Resolution.hpp"
 #include "Game/GameEvents.hpp"
 #include "Game/Game.hpp"

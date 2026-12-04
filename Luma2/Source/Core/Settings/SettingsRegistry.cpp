@@ -210,6 +210,23 @@ bool SetDefault(std::string_view key, const Value& value)
    return true;
 }
 
+bool SetRange(std::string_view key, const Range& range)
+{
+   Entry* entry = FindEntry(key);
+   if (!entry || !entry->setting.range || range.min.index() != entry->setting.default_value.index() ||
+       range.max.index() != entry->setting.default_value.index())
+      return false;
+   entry->setting.range = range;
+   entry->setting.default_value = Clamp(entry->setting, entry->setting.default_value);
+   const Value value = Load(*entry);
+   if (const Value clamped_value = Clamp(entry->setting, value); clamped_value != value)
+   {
+      Store(*entry, clamped_value);
+      ApplySource(entry->setting, clamped_value);
+   }
+   return true;
+}
+
 void RecordLaunchValues()
 {
    for (Entry& entry : entries)

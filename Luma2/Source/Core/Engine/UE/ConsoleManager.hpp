@@ -4,6 +4,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <type_traits>
 #include <variant>
 
 // Generic Unreal Engine 4 IConsoleManager and TAutoConsoleVariable locator.
@@ -38,13 +39,14 @@ void* GetManager();
 // Locates a TAutoConsoleVariable by its exact UE name (e.g. L"r.Streaming.PoolSize"). Cached after first lookup.
 Variable FindVariable(std::wstring_view name);
 
-// Thread-safe reads and writes of int32 / float console variables (updates both game-thread and render-thread shadowed slots).
-std::optional<int32_t> GetInt(std::wstring_view name);
-bool SetInt(std::wstring_view name, int32_t value);
-std::optional<float> GetFloat(std::wstring_view name);
-bool SetFloat(std::wstring_view name, float value);
-
 using Value = std::variant<int32_t, float>;
+
+// Thread-safe reads and writes of int32 / float console variables (writes update both the game-thread and render-thread shadowed
+// slots). The type is the variable's own: UE stores either in the same 32 bits, a mismatch reads the bits as the other type.
+template <typename T>
+   requires std::is_same_v<T, int32_t> || std::is_same_v<T, float>
+std::optional<T> Get(std::wstring_view name);
+bool Set(std::wstring_view name, Value value);
 
 enum class ApplyMode : uint8_t
 {

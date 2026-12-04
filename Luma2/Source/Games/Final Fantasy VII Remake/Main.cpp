@@ -269,7 +269,7 @@ void ApplyStreamingCVars()
    if (!Engine::UE::Console::GetManager())
       return;
 
-   const int32_t current_pool = Engine::UE::Console::GetInt(L"r.Streaming.PoolSize").value_or(0);
+   const int32_t current_pool = Engine::UE::Console::Get<int32_t>(L"r.Streaming.PoolSize").value_or(0);
    uint64_t vram_budget_mb = 0;
    int32_t target_pool = 0;
    if (const auto mem = System::DXGI::QueryVideoMemory())
@@ -305,7 +305,6 @@ void OnInitSwapchain(Device device)
    std::call_once(ue_init_once, [] {
       ApplyStreamingCVars();
       Engine::UE::ApplyResolutionControls();
-      Engine::UE::ApplyNativeConsole();
       FF7R::LevelStreamingCache::SetEnabled(Settings::Get<bool>("ResidentLevelCache"));
       FF7R::LevelStreamingCache::SetPreloadZoneCount(Settings::Get<int32_t>("PreloadAdjacentZones"));
       FF7R::LevelStreamingCache::SetMaxCachedLevels(Settings::Get<int32_t>("ResidentCacheMaxLevels"));

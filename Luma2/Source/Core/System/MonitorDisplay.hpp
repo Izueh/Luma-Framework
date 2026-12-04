@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 #include <Windows.h>
@@ -42,6 +43,9 @@ bool HasChanged();
 bool SetHdrEnabled(HWND window, bool enabled);
 // Sets Windows' "SDR content brightness" reference white level (80 to 480 nits) for the display the window is on.
 bool SetSdrWhiteLevel(HWND window, float nits);
+// The highest refresh rate (Hz) the display `window` is on (the primary for none) offers at its current resolution, 0 when unknown.
+// Enumerates the display's modes: not for every frame.
+uint32_t GetMaxRefreshRate(HWND window);
 // Any thread
 std::string GetAdapterName(LUID luid);
 } // namespace Display

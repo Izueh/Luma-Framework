@@ -141,6 +141,11 @@ bool SetDefault(Id<T> id, U value)
    return SetDefault(id.key, Value(std::move(value)));
 }
 
+// A registered int or float setting's range once it's known at runtime (a display's refresh rate): clamps its value and default.
+// No listener runs. False if the key doesn't exist, has no range or the type differs. Register it with the widest range it can take,
+// so a saved value outside the first range isn't clamped when loaded.
+bool SetRange(std::string_view key, const Range& range);
+
 void AddChangeListener(ChangeListener listener);
 // Removes all settings and listeners
 void Clear();

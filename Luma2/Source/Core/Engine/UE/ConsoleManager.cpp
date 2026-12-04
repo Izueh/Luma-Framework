@@ -397,46 +397,31 @@ Variable FindVariable(std::wstring_view name)
    return found;
 }
 
-std::optional<int32_t> GetInt(std::wstring_view name)
-{
-   const Variable var = FindVariable(name);
-   void* data = nullptr;
-   if (!SafeReadPtr(var.data_slot, data))
-      return std::nullopt;
-   int32_t value = 0;
-   return SafeReadI32(data, value) ? std::optional(value) : std::nullopt;
-}
-
-bool SetInt(std::wstring_view name, int32_t value)
-{
-   const Variable var = FindVariable(name);
-   void* data = nullptr;
-   if (!SafeReadPtr(var.data_slot, data))
-      return false;
-   // TConsoleVariableData<int32> holds ShadowedValue[2] ([0] = GameThread, [1] = RenderThread)
-   auto* slots = static_cast<int32_t*>(data);
-   std::atomic_ref<int32_t>(slots[0]).store(value, std::memory_order_relaxed);
-   std::atomic_ref<int32_t>(slots[1]).store(value, std::memory_order_relaxed);
-   return true;
-}
-
-std::optional<float> GetFloat(std::wstring_view name)
+template <typename T>
+   requires std::is_same_v<T, int32_t> || std::is_same_v<T, float>
+std::optional<T> Get(std::wstring_view name)
 {
    const Variable var = FindVariable(name);
    void* data = nullptr;
    if (!SafeReadPtr(var.data_slot, data))
       return std::nullopt;
    int32_t bits = 0;
-   return SafeReadI32(data, bits) ? std::optional(std::bit_cast<float>(bits)) : std::nullopt;
+   if (!SafeReadI32(data, bits))
+      return std::nullopt;
+   return std::bit_cast<T>(bits);
 }
 
-bool SetFloat(std::wstring_view name, float value)
+template std::optional<int32_t> Get<int32_t>(std::wstring_view name);
+template std::optional<float> Get<float>(std::wstring_view name);
+
+bool Set(std::wstring_view name, Value value)
 {
    const Variable var = FindVariable(name);
    void* data = nullptr;
    if (!SafeReadPtr(var.data_slot, data))
       return false;
-   const int32_t bits = std::bit_cast<int32_t>(value);
+   // TConsoleVariableData<T> holds ShadowedValue[2] ([0] = GameThread, [1] = RenderThread)
+   const int32_t bits = std::visit([](auto v) { return std::bit_cast<int32_t>(v); }, value);
    auto* slots = static_cast<int32_t*>(data);
    std::atomic_ref<int32_t>(slots[0]).store(bits, std::memory_order_relaxed);
    std::atomic_ref<int32_t>(slots[1]).store(bits, std::memory_order_relaxed);
@@ -449,23 +434,6 @@ ApplyResult Apply(std::span<const CVar> cvars)
    if (cvars.empty() || !GetManager())
       return result;
 
-   auto apply_typed = [](std::wstring_view name, auto target, ApplyMode mode, auto getter, auto setter) -> bool {
-      const auto prev = getter(name);
-      if (!prev)
-         return false;
-      if (mode == ApplyMode::AtLeast && *prev >= target)
-         return false;
-      if (mode == ApplyMode::AtMost && *prev <= target)
-         return false;
-      if (!setter(name, target))
-         return false;
-      if constexpr (std::is_same_v<decltype(target), int32_t>)
-         Log::Info("UE::Console: {} {} -> {}", Utils::Strings::ToUtf8(name), *prev, target);
-      else
-         Log::Info("UE::Console: {} {:.2f} -> {:.2f}", Utils::Strings::ToUtf8(name), *prev, target);
-      return true;
-   };
-
    for (const CVar& cvar : cvars)
    {
       if (cvar.name.empty())
@@ -473,10 +441,12 @@ ApplyResult Apply(std::span<const CVar> cvars)
       result.attempted++;
       const bool updated = std::visit(
          [&](auto target) {
-            if constexpr (std::is_same_v<decltype(target), int32_t>)
-               return apply_typed(cvar.name, target, cvar.mode, &GetInt, &SetInt);
-            else
-               return apply_typed(cvar.name, target, cvar.mode, &GetFloat, &SetFloat);
+            const auto prev = Get<decltype(target)>(cvar.name);
+            if (!prev || (cvar.mode == ApplyMode::AtLeast && *prev >= target) || (cvar.mode == ApplyMode::AtMost && *prev <= target) ||
+               !Set(cvar.name, target))
+               return false;
+            Log::Info("UE::Console: {} {} -> {}", Utils::Strings::ToUtf8(cvar.name), *prev, target);
+            return true;
          },
          cvar.value);
       if (updated)

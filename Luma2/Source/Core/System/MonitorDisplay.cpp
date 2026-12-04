@@ -362,6 +362,30 @@ bool SetSdrWhiteLevel(HWND window, float nits)
    return DisplayConfigSetDeviceInfo(&state.header) == ERROR_SUCCESS;
 }
 
+uint32_t GetMaxRefreshRate(HWND window)
+{
+   MONITORINFOEXW monitor_info = {};
+   monitor_info.cbSize = sizeof(monitor_info);
+   if (!GetMonitorInfoW(GetMonitor(window), &monitor_info))
+      return 0;
+   DEVMODEW current = {};
+   current.dmSize = sizeof(current);
+   const bool has_current = EnumDisplaySettingsW(monitor_info.szDevice, ENUM_CURRENT_SETTINGS, &current) != FALSE;
+   uint32_t max_hz = 0;
+   DEVMODEW mode = {};
+   mode.dmSize = sizeof(mode);
+   for (DWORD i = 0; EnumDisplaySettingsW(monitor_info.szDevice, i, &mode); ++i)
+   {
+      if (has_current && (mode.dmPelsWidth != current.dmPelsWidth || mode.dmPelsHeight != current.dmPelsHeight))
+         continue;
+      max_hz = std::max(max_hz, uint32_t(mode.dmDisplayFrequency));
+   }
+   // 0 and 1 mean "the hardware default"
+   if (max_hz <= 1 && has_current && current.dmDisplayFrequency > 1)
+      max_hz = current.dmDisplayFrequency;
+   return max_hz > 1 ? max_hz : 0;
+}
+
 std::string GetAdapterName(LUID luid)
 {
    // A factory of its own: callers aren't on the presenting thread, which owns the shared one

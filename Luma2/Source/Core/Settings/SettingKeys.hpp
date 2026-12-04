@@ -110,8 +110,7 @@ inline constexpr Id<Settings::EnumIndex> MIDDLEWARE_FORCE_HDR = {"Luma.Middlewar
 inline constexpr Id<Settings::EnumIndex> UE_DYNAMIC_RESOLUTION = {"Luma.Resolution.DynamicResolution"};
 inline constexpr Id<float> UE_DRS_MIN_SCALE = {"Luma.Resolution.MinScale"};
 inline constexpr Id<float> UE_DRS_MAX_SCALE = {"Luma.Resolution.MaxScale"};
-// Unreal Engine native in-game console enabler (Engine::UE::EnableNativeConsole)
-inline constexpr Id<bool> UE_CONSOLE = {"Luma.UnrealEngine.Console"};
+inline constexpr Id<float> UE_MAX_FPS = {"Luma.Resolution.MaxFps"};
 // Compiles the shaders as soon as a define changes
 inline constexpr Id<bool> AUTO_COMPILE = {"Luma.Shaders.AutoCompile"};
 // Development and Test builds: writes the game's shaders to Luma/Dump
