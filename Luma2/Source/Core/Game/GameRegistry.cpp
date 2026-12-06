@@ -19,6 +19,7 @@
 #include "Resources/ResourceBindings.hpp"
 #include "Resources/ResourceChains.hpp"
 #include "Resources/LumaCBuffers.hpp"
+#include "Resources/ResourcePool.hpp"
 #include "Resources/ResourceScaling.hpp"
 #include "Resources/SamplerMirrors.hpp"
 #include "Resources/TextureLoader.hpp"
@@ -146,6 +147,7 @@ void SetOptions(const Options& options)
    Luma::Resources::Samplers::SetOptions(options.samplers);
    Luma::Resources::Chains::SetOptions(options.chains);
    Luma::Resources::Scaling::SetOptions(options.scaling);
+   Luma::Resources::Pool::SetOptions(options.resource_pool);
    Draw::SetOptions(options.draw);
    Luma::Display::Swapchain::SetOptions(options.swapchain);
    // Before the saved settings load, so asserts in the rest of Init follow the game's choice

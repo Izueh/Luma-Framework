@@ -1,7 +1,9 @@
 #include "Hooks/HookManager.hpp"
 
 #include <initializer_list>
+#include <mutex>
 #include <optional>
+#include <type_traits>
 #include <vector>
 
 #include <d3d11_4.h>
@@ -11,7 +13,12 @@
 #include "Handlers/D3D11/D3D11Handlers.hpp"
 #include "Hooks/Detours.hpp"
 #include "Hooks/ObjectLifetime.hpp"
+#include "Hooks/ThirdPartyModules.hpp"
 #include "Hooks/VtableSlots.h"
+#include "Resources/D3D11/D3D11Mirrors.hpp"
+#include "Resources/D3D11/D3D11ResourcePool.hpp"
+#include "Resources/ResourceMirrors.hpp"
+#include "Resources/ResourcePool.hpp"
 
 using Microsoft::WRL::ComPtr;
 
@@ -28,6 +35,32 @@ void Track(ID3D11Device* device, IUnknown* object)
    Lifetime::Track(object, device, &Detours::OnDestroyed<Callback>);
 }
 
+ULONG STDMETHODCALLTYPE ReleaseBuffer(ID3D11Buffer* buffer)
+{
+   ULONG remaining = 0;
+   if (Resources::Pool::D3D11::OnRelease(buffer, reinterpret_cast<Resources::Pool::D3D11::ReleaseFn>(original<&ReleaseBuffer>), remaining))
+      return remaining;
+   return original<&ReleaseBuffer>(buffer);
+}
+
+ULONG STDMETHODCALLTYPE ReleaseTexture2D(ID3D11Texture2D* texture)
+{
+   ULONG remaining = 0;
+   if (Resources::Pool::D3D11::OnRelease(texture, reinterpret_cast<Resources::Pool::D3D11::ReleaseFn>(original<&ReleaseTexture2D>), remaining))
+      return remaining;
+   return original<&ReleaseTexture2D>(texture);
+}
+
+void SyncResourcePoolHooks()
+{
+   static std::once_flag once;
+   std::call_once(once, [] {
+      Resources::Pool::D3D11::SetOriginalFunctions(
+         reinterpret_cast<Resources::Pool::D3D11::ReleaseFn>(original<&ReleaseBuffer>),
+         reinterpret_cast<Resources::Pool::D3D11::ReleaseFn>(original<&ReleaseTexture2D>));
+   });
+}
+
 // Buffers and textures, reported with their versioned desc
 template <auto Detour, auto Pre, auto Post, typename Desc1, typename Device, typename Desc, typename Resource>
 HRESULT CreateResource(Device* device, const Desc* desc, const D3D11_SUBRESOURCE_DATA* initial_data, Resource** resource, const void* caller)
@@ -39,12 +72,47 @@ HRESULT CreateResource(Device* device, const Desc* desc, const D3D11_SUBRESOURCE
    const D3D11_SUBRESOURCE_DATA* final_initial_data = initial_data;
    Detours::Report(Pre, device, game_desc, final_initial_data);
    const Desc final_desc = Detours::ToDesc<Desc>(game_desc);
+
+   const bool pool_active = Resources::Pool::IsNeeded() && final_initial_data == nullptr && resource && !ThirdPartyModules::IsMiddleware(caller);
+   if constexpr (std::is_same_v<Resource, ID3D11Buffer>)
+   {
+      if (pool_active)
+      {
+         SyncResourcePoolHooks();
+         if (Resources::Pool::D3D11::TryAcquireBuffer(device, final_desc, resource))
+            return S_OK;
+      }
+   }
+   else if constexpr (std::is_same_v<Resource, ID3D11Texture2D> || std::is_same_v<Resource, ID3D11Texture2D1>)
+   {
+      if (pool_active)
+      {
+         SyncResourcePoolHooks();
+         ID3D11Texture2D* acquired = nullptr;
+         if (Resources::Pool::D3D11::TryAcquireTexture2D(device, game_desc, &acquired))
+         {
+            *resource = static_cast<Resource*>(acquired);
+            return S_OK;
+         }
+      }
+   }
+
    const HRESULT result = original<Detour>(device, &final_desc, final_initial_data, resource);
    if (SUCCEEDED(result) && resource && *resource)
    {
       Scope::Guard scope;
       Track<Handlers::OnResourceDestroyed>(device, *resource);
       Post(device, game_desc, initial_data, *resource);
+      if constexpr (std::is_same_v<Resource, ID3D11Buffer>)
+      {
+         if (pool_active)
+            Resources::Pool::D3D11::RegisterBuffer(device, *resource, final_desc);
+      }
+      else if constexpr (std::is_same_v<Resource, ID3D11Texture2D> || std::is_same_v<Resource, ID3D11Texture2D1>)
+      {
+         if (pool_active && !Resources::Mirrors::FindUpgrade(*resource).has_value())
+            Resources::Pool::D3D11::RegisterTexture2D(device, *resource, game_desc);
+      }
    }
    return result;
 }
@@ -402,6 +470,12 @@ void InstallD3D11Device(const D3D11::Functions& functions)
                                      DeviceHook<&CreateTexture2D>(LumaSlot_ID3D11Device_CreateTexture2D, "ID3D11Device::CreateTexture2D", GUID_NULL, false),
                                      DeviceHook<&CreateTexture2D1>(LumaSlot_ID3D11Device3_CreateTexture2D1, "ID3D11Device3::CreateTexture2D1", __uuidof(ID3D11Device3), false),
                                   });
+   add(Function::ResourcePool, {
+                                  Hook{VtableTarget{Vtables::Interface::D3D11Buffer, LumaSlot_ID3D11Buffer_Release, "ID3D11Buffer::Release"},
+                                     reinterpret_cast<void*>(&ReleaseBuffer), reinterpret_cast<void**>(&original<&ReleaseBuffer>), true},
+                                  Hook{VtableTarget{Vtables::Interface::D3D11Texture2D, LumaSlot_ID3D11Texture2D_Release, "ID3D11Texture2D::Release"},
+                                     reinterpret_cast<void*>(&ReleaseTexture2D), reinterpret_cast<void**>(&original<&ReleaseTexture2D>), true},
+                               });
    add(Function::CreateTexture3D, {
                                      DeviceHook<&CreateTexture3D>(LumaSlot_ID3D11Device_CreateTexture3D, "ID3D11Device::CreateTexture3D", GUID_NULL, false),
                                      DeviceHook<&CreateTexture3D1>(LumaSlot_ID3D11Device3_CreateTexture3D1, "ID3D11Device3::CreateTexture3D1", __uuidof(ID3D11Device3), false),

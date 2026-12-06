@@ -24,6 +24,7 @@
 #include "Resources/ResourceChains.hpp"
 #include "Resources/LumaCBuffers.hpp"
 #include "Resources/ResourceDatabase.hpp"
+#include "Resources/ResourcePool.hpp"
 #include "Resources/ResourceScaling.hpp"
 #include "Resources/SamplerMirrors.hpp"
 #include "Resources/TextureLoader.hpp"
@@ -138,6 +139,8 @@ struct Options
    Luma::Resources::Chains::Options chains;
    // Resolution scaling for mirrors, viewports, scissors and copies
    Luma::Resources::Scaling::Options scaling;
+   // D3D12 committed buffer pooling and time-budgeted deferred destruction (opt-in)
+   Luma::Resources::Pool::Options resource_pool;
    // The game's own bytecode patches (recipes are files in the Recipes folder)
    Luma::Shaders::Patching::Options patching;
    // How Luma presents: Mirror (the game draws to Luma's buffers) or in place, the HDR output mode, borderless

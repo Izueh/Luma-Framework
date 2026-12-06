@@ -9,6 +9,8 @@
    SLOT(ID3D11Texture1D, GetDesc)                                       \
    SLOT(ID3D11Texture2D, GetDesc)                                       \
    SLOT(ID3D11Texture2D1, GetDesc1)                                     \
+   SLOT(ID3D11Buffer, Release)                                          \
+   SLOT(ID3D11Texture2D, Release)                                       \
    SLOT(ID3D11Texture3D, GetDesc)                                       \
    SLOT(ID3D11Texture3D1, GetDesc1)                                     \
    SLOT(ID3D11Device, GetFeatureLevel)                                  \
@@ -114,6 +116,10 @@
    SLOT(ID3D12DeviceChild, GetDevice)                                   \
    SLOT(ID3D12Resource, GetDesc)                                        \
    SLOT(ID3D12Resource2, GetDesc1)                                      \
+   SLOT(ID3D12Resource, Release)                                        \
+   SLOT(ID3D12Resource, Map)                                            \
+   SLOT(ID3D12Resource, Unmap)                                          \
+   SLOT(ID3D12Resource, GetGPUVirtualAddress)                           \
    SLOT(ID3D12Device, GetResourceAllocationInfo)                        \
    SLOT(ID3D12Device4, GetResourceAllocationInfo1)                      \
    SLOT(ID3D12Device8, GetResourceAllocationInfo2)                      \
@@ -216,6 +222,7 @@
    INTERFACE(ID3D11DeviceContext3)        \
    INTERFACE(ID3D11DeviceContext4)        \
    INTERFACE(ID3D11DeviceChild)           \
+   INTERFACE(ID3D11Buffer)                \
    INTERFACE(ID3D11Texture1D)             \
    INTERFACE(ID3D11Texture2D)             \
    INTERFACE(ID3D11Texture2D1)            \

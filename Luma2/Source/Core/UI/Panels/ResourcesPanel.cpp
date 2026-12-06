@@ -12,6 +12,7 @@
 #include "Resources/ResourceChains.hpp"
 #include "Resources/ResourceDatabase.hpp"
 #include "Resources/ResourceMirrors.hpp"
+#include "Resources/ResourcePool.hpp"
 #include "Resources/ResourceScaling.hpp"
 #include "Resources/ResourceUpgrades.hpp"
 #include "Resources/SamplerMirrors.hpp"
@@ -34,6 +35,7 @@ using Widgets::Tone;
 
 size_t selected_mirror = SIZE_MAX;
 bool samplers_open = true;
+bool pool_open = true;
 bool database_open = true;
 
 std::string DescribeSize(const Resources::Upgrade::TextureInfo& desc)
@@ -101,9 +103,11 @@ void DrawMirrors()
       }
       // Expand into remaining viewport height when sections below are collapsed, pushing collapsed headers to the bottom
       const float header_height = ImGui::GetFrameHeightWithSpacing() + Style::Scale(Style::Sizes::UNIT * 2.f);
-      float reserved_below = header_height * 2.f;
+      float reserved_below = header_height * 3.f;
       if (samplers_open)
          reserved_below += ImGui::GetTextLineHeightWithSpacing() * 4.5f;
+      if (pool_open)
+         reserved_below += ImGui::GetTextLineHeightWithSpacing() * 8.5f;
       if (database_open)
          reserved_below += ImGui::GetTextLineHeightWithSpacing() * 10.f;
       const float list_height = std::max(ImGui::GetTextLineHeightWithSpacing() * 8.f, ImGui::GetContentRegionAvail().y - reserved_below);
@@ -174,6 +178,23 @@ void DrawResources()
          {"LOD bias offset", std::format("{:.2f}", Resources::Samplers::GetShownLodBiasOffset())},
       }};
       Widgets::PropertyGrid("Samplers", rows);
+      Widgets::EndSection();
+   }
+   pool_open = Widgets::Section("Resource Pool");
+   if (pool_open)
+   {
+      const Resources::Pool::Stats pool = Resources::Pool::GetStats();
+      const std::array<PropertyRow, 7> rows = {{
+         {"Pool", !pool.enabled ? "off (Game::Options::resource_pool)" : (pool.active ? "on (active)" : "paused (setting off)"),
+            pool.active ? Tone::Info : Tone::Warning},
+         {"Upload buffers", std::format("{} hits / {} misses", pool.upload_hits, pool.upload_misses)},
+         {"Readback buffers", std::format("{} hits / {} misses", pool.readback_hits, pool.readback_misses)},
+         {"Default buffers", std::format("{} hits / {} misses", pool.default_hits, pool.default_misses)},
+         {"Streaming textures", std::format("{} hits / {} misses", pool.texture_hits, pool.texture_misses)},
+         {"Resident in pool", std::format("{} resources ({}) | {} retiring", pool.pooled_buffers, FormatBytes(pool.pooled_bytes), pool.retiring_buffers)},
+         {"Deferred releases", std::format("{} queued / {} drained (worst {:.2f} ms)", pool.deferred_queued, pool.deferred_drained, pool.worst_drain_ms)},
+      }};
+      Widgets::PropertyGrid("ResourcePool", rows);
       Widgets::EndSection();
    }
    database_open = Widgets::Section("Luma's Resources");

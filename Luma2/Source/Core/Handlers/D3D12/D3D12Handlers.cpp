@@ -18,7 +18,9 @@
 #include "Resources/D3D12/D3D12HeapTail.hpp"
 #include "Resources/ResourceBindings.hpp"
 #include "Resources/D3D12/D3D12Mirrors.hpp"
+#include "Resources/D3D12/D3D12ResourcePool.hpp"
 #include "Resources/ResourceMirrors.hpp"
+#include "Resources/ResourcePool.hpp"
 #include "Resources/SamplerMirrors.hpp"
 #include "Resources/ResourceUpgrades.hpp"
 #include "Resources/D3D12/D3D12ResourceDatabase.hpp"
@@ -172,6 +174,7 @@ void OnDeviceDestroyed(ID3D12Device* device)
          Effects::FG::ReleaseDeviceObjects(device);
          Resources::Database::ReleaseDeviceObjects(device);
          Resources::Mirrors::ReleaseDeviceObjects(device);
+         Resources::Pool::D3D12::ReleaseDeviceObjects(device);
          Shaders::RootSignatures::D3D12::ReleaseDeviceObjects(device);
          Shaders::PipelineLibrary::D3D12::ReleaseDeviceObjects(device);
       },
@@ -182,6 +185,8 @@ void PostExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12Comman
 {
    if (Resources::Mirrors::IsNeeded())
       Resources::Mirrors::D3D12::CommitExecutedBarriers(count, lists);
+   if (Resources::Pool::IsNeeded())
+      Resources::Pool::D3D12::OnExecuteCommandLists(queue, count, lists);
    Hooks::Lifetime::D3D12::MoveReferencesToQueue(queue, count, lists);
 #if DEVELOPMENT
    Trace::Capture::D3D12::RecordExecute(queue, count, lists);
@@ -490,11 +495,15 @@ void PostCreateResource(ID3D12Device* device, ID3D12Resource* resource, std::opt
 void PostGetDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC& desc)
 {
    Resources::Mirrors::SpoofDesc(resource, desc);
+   if (Resources::Pool::IsNeeded())
+      Resources::Pool::D3D12::SpoofDesc(resource, desc);
 }
 
 void PostGetDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC1& desc)
 {
    Resources::Mirrors::SpoofDesc(resource, desc);
+   if (Resources::Pool::IsNeeded())
+      Resources::Pool::D3D12::SpoofDesc(resource, desc);
 }
 
 // Command list lifecycle and pipeline binds
@@ -507,6 +516,8 @@ void PreReset(ID3D12GraphicsCommandList* list, ID3D12PipelineState*& pipeline)
       Shaders::Variants::D3D12::SetTargetFormats(list, {});
       Resources::Mirrors::D3D12::ForgetListState(list);
    }
+   if (Resources::Pool::IsNeeded())
+      Resources::Pool::D3D12::ForgetCommandList(list);
    // What the list recorded before is the queues' to release now, and it starts with nothing of Luma's
    Hooks::Lifetime::D3D12::ForgetReferences(list);
    Resources::HeapTail::D3D12::ForgetList(list);
@@ -670,6 +681,8 @@ std::span<const D3D12_RESOURCE_BARRIER> PreResourceBarrier([[maybe_unused]] ID3D
       }
    }
 #endif
+   if (Resources::Pool::IsNeeded())
+      barriers = Resources::Pool::D3D12::PreResourceBarrier(list, barriers);
    return Resources::Mirrors::IsNeeded() ? Resources::Mirrors::D3D12::AddMirrorBarriers(list, barriers) : barriers;
 }
 
@@ -679,6 +692,11 @@ bool PreCopyResource([[maybe_unused]] ID3D12GraphicsCommandList* list, [[maybe_u
    if (Trace::Capture::IsCapturing())
       Trace::Capture::D3D12::AddCopy(list, "CopyResource", destination, source, {});
 #endif
+   if (Resources::Pool::IsNeeded())
+   {
+      Resources::Pool::D3D12::PrepareCopyResource(list, destination);
+      Resources::Pool::D3D12::PrepareCopyResource(list, source);
+   }
    Resources::Mirrors::D3D12::CopyRegion region = {.convertible = true, .whole_resource = true};
    return Resources::Mirrors::IsNeeded() && Resources::Mirrors::D3D12::Copy(list, destination, source, region, Resources::Mirrors::IsSwapping());
 }
@@ -702,6 +720,13 @@ bool PreCopyTextureRegion([[maybe_unused]] ID3D12GraphicsCommandList* list, [[ma
       Trace::Capture::D3D12::AddCopy(list, "CopyTextureRegion", destination.pResource, source.pResource, copy);
    }
 #endif
+   if (Resources::Pool::IsNeeded())
+   {
+      const UINT dst_sub = destination.Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX ? destination.SubresourceIndex : D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+      const UINT src_sub = source.Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX ? source.SubresourceIndex : D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+      Resources::Pool::D3D12::PrepareCopyResource(list, destination.pResource, dst_sub);
+      Resources::Pool::D3D12::PrepareCopyResource(list, source.pResource, src_sub);
+   }
    // A footprint side is a buffer: never mirrored, never converted
    const bool subresources = destination.Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX && source.Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
    Resources::Mirrors::D3D12::CopyRegion region = {.convertible = subresources,
@@ -732,6 +757,11 @@ bool PreCopyBufferRegion([[maybe_unused]] ID3D12GraphicsCommandList* list, [[may
             .destination_offset = {destination_offset, 0, 0},
             .source_box = std::array<uint64_t, 6>{source_offset, 0, 0, source_offset + size, 1, 1}});
 #endif
+   if (Resources::Pool::IsNeeded())
+   {
+      Resources::Pool::D3D12::PrepareCopyResource(list, destination);
+      Resources::Pool::D3D12::PrepareCopyResource(list, source);
+   }
    return false;
 }
 
@@ -855,6 +885,8 @@ void PresentD3D12(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain)
       {
          if (Resources::Mirrors::IsNeeded())
             Resources::Mirrors::FlushFrame(device.Get());
+         if (Resources::Pool::IsNeeded())
+            Resources::Pool::D3D12::OnPresent(device.Get());
          if (Effects::SR::IsNeeded())
             Effects::SR::UpdateAtPresent(device.Get());
          if (Effects::FG::IsNeeded())

@@ -25,6 +25,7 @@ enum class Interface : uint8_t
    D3D11ContextVariant2,
    D3D11ContextVariant3,
    D3D11DeviceChild,
+   D3D11Buffer,
    D3D11Texture1D,
    D3D11Texture2D,
    D3D11Texture3D,

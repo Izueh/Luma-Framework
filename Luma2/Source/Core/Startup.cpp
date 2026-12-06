@@ -25,6 +25,7 @@
 #include "Resources/ResourceChains.hpp"
 #include "Resources/ResourceDatabase.hpp"
 #include "Resources/ResourceMirrors.hpp"
+#include "Resources/ResourcePool.hpp"
 #include "Resources/ResourceScaling.hpp"
 #include "Resources/SamplerMirrors.hpp"
 #include "Resources/TextureLoader.hpp"
@@ -71,6 +72,7 @@ constexpr std::array SETTINGS = {
       .label = "Worker Threads",
       .tooltip = "How many background jobs run at once: compiling shaders, dumping, loading files. Fewer leaves more of the CPU to the game.",
       .category = "Advanced",
+      .visibility = Settings::Visibility::Test,
       // Replaced by GetDefaultWorkerThreads
       .default_value = int32_t(1),
       .range = Settings::Range{1, 16},
@@ -100,6 +102,7 @@ Hooks::D3D12::Functions GetCoreD3D12Functions()
    functions |= Resources::Chains::GetD3D12Functions();
    functions |= Resources::Scaling::GetD3D12Functions();
    functions |= Resources::Bindings::GetD3D12Functions();
+   functions |= Resources::Pool::GetD3D12Functions();
    functions |= Effects::SR::GetD3D12Functions();
    functions |= Game::Registry::GetRequestedD3D12Functions();
 #if DEVELOPMENT
@@ -125,6 +128,7 @@ Hooks::D3D11::Functions GetCoreFunctions()
    functions |= Resources::Chains::GetD3D11Functions();
    functions |= Resources::Scaling::GetD3D11Functions();
    functions |= Resources::Samplers::GetD3D11Functions();
+   functions |= Resources::Pool::GetD3D11Functions();
    functions |= Luma::Draw::GetD3D11Functions();
 #if DEVELOPMENT
    functions |= Trace::Capture::GetD3D11Functions();
@@ -177,6 +181,7 @@ void Initialize()
    Resources::Chains::Register();
    Resources::Scaling::Register();
    Resources::Samplers::Register();
+   Resources::Pool::Register();
    Effects::SR::Register();
    Effects::FG::Register();
    Compat::Middleware::Register();

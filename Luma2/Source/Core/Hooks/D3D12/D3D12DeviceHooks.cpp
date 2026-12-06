@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <initializer_list>
+#include <mutex>
 #include <optional>
 #include <type_traits>
 #include <span>
@@ -18,6 +19,9 @@
 #include "Hooks/VtableSlots.h"
 #include "Profile/HitchRecorder.hpp"
 #include "Resources/D3D12/D3D12Descriptors.hpp"
+#include "Resources/D3D12/D3D12Mirrors.hpp"
+#include "Resources/D3D12/D3D12ResourcePool.hpp"
+#include "Resources/ResourcePool.hpp"
 
 using Microsoft::WRL::ComPtr;
 
@@ -334,10 +338,104 @@ HRESULT CreateResource(ID3D12Device* device, const Desc* desc, const D3D12_CLEAR
    return ReportResource(guard, result, resource, device, state, clear, false, caller);
 }
 
+ULONG STDMETHODCALLTYPE ReleaseResource(ID3D12Resource* resource)
+{
+   ULONG remaining = 0;
+   if (Resources::Pool::D3D12::OnRelease(resource, original<&ReleaseResource>, remaining))
+      return remaining;
+   return original<&ReleaseResource>(resource);
+}
+
+HRESULT STDMETHODCALLTYPE MapResource(ID3D12Resource* resource, UINT subresource, const D3D12_RANGE* read_range, void** data)
+{
+   const HRESULT result = original<&MapResource>(resource, subresource, read_range, data);
+   if (SUCCEEDED(result) && Detours::IsGameCall(_ReturnAddress()) && !ThirdPartyModules::IsMiddleware(_ReturnAddress()))
+      Resources::Pool::D3D12::OnMap(resource, subresource);
+   return result;
+}
+
+void STDMETHODCALLTYPE UnmapResource(ID3D12Resource* resource, UINT subresource, const D3D12_RANGE* written_range)
+{
+   if (Detours::IsGameCall(_ReturnAddress()) && !ThirdPartyModules::IsMiddleware(_ReturnAddress()))
+      Resources::Pool::D3D12::OnUnmap(resource, subresource);
+   original<&UnmapResource>(resource, subresource, written_range);
+}
+
+D3D12_GPU_VIRTUAL_ADDRESS STDMETHODCALLTYPE GetResourceGPUVirtualAddress(ID3D12Resource* resource)
+{
+   if (Detours::IsGameCall(_ReturnAddress()) && !ThirdPartyModules::IsMiddleware(_ReturnAddress()))
+      Resources::Pool::D3D12::OnGetGPUVirtualAddress(resource);
+   return original<&GetResourceGPUVirtualAddress>(resource);
+}
+
+void SyncResourcePoolHooks()
+{
+   static std::once_flag once;
+   std::call_once(once, [] {
+      Resources::Pool::D3D12::SetOriginalFunctions(
+         original<&ReleaseResource>, original<&MapResource>, original<&UnmapResource>);
+   });
+}
+
+template <typename Desc, typename CallOriginal>
+HRESULT CreateCommittedCommon(ID3D12Device* device, const D3D12_HEAP_PROPERTIES* heap, D3D12_HEAP_FLAGS flags, const Desc* desc,
+   std::optional<D3D12_RESOURCE_STATES> state, const D3D12_CLEAR_VALUE* clear, REFIID riid, void** resource, const void* caller, CallOriginal call_original)
+{
+   bool pool_active = false;
+   bool bucketed = false;
+   uint64_t bucket_width = 0;
+   Desc bucket_desc = {};
+   const bool allow_pool = state.has_value();
+   {
+      DepthGuard guard(device_depth);
+      pool_active = Resources::Pool::IsNeeded() && desc && heap && resource && Detours::IsGameCall(guard, caller) && !ThirdPartyModules::IsMiddleware(caller);
+      if (pool_active)
+      {
+         SyncResourcePoolHooks();
+         D3D12_RESOURCE_DESC req_base;
+         std::memcpy(&req_base, desc, sizeof(req_base));
+         if (allow_pool && Resources::Pool::D3D12::TryAcquireCommitted(device, heap, flags, req_base, *state, clear, riid, resource))
+            return S_OK;
+         if (allow_pool)
+         {
+            bucketed = Resources::Pool::D3D12::PrepareBucketDesc(heap, flags, req_base, *state, bucket_width);
+            if (bucketed)
+            {
+               bucket_desc = *desc;
+               bucket_desc.Width = bucket_width;
+            }
+         }
+      }
+   }
+
+   const Desc* effective_desc = bucketed ? &bucket_desc : desc;
+   const HRESULT result = CreateResource(device, effective_desc, clear, state, resource, caller,
+      [&](D3D12_RESOURCE_DESC& prepared, D3D12_CLEAR_VALUE* prepared_clear) {
+         return Detours::Report(&Handlers::PreCreateCommittedResource, device, prepared, prepared_clear, heap, flags);
+      },
+      call_original);
+
+   if (pool_active)
+   {
+      if (const ComPtr<ID3D12Resource> created = GetCreated<ID3D12Resource>(result, resource))
+      {
+         D3D12_RESOURCE_DESC req_base;
+         std::memcpy(&req_base, desc, sizeof(req_base));
+         const bool can_pool = allow_pool && clear == nullptr && !Resources::Mirrors::FindUpgrade(created.Get()).has_value();
+         Resources::Pool::D3D12::RegisterCommitted(device, created.Get(), heap, flags, req_base, bucketed ? bucket_width : req_base.Width,
+            state.value_or(D3D12_RESOURCE_STATE_COMMON), can_pool);
+      }
+   }
+   return result;
+}
+
 HRESULT STDMETHODCALLTYPE CreateCommittedResource(ID3D12Device* device, const D3D12_HEAP_PROPERTIES* heap, D3D12_HEAP_FLAGS flags, const D3D12_RESOURCE_DESC* desc,
    D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE* clear, REFIID riid, void** resource)
 {
-   return CreateResource(device, desc, clear, state, resource, _ReturnAddress(), [&](D3D12_RESOURCE_DESC& prepared, D3D12_CLEAR_VALUE* prepared_clear) { return Detours::Report(&Handlers::PreCreateCommittedResource, device, prepared, prepared_clear, heap, flags); }, [&](const D3D12_RESOURCE_DESC* final_desc, const D3D12_CLEAR_VALUE* final_clear, bool) { return original<&CreateCommittedResource>(device, heap, flags, final_desc, state, final_clear, riid, resource); });
+   return CreateCommittedCommon(device, heap, flags, desc, state, clear, riid, resource, _ReturnAddress(),
+      [&](const D3D12_RESOURCE_DESC* final_desc, const D3D12_CLEAR_VALUE* final_clear, bool) {
+         return original<&CreateCommittedResource>(device, heap, flags, final_desc, state, final_clear, riid, resource);
+      });
 }
 
 HRESULT STDMETHODCALLTYPE CreatePlacedResource(ID3D12Device* device, ID3D12Heap* heap, UINT64 offset, const D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_STATES state,
@@ -356,7 +454,10 @@ HRESULT STDMETHODCALLTYPE CreateReservedResource(ID3D12Device* device, const D3D
 HRESULT STDMETHODCALLTYPE CreateCommittedResource1(ID3D12Device4* device, const D3D12_HEAP_PROPERTIES* heap, D3D12_HEAP_FLAGS flags, const D3D12_RESOURCE_DESC* desc,
    D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE* clear, ID3D12ProtectedResourceSession* session, REFIID riid, void** resource)
 {
-   return CreateResource(device, desc, clear, state, resource, _ReturnAddress(), [&](D3D12_RESOURCE_DESC& prepared, D3D12_CLEAR_VALUE* prepared_clear) { return Detours::Report(&Handlers::PreCreateCommittedResource, device, prepared, prepared_clear, heap, flags); }, [&](const D3D12_RESOURCE_DESC* final_desc, const D3D12_CLEAR_VALUE* final_clear, bool) { return original<&CreateCommittedResource1>(device, heap, flags, final_desc, state, final_clear, session, riid, resource); });
+   return CreateCommittedCommon(device, heap, flags, desc, state, clear, riid, resource, _ReturnAddress(),
+      [&](const D3D12_RESOURCE_DESC* final_desc, const D3D12_CLEAR_VALUE* final_clear, bool) {
+         return original<&CreateCommittedResource1>(device, heap, flags, final_desc, state, final_clear, session, riid, resource);
+      });
 }
 
 HRESULT STDMETHODCALLTYPE CreateReservedResource1(ID3D12Device4* device, const D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE* clear,
@@ -369,7 +470,10 @@ HRESULT STDMETHODCALLTYPE CreateReservedResource1(ID3D12Device4* device, const D
 HRESULT STDMETHODCALLTYPE CreateCommittedResource2(ID3D12Device8* device, const D3D12_HEAP_PROPERTIES* heap, D3D12_HEAP_FLAGS flags, const D3D12_RESOURCE_DESC1* desc,
    D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE* clear, ID3D12ProtectedResourceSession* session, REFIID riid, void** resource)
 {
-   return CreateResource(device, desc, clear, state, resource, _ReturnAddress(), [&](D3D12_RESOURCE_DESC& prepared, D3D12_CLEAR_VALUE* prepared_clear) { return Detours::Report(&Handlers::PreCreateCommittedResource, device, prepared, prepared_clear, heap, flags); }, [&](const D3D12_RESOURCE_DESC1* final_desc, const D3D12_CLEAR_VALUE* final_clear, bool) { return original<&CreateCommittedResource2>(device, heap, flags, final_desc, state, final_clear, session, riid, resource); });
+   return CreateCommittedCommon(device, heap, flags, desc, state, clear, riid, resource, _ReturnAddress(),
+      [&](const D3D12_RESOURCE_DESC1* final_desc, const D3D12_CLEAR_VALUE* final_clear, bool) {
+         return original<&CreateCommittedResource2>(device, heap, flags, final_desc, state, final_clear, session, riid, resource);
+      });
 }
 
 HRESULT STDMETHODCALLTYPE CreatePlacedResource1(ID3D12Device8* device, ID3D12Heap* heap, UINT64 offset, const D3D12_RESOURCE_DESC1* desc, D3D12_RESOURCE_STATES state,
@@ -382,7 +486,10 @@ HRESULT STDMETHODCALLTYPE CreateCommittedResource3(ID3D12Device10* device, const
    D3D12_BARRIER_LAYOUT layout, const D3D12_CLEAR_VALUE* clear, ID3D12ProtectedResourceSession* session, UINT32 castable_count, const DXGI_FORMAT* castable,
    REFIID riid, void** resource)
 {
-   return CreateResource(device, desc, clear, std::nullopt, resource, _ReturnAddress(), [&](D3D12_RESOURCE_DESC& prepared, D3D12_CLEAR_VALUE* prepared_clear) { return Detours::Report(&Handlers::PreCreateCommittedResource, device, prepared, prepared_clear, heap, flags); }, [&](const D3D12_RESOURCE_DESC1* final_desc, const D3D12_CLEAR_VALUE* final_clear, bool upgraded) { return original<&CreateCommittedResource3>(device, heap, flags, final_desc, layout, final_clear, session, upgraded ? 0 : castable_count, upgraded ? nullptr : castable, riid, resource); });
+   return CreateCommittedCommon(device, heap, flags, desc, std::nullopt, clear, riid, resource, _ReturnAddress(),
+      [&](const D3D12_RESOURCE_DESC1* final_desc, const D3D12_CLEAR_VALUE* final_clear, bool upgraded) {
+         return original<&CreateCommittedResource3>(device, heap, flags, final_desc, layout, final_clear, session, upgraded ? 0 : castable_count, upgraded ? nullptr : castable, riid, resource);
+      });
 }
 
 HRESULT STDMETHODCALLTYPE CreatePlacedResource2(ID3D12Device10* device, ID3D12Heap* heap, UINT64 offset, const D3D12_RESOURCE_DESC1* desc, D3D12_BARRIER_LAYOUT layout,
@@ -542,6 +649,12 @@ void InstallD3D12Device(const D3D12::Functions& functions)
                                      MethodHook<&GetResourceDesc<ID3D12Resource, D3D12_RESOURCE_DESC>>(Interface::D3D12Resource, LumaSlot_ID3D12Resource_GetDesc, "ID3D12Resource::GetDesc"),
                                      MethodHook<&GetResourceDesc<ID3D12Resource2, D3D12_RESOURCE_DESC1>>(Interface::D3D12Resource, LumaSlot_ID3D12Resource2_GetDesc1, "ID3D12Resource2::GetDesc1", __uuidof(ID3D12Resource2)),
                                   });
+   add(Function::ResourcePool, {
+                                  MethodHook<&ReleaseResource>(Interface::D3D12Resource, LumaSlot_ID3D12Resource_Release, "ID3D12Resource::Release"),
+                                  MethodHook<&MapResource>(Interface::D3D12Resource, LumaSlot_ID3D12Resource_Map, "ID3D12Resource::Map"),
+                                  MethodHook<&UnmapResource>(Interface::D3D12Resource, LumaSlot_ID3D12Resource_Unmap, "ID3D12Resource::Unmap"),
+                                  MethodHook<&GetResourceGPUVirtualAddress>(Interface::D3D12Resource, LumaSlot_ID3D12Resource_GetGPUVirtualAddress, "ID3D12Resource::GetGPUVirtualAddress"),
+                               });
    add(Function::CopyDescriptors, {
                                      MethodHook<&CopyDescriptors>(Interface::D3D12Device, LumaSlot_ID3D12Device_CopyDescriptors, "ID3D12Device::CopyDescriptors"),
                                      MethodHook<&CopyDescriptorsSimple>(Interface::D3D12Device, LumaSlot_ID3D12Device_CopyDescriptorsSimple, "ID3D12Device::CopyDescriptorsSimple"),

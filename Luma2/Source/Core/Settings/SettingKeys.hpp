@@ -53,11 +53,11 @@ inline constexpr std::array<Id<bool>, 6> COMPOSITION_STAGES = {{
    {"Luma.Development.Composition.StageScale"},
    {"Luma.Development.Composition.StageDevelopmentViews"},
 }};
-// Test builds: the game is told the display is SDR and doesn't support HDR (Display::Spoofing), a game's default
+// Development builds: the game is told the display is SDR and doesn't support HDR (Display::Spoofing)
 inline constexpr Id<bool> SPOOF_SDR_DISPLAY = {"Luma.Display.SpoofSdrDisplay"};
 // HDR10 metadata (the display's peak) on an HDR10 swapchain
 inline constexpr Id<bool> HDR_METADATA = {"Luma.Display.HdrMetadata"};
-// Focus-loss messages hidden from the game's window so Alt-Tab doesn't pause it (on by default in Development)
+// Focus-loss messages hidden from the game's window so Alt-Tab doesn't pause it
 inline constexpr Id<bool> SUPPRESS_FOCUS_LOSS = {"Luma.Display.SuppressFocusLoss"};
 // Test builds: Display::Swapchain::Mode (the game's choice first), from the game's next swapchain
 inline constexpr Id<Settings::EnumIndex> SWAPCHAIN_MODE = {"Luma.Swapchain.Mode"};
@@ -69,6 +69,8 @@ inline constexpr Id<bool> SWAPCHAIN_TEARING = {"Luma.Swapchain.Tearing"};
 inline constexpr Id<bool> SWAPCHAIN_WRAP = {"Luma.Swapchain.Wrap"};
 // Test builds: exclusive fullscreen replaced by a borderless window (the game's choice first)
 inline constexpr Id<Settings::EnumIndex> SWAPCHAIN_FULLSCREEN = {"Luma.Swapchain.Fullscreen"};
+// Development builds: what the Auto output mode follows (Display::Swapchain::AutoSource, the game's choice first)
+inline constexpr Id<Settings::EnumIndex> SWAPCHAIN_AUTO_SOURCE = {"Luma.Development.Swapchain.AutoSource"};
 // Development builds: the real swapchain's size over the game's (composition scales), from the game's next swapchain or resize
 inline constexpr Id<float> SWAPCHAIN_SCALE = {"Luma.Development.SwapchainScale"};
 // Test builds: "ReShade64.dll" next to Luma is loaded, from the game's next start
@@ -85,6 +87,8 @@ inline constexpr Id<Settings::EnumIndex> CHAINS = {"Luma.Resources.Chains"};
 inline constexpr Id<bool> SCALING = {"Luma.Resources.Scaling"};
 // Luma's mirrors of the game's samplers swapped in (Resources::Samplers), Development
 inline constexpr Id<bool> SAMPLERS = {"Luma.Resources.Samplers"};
+// Resource pooling and deferred destruction (Resources::Pool), Test
+inline constexpr Id<bool> RESOURCE_POOL = {"Luma.Resources.Pool"};
 // Development builds: replaces the sampler LOD bias offset (0 until SR sets one)
 inline constexpr Id<bool> SAMPLERS_CUSTOM_BIAS = {"Luma.Development.Samplers.CustomBias"};
 inline constexpr Id<float> SAMPLERS_BIAS = {"Luma.Development.Samplers.Bias"};

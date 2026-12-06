@@ -21,6 +21,7 @@
 #include "Resources/ResourceBindings.hpp"
 #include "Resources/ResourceChains.hpp"
 #include "Resources/ResourceMirrors.hpp"
+#include "Resources/ResourcePool.hpp"
 #include "Resources/ResourceScaling.hpp"
 #include "Resources/ResourceUpgrades.hpp"
 #include "Resources/LumaCBuffers.hpp"
@@ -390,6 +391,12 @@ Status GetStatus()
    }
    status.unimplemented.stream_output_variants = Shaders::Variants::D3D11::GetStreamOutputVariants();
    status.unimplemented.resolves_between_formats = Resources::Mirrors::D3D11::GetUnhandledResolves();
+   {
+      const Resources::Pool::Stats pool = Resources::Pool::GetStats();
+      status.resource_pool = {pool.enabled, pool.active, pool.upload_hits, pool.upload_misses, pool.readback_hits, pool.readback_misses,
+         pool.default_hits, pool.default_misses, pool.texture_hits, pool.texture_misses, pool.pooled_buffers, pool.pooled_bytes >> 20,
+         pool.retiring_buffers, pool.deferred_queued, pool.deferred_drained, pool.worst_drain_ms};
+   }
 
    const Validation::Counts validation = Validation::GetCounts();
    status.validation = {Validation::IsDebugLayerOn(), Validation::IsGpuValidationOn(), validation.corruptions, validation.errors, validation.warnings};

@@ -112,6 +112,9 @@ const std::array CONTEXT_VERSIONS = {
 const std::array CHILD_VERSIONS = {
    Vtables::GetVersion<ID3D11DeviceChild>("ID3D11DeviceChild", LumaMethodCount_ID3D11DeviceChild),
 };
+const std::array BUFFER_VERSIONS = {
+   Vtables::GetVersion<ID3D11Buffer>("ID3D11Buffer", LumaMethodCount_ID3D11Buffer),
+};
 const std::array TEXTURE1D_VERSIONS = {
    Vtables::GetVersion<ID3D11Texture1D>("ID3D11Texture1D", LumaMethodCount_ID3D11Texture1D),
 };
@@ -124,23 +127,27 @@ const std::array TEXTURE3D_VERSIONS = {
    Vtables::GetVersion<ID3D11Texture3D1>("ID3D11Texture3D1", LumaMethodCount_ID3D11Texture3D1),
 };
 
-// A 1 texel texture of each dimension, for their methods (GetDesc)
+// A dummy buffer and 1 texel texture of each dimension, for their methods (GetDesc, Release)
 void ResolveTextureVtables(ID3D11Device* device)
 {
+   const D3D11_BUFFER_DESC desc_buf = {.ByteWidth = 16, .Usage = D3D11_USAGE_DEFAULT, .BindFlags = D3D11_BIND_VERTEX_BUFFER};
    const D3D11_TEXTURE1D_DESC desc_1d = {.Width = 1, .MipLevels = 1, .ArraySize = 1, .Format = DXGI_FORMAT_R8G8B8A8_UNORM, .Usage = D3D11_USAGE_DEFAULT, .BindFlags = D3D11_BIND_SHADER_RESOURCE};
    const D3D11_TEXTURE2D_DESC desc_2d = {.Width = 1, .Height = 1, .MipLevels = 1, .ArraySize = 1, .Format = DXGI_FORMAT_R8G8B8A8_UNORM, .SampleDesc = {1, 0}, .Usage = D3D11_USAGE_DEFAULT, .BindFlags = D3D11_BIND_SHADER_RESOURCE};
    const D3D11_TEXTURE3D_DESC desc_3d = {.Width = 1, .Height = 1, .Depth = 1, .MipLevels = 1, .Format = DXGI_FORMAT_R8G8B8A8_UNORM, .Usage = D3D11_USAGE_DEFAULT, .BindFlags = D3D11_BIND_SHADER_RESOURCE};
+   ComPtr<ID3D11Buffer> buffer;
    ComPtr<ID3D11Texture1D> texture_1d;
    ComPtr<ID3D11Texture2D> texture_2d;
    ComPtr<ID3D11Texture3D> texture_3d;
+   if (SUCCEEDED(device->CreateBuffer(&desc_buf, nullptr, &buffer)))
+      Vtables::Set(Vtables::Interface::D3D11Buffer, buffer.Get(), BUFFER_VERSIONS);
    if (SUCCEEDED(device->CreateTexture1D(&desc_1d, nullptr, &texture_1d)))
       Vtables::Set(Vtables::Interface::D3D11Texture1D, texture_1d.Get(), TEXTURE1D_VERSIONS);
    if (SUCCEEDED(device->CreateTexture2D(&desc_2d, nullptr, &texture_2d)))
       Vtables::Set(Vtables::Interface::D3D11Texture2D, texture_2d.Get(), TEXTURE2D_VERSIONS);
    if (SUCCEEDED(device->CreateTexture3D(&desc_3d, nullptr, &texture_3d)))
       Vtables::Set(Vtables::Interface::D3D11Texture3D, texture_3d.Get(), TEXTURE3D_VERSIONS);
-   if (!texture_1d || !texture_2d || !texture_3d)
-      Log::Error("D3D11: failed to create temporary textures to read their vtables");
+   if (!buffer || !texture_1d || !texture_2d || !texture_3d)
+      Log::Error("D3D11: failed to create temporary resources to read their vtables");
 }
 
 // Textures upgraded in place report the game's format, size and mips to the game when the rules spoof it (Upgrade::Rules::spoof_description)

@@ -22,8 +22,10 @@
 #include "Resources/D3D11/D3D11Mirrors.hpp"
 #include "Resources/D3D11/D3D11Samplers.hpp"
 #include "Resources/ResourceMirrors.hpp"
+#include "Resources/ResourcePool.hpp"
 #include "Resources/SamplerMirrors.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
+#include "Resources/D3D11/D3D11ResourcePool.hpp"
 #include "Resources/LumaCBuffers.hpp"
 #include "Shaders/D3D11/D3D11Database.hpp"
 #include "Shaders/D3D11/D3D11Variants.hpp"
@@ -179,6 +181,7 @@ void OnDeviceDestroyed(ID3D11Device* device)
          if (Shaders::IsNeeded())
             Shaders::Variants::D3D11::ReleaseVariants(device);
          Resources::Mirrors::ReleaseDeviceObjects(device);
+         Resources::Pool::D3D11::ReleaseDeviceObjects(device);
          Resources::Database::ReleaseDeviceObjects(device);
       },
       [&] { Validation::D3D11::StopWatchingDevice(device); });
@@ -899,6 +902,8 @@ void PresentD3D11(ID3D11Device* device)
       Resources::Samplers::D3D11::RefreshMirrors(device);
    if (Resources::Mirrors::IsNeeded())
       Resources::Mirrors::FlushFrame(device);
+   if (Resources::Pool::IsNeeded())
+      Resources::Pool::D3D11::OnPresent(device);
    if (Effects::SR::IsNeeded())
       Effects::SR::UpdateAtPresent(device);
    if (Effects::FG::IsNeeded())

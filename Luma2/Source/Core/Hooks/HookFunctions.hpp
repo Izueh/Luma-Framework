@@ -108,6 +108,8 @@ enum class Function : uint32_t
 
    // ID3D11Texture1D, ID3D11Texture2D(1), ID3D11Texture3D(1)
    GetTextureDesc,
+   // ID3D11Buffer, ID3D11Texture2D
+   ResourcePool,
 
    Count,
 };
@@ -132,6 +134,7 @@ enum class Function : uint32_t
    GetResourceAllocationInfo, // Every version
    // ID3D12Resource
    GetResourceDesc, // GetDesc and GetDesc1
+   ResourcePool, // Release, Map, Unmap, GetGPUVirtualAddress
 
    // ID3D12GraphicsCommandList
    Reset,

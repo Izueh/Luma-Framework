@@ -28,9 +28,12 @@
 #include "Settings/SettingsRegistry.hpp"
 #include "Resources/D3D11/D3D11Mirrors.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
+#include "Resources/D3D11/D3D11ResourcePool.hpp"
 #include "Resources/D3D11/D3D11Samplers.hpp"
 #include "Resources/D3D12/D3D12ResourceDatabase.hpp"
+#include "Resources/D3D12/D3D12ResourcePool.hpp"
 #include "Resources/ResourceMirrors.hpp"
+#include "Resources/ResourcePool.hpp"
 #include "Resources/SamplerMirrors.hpp"
 #include "Resources/LumaCBuffers.hpp"
 #include "Display/D3D11/D3D12SwapchainProxy.hpp"
@@ -420,6 +423,14 @@ void OnOverlayBufferRequest(IDXGISwapChain* swapchain)
 void PreResizeBuffers(IDXGISwapChain* swapchain, UINT& count, UINT& width, UINT& height, DXGI_FORMAT& format, UINT& flags, const UINT*, IUnknown* const*)
 {
    SuspendFrameGeneration(swapchain);
+   if (Resources::Pool::IsNeeded())
+   {
+      const Device device = FindDevice(swapchain);
+      if (const auto* d3d11 = std::get_if<ID3D11Device*>(&device); d3d11 && *d3d11)
+         Resources::Pool::D3D11::FlushDevice(*d3d11);
+      else if (const auto* d3d12 = std::get_if<ID3D12Device*>(&device); d3d12 && *d3d12)
+         Resources::Pool::D3D12::FlushDevice(*d3d12);
+   }
    const std::optional<Presenter> presenter = FindPresenter(swapchain);
    if (!presenter)
       return;
