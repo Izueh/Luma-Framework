@@ -20,6 +20,13 @@ enum class OutputMode : uint8_t
    ScRgb, // R16G16B16A16_FLOAT, linear BT.709
 };
 
+// What the Auto output mode follows
+enum class AutoSource : uint8_t
+{
+   Display, // HDR when Windows has it on for the display
+   Game, // The game's swapchain: HDR (turning Windows HDR on) when the game asks for an HDR one, SDR when it asks for SDR. For games with their own HDR option.
+};
+
 // Game::Options::swapchain: fixed for the process
 struct Options
 {
@@ -27,6 +34,8 @@ struct Options
    Mode mode = Mode::Mirror;
    // What HDR presents as unless the user picks
    OutputMode hdr_output = OutputMode::Hdr10;
+   // What Auto follows (Luma.Development.Swapchain.AutoSource overrides it in Development builds)
+   AutoSource auto_source = AutoSource::Display;
    // The game's exclusive fullscreen becomes a borderless window
    bool borderless = true;
 };
@@ -53,11 +62,13 @@ bool SuppressesFocusLoss();
 bool SetsHdrMetadata();
 // The real buffers' size over the game's: 1 but in Development (Luma.Development.SwapchainScale)
 float GetScale();
-// The output mode the user picked, or the game's HDR one (Auto) when the display has HDR on. SDR when it hasn't, or without the
-// flip model.
-OutputMode GetOutputMode(bool hdr_display);
-// The user picked HDR10 or scRGB (not Auto): Windows HDR is turned on for it
-bool RequestsHdr();
+// What Auto follows: the game's option, or the development setting over it
+AutoSource GetAutoSource();
+// The output mode the user picked, else Auto's: the game's HDR one when the display has HDR on, or with AutoSource::Game when the game
+// asked for an HDR swapchain (`game_hdr`) and SDR when it asked for SDR. SDR when the display has HDR off, or without the flip model.
+OutputMode GetOutputMode(bool hdr_display, bool game_hdr);
+// HDR10 or scRGB picked, or Auto following a game that asked for HDR: Windows HDR is turned on for it
+bool RequestsHdr(bool game_hdr);
 
 std::string_view GetName(Mode mode);
 std::string_view GetName(OutputMode mode);

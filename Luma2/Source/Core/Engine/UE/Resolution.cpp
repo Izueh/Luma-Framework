@@ -171,9 +171,9 @@ float DetectTargetFps()
 DynamicResTuning ComputeDynamicResTuning(float target_fps)
 {
    const float clamped_fps = std::clamp(target_fps, 20.f, 360.f);
-   // UE4's default frame-count thresholds (HistorySize=16, MinResolutionChangePeriod=8, MaxConsecutiveOverbudget=2)
+   // Default frame-count thresholds (HistorySize=16, MinResolutionChangePeriod=8, MaxConsecutiveOverbudget=2)
    // were authored for 30 FPS (33.3 ms). Scale them with FPS/30 so wall-clock hysteresis stays stable at 60/90/120+ FPS,
-   // paired with modern UE5-style headroom (5%), change threshold (3%), and smooth scale-up amortization.
+   // paired with 5% headroom, 3% change threshold, and smooth scale-up amortization.
    const float fps_scale = std::max(1.f, clamped_fps / 30.f);
 
    DynamicResTuning tuning;
@@ -307,7 +307,7 @@ ResolutionResult ApplyResolutionControls()
       set(L"r.DynamicRes.MaxConsecutiveOverbudgetGPUFrameCount", result.tuning.max_consecutive_overbudget_frames);
       set(L"r.DynamicRes.ChangePercentageThreshold", result.tuning.change_percentage_threshold);
       set(L"r.DynamicRes.FrameWeightExponent", result.tuning.frame_weight_exponent);
-      // UE5 smooth scale-up blend factor (cleanly ignored on UE4 builds where the cvar doesn't exist)
+      // Smooth scale-up blend factor (cleanly ignored on engine versions where the cvar doesn't exist)
       set(L"r.DynamicRes.IncreaseAmortizationBlendFactor", result.tuning.increase_amortization_blend_factor);
    }
 

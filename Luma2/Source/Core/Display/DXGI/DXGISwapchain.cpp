@@ -192,6 +192,20 @@ bool IsFlipFormat(DXGI_FORMAT format)
       format == DXGI_FORMAT_R16G16B16A16_FLOAT;
 }
 
+// The game asked for an HDR swapchain: an HDR color space, or a float format without one (DXGI presents those as scRGB)
+bool GameRequestsHdr(DXGI_FORMAT format, std::optional<DXGI_COLOR_SPACE_TYPE> color_space)
+{
+   if (!color_space)
+      return format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+   return *color_space == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 || *color_space == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020 ||
+      (*color_space == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 && format == DXGI_FORMAT_R16G16B16A16_FLOAT);
+}
+
+bool GameRequestsHdr(const State& state)
+{
+   return GameRequestsHdr(state.game.format, state.game_color_space);
+}
+
 // Native: what the real buffers present, from the color space the game set, or their format without one (what the overlay encodes for)
 void DescribeNativeOutput(State& state)
 {
@@ -217,7 +231,8 @@ Pending Rewrite(const BufferDesc& game, DXGI_SWAP_EFFECT& swap_effect, BOOL& win
    real.tearing = (game.flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) || (real.flip && AllowsTearing());
    if (chooses_output)
    {
-      real.output = GetOutputMode(request.display.hdr_enabled);
+      // The game sets its color space after creating the swapchain: a change from this guess switches at present
+      real.output = GetOutputMode(request.display.hdr_enabled, GameRequestsHdr(game.format, std::nullopt));
       real.format = real.flip ? GetFormat(real.output, game.format) : game.format;
    }
    else
@@ -446,14 +461,15 @@ void SwitchOutput(IDXGISwapChain* swapchain, State& state, OutputMode output)
 // mode the display wants (or shader-side SDR when an HDR swapchain can't resize live)
 void FollowOutputMode(IDXGISwapChain* swapchain, State& state, bool display_changed)
 {
-   const bool requests_hdr = RequestsHdr();
+   const bool game_hdr = GameRequestsHdr(state);
+   const bool requests_hdr = RequestsHdr(game_hdr);
    if (requests_hdr && !state.hdr_requested && state.display.hdr_supported && !state.display.hdr_enabled)
    {
       Log::Info("Swapchain: turning Windows HDR on for the HDR output picked: {}", System::Display::SetHdrEnabled(state.window, true) ? "done" : "failed");
       display_changed |= RefreshDisplay(swapchain, state, true);
    }
    state.hdr_requested = requests_hdr;
-   const OutputMode desired = GetOutputMode(state.display.hdr_enabled);
+   const OutputMode desired = GetOutputMode(state.display.hdr_enabled, game_hdr);
    bool switched = false;
    if (state.mode == Mode::Mirror && state.real.flip && !state.reshade_switch_stopped)
    {
@@ -683,14 +699,18 @@ void PrepareResize(IDXGISwapChain* swapchain, UINT& count, UINT& width, UINT& he
    State* state = Find(swapchain);
    if (!state)
       return;
-   state->game = {width, height, format, count, state->game.sample_count, state->game.usage, flags};
+   // A color space the game set for another format no longer describes its image (it sets one again after the resize). UNKNOWN keeps
+   // the format.
+   if (format != DXGI_FORMAT_UNKNOWN && format != state->game.format && ManagesOutput(state->mode))
+      state->game_color_space.reset();
+   state->game = {width, height, format == DXGI_FORMAT_UNKNOWN ? state->game.format : format, count, state->game.sample_count, state->game.usage, flags};
    ScaleSize(state->mode, state->real.flip, state->window, state->game, width, height);
    ReleaseRealBuffers(*state);
    // In place, a resize is where a new output mode can apply: the game lets go of the buffers here. Native keeps the game's format (the
    // real one is read back once resized).
    if (ManagesOutput(state->mode))
    {
-      state->real.output = state->real.flip ? GetOutputMode(state->display.hdr_enabled) : OutputMode::Sdr;
+      state->real.output = state->real.flip ? GetOutputMode(state->display.hdr_enabled, GameRequestsHdr(*state)) : OutputMode::Sdr;
       state->real.format = state->real.flip ? GetFormat(state->real.output, format) : format;
       format = state->real.format;
    }

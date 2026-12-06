@@ -258,7 +258,7 @@ std::wstring GetFormatName(const Database::D3D12::DescCopy& desc, const std::vec
       Utils::Hash::CRC32({reinterpret_cast<const uint8_t*>(formats.render_targets.data()), sizeof(formats.render_targets)}), uint32_t(formats.depth));
 }
 
-ComPtr<ID3D12PipelineState> Create(ID3D12Device* device, Database::D3D12::PipelineKind kind, const void* desc)
+ComPtr<ID3D12PipelineState> Create(ID3D12Device* device, Database::D3D12::PipelineKind kind, const void* desc, HRESULT* out_result)
 {
    Hooks::Scope::Guard scope;
    ComPtr<ID3D12PipelineState> pipeline;
@@ -276,6 +276,8 @@ ComPtr<ID3D12PipelineState> Create(ID3D12Device* device, Database::D3D12::Pipeli
          result = device2->CreatePipelineState(static_cast<const D3D12_PIPELINE_STATE_STREAM_DESC*>(desc), IID_PPV_ARGS(&pipeline));
       break;
    }
+   if (out_result)
+      *out_result = result;
    return SUCCEEDED(result) ? pipeline : nullptr;
 }
 
@@ -355,7 +357,7 @@ std::optional<TargetFormats> GetNeededFormats(const Core& core, const TargetForm
    return changed ? std::optional(formats) : std::nullopt;
 }
 
-ComPtr<ID3D12PipelineState> Create(ID3D12Device* device, Database::D3D12::PipelineKind kind, const void* desc);
+ComPtr<ID3D12PipelineState> Create(ID3D12Device* device, Database::D3D12::PipelineKind kind, const void* desc, HRESULT* out_result = nullptr);
 std::wstring GetLibraryName(const Database::D3D12::DescCopy& desc, const std::vector<std::byte>& bytes);
 std::vector<std::byte> MakeDesc(const Database::D3D12::DescCopy& desc, const Key& key);
 
@@ -410,11 +412,12 @@ FormatVariant* GetFormatVariant(Core& core, const std::shared_ptr<const Built>& 
    {
       if (!std::exchange(core.format_logged, true))
          Log::Info("D3D12: the pipeline of {} draws into mirrors: its variant with their formats is made at the draw", DescribeStages(core, Key{}));
-      pipeline = Create(core.device.Get(), core.desc->kind, GetNativeDesc(*native, core.desc->kind));
+      HRESULT result = S_OK;
+      pipeline = Create(core.device.Get(), core.desc->kind, GetNativeDesc(*native, core.desc->kind), &result);
       if (pipeline)
          PipelineLibrary::D3D12::Store(core.device.Get(), name, pipeline.Get());
       else
-         Log::Error("D3D12: the device refused a pipeline with its mirrors' target formats, the game's runs (wrong formats)");
+         Log::Error("D3D12: the device refused a pipeline with its mirrors' target formats ({:#010x}), the game's runs (wrong formats)", uint32_t(result));
    }
    if (pipeline)
       PipelineLibrary::D3D12::RecordFormats(core.key, formats);
@@ -543,7 +546,9 @@ void Publish(const std::shared_ptr<Core>& core, Key key, const std::array<Source
       Hooks::Lifetime::D3D12::Replace(core->object, std::move(pipeline));
       core->built.store(std::move(built), std::memory_order_release);
    }
-   WarmFormatVariants(core);
+   // On a worker: Publish runs on the presenting thread (a job's done), and the format variants' library loads are driver calls
+   if (!core->compute && Resources::Mirrors::IsNeeded())
+      System::Jobs::Queue("Creating pipelines", [core] { WarmFormatVariants(core); }, [] { return System::Jobs::Outcome{}; }, System::Jobs::Priority::Low);
    if (update_again)
       Update(core);
 }
@@ -570,23 +575,24 @@ void Update(const std::shared_ptr<Core>& core)
       Publish(core, std::move(key), sources, nullptr);
       return;
    }
+   // Loaded or made on a worker, never in the caller: this runs inside the game's pipeline creation, which its render thread may
+   // be waiting on. Until it's published, binds take the game's pipeline.
    NativeDesc native = MakeNative(*core->desc, key);
-   const std::wstring name = GetLibraryName(*core->desc, native.bytes);
-   if (ComPtr<ID3D12PipelineState> loaded = PipelineLibrary::D3D12::Load(core->device.Get(), name, core->desc->kind, GetNativeDesc(native, core->desc->kind)))
-   {
-      Publish(core, std::move(key), sources, std::move(loaded));
-      return;
-   }
+   std::wstring name = GetLibraryName(*core->desc, native.bytes);
    auto made = std::make_shared<ComPtr<ID3D12PipelineState>>();
    std::string stages = DescribeStages(*core, key);
    System::Jobs::Queue(
       "Creating pipelines",
-      [core, made, native = std::move(native), name, stages = std::move(stages)]() mutable {
-         *made = Create(core->device.Get(), core->desc->kind, GetNativeDesc(native, core->desc->kind));
+      [core, made, native = std::move(native), name = std::move(name), stages = std::move(stages)]() mutable {
+         *made = PipelineLibrary::D3D12::Load(core->device.Get(), name, core->desc->kind, GetNativeDesc(native, core->desc->kind));
+         if (*made)
+            return;
+         HRESULT result = S_OK;
+         *made = Create(core->device.Get(), core->desc->kind, GetNativeDesc(native, core->desc->kind), &result);
          if (*made)
             PipelineLibrary::D3D12::Store(core->device.Get(), name, made->Get());
          else
-            Log::Error("D3D12: the device refused a variant pipeline with {}, the game's runs", stages);
+            Log::Error("D3D12: the device refused a variant pipeline with {} ({:#010x}), the game's runs", stages, uint32_t(result));
       },
       [core, made, key = std::move(key), sources] {
          Publish(core, key, sources, std::move(*made));

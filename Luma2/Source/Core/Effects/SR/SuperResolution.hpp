@@ -289,7 +289,7 @@ Hooks::D3D12::Functions GetD3D12Functions();
 void PublishRuntimeInfo(const RuntimeInfo& info);
 RuntimeInfo GetRuntimeInfo();
 
-// Convenience query for game settings predicates (e.g. FF7R FXRCAS visibility)
+// Convenience query for game settings predicates (e.g. game sharpening setting visibility)
 bool IsActive();
 
 // Updates sampler LOD bias offset from current SR type and resolutions (unless Development custom bias is active)

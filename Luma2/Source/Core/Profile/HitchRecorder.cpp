@@ -159,7 +159,9 @@ struct Session
 
 // Lock order: lifecycle_mutex -> state_mutex; event_mutex is a leaf lock (never held with state_mutex)
 std::mutex lifecycle_mutex;
-std::thread sampler_thread;
+// Never destroyed: at process exit the OS has already ended the sampler, but the std::thread would still be joinable,
+// and its static destructor (run from the CRT's onexit table on DLL_PROCESS_DETACH) calls std::terminate.
+std::thread& sampler_thread = *new std::thread;
 
 std::mutex state_mutex;
 std::shared_ptr<Session> session;

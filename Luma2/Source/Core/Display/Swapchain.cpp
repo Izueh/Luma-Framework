@@ -18,6 +18,7 @@ Options options;
 constexpr std::array<std::string_view, 4> OUTPUT_MODES = {"Auto", "HDR10", "scRGB", "SDR"};
 constexpr std::array<std::string_view, 3> MODES = {"Mirror", "In place", "Native"};
 constexpr std::array<std::string_view, 2> FULLSCREEN = {"Borderless", "Exclusive"};
+constexpr std::array<std::string_view, 2> AUTO_SOURCES = {"Display", "Game"};
 
 // Compatibility rules
 std::optional<std::string> GetNoFlipModelReason(std::string_view what)
@@ -47,9 +48,10 @@ constexpr std::array LUMA_SETTINGS = {
    Settings::Setting{
       .key = Settings::Core::OUTPUT_MODE.key,
       .label = "Output Mode",
-      .tooltip = "What the swapchain presents as. Switches live in Mirror mode (falling back to shader SDR if ReShade blocks resize); "
-                 "in In place mode SDR applies immediately in shaders and the swapchain format updates on resize or restart.\n"
-                 "Auto - HDR when Windows has it on for the display (the mod's HDR choice of HDR10 or scRGB), SDR otherwise\n"
+      .tooltip = "What the swapchain presents as. Switches live in Mirror mode; in In place mode SDR applies immediately in shaders and "
+                 "the swapchain format updates on resize or restart.\n"
+                 "Auto - HDR when the game's own HDR option is on (or, in a game without one, when Windows has HDR on for the display), "
+                 "SDR otherwise\n"
                  "HDR10 - 10 bit PQ, BT.2020\nscRGB - 16 bit float, linear\nSDR - 8 bit gamma 2.2",
       .category = "Display",
       .default_value = Settings::EnumIndex{0},
@@ -57,31 +59,10 @@ constexpr std::array LUMA_SETTINGS = {
       .is_visible = [] { return IsSupported() && ManagesOutput(GetMode()); },
    },
    Settings::Setting{
-      .key = Settings::Core::HDR_METADATA.key,
-      .label = "HDR10 Metadata",
-      .tooltip = "Tells the display the image's peak brightness (the display's own) in HDR10",
-      .category = "Display",
-      .visibility = Settings::Visibility::Test,
-      .default_value = true,
-      .is_visible = &IsSupported,
-   },
-   Settings::Setting{
-      .key = Settings::Core::SUPPRESS_FOCUS_LOSS.key,
-      .label = "Suppress Focus Loss",
-      .tooltip = "Keeps the game from pausing when Alt-Tabbed by hiding focus-loss messages from its window.",
-      .category = "Display",
-#if DEVELOPMENT
-      .default_value = true,
-#else
-      .default_value = false,
-#endif
-      .is_visible = &IsSupported,
-   },
-   Settings::Setting{
       .key = Settings::Core::SWAPCHAIN_MODE.key,
       .label = "Mode",
       .tooltip = "Mirror - the game draws to Luma's textures and Luma presents\nIn place - the game draws to the real buffers, upgraded in place\nNative "
-                 "- the game draws to the real buffers in its own format and color space (or a ReShade add-on's), nothing composed and no "
+                 "- the game draws to the real buffers in its own format and color space, nothing composed and no "
                  "output mode; flip model, tearing and fullscreen as below",
       .category = "Swapchain",
       .visibility = Settings::Visibility::Test,
@@ -123,6 +104,23 @@ constexpr std::array LUMA_SETTINGS = {
       .is_visible = &IsSupported,
    },
    Settings::Setting{
+      .key = Settings::Core::SUPPRESS_FOCUS_LOSS.key,
+      .label = "Suppress Focus Loss",
+      .tooltip = "Keeps the game from pausing when Alt-Tabbed by hiding focus-loss messages from its window.",
+      .category = "Swapchain",
+      .default_value = true,
+      .is_visible = &IsSupported,
+   },
+   Settings::Setting{
+      .key = Settings::Core::HDR_METADATA.key,
+      .label = "HDR10 Metadata",
+      .tooltip = "In HDR10, tells the display the image's peak brightness is the display's own, so the display doesn't tone map it again.",
+      .category = "Swapchain",
+      .visibility = Settings::Visibility::Test,
+      .default_value = true,
+      .is_visible = &IsSupported,
+   },
+   Settings::Setting{
       .key = Settings::Core::SWAPCHAIN_FULLSCREEN.key,
       .label = "Fullscreen",
       .tooltip = "Borderless - exclusive fullscreen becomes a borderless window covering the display\nExclusive - the game's exclusive "
@@ -138,6 +136,17 @@ constexpr std::array LUMA_SETTINGS = {
 
 #if DEVELOPMENT
 constexpr std::array DEV_SETTINGS = {
+   Settings::Setting{
+      .key = Settings::Core::SWAPCHAIN_AUTO_SOURCE.key,
+      .label = "Auto Output Source",
+      .tooltip = "What the Auto output mode follows (the game sets it).\nDisplay - HDR when Windows has HDR on for the display\nGame - HDR "
+                 "when the game asks for an HDR swapchain (turning Windows HDR on), SDR when it asks for SDR",
+      .category = "Display Composition",
+      .visibility = Settings::Visibility::Development,
+      .default_value = Settings::EnumIndex{0},
+      .enum_labels = AUTO_SOURCES,
+      .is_visible = &IsSupported,
+   },
    Settings::Setting{
       .key = Settings::Core::SWAPCHAIN_SCALE.key,
       .label = "Swapchain Scale",
@@ -158,6 +167,10 @@ void ApplyOptionDefaults()
       Settings::SetDefault(Settings::Core::SWAPCHAIN_MODE, Settings::EnumIndex{int32_t(options.mode)});
    if (Settings::Find(Settings::Core::SWAPCHAIN_FULLSCREEN.key))
       Settings::SetDefault(Settings::Core::SWAPCHAIN_FULLSCREEN, Settings::EnumIndex{options.borderless ? 0 : 1});
+#if DEVELOPMENT
+   if (Settings::Find(Settings::Core::SWAPCHAIN_AUTO_SOURCE.key))
+      Settings::SetDefault(Settings::Core::SWAPCHAIN_AUTO_SOURCE, Settings::EnumIndex{int32_t(options.auto_source)});
+#endif
 }
 
 void OnSettingChanged(const Settings::Setting& setting, const Settings::Value& value)
@@ -253,7 +266,16 @@ float GetScale()
 #endif
 }
 
-OutputMode GetOutputMode(bool hdr_display)
+AutoSource GetAutoSource()
+{
+#if DEVELOPMENT
+   return Settings::Get(Settings::Core::SWAPCHAIN_AUTO_SOURCE).value == 1 ? AutoSource::Game : AutoSource::Display;
+#else
+   return options.auto_source;
+#endif
+}
+
+OutputMode GetOutputMode(bool hdr_display, bool game_hdr)
 {
    if (!UsesFlipModel() || !hdr_display)
       return OutputMode::Sdr;
@@ -263,6 +285,8 @@ OutputMode GetOutputMode(bool hdr_display)
    case 2: return OutputMode::ScRgb;
    case 3: return OutputMode::Sdr;
    default:
+      if (GetAutoSource() == AutoSource::Game && !game_hdr)
+         return OutputMode::Sdr;
       // Auto takes the mod's HDR choice, as HDR10 while a rule blocks scRGB
       return options.hdr_output == OutputMode::ScRgb && Settings::Compatibility::GetDisabledReason(Settings::Core::OUTPUT_MODE.key, 2)
          ? OutputMode::Hdr10
@@ -270,10 +294,12 @@ OutputMode GetOutputMode(bool hdr_display)
    }
 }
 
-bool RequestsHdr()
+bool RequestsHdr(bool game_hdr)
 {
+   if (!UsesFlipModel())
+      return false;
    const int32_t picked = Settings::Get(Settings::Core::OUTPUT_MODE).value;
-   return UsesFlipModel() && (picked == 1 || picked == 2);
+   return picked == 1 || picked == 2 || (picked == 0 && game_hdr && GetAutoSource() == AutoSource::Game);
 }
 
 std::string_view GetName(Mode mode)
