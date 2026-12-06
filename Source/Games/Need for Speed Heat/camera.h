@@ -31,35 +31,9 @@ struct Camera
    float view[4][4];
    float projection[4][4]; // Column vectors (w = -z), reverse-Z with a finite far plane, plus the jitter
 
-   // Whether it's the main camera's: other views share the layout (shadows, reflections, cubemaps, half resolution effects)
+   // Whether it's a main camera's: other views share the layout (shadows, reflections, cubemaps, half resolution effects). Not always
+   // the scene's: full resolution effects bind an unjittered copy, and the top reflection tier draws at the render size.
    bool IsMain(RenderSize render_size) const;
-
-   // The projection adds the jitter as projection[0][2] and [1][2], so the NDC offset is their negation (w = -z)
-   Jitter GetJitter(RenderSize render_size) const
-   {
-      return {-projection[0][2] * 0.5f * float(render_size.width), projection[1][2] * 0.5f * float(render_size.height)};
-   }
-
-   // The depth row's w term
-   float GetNearPlane() const
-   {
-      return projection[2][3];
-   }
-
-   // The depth row's z term is near / far in this reverse-Z projection. Each camera has its own.
-   float GetFarPlane() const
-   {
-      constexpr float kInfiniteFar = 100000.f; // A stand-in if a projection ever has no far plane
-      if (projection[2][2] <= 0.f)
-         return kInfiniteFar;
-      return projection[2][3] / projection[2][2];
-   }
-
-   // In radians, from the projection's y scale (1 / tan(fov / 2)). Heat widens it with speed, so it changes every frame.
-   float GetVerticalFov() const
-   {
-      return 2.f * atanf(1.f / projection[1][1]);
-   }
 };
 static_assert(std::is_trivially_copyable_v<Camera> && std::is_standard_layout_v<Camera> && sizeof(Camera) == 10 * 4 * sizeof(float));
 

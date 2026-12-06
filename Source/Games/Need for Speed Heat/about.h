@@ -8,7 +8,8 @@ inline void DrawAbout()
       "Luma for \"Need for Speed Heat\" is developed by PetarBadzhakov and is open source and free.\n"
       "It replaces the game's TAA with super resolution anti-aliasing: DLSS, FSR 4, XeSS or FSR 3.\n"
       "Set Anti-Aliasing in the game's video settings to TAA. Luma's \"Auto\" Super Resolution picks the best one your GPU supports.\n"
-      "The game's own Resolution Scale above 100% renders above the screen's resolution (supersampling), for GPUs with performance to spare.\n"
+      "The game's Resolution Scale is in Luma's settings: above 100% it renders above the screen's resolution (supersampling), below 100% super resolution upscales.\n"
+      "Luma's quality options past Ultra (Ultra+ to Ultra+++) raise the game's own graphics options further, for GPUs with performance to spare.\n"
       "Thanks to the Luma team and contributors, and to DristoforColumb's Mass Effect: Andromeda Luma mod.");
    ImGui::PopTextWrapPos();
 
