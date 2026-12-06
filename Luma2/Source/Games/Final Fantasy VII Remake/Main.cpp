@@ -1,6 +1,6 @@
 #include "Luma.hpp"
-#include "D3D12QueryPool.hpp"
-#include "LevelStreamingCache.hpp"
+#include "EngineStalls.hpp"
+#include "LevelStreaming.hpp"
 
 #include <algorithm>
 #include <array>
@@ -229,16 +229,12 @@ void UpdateLumaInstanceDataCB(CB::LumaInstanceData& data, const GameDeviceData* 
    data.GameData.HudlessDrawn = game_data->hudless_drawn.load(std::memory_order_relaxed) ? 1u : 0u;
 }
 
-constexpr std::array<Engine::UE::Console::CVar, 9> STREAMING_CVARS = {{
+constexpr std::array<Engine::UE::Console::CVar, 5> STREAMING_CVARS = {{
    {L"r.Streaming.AmortizeCPUToGPUCopy", int32_t(1)},
-   {L"r.Streaming.MaxNumTexturesToStreamPerFrame", int32_t(4)},
-   {L"r.Streaming.NumStaticComponentsProcessedPerFrame", int32_t(10)},
-   {L"r.NumBufferedOcclusionQueries", int32_t(4), Engine::UE::Console::ApplyMode::AtLeast},
-   {L"s.ForceGCAfterLevelStreamedOut", int32_t(0)},
-   {L"s.LevelStreamingActorsUpdateTimeLimit", 2.0f},
-   {L"s.UnregisterComponentsTimeLimit", 1.0f},
-   {L"s.LevelStreamingComponentsRegistrationGranularity", int32_t(5)},
-   {L"s.LevelStreamingComponentsUnregistrationGranularity", int32_t(5)},
+   {L"r.Streaming.MaxNumTexturesToStreamPerFrame", int32_t(3)},
+   {L"r.Streaming.NumStaticComponentsProcessedPerFrame", int32_t(3)},
+   {L"r.RenderTargetPoolMin", int32_t(1000)},
+   {L"s.AsyncLoadingTimeLimit", 0.1f},
 }};
 
 int32_t ComputeStreamingPoolMb(uint64_t vram_budget_mb, int32_t current_pool_mb)
@@ -299,18 +295,38 @@ void ApplyStreamingCVars()
    }
 }
 
+#if !DEVELOPMENT
+void ApplyPreloadArea(bool enabled)
+{
+   FF7R::LevelStreaming::SetEnabled(enabled);
+   FF7R::LevelStreaming::SetMaxRings(0);
+   FF7R::LevelStreaming::SetPaceVisibility(true);
+   FF7R::EngineStalls::SetSkipContendedPageTrim(false);
+}
+#endif
+
+// Settings the game's systems read live, at startup (OnGameSettingChanged has the changes)
+void ApplyLiveSettings()
+{
+#if DEVELOPMENT
+   FF7R::LevelStreaming::SetEnabled(Settings::Get<bool>("NeighbourPreload"));
+   FF7R::LevelStreaming::SetMaxRings(Settings::Get<Settings::EnumIndex>("PreloadReach").value);
+   FF7R::LevelStreaming::SetPaceVisibility(Settings::Get<bool>("PaceLevelVisibility"));
+   FF7R::EngineStalls::SetSkipContendedPageTrim(Settings::Get<bool>("SkipContendedPageTrim"));
+#else
+   ApplyPreloadArea(Settings::Get<bool>("PreloadArea"));
+#endif
+}
+
 void OnInitSwapchain(Device device)
 {
    static std::once_flag ue_init_once;
    std::call_once(ue_init_once, [] {
       ApplyStreamingCVars();
       Engine::UE::ApplyResolutionControls();
-      FF7R::LevelStreamingCache::SetEnabled(Settings::Get<bool>("ResidentLevelCache"));
-      FF7R::LevelStreamingCache::SetPreloadZoneCount(Settings::Get<int32_t>("PreloadAdjacentZones"));
-      FF7R::LevelStreamingCache::SetMaxCachedLevels(Settings::Get<int32_t>("ResidentCacheMaxLevels"));
-      FF7R::LevelStreamingCache::Install();
-      FF7R::D3D12QueryPool::SetEnabled(Settings::Get<bool>("D3D12QueryReadbackPool"));
-      FF7R::D3D12QueryPool::Install();
+      ApplyLiveSettings();
+      FF7R::LevelStreaming::Install();
+      FF7R::EngineStalls::Install();
    });
 
    DeviceData* device_data = Game::GetDeviceData(device);
@@ -786,6 +802,9 @@ const std::array RULES = {
 };
 
 constexpr std::array<std::string_view, 2> TONEMAP_TYPES = {"Vanilla", "Neutwo"};
+#if DEVELOPMENT
+constexpr std::array<std::string_view, 4> PRELOAD_REACH_MODES = {"Whole Area", "Ring 1", "Rings 1-2", "Next Zone (Directional)"};
+#endif
 
 const std::array SETTINGS = {
    Setting{
@@ -811,9 +830,9 @@ const std::array SETTINGS = {
    Setting{
       .key = "FXFilmGrain",
       .label = "Film Grain",
-      .tooltip = "Film grain strength multiplier. Default is 50, for Vanilla look set to 0.",
+      .tooltip = "Film grain strength multiplier. 0 is the vanilla look.",
       .category = "Post Processing",
-      .default_value = 50.f,
+      .default_value = 0.f,
       .range = Range{0.f, 100.f},
       .format = "%.0f",
       .source = Binding{&cb_luma_global_settings.GameSettings.custom_film_grain_strength, [](float value) { return value * 0.02f; }},
@@ -821,9 +840,9 @@ const std::array SETTINGS = {
    Setting{
       .key = "FXRCAS",
       .label = "Sharpness",
-      .tooltip = "RCAS strength multiplier. Default is 50, for Vanilla look set to 0.",
+      .tooltip = "RCAS sharpening strength multiplier. 0 is the vanilla look.",
       .category = "Post Processing",
-      .default_value = 50.f,
+      .default_value = 33.f,
       .range = Range{0.f, 100.f},
       .format = "%.0f",
       .source = Binding{&cb_luma_global_settings.GameSettings.custom_sharpness_strength, [](float value) { return value * 0.01f; }},
@@ -949,70 +968,78 @@ const std::array SETTINGS = {
       .source = Binding{&cb_luma_global_settings.GameSettings.flare, [](float value) { return value * 0.02f; }},
       .is_visible = &IsHdrMode,
    },
+#if DEVELOPMENT
    Setting{
-      .key = "ResidentLevelCache",
-      .label = "Resident Level Cache",
-      .tooltip = "Keeps recently visited open-area geometry and character splits loaded in RAM while hidden to avoid traversal unload/reload hitches. Automatically flushes on area changes.",
+      .key = "NeighbourPreload",
+      .label = "Neighbour Zone Preloading",
+      .tooltip = "Loads the zones beyond the ones the game already keeps around you, their State levels, and the NPCs the current story step can spawn, in the background and hidden, using the game's own zone adjacency. How far it reaches is decided once per area from the RAM available: the whole area when it fits, fewer zones otherwise, nothing when RAM is short. Removes traversal hitches.",
+      .category = "Performance",
+      .visibility = Settings::Visibility::Test,
+      .default_value = false,
+      .source = Settings::Sources::Value{},
+   },
+   Setting{
+      .key = "PreloadReach",
+      .label = "Preload Reach",
+      .tooltip = "Diagnostic: cap neighbour preloading to Ring 1 or Rings 1-2 instead of the whole area, to compare RAM usage and traversal hitches.",
+      .category = "Performance",
+      .visibility = Settings::Visibility::Test,
+      .default_value = EnumIndex{3},
+      .enum_labels = PRELOAD_REACH_MODES,
+      .source = Settings::Sources::Value{},
+   },
+   Setting{
+      .key = "PaceLevelVisibility",
+      .label = "Pace Level Visibility",
+      .tooltip = "Shows and hides streamed levels within one shared time budget per frame (the game's own streaming time limits) instead of letting each level take the whole limit. Spreads the work of a zone change over several frames.",
       .category = "Performance",
       .visibility = Settings::Visibility::Test,
       .default_value = true,
       .source = Settings::Sources::Value{},
    },
    Setting{
-      .key = "PreloadAdjacentZones",
-      .label = "Preload Adjacent Zones",
-      .tooltip = "Number of closest connected zones in the current area to asynchronously preload into RAM while hidden (0 = Off). Higher values reduce first-visit traversal hitches at the cost of RAM.",
+      .key = "SkipContendedPageTrim",
+      .label = "Skip Contended Upload Page Release",
+      .tooltip = "Experimental: at the end of a frame the DX12 renderer releases one spare upload page, waiting on a lock that streaming threads hold while creating new pages (tens of ms). Skip the release for that frame instead of waiting.",
       .category = "Performance",
       .visibility = Settings::Visibility::Test,
-      .default_value = int32_t(2),
-      .range = Range{int32_t(0), int32_t(32)},
-      .format = "%d",
+      .default_value = false,
       .source = Settings::Sources::Value{},
    },
+#else
    Setting{
-      .key = "ResidentCacheMaxLevels",
-      .label = "Resident Cache Max Levels",
-      .tooltip = "Maximum number of hidden levels kept resident in RAM before LRU eviction. Increase when preloading more adjacent zones; lowering evicts excess levels immediately.",
+      .key = "PreloadArea",
+      .label = "Preload Area",
+      .tooltip = "Preloads the current area during loading screens to eliminate traversal stutter. Uses more system RAM (automatically RAM-guarded). Off uses resource pooling and visibility pacing only.",
       .category = "Performance",
-      .visibility = Settings::Visibility::Test,
-      .default_value = int32_t(128),
-      .range = Range{int32_t(64), int32_t(2048)},
-      .format = "%d",
+      .default_value = false,
       .source = Settings::Sources::Value{},
    },
-   Setting{
-      .key = "D3D12QueryReadbackPool",
-      .label = "DX12 Query Readback Pool",
-      .tooltip = "Pools and persistently maps UE 4.18 D3D12 occlusion query readback buffers instead of creating and destroying a committed buffer every frame.",
-      .category = "Performance",
-      .visibility = Settings::Visibility::Test,
-      .default_value = true,
-      .source = Settings::Sources::Value{},
-   },
+#endif
 };
 
 void OnGameSettingChanged(const Settings::Setting& setting, const Settings::Value& value)
 {
-   if (setting.key == "ResidentLevelCache")
+#if DEVELOPMENT
+   const bool* enabled = std::get_if<bool>(&value);
+   if (setting.key == "NeighbourPreload" && enabled)
+      FF7R::LevelStreaming::SetEnabled(*enabled);
+   else if (setting.key == "PreloadReach")
+   {
+      if (const auto* reach = std::get_if<EnumIndex>(&value))
+         FF7R::LevelStreaming::SetMaxRings(reach->value);
+   }
+   else if (setting.key == "PaceLevelVisibility" && enabled)
+      FF7R::LevelStreaming::SetPaceVisibility(*enabled);
+   else if (setting.key == "SkipContendedPageTrim" && enabled)
+      FF7R::EngineStalls::SetSkipContendedPageTrim(*enabled);
+#else
+   if (setting.key == "PreloadArea")
    {
       if (const bool* enabled = std::get_if<bool>(&value))
-         FF7R::LevelStreamingCache::SetEnabled(*enabled);
+         ApplyPreloadArea(*enabled);
    }
-   else if (setting.key == "PreloadAdjacentZones")
-   {
-      if (const int32_t* count = std::get_if<int32_t>(&value))
-         FF7R::LevelStreamingCache::SetPreloadZoneCount(*count);
-   }
-   else if (setting.key == "ResidentCacheMaxLevels")
-   {
-      if (const int32_t* max_levels = std::get_if<int32_t>(&value))
-         FF7R::LevelStreamingCache::SetMaxCachedLevels(*max_levels);
-   }
-   else if (setting.key == "D3D12QueryReadbackPool")
-   {
-      if (const bool* enabled = std::get_if<bool>(&value))
-         FF7R::D3D12QueryPool::SetEnabled(*enabled);
-   }
+#endif
 }
 } // namespace
 
@@ -1072,7 +1099,11 @@ void Luma::Game::Init()
       .textures = {.load = true},
       .samplers = {.upgrade = true},
       .scaling = {.mode = Resources::Scaling::Mode::ViewportsOnly},
-      .swapchain = {.mode = Display::Swapchain::Mode::Mirror, .hdr_output = Display::Swapchain::OutputMode::Hdr10},
+      .resource_pool = {.enabled = true, .pool_default_buffers = true, .pool_streaming_textures = true},
+      .swapchain = {.mode = Display::Swapchain::Mode::Mirror,
+         .hdr_output = Display::Swapchain::OutputMode::Hdr10,
+         // The game's own HDR option picks HDR or SDR
+         .auto_source = Display::Swapchain::AutoSource::Game},
       .composition = {
          .post_process_space = 1,
          .early_display_encoding = true,

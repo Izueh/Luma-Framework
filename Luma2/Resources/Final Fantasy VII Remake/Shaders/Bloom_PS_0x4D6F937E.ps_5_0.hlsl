@@ -22,7 +22,7 @@ cbuffer cb0 : register(b0)
 #define cmp -
 
 void main(
-  linear noperspective float4 v0 : TEXCOORD0,
+  linear noperspective float2 v0 : TEXCOORD0, // the original's mask: a wider one than the VS writes fails to link
   linear noperspective float4 v1 : TEXCOORD1,
   float4 v2 : SV_POSITION0,
   out float4 o0 : SV_Target0)
@@ -57,7 +57,7 @@ void main(
   r0.w = r0.w * r0.w + -1;
   r0.w = cb0[20].x * r0.w + 1;
   r0.w = max(0, r0.w);
-  r1.xyz = t0.SampleLevel(s0_s, v0.xy, 0).xyz;
+  r1.xyz = t0.SampleLevel(s0_s, v0, 0).xyz;
   r2.xyz = r1.xyz * r0.www;
   r3.xy = float2(1,1) + -cb0[18].yz * LumaSettings.GameSettings.custom_vignette;
   r3.xzw = r3.xxx * r2.xyz;

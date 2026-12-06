@@ -56,7 +56,10 @@ cbuffer cb0 : register(b0)
 // 3Dmigoto declarations
 #define cmp -
 
-void main(float4 v0: TEXCOORD0, float4 v1: TEXCOORD1, float4 v2: TEXCOORD5, float4 v3: TEXCOORD6,
+// TEXCOORD0/1 are float2 in the game's vertex shader (0xB3EEBF15 writes .xy only): an array keeps them in separate
+// registers as the original does (two float2 parameters would be packed into one), and a wider declared mask than
+// the VS writes is a linkage error the device rejects.
+void main(float2 vtc[2]: TEXCOORD0, float4 v2: TEXCOORD5, float4 v3: TEXCOORD6,
           float4 v4: VertexContextVector0, float4 v5: SV_Position0, uint v6: SV_IsFrontFace0, out float4 o0: SV_Target0,
           out float4 o1: SV_Target1, out float4 o2: SV_Target2, out float4 o3: SV_Target3, out float4 o4: SV_Target4,
           out float4 o5: SV_Target5)
@@ -87,7 +90,7 @@ void main(float4 v0: TEXCOORD0, float4 v1: TEXCOORD1, float4 v2: TEXCOORD5, floa
    r3.w = 0;
    // r3.xyz = t0.Load(r3.xyzw).xyz;
    r3.xyz = float3(0.5,0.5,0.5);
-   r4.xy = t1.Sample(s1_s, v0.xy).xy;
+   r4.xy = t1.Sample(s1_s, vtc[0]).xy;
    r4.xy = r4.xy * float2(2, 2) + float2(-1, -1);
    r0.w = dot(r4.xy, r4.xy);
    r0.w = 1 + -r0.w;
@@ -107,10 +110,10 @@ void main(float4 v0: TEXCOORD0, float4 v1: TEXCOORD1, float4 v2: TEXCOORD5, floa
    r0.w = rsqrt(r0.w);
    r0.xyz = r0.xyz * r0.www;
    r4.xyz = cb4[2].www * cb4[2].xyz;
-   r5.xyz = t2.Sample(s2_s, v0.xy).xyz;
+   r5.xyz = t2.Sample(s2_s, vtc[0]).xyz;
    r4.xyz = r4.xyz * r5.zzz + cb4[1].xyz;
-   r6.xyz = t3.Sample(s3_s, v0.xy).xyz;
-   r0.w = t4.Sample(s4_s, v1.xy).x;
+   r6.xyz = t3.Sample(s3_s, vtc[0]).xyz;
+   r0.w = t4.Sample(s4_s, vtc[1]).x;
    r7.xyz = saturate(r2.xyz * cb0[10].xyz + cb0[11].xyz);
    r7.xyz = cb0[12].xyz * r7.xyz;
    r6.xyz = saturate(r6.xyz);

@@ -277,8 +277,9 @@ float3 ApplyHermiteSplineByMaxChannel(float3 input, float diffuse_nits, float pe
 float3 extractColorGradeAndApplyTonemap(float3 ungraded_bt709, float3 lutOutputColor_bt2020, float midGray, float2 position) {
     // normalize LUT output paper white and convert to BT.709
     // ungraded_bt709 = ungraded_bt709 * 1.5f;
+  // The game's HDR grade puts its paper white at 250 nits (as Neutwo assumes below): scale it to Luma's
   if (LumaSettings.GameSettings.tonemap_type == 0.f) {
-    return lutOutputColor_bt2020;
+    return lutOutputColor_bt2020 * (LumaSettings.GamePaperWhiteNits / 250.f);
   }
   float3 graded_aces_bt709 = BT2020_To_BT709(lutOutputColor_bt2020  / 250.f );
 

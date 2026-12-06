@@ -31,10 +31,18 @@
   </ImportGroup>
   <ItemGroup>
     <ClCompile Include="D3D12QueryPool.cpp" />
-    <ClCompile Include="LevelStreamingCache.cpp" />
+    <ClCompile Include="EngineStalls.cpp" />
+    <ClCompile Include="LevelStreaming.cpp" />
+    <ClCompile Include="PackageSizes.cpp" />
+    <ClCompile Include="SeData.cpp" />
     <ClCompile Include="Main.cpp" />
     <ClInclude Include="D3D12QueryPool.hpp" />
-    <ClInclude Include="LevelStreamingCache.hpp" />
+    <ClInclude Include="EngineStalls.hpp" />
+    <ClInclude Include="LevelStreaming.hpp" />
+    <ClInclude Include="PackageSizes.hpp" />
+    <None Include="AreaHeadroom.inl" />
+    <ClInclude Include="SeData.hpp" />
+    <None Include="SeDataTableArrays.inl" />
     <None Include="vcpkg.json" />
     <None Include="vcpkg-configuration.json" />
     <None Include="$(Luma2Root)Resources\$(ProjectName)\**\*" Exclude="$(Luma2Root)Resources\$(ProjectName)\**\.gitkeep">
