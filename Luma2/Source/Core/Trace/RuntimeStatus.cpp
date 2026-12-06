@@ -60,9 +60,16 @@ constexpr uint64_t PRESENTING_MS = 1000;
 std::atomic<uint64_t> last_present_ms = 0;
 std::atomic<uint64_t> frame_count = 0;
 
+struct RegisteredPropertyProvider
+{
+   std::string name;
+   PropertyProvider provider = nullptr;
+};
+
 // Never held with another lock
 std::mutex mutex;
 std::vector<SwapchainInfo> swapchains;
+std::vector<RegisteredPropertyProvider> property_providers;
 
 bool HasD3D12Device()
 {
@@ -84,6 +91,23 @@ void RemoveSwapchain(const void* swapchain)
 {
    std::scoped_lock lock(mutex);
    std::erase_if(swapchains, [swapchain](const SwapchainInfo& info) { return info.id == reinterpret_cast<uint64_t>(swapchain); });
+}
+
+void RegisterPropertyProvider(std::string_view group_name, PropertyProvider provider)
+{
+   if (group_name.empty())
+      return;
+   std::scoped_lock lock(mutex);
+   for (RegisteredPropertyProvider& entry : property_providers)
+   {
+      if (entry.name == group_name)
+      {
+         entry.provider = provider;
+         return;
+      }
+   }
+   if (provider)
+      property_providers.push_back({std::string(group_name), provider});
 }
 
 void RecordPresent()
@@ -407,6 +431,19 @@ Status GetStatus()
       status.virtual_used_mb = (memory.ullTotalVirtual - memory.ullAvailVirtual) >> 20;
       status.virtual_total_mb = memory.ullTotalVirtual >> 20;
       status.system_memory_load_percent = memory.dwMemoryLoad;
+   }
+   std::vector<RegisteredPropertyProvider> providers_copy;
+   {
+      std::scoped_lock lock(mutex);
+      providers_copy = property_providers;
+   }
+   for (const RegisteredPropertyProvider& entry : providers_copy)
+   {
+      if (!entry.provider)
+         continue;
+      std::vector<PropertyEntry> entries = entry.provider();
+      if (!entries.empty())
+         status.properties.push_back({entry.name, std::move(entries)});
    }
    return status;
 }

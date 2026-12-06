@@ -5,7 +5,9 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cmath>
 #include <cstring>
+#include <format>
 #include <mutex>
 #include <span>
 #include <string>
@@ -14,6 +16,7 @@
 #include <vector>
 
 #include "Log/Log.hpp"
+#include "Trace/RuntimeStatus.hpp"
 #include "Utils/Strings.hpp"
 
 namespace Luma {
@@ -51,6 +54,17 @@ bool scanned_manager = false;
 ImageLayout image;
 void** manager_slot = nullptr;
 std::unordered_map<std::wstring, Variable> variable_cache;
+
+struct TrackedRecord
+{
+   std::string name;
+   void** data_slot = nullptr;
+   Value target = int32_t(0);
+};
+
+std::mutex tracked_mutex;
+std::vector<TrackedRecord> tracked_variables;
+std::once_flag register_provider_once;
 
 bool ParseImage(HMODULE module, ImageLayout& out)
 {
@@ -346,6 +360,73 @@ bool SafeReadI32(const void* address, int32_t& out)
    SIZE_T read = 0;
    return ReadProcessMemory(GetCurrentProcess(), address, &out, sizeof(out), &read) && read == sizeof(out);
 }
+
+bool SafeReadShadowedI32(const void* data, int32_t& out_gt, int32_t& out_rt)
+{
+   int32_t pair[2] = {};
+   SIZE_T read = 0;
+   if (!ReadProcessMemory(GetCurrentProcess(), data, pair, sizeof(pair), &read) || read != sizeof(pair))
+      return false;
+   out_gt = pair[0];
+   out_rt = pair[1];
+   return true;
+}
+
+Value DecodeValueBits(int32_t bits, const Value& target_type)
+{
+   return std::holds_alternative<float>(target_type) ? Value(std::bit_cast<float>(bits)) : Value(bits);
+}
+
+bool ValuesMatch(const Value& a, const Value& b)
+{
+   if (a.index() != b.index())
+      return false;
+   if (std::holds_alternative<float>(a))
+      return std::fabs(std::get<float>(a) - std::get<float>(b)) <= 1e-4f;
+   return std::get<int32_t>(a) == std::get<int32_t>(b);
+}
+
+std::string FormatValue(const Value& v)
+{
+   return std::visit(
+      [](auto x) {
+         if constexpr (std::is_same_v<decltype(x), float>)
+            return std::format("{:g}", x);
+         else
+            return std::format("{}", x);
+      },
+      v);
+}
+
+std::vector<Trace::PropertyEntry> CollectTrackedPropertyEntries()
+{
+   const std::vector<TrackedVariable> tracked = GetTracked();
+   std::vector<Trace::PropertyEntry> entries;
+   entries.reserve(tracked.size());
+   for (const TrackedVariable& v : tracked)
+   {
+      Trace::PropertyEntry entry;
+      entry.name = v.name;
+      entry.expected = FormatValue(v.target);
+      if (!v.live_game_thread || !v.live_render_thread)
+      {
+         entry.value = "?";
+         entry.status = "unreadable";
+      }
+      else if (ValuesMatch(*v.live_game_thread, *v.live_render_thread))
+      {
+         entry.value = FormatValue(*v.live_game_thread);
+         entry.status = v.matches ? "ok" : "drifted";
+      }
+      else
+      {
+         entry.value = std::format("GT={} / RT={}", FormatValue(*v.live_game_thread), FormatValue(*v.live_render_thread));
+         entry.status = "drifted";
+      }
+      entries.push_back(std::move(entry));
+   }
+   return entries;
+}
 } // namespace
 
 void* GetManager()
@@ -425,6 +506,20 @@ bool Set(std::wstring_view name, Value value)
    auto* slots = static_cast<int32_t*>(data);
    std::atomic_ref<int32_t>(slots[0]).store(bits, std::memory_order_relaxed);
    std::atomic_ref<int32_t>(slots[1]).store(bits, std::memory_order_relaxed);
+
+   std::call_once(register_provider_once, [] { Trace::RegisterPropertyProvider("Engine CVars", &CollectTrackedPropertyEntries); });
+   const std::string utf8_name = Utils::Strings::ToUtf8(name);
+   std::scoped_lock lock(tracked_mutex);
+   const auto it = std::ranges::find(tracked_variables, utf8_name, &TrackedRecord::name);
+   if (it != tracked_variables.end())
+   {
+      it->data_slot = var.data_slot;
+      it->target = value;
+   }
+   else
+   {
+      tracked_variables.push_back({utf8_name, var.data_slot, value});
+   }
    return true;
 }
 
@@ -453,6 +548,34 @@ ApplyResult Apply(std::span<const CVar> cvars)
          result.applied++;
    }
    return result;
+}
+
+std::vector<TrackedVariable> GetTracked()
+{
+   std::vector<TrackedRecord> snapshot;
+   {
+      std::scoped_lock lock(tracked_mutex);
+      snapshot = tracked_variables;
+   }
+   std::vector<TrackedVariable> results;
+   results.reserve(snapshot.size());
+   for (const TrackedRecord& rec : snapshot)
+   {
+      TrackedVariable item;
+      item.name = rec.name;
+      item.target = rec.target;
+      void* data = nullptr;
+      int32_t gt_bits = 0;
+      int32_t rt_bits = 0;
+      if (SafeReadPtr(rec.data_slot, data) && SafeReadShadowedI32(data, gt_bits, rt_bits))
+      {
+         item.live_game_thread = DecodeValueBits(gt_bits, rec.target);
+         item.live_render_thread = DecodeValueBits(rt_bits, rec.target);
+         item.matches = ValuesMatch(*item.live_game_thread, rec.target) && ValuesMatch(*item.live_render_thread, rec.target);
+      }
+      results.push_back(std::move(item));
+   }
+   return results;
 }
 } // namespace Console
 } // namespace UE

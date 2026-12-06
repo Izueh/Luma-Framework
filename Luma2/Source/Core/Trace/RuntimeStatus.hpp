@@ -351,6 +351,20 @@ struct MiddlewareInfo
    uint64_t hdr_overrides = 0;
 };
 
+struct PropertyEntry
+{
+   std::string name;
+   std::string expected; // Optional target value (empty for plain key-value properties)
+   std::string value;    // Current live value
+   std::string status;   // Optional status ("ok", "drifted", "unreadable", etc.)
+};
+
+struct PropertyGroup
+{
+   std::string name;
+   std::vector<PropertyEntry> entries;
+};
+
 struct Status
 {
    bool ok = true;
@@ -389,6 +403,7 @@ struct Status
    uint64_t virtual_used_mb = 0;
    uint64_t virtual_total_mb = 0;
    uint32_t system_memory_load_percent = 0;
+   std::vector<PropertyGroup> properties;
    std::vector<std::string> ignored_args; // Arguments the tool doesn't take
 };
 
@@ -408,6 +423,9 @@ struct OverlaySummary
 void SetSwapchain(SwapchainInfo info);
 void RemoveSwapchain(const void* swapchain);
 void RecordPresent();
+
+using PropertyProvider = std::vector<PropertyEntry>(*)();
+void RegisterPropertyProvider(std::string_view group_name, PropertyProvider provider);
 
 // Lightweight overlay summary (safe to call every frame in all build configurations)
 OverlaySummary GetOverlaySummary();

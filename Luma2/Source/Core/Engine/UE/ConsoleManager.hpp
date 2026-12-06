@@ -3,9 +3,11 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <variant>
+#include <vector>
 
 // Generic Unreal Engine 4 IConsoleManager and TAutoConsoleVariable locator.
 // Finds FConsoleManager::Singleton and individual console variables by scanning the game executable's UTF-16LE cvar registration sites
@@ -70,6 +72,18 @@ struct ApplyResult
 
 // Applies a batch of typed console variables once IConsoleManager is initialized. Safe from any thread.
 ApplyResult Apply(std::span<const CVar> cvars);
+
+struct TrackedVariable
+{
+   std::string name;
+   Value target = int32_t(0);
+   std::optional<Value> live_game_thread;
+   std::optional<Value> live_render_thread;
+   bool matches = false;
+};
+
+// Returns all console variables written via Set()/Apply() along with their current live GT/RT values.
+std::vector<TrackedVariable> GetTracked();
 } // namespace Console
 } // namespace UE
 } // namespace Engine
