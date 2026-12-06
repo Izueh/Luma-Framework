@@ -11,11 +11,9 @@ class Diagnostics
 public:
    // From any thread
    void OnDeferredResolve();
-   // At a resolve whose constants couldn't be read from the game's memory (SR then gets no exposure change this frame)
-   void OnUnreadableTaaConstants();
-   // After each resolve where an SR type was selected
-   void OnSRResult(SRResult result, SR::Type type, const Camera* camera, RenderSize render_size, const ResolveResources& resources);
-   void OnFrameEnd(bool resolve_ran, SRResult result, const Camera* camera, RenderSize render_size);
+   // After each resolve where an SR type was selected ("taa" is null if its constants couldn't be read)
+   void OnSRResult(SRResult result, SR::Type type, const TaaConstants* taa, RenderSize render_size, const ResolveResources& resources);
+   void OnFrameEnd(bool resolve_ran, SRResult result, const TaaConstants* taa, RenderSize render_size);
 
    // Replaces the resolve with its raw jittered color input, to check the jitter. False if it's off, or the textures differ.
    bool TryBypassTAA(ID3D11DeviceContext* context, const ResolveResources& resources) const;
@@ -28,14 +26,13 @@ private:
    // True on the 1st, 10th, 100th... time, to log a repeated warning with its count without flooding the log
    static bool IsLogCount(uint64_t count);
    static std::string DescribeTexture(ID3D11Resource* texture);
-   static void LogFirstDraw(SRResult result, SR::Type type, const Camera& camera, RenderSize render_size);
+   static void LogFirstDraw(SRResult result, SR::Type type, const TaaConstants& taa, RenderSize render_size);
    static void LogUnfitTextures(const ResolveResources& resources, RenderSize render_size);
    void TrackFallbacks(SRResult result, RenderSize render_size);
    void LogStreak(const char* state) const;
-   void DrawCameraInfo() const;
+   void DrawViewInfo() const;
 
    std::atomic<uint64_t> deferred_resolves = 0;
-   uint64_t unreadable_constants = 0;
    bool logged_first_draw = false;
    uint64_t sr_resolves = 0;
    uint64_t fallback_resolves = 0;
@@ -48,12 +45,12 @@ private:
    // Last frame, for the Info tab
    bool last_resolve_ran = false;
    SRResult last_result = SRResult::Off;
-   bool last_has_camera = false;
-   Camera last_camera = {};
+   bool last_has_view = false;
+   TaaConstants last_view = {};
    RenderSize last_render_size;
 };
 
-// Counted: the camera is only captured on the immediate context, so SR can't run there
+// Counted: SR only draws on the immediate context, where the game renders
 inline void Diagnostics::OnDeferredResolve()
 {
    const uint64_t count = ++deferred_resolves;
@@ -61,16 +58,8 @@ inline void Diagnostics::OnDeferredResolve()
       Luma::Utils::Log::Warning("Heat: the TAA resolve ran on a deferred context, so the game's TAA ran ({} times)", count);
 }
 
-// Counted: the TAA's constants weren't where the game last mapped its buffer, or not for this frame's size
-inline void Diagnostics::OnUnreadableTaaConstants()
-{
-   const uint64_t count = ++unreadable_constants;
-   if (IsLogCount(count))
-      Luma::Utils::Log::Warning("Heat: the TAA's constants couldn't be read, so SR got no exposure change ({} times)", count);
-}
-
 // Counts the result, logs the first draw and the first unfit textures of a run, and tracks runs of fallbacks
-inline void Diagnostics::OnSRResult(SRResult result, SR::Type type, const Camera* camera, RenderSize render_size, const ResolveResources& resources)
+inline void Diagnostics::OnSRResult(SRResult result, SR::Type type, const TaaConstants* taa, RenderSize render_size, const ResolveResources& resources)
 {
    if (result == SRResult::Drawn)
       sr_resolves++;
@@ -78,10 +67,10 @@ inline void Diagnostics::OnSRResult(SRResult result, SR::Type type, const Camera
       fallback_resolves++;
 
    const bool drew = result == SRResult::Drawn || result == SRResult::Failed;
-   if (drew && camera && !logged_first_draw)
+   if (drew && taa && !logged_first_draw)
    {
       logged_first_draw = true;
-      LogFirstDraw(result, type, *camera, render_size);
+      LogFirstDraw(result, type, *taa, render_size);
    }
    if (result == SRResult::Unfit && streak_result != SRResult::Unfit)
       LogUnfitTextures(resources, render_size);
@@ -89,13 +78,13 @@ inline void Diagnostics::OnSRResult(SRResult result, SR::Type type, const Camera
 }
 
 // Keeps the frame's state for the Info tab, which ImGui draws after it ends
-inline void Diagnostics::OnFrameEnd(bool resolve_ran, SRResult result, const Camera* camera, RenderSize render_size)
+inline void Diagnostics::OnFrameEnd(bool resolve_ran, SRResult result, const TaaConstants* taa, RenderSize render_size)
 {
    last_resolve_ran = resolve_ran;
    last_result = result;
-   last_has_camera = camera != nullptr;
-   if (camera)
-      last_camera = *camera;
+   last_has_view = taa != nullptr;
+   if (taa)
+      last_view = *taa;
    last_render_size = render_size;
 }
 
@@ -112,7 +101,7 @@ inline bool Diagnostics::TryBypassTAA(ID3D11DeviceContext* context, const Resolv
    return true;
 }
 
-// Luma's Info tab: the last frame's resolve, SR and camera, the jitter, the pre-exposure and the mip bias
+// Luma's Info tab: the last frame's resolve, SR and view, the jitter, the pre-exposure and the mip bias
 inline void Diagnostics::DrawInfo(float texture_mip_lod_bias, float pre_exposure, const std::string& jitter) const
 {
    ImGui::NewLine();
@@ -122,7 +111,7 @@ inline void Diagnostics::DrawInfo(float texture_mip_lod_bias, float pre_exposure
    ImGui::Text("TAA resolve: %s", resolve_state);
    ImGui::Text("Super resolution: %s", GetName(last_result));
    ImGui::Text("Resolves with SR: %llu, with the game's TAA instead: %llu", sr_resolves, fallback_resolves);
-   DrawCameraInfo();
+   DrawViewInfo();
    ImGui::Text("Engine jitter: %s", jitter.c_str());
    ImGui::Text("Pre-exposure: %.4f", pre_exposure);
    ImGui::Text("Texture mip LOD bias: %.2f", texture_mip_lod_bias);
@@ -145,12 +134,12 @@ inline const char* Diagnostics::GetName(SRResult result)
       return "off (None selected, or no TAA)";
    case SRResult::Drawn:
       return "active";
-   case SRResult::NoCamera:
-      return "the game's TAA (no camera bound)";
+   case SRResult::NoConstants:
+      return "the game's TAA (its constants couldn't be read)";
    case SRResult::Unfit:
       return "the game's TAA (the resolve's textures don't fit)";
    case SRResult::NoOutputShader:
-      return "the game's TAA (the mod's output shader isn't loaded, see the log)";
+      return "the game's TAA (a mod shader that writes the output isn't loaded, see the log)";
    case SRResult::Failed:
       return "the game's TAA (SR failed, see the log)";
    }
@@ -177,10 +166,10 @@ inline std::string Diagnostics::DescribeTexture(ID3D11Resource* texture)
 }
 
 // Once per device, so the log shows what SR was given
-inline void Diagnostics::LogFirstDraw(SRResult result, SR::Type type, const Camera& camera, RenderSize render_size)
+inline void Diagnostics::LogFirstDraw(SRResult result, SR::Type type, const TaaConstants& taa, RenderSize render_size)
 {
-   const Jitter jitter = camera.GetJitter(render_size);
-   Luma::Utils::Log::Info("Heat: first SR draw ({}): ok {}, {}x{}, jitter ({:+.3f}, {:+.3f}) px, near plane {:.3f}, far plane {:.0f}, vertical FOV {:.3f} rad", SR::GetTypeName(type), result == SRResult::Drawn, render_size.width, render_size.height, jitter.x, jitter.y, camera.GetNearPlane(), camera.GetFarPlane(), camera.GetVerticalFov());
+   const Jitter jitter = taa.GetJitter(render_size);
+   Luma::Utils::Log::Info("Heat: first SR draw ({}): ok {}, {}x{}, jitter ({:+.3f}, {:+.3f}) px, near plane {:.3f}, far plane {:.0f}, vertical FOV {:.3f} rad", SR::GetTypeName(type), result == SRResult::Drawn, render_size.width, render_size.height, jitter.x, jitter.y, taa.GetNearPlane(), taa.GetFarPlane(), taa.GetVerticalFov());
 }
 
 // SR needs the color output (u2) at the render size, the history (u3) like it, and the output apart from the inputs
@@ -218,17 +207,17 @@ inline void Diagnostics::LogStreak(const char* state) const
    Luma::Utils::Log::Warning("Heat: {} for {} resolves {} at {}x{}", GetName(streak_result), streak_length, state, streak_render_size.width, streak_render_size.height);
 }
 
-// The last frame's main camera, as SR got it
-inline void Diagnostics::DrawCameraInfo() const
+// The last frame's view, as SR got it from the TAA's constants
+inline void Diagnostics::DrawViewInfo() const
 {
-   if (!last_has_camera)
+   if (!last_has_view)
    {
-      ImGui::Text("Camera: none bound");
+      ImGui::Text("View: none (the TAA's constants weren't read)");
       return;
    }
-   const Jitter jitter = last_camera.GetJitter(last_render_size);
-   const float fov_degrees = last_camera.GetVerticalFov() * 180.f / 3.14159265f;
-   ImGui::Text("Camera: %ux%u, jitter (%+.3f, %+.3f) px, vertical FOV %.1f degrees, near %.2f, far %.0f", last_render_size.width, last_render_size.height, jitter.x, jitter.y, fov_degrees, last_camera.GetNearPlane(), last_camera.GetFarPlane());
+   const Jitter jitter = last_view.GetJitter(last_render_size);
+   const float fov_degrees = last_view.GetVerticalFov() * 180.f / 3.14159265f;
+   ImGui::Text("View: %ux%u, jitter (%+.3f, %+.3f) px, vertical FOV %.1f degrees, near %.2f, far %.0f", last_render_size.width, last_render_size.height, jitter.x, jitter.y, fov_degrees, last_view.GetNearPlane(), last_view.GetFarPlane());
 }
 
 #else
@@ -240,13 +229,10 @@ public:
    void OnDeferredResolve()
    {
    }
-   void OnUnreadableTaaConstants()
+   void OnSRResult(SRResult, SR::Type, const TaaConstants*, RenderSize, const ResolveResources&)
    {
    }
-   void OnSRResult(SRResult, SR::Type, const Camera*, RenderSize, const ResolveResources&)
-   {
-   }
-   void OnFrameEnd(bool, SRResult, const Camera*, RenderSize)
+   void OnFrameEnd(bool, SRResult, const TaaConstants*, RenderSize)
    {
    }
    bool TryBypassTAA(ID3D11DeviceContext*, const ResolveResources&) const
