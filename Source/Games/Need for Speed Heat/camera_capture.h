@@ -4,8 +4,8 @@
 
 #include "camera.h"
 
-// Captures the main camera when the game binds it for a draw, straight from the CPU memory the game uploaded it to. Its constant buffer
-// is renamed (discarded) mid frame, so by the resolve the camera can be gone, and some views draw nothing that binds it after the scene.
+// Keeps where the game last mapped its large constant buffers, to read the TAA's and the tonemap's constants from that CPU memory (the
+// buffers are renamed mid frame), and captures a main camera when the game binds one for a draw, which marks a frame in game.
 class CameraCapture
 {
 public:
@@ -33,7 +33,7 @@ public:
    // buffers). False if it wasn't mapped or the range doesn't fit.
    bool ReadMapped(Binding binding, void* out, size_t size);
 
-   // The main camera, as last bound this frame (null if none was)
+   // A main camera, as last bound this frame (null if none was). SR takes its view from the TAA's constants instead (see "IsMain").
    const Camera* GetCamera() const
    {
       if (!has_camera)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera.h"
+#include "full_res_path.h"
 #include "pre_exposure.h"
 #include "taa_resolve.h"
 
@@ -13,9 +14,9 @@ enum class SRResult : uint8_t
    Off, // No SR selected, or no resolve
    Drawn,
    // The game's TAA ran instead:
-   NoCamera,       // No main camera was bound (no jitter to compensate, SR would shake)
+   NoConstants,    // The TAA's constants couldn't be read (no jitter to compensate, SR would shake)
    Unfit,          // The resolve's textures don't fit SR
-   NoOutputShader, // The output shader isn't compiled
+   NoOutputShader, // A shader that writes the output isn't compiled
    Failed,         // SR failed to draw
 };
 
@@ -29,24 +30,19 @@ inline bool IsSRSelected(const DeviceData& device_data)
 inline uint32_t GetSRJitterPhases(const DeviceData& device_data)
 {
    const int phases = sr_implementations[device_data.sr_type]->GetJitterPhases(device_data.GetSRInstanceData());
-   return uint32_t(std::clamp(phases, 1, 64));
+   return uint32_t(std::clamp(phases, 1, 128)); // DLSS asks for 72 at Ultra Performance
 }
 
-// What SR gets from the TAA's constants this frame (the defaults if they couldn't be read)
-struct TaaFrame
-{
-   float exposure_ratio = 1.f;
-   float frame_seconds = 0.f; // 0 lets SR pick its default
-};
-
-// SR in place of the TAA resolve, at the render resolution: it writes u2, which is copied to the history (u3), then the output pass
-// rewrites u2 from the history
+// SR in place of the TAA resolve. At the render size it writes u2, which is copied to the history (u3), then the output pass rewrites u2
+// from the history. While upscaling it writes the full resolution path's image, whose downscale goes to u2 and the history.
 class SuperResolutionPass
 {
 public:
    SuperResolutionPass();
 
-   SRResult Draw(ID3D11DeviceContext* context, const DeviceData& device_data, const ResolveResources& resources, const Camera* camera, RenderSize render_size, TaaFrame taa);
+   // "full_res" upscales when the render size is below the output size (the game's Resolution Scale), else SR runs at the render size
+   // "taa" is null if the TAA's constants couldn't be read this frame
+   SRResult Draw(ID3D11DeviceContext* context, const DeviceData& device_data, const ResolveResources& resources, const TaaConstants* taa, RenderSize render_size, RenderSize output_size, FullResPath& full_res);
 
    // For the Info tab
    float GetPreExposure() const
@@ -57,16 +53,17 @@ public:
 private:
    using DrawData = SR::SuperResolutionImpl::DrawData;
 
-   static bool CanWriteOutput(const ResolveResources& resources, RenderSize render_size);
-   bool UpdateSettings(SR::SuperResolutionImpl& sr, SR::InstanceData* instance, ID3D11DeviceContext* context, RenderSize render_size);
-   static DrawData MakeDrawData(const ResolveResources& resources, const Camera& camera, RenderSize render_size, bool reset, TaaFrame taa, float pre_exposure_value);
-   static ID3D11ComputeShader* FindOutputShader(const DeviceData& device_data);
-   static bool DrawPreservingState(SR::SuperResolutionImpl& sr, SR::InstanceData* instance, ID3D11DeviceContext* context, UINT uav_count, const DrawData& draw_data, ID3D11Resource* history, ID3D11ComputeShader* output_shader);
+   static bool CanWriteOutput(const ResolveResources& resources, RenderSize render_size, bool upscales);
+   static bool HasOutputShaders(const DeviceData& device_data, bool upscales);
+   bool UpdateSettings(SR::SuperResolutionImpl& sr, SR::InstanceData* instance, ID3D11DeviceContext* context, RenderSize render_size, RenderSize sr_output_size);
+   static DrawData MakeDrawData(const ResolveResources& resources, const TaaConstants& taa, RenderSize render_size, bool reset, float pre_exposure_value);
+   static bool DrawPreservingState(SR::SuperResolutionImpl& sr, SR::InstanceData* instance, ID3D11DeviceContext* context, const DeviceData& device_data, const DrawData& draw_data, ID3D11Resource* history, FullResPath* full_res);
+   static bool WriteOutput(ID3D11DeviceContext* context, const DeviceData& device_data, ID3D11UnorderedAccessView* output_view, ID3D11Resource* history, ID3D11Resource* sr_output, RenderSize size);
    static ComPtr<ID3D11ShaderResourceView> CreateHistoryView(ID3D11DeviceContext* context, ID3D11Resource* history, ID3D11UnorderedAccessView* output_view);
-   static void WriteOutput(ID3D11DeviceContext* context, ID3D11ComputeShader* shader, ID3D11ShaderResourceView* history_view, ID3D11UnorderedAccessView* output_view, RenderSize size);
 
    SR::SettingsData settings;
-   RenderSize last_size; // SR's last draw size, a change resets its history
+   RenderSize last_size;        // SR's last draw size, a change resets its history
+   RenderSize last_output_size; // Likewise
    PreExposure pre_exposure;
 };
 
@@ -76,46 +73,72 @@ inline SuperResolutionPass::SuperResolutionPass()
    std::memset(&settings, 0, sizeof(settings));
 }
 
-// Only with the main camera, fitting textures and the output shader, else the game's TAA runs
-inline SRResult SuperResolutionPass::Draw(ID3D11DeviceContext* context, const DeviceData& device_data, const ResolveResources& resources, const Camera* camera, RenderSize render_size, TaaFrame taa)
+// Only with the TAA's constants, fitting textures and the shaders that write the output, else the game's TAA runs
+inline SRResult SuperResolutionPass::Draw(ID3D11DeviceContext* context, const DeviceData& device_data, const ResolveResources& resources, const TaaConstants* taa, RenderSize render_size, RenderSize output_size, FullResPath& full_res)
 {
-   if (!camera || !camera->IsMain(render_size))
-      return SRResult::NoCamera;
-   if (!CanWriteOutput(resources, render_size))
+   if (!taa)
+      return SRResult::NoConstants;
+   const bool upscales = render_size.width < output_size.width && render_size.height < output_size.height;
+   if (!CanWriteOutput(resources, render_size, upscales))
       return SRResult::Unfit;
-   ID3D11ComputeShader* const output_shader = FindOutputShader(device_data);
-   if (!output_shader)
+   if (!HasOutputShaders(device_data, upscales))
       return SRResult::NoOutputShader;
 
+   RenderSize sr_output_size = render_size;
+   FullResPath* upscaling = nullptr;
+   if (upscales)
+   {
+      sr_output_size = output_size;
+      upscaling = &full_res;
+   }
    SR::SuperResolutionImpl& sr = *sr_implementations[device_data.sr_type];
    SR::InstanceData* instance = device_data.GetSRInstanceData();
-   if (!UpdateSettings(sr, instance, context, render_size))
+   if (!UpdateSettings(sr, instance, context, render_size, sr_output_size))
       return SRResult::Failed;
 
-   const bool reset = device_data.force_reset_sr || render_size != last_size || pre_exposure.Drifts(taa.exposure_ratio);
-   const DrawData draw_data = MakeDrawData(resources, *camera, render_size, reset, taa, pre_exposure.Update(taa.exposure_ratio, reset));
-   if (!DrawPreservingState(sr, instance, context, device_data.uav_max_count, draw_data, resources.history.get(), output_shader))
+   const float exposure_ratio = taa->GetExposureRatio();
+   const bool reset = device_data.force_reset_sr || render_size != last_size || sr_output_size != last_output_size || pre_exposure.Drifts(exposure_ratio);
+   DrawData draw_data = MakeDrawData(resources, *taa, render_size, reset, pre_exposure.Update(exposure_ratio, reset));
+   if (upscaling)
+      draw_data.output_color = upscaling->GetSROutput(context, output_size);
+   if (!draw_data.output_color || !DrawPreservingState(sr, instance, context, device_data, draw_data, resources.history.get(), upscaling))
       return SRResult::Failed;
    last_size = render_size;
+   last_output_size = sr_output_size;
    return SRResult::Drawn;
 }
 
-// SR writes the output at the render size, the history is a copy of it, and the output can't be one of SR's inputs
-inline bool SuperResolutionPass::CanWriteOutput(const ResolveResources& resources, RenderSize render_size)
+// SR writes the output at the render size, the history is a copy of it, and the output can't be one of SR's inputs. While upscaling SR
+// writes the mod's image, and only the output's first mip is written and copied: the game sometimes gives its TAA an output with 10 mips
+// (seen in the log), which SR itself couldn't take.
+inline bool SuperResolutionPass::CanWriteOutput(const ResolveResources& resources, RenderSize render_size, bool upscales)
 {
    ID3D11Resource* output = resources.output.get();
-   if (!output || !resources.depth || !resources.mvs || !resources.color || !resources.history)
+   ID3D11Resource* history = resources.history.get();
+   if (!output || !resources.depth || !resources.mvs || !resources.color || !history)
       return false;
-   if (output == resources.history.get() || output == resources.color.get() || output == resources.depth.get() || output == resources.mvs.get())
+   if (output == history || output == resources.color.get() || output == resources.depth.get() || output == resources.mvs.get())
       return false;
-   return GetTextureSize(output) == render_size && AreResourcesEqual(output, resources.history.get());
+   if (GetTextureSize(output) != render_size)
+      return false;
+   if (!upscales)
+      return AreResourcesEqual(output, history);
+   return GetTextureSize(history) == render_size && GetTextureFormat(output) == GetTextureFormat(history);
+}
+
+// The shaders that write the resolve's output from SR's: the output pass at the render size, the full resolution path's while upscaling
+inline bool SuperResolutionPass::HasOutputShaders(const DeviceData& device_data, bool upscales)
+{
+   if (upscales)
+      return FullResPath::CanFinishSR(device_data);
+   return FindComputeShader(device_data, kTaaOutputShader) != nullptr;
 }
 
 // False if SR couldn't take the settings (e.g. its context couldn't be created)
-inline bool SuperResolutionPass::UpdateSettings(SR::SuperResolutionImpl& sr, SR::InstanceData* instance, ID3D11DeviceContext* context, RenderSize render_size)
+inline bool SuperResolutionPass::UpdateSettings(SR::SuperResolutionImpl& sr, SR::InstanceData* instance, ID3D11DeviceContext* context, RenderSize render_size, RenderSize sr_output_size)
 {
-   settings.output_width = render_size.width;
-   settings.output_height = render_size.height;
+   settings.output_width = sr_output_size.width;
+   settings.output_height = sr_output_size.height;
    settings.render_width = render_size.width;
    settings.render_height = render_size.height;
    settings.dynamic_resolution = false;
@@ -130,8 +153,8 @@ inline bool SuperResolutionPass::UpdateSettings(SR::SuperResolutionImpl& sr, SR:
    return sr.UpdateSettings(instance, context, settings);
 }
 
-// The resolve's textures, the camera's jitter, planes and FOV, the pre-exposure and the frame time
-inline SuperResolutionPass::DrawData SuperResolutionPass::MakeDrawData(const ResolveResources& resources, const Camera& camera, RenderSize render_size, bool reset, TaaFrame taa, float pre_exposure_value)
+// The resolve's textures, the view's jitter, planes and FOV, the pre-exposure and the frame time
+inline SuperResolutionPass::DrawData SuperResolutionPass::MakeDrawData(const ResolveResources& resources, const TaaConstants& taa, RenderSize render_size, bool reset, float pre_exposure_value)
 {
    DrawData draw_data;
    draw_data.reset = reset;
@@ -144,63 +167,68 @@ inline SuperResolutionPass::DrawData SuperResolutionPass::MakeDrawData(const Res
 
    // The game's own jitter (if its count wasn't found) starts on the pixel's edge, which float rounding can push just past 0.5, where
    // XeSS rejects the frame
-   const Jitter jitter = camera.GetJitter(render_size);
+   const Jitter jitter = taa.GetJitter(render_size);
    draw_data.jitter_x = std::clamp(jitter.x, -0.5f, 0.5f);
    draw_data.jitter_y = std::clamp(jitter.y, -0.5f, 0.5f);
    // Each camera view has its own planes, and the FOV widens with speed
-   draw_data.near_plane = camera.GetNearPlane();
-   draw_data.far_plane = camera.GetFarPlane();
-   draw_data.vert_fov = camera.GetVerticalFov();
+   draw_data.near_plane = taa.GetNearPlane();
+   draw_data.far_plane = taa.GetFarPlane();
+   draw_data.vert_fov = taa.GetVerticalFov();
    draw_data.pre_exposure = pre_exposure_value;
-   draw_data.time_delta = taa.frame_seconds;
+   draw_data.time_delta = taa.GetFrameTime();
    draw_data.frame_index = cb_luma_global_settings.FrameIndex;
    return draw_data;
 }
 
-// Compiled by core (null until it is, or if it failed)
-inline ID3D11ComputeShader* SuperResolutionPass::FindOutputShader(const DeviceData& device_data)
-{
-   const auto shader = device_data.native_compute_shaders.find(kTaaOutputShader);
-   if (shader == device_data.native_compute_shaders.end())
-      return nullptr;
-   return shader->second.get();
-}
-
-// SR doesn't restore the pipeline state (FSR 4 and XeSS unbind the render targets), and the resolve's UAVs are unbound while it draws
-inline bool SuperResolutionPass::DrawPreservingState(SR::SuperResolutionImpl& sr, SR::InstanceData* instance, ID3D11DeviceContext* context, UINT uav_count, const DrawData& draw_data, ID3D11Resource* history, ID3D11ComputeShader* output_shader)
+// SR doesn't restore the pipeline state (FSR 4 and XeSS unbind the render targets), and the resolve's UAVs are unbound while it draws.
+// Then the resolve's output (u2) and the history are written from SR's: while upscaling ("full_res") by the full resolution path, else by
+// the output pass.
+inline bool SuperResolutionPass::DrawPreservingState(SR::SuperResolutionImpl& sr, SR::InstanceData* instance, ID3D11DeviceContext* context, const DeviceData& device_data, const DrawData& draw_data, ID3D11Resource* history, FullResPath* full_res)
 {
    // The game's own view of the output (u2), which its resolve writes through
    ComPtr<ID3D11UnorderedAccessView> output_view;
    context->CSGetUnorderedAccessViews(2, 1, output_view.put());
-   const ComPtr<ID3D11ShaderResourceView> history_view = CreateHistoryView(context, history, output_view.get());
-   if (!history_view)
+   if (!output_view)
       return false;
 
    DrawStateStack<DrawStateStackType::SimpleGraphics> graphics_state;
-   graphics_state.Cache(context, uav_count);
+   graphics_state.Cache(context, device_data.uav_max_count);
    DrawStateStack<DrawStateStackType::Compute> compute_state;
-   compute_state.Cache(context, uav_count);
+   compute_state.Cache(context, device_data.uav_max_count);
 
    ID3D11UnorderedAccessView* const null_uavs[D3D11_1_UAV_SLOT_COUNT] = {};
-   context->CSSetUnorderedAccessViews(0, uav_count, null_uavs, nullptr);
-   const bool drawn = sr.Draw(instance, context, draw_data);
-   if (drawn)
-   {
-      context->CopyResource(history, draw_data.output_color);
-      WriteOutput(context, output_shader, history_view.get(), output_view.get(), GetTextureSize(history));
-   }
+   context->CSSetUnorderedAccessViews(0, device_data.uav_max_count, null_uavs, nullptr);
+   const RenderSize render_size = {draw_data.render_width, draw_data.render_height};
+   bool drawn = sr.Draw(instance, context, draw_data);
+   if (drawn && full_res)
+      full_res->FinishSR(context, device_data, output_view.get(), history, render_size);
+   else if (drawn)
+      drawn = WriteOutput(context, device_data, output_view.get(), history, draw_data.output_color, render_size);
 
    compute_state.Restore(context);
    graphics_state.Restore(context);
    return drawn;
 }
 
+// At the render size: the history is a copy of SR's output, and the output pass rewrites u2 from it, clamped to the TAA's range
+inline bool SuperResolutionPass::WriteOutput(ID3D11DeviceContext* context, const DeviceData& device_data, ID3D11UnorderedAccessView* output_view, ID3D11Resource* history, ID3D11Resource* sr_output, RenderSize size)
+{
+   const ComPtr<ID3D11ShaderResourceView> history_view = CreateHistoryView(context, history, output_view);
+   if (!history_view)
+      return false;
+   context->CopyResource(history, sr_output);
+   ID3D11ShaderResourceView* const input = history_view.get();
+   context->CSSetShader(FindComputeShader(device_data, kTaaOutputShader).get(), nullptr, 0);
+   context->CSSetShaderResources(0, 1, &input);
+   context->CSSetUnorderedAccessViews(0, 1, &output_view, nullptr);
+   DispatchPixels(context, size);
+   return true;
+}
+
 // The history in the output view's format (both are the same texture format), null if it can't be made
 inline ComPtr<ID3D11ShaderResourceView> SuperResolutionPass::CreateHistoryView(ID3D11DeviceContext* context, ID3D11Resource* history, ID3D11UnorderedAccessView* output_view)
 {
    ComPtr<ID3D11ShaderResourceView> view;
-   if (!output_view)
-      return view;
    D3D11_UNORDERED_ACCESS_VIEW_DESC output_desc = {};
    output_view->GetDesc(&output_desc);
    D3D11_SHADER_RESOURCE_VIEW_DESC desc = {};
@@ -211,13 +239,4 @@ inline ComPtr<ID3D11ShaderResourceView> SuperResolutionPass::CreateHistoryView(I
    context->GetDevice(device.put());
    device->CreateShaderResourceView(history, &desc, view.put());
    return view;
-}
-
-// u2 = SR's output from the history, clamped to the TAA's range
-inline void SuperResolutionPass::WriteOutput(ID3D11DeviceContext* context, ID3D11ComputeShader* shader, ID3D11ShaderResourceView* history_view, ID3D11UnorderedAccessView* output_view, RenderSize size)
-{
-   context->CSSetShader(shader, nullptr, 0);
-   context->CSSetShaderResources(0, 1, &history_view);
-   context->CSSetUnorderedAccessViews(0, 1, &output_view, nullptr);
-   context->Dispatch((size.width + 7) / 8, (size.height + 7) / 8, 1);
 }
