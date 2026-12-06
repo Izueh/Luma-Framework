@@ -254,11 +254,12 @@ View* FindMirrorViewImpl(View* view)
 {
    if (!view)
       return nullptr;
+   const bool scaled_mirrors_needed = Scaling::IsNeeded() && Scaling::GetOptions().mode == Scaling::Mode::ResourcesAndViewports;
    const ViewState* state = Hooks::Lifetime::GetState<ViewState>(view);
    if (state)
    {
       // Verify the underlying mirror wasn't invalidated/recreated (only possible when scaling is active)
-      if (!Scaling::IsNeeded())
+      if (!scaled_mirrors_needed)
          return static_cast<View*>(state->mirror.Get());
       ID3D11Resource* resource = GetViewResource(view);
       const ResourceMirrorState* mirror = FindMirrorState<OwnedResource>(resource);
@@ -268,7 +269,7 @@ View* FindMirrorViewImpl(View* view)
          return nullptr;
       return CreateMirrorViewLazily(view);
    }
-   if (Chains::IsNeeded() || Scaling::IsNeeded())
+   if (Chains::IsNeeded() || scaled_mirrors_needed)
       return CreateMirrorViewLazily(view);
    return nullptr;
 }

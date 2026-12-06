@@ -37,18 +37,12 @@ void Track(ID3D11Device* device, IUnknown* object)
 
 ULONG STDMETHODCALLTYPE ReleaseBuffer(ID3D11Buffer* buffer)
 {
-   ULONG remaining = 0;
-   if (Resources::Pool::D3D11::OnRelease(buffer, reinterpret_cast<Resources::Pool::D3D11::ReleaseFn>(original<&ReleaseBuffer>), remaining))
-      return remaining;
-   return original<&ReleaseBuffer>(buffer);
+   return Resources::Pool::D3D11::OnRelease(buffer, reinterpret_cast<Resources::Pool::D3D11::ReleaseFn>(original<&ReleaseBuffer>));
 }
 
 ULONG STDMETHODCALLTYPE ReleaseTexture2D(ID3D11Texture2D* texture)
 {
-   ULONG remaining = 0;
-   if (Resources::Pool::D3D11::OnRelease(texture, reinterpret_cast<Resources::Pool::D3D11::ReleaseFn>(original<&ReleaseTexture2D>), remaining))
-      return remaining;
-   return original<&ReleaseTexture2D>(texture);
+   return Resources::Pool::D3D11::OnRelease(texture, reinterpret_cast<Resources::Pool::D3D11::ReleaseFn>(original<&ReleaseTexture2D>));
 }
 
 void SyncResourcePoolHooks()
@@ -71,7 +65,7 @@ HRESULT CreateResource(Device* device, const Desc* desc, const D3D11_SUBRESOURCE
    Desc1 game_desc = Detours::ToDesc1<Desc1>(*desc);
    const D3D11_SUBRESOURCE_DATA* final_initial_data = initial_data;
    Detours::Report(Pre, device, game_desc, final_initial_data);
-   const Desc final_desc = Detours::ToDesc<Desc>(game_desc);
+   Desc final_desc = Detours::ToDesc<Desc>(game_desc);
 
    const bool pool_active = Resources::Pool::IsNeeded() && final_initial_data == nullptr && resource && !ThirdPartyModules::IsMiddleware(caller);
    if constexpr (std::is_same_v<Resource, ID3D11Buffer>)

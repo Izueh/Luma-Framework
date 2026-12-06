@@ -28,6 +28,7 @@ namespace Resources {
 namespace Pool {
 namespace {
 constexpr uint64_t MIN_POOLED_BYTES = 4096ull;
+constexpr uint64_t MIN_DEFERRED_RELEASE_BYTES = 64ull * 1024ull;
 constexpr uint64_t MAX_POOLED_BYTES = 512ull * 1024ull * 1024ull;
 constexpr uint64_t RETIRE_FRAMES = 3;
 constexpr uint32_t PRESSURE_CHECK_INTERVAL_FRAMES = 30;
@@ -186,6 +187,25 @@ void EraseTracked(IUnknown* resource)
    Shard& shard = GetShard(resource);
    std::unique_lock lock(shard.mutex);
    shard.entries.erase(resource);
+}
+
+uint32_t BucketDynamicBufferBytes(uint32_t bytes)
+{
+   if (bytes <= MIN_POOLED_BYTES)
+      return uint32_t(MIN_POOLED_BYTES);
+   uint64_t pow2 = MIN_POOLED_BYTES;
+   while (pow2 < bytes && pow2 < MAX_POOLED_BYTES)
+      pow2 <<= 1;
+   const uint64_t mid = (pow2 >> 1) + (pow2 >> 2);
+   const uint64_t bucketed = (bytes <= mid && mid >= MIN_POOLED_BYTES) ? mid : pow2;
+   return uint32_t(std::min<uint64_t>(bucketed, MAX_POOLED_BYTES));
+}
+
+bool CanBucketDynamicBuffer(const D3D11_BUFFER_DESC& desc)
+{
+   return desc.Usage == D3D11_USAGE_DYNAMIC && (desc.CPUAccessFlags & D3D11_CPU_ACCESS_WRITE) != 0 && desc.MiscFlags == 0 &&
+          desc.StructureByteStride == 0 && (desc.BindFlags & ~(D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER)) == 0 &&
+          desc.ByteWidth >= MIN_POOLED_BYTES && desc.ByteWidth <= MAX_POOLED_BYTES;
 }
 
 ResourceCategory ClassifyBuffer(const D3D11_BUFFER_DESC& desc)
@@ -534,7 +554,7 @@ void TrackCreatedResource(ID3D11Device* device, IUnknown* resource, ResourceCate
 {
    const Options& opts = GetOptions();
    const bool poolable = cat != ResourceCategory::None;
-   if (!poolable && !opts.throttle_releases)
+   if (!poolable && (!opts.throttle_releases || estimated_bytes < MIN_DEFERRED_RELEASE_BYTES))
       return;
    const std::shared_ptr<DevicePool> pool = GetOrCreateDevicePool(device);
    if (!pool)
@@ -600,10 +620,12 @@ void SetOriginalFunctions(ReleaseFn buffer_release, ReleaseFn texture2d_release)
       gs.orig_texture2d_release.store(texture2d_release, std::memory_order_release);
 }
 
-bool TryAcquireBuffer(ID3D11Device* device, const D3D11_BUFFER_DESC& desc, ID3D11Buffer** out_buffer)
+bool TryAcquireBuffer(ID3D11Device* device, D3D11_BUFFER_DESC& desc, ID3D11Buffer** out_buffer)
 {
    if (!IsActive() || !device || !out_buffer)
       return false;
+   if (CanBucketDynamicBuffer(desc))
+      desc.ByteWidth = BucketDynamicBufferBytes(desc.ByteWidth);
    const ResourceCategory cat = ClassifyBuffer(desc);
    if (cat == ResourceCategory::None)
       return false;
@@ -642,35 +664,25 @@ void RegisterTexture2D(ID3D11Device* device, ID3D11Texture2D* texture, const D3D
       return;
    const ResourceCategory cat = ClassifyTexture2D(desc);
    TrackCreatedResource(device, texture, cat, true, cat != ResourceCategory::None ? MakeTexture2DKey(desc) : PoolKey{},
-      cat != ResourceCategory::None ? EstimateTexture2DBytes(desc) : 0);
+      EstimateTexture2DBytes(desc));
 }
 
-bool OnRelease(IUnknown* resource, ReleaseFn orig_release, ULONG& out_remaining)
+ULONG OnRelease(IUnknown* resource, ReleaseFn orig_release)
 {
    if (!resource || !orig_release)
-      return false;
-   const std::shared_ptr<TrackedEntry> entry = FindTracked(resource);
-   if (!entry || !entry->checked_out.load(std::memory_order_acquire))
-      return false;
+      return 0;
 
    const ULONG remaining = orig_release(resource);
-   if (remaining > 1)
-   {
-      out_remaining = remaining;
-      return true;
-   }
-   if (remaining == 0)
-   {
-      EraseTracked(resource);
-      out_remaining = 0;
-      return true;
-   }
+   if (remaining != 1)
+      return remaining;
+
+   const std::shared_ptr<TrackedEntry> entry = FindTracked(resource);
+   if (!entry || !entry->checked_out.load(std::memory_order_acquire))
+      return 1;
+
    bool expected = true;
    if (!entry->checked_out.compare_exchange_strong(expected, false, std::memory_order_acq_rel))
-   {
-      out_remaining = 1;
-      return true;
-   }
+      return 1;
 
    const std::shared_ptr<DevicePool> pool = FindDevicePoolByKey(entry->device_key);
    const bool active = IsActive();
@@ -682,20 +694,17 @@ bool OnRelease(IUnknown* resource, ReleaseFn orig_release, ULONG& out_remaining)
       std::scoped_lock lock(pool->mutex);
       pool->retiring.push_back(entry);
       pool->retiring_buffers.store(uint32_t(pool->retiring.size()), std::memory_order_relaxed);
-      out_remaining = 0;
-      return true;
+      return 0;
    }
    if (pool && GetOptions().throttle_releases && !pool->hard_pressure && active)
    {
       std::scoped_lock lock(pool->mutex);
       pool->deferred_releases.push_back(entry);
       pool->deferred_queued.fetch_add(1, std::memory_order_relaxed);
-      out_remaining = 0;
-      return true;
+      return 0;
    }
    DestroyPooledResource(entry);
-   out_remaining = 0;
-   return true;
+   return 0;
 }
 
 void OnPresent(ID3D11Device* device)
@@ -771,40 +780,52 @@ void OnPresent(ID3D11Device* device)
          }
       }
 
-      if (!pool->deferred_releases.empty())
+      if (flush_all && !pool->deferred_releases.empty())
       {
-         if (flush_all)
+         while (!pool->deferred_releases.empty())
          {
-            while (!pool->deferred_releases.empty())
-            {
-               to_release.push_back(std::move(pool->deferred_releases.front()));
-               pool->deferred_releases.pop_front();
-            }
-         }
-         else
-         {
-            const double start_ms = QpcNowMs();
-            const double budget_ms = double(std::max(0.25f, opts.release_budget_ms));
-            while (!pool->deferred_releases.empty())
-            {
-               to_release.push_back(std::move(pool->deferred_releases.front()));
-               pool->deferred_releases.pop_front();
-               if (QpcNowMs() - start_ms >= budget_ms)
-                  break;
-            }
+            to_release.push_back(std::move(pool->deferred_releases.front()));
+            pool->deferred_releases.pop_front();
          }
       }
    }
 
-   if (to_release.empty())
-      return;
    const double start_ms = QpcNowMs();
-   for (const std::shared_ptr<TrackedEntry>& e : to_release)
+   bool any_drained = false;
+   if (!to_release.empty())
    {
-      DestroyPooledResource(e);
-      pool->deferred_drained.fetch_add(1, std::memory_order_relaxed);
-      pool->deferred_queued.fetch_sub(1, std::memory_order_relaxed);
+      any_drained = true;
+      for (const std::shared_ptr<TrackedEntry>& e : to_release)
+      {
+         DestroyPooledResource(e);
+         pool->deferred_drained.fetch_add(1, std::memory_order_relaxed);
+         pool->deferred_queued.fetch_sub(1, std::memory_order_relaxed);
+      }
    }
+   else if (!flush_all)
+   {
+      const double budget_ms = double(std::max(0.25f, opts.release_budget_ms));
+      for (;;)
+      {
+         std::shared_ptr<TrackedEntry> e;
+         {
+            std::scoped_lock lock(pool->mutex);
+            if (pool->deferred_releases.empty())
+               break;
+            e = std::move(pool->deferred_releases.front());
+            pool->deferred_releases.pop_front();
+         }
+         any_drained = true;
+         DestroyPooledResource(e);
+         pool->deferred_drained.fetch_add(1, std::memory_order_relaxed);
+         pool->deferred_queued.fetch_sub(1, std::memory_order_relaxed);
+         if (QpcNowMs() - start_ms >= budget_ms)
+            break;
+      }
+   }
+
+   if (!any_drained)
+      return;
    const float elapsed_ms = float(QpcNowMs() - start_ms);
    float prev_worst = pool->worst_drain_ms.load(std::memory_order_relaxed);
    while (elapsed_ms > prev_worst && !pool->worst_drain_ms.compare_exchange_weak(prev_worst, elapsed_ms, std::memory_order_relaxed))
