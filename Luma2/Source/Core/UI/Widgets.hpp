@@ -43,6 +43,14 @@ void SetNextSectionOpen(bool open);
 void SubHeader(std::string_view label);
 // Registers a custom icon for a category name
 void RegisterCategoryIcon(std::string_view category, const char* icon);
+// Vertical flex container: distributes remaining viewport height across active flex items (where
+// GetFlexHeight is called) proportionally by weight across frames; pair BeginFlexLayout with EndFlexLayout
+void BeginFlexLayout(std::string_view id);
+void BeginFlexItem(float weight = 0.f);
+// Computes height for the active flex item's scrollable content (>= min_height) and claims its weight
+float GetFlexHeight(float min_height = 0.f);
+void EndFlexItem();
+void EndFlexLayout();
 // A tab of the overlay's tab bar, underlined in the accent color while selected. True while selected: call EndTab().
 bool Tab(std::string_view label, const char* icon = nullptr);
 void EndTab();

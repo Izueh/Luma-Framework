@@ -32,6 +32,33 @@ Settings::Value editing_value;
 // ListDetail's filters, by list
 std::unordered_map<ImGuiID, std::string> list_filters;
 
+struct FlexState
+{
+   float total_height = 0.f;
+   float prev_fixed_height = 0.f;
+   float prev_total_weight = 0.f;
+   float curr_fixed_height = 0.f;
+   float curr_total_weight = 0.f;
+   std::vector<float> chrome_after_by_item;
+   bool initialized = false;
+};
+
+struct ActiveFlex
+{
+   ImGuiID id = 0;
+   size_t item_index = 0;
+   size_t next_item_index = 0;
+   float item_start_y = 0.f;
+   float weight = 0.f;
+   float chrome_before = 0.f;
+   float allocated_content = 0.f;
+   bool flex_requested = false;
+   bool item_open = false;
+};
+
+std::unordered_map<ImGuiID, FlexState> flex_states;
+std::vector<ActiveFlex> flex_stack;
+
 bool ContainsIgnoreCase(std::string_view text, std::string_view part)
 {
    return !std::ranges::search(text, part, [](char a, char b) { return std::tolower(uint8_t(a)) == std::tolower(uint8_t(b)); }).empty();
@@ -333,6 +360,102 @@ void SubHeader(std::string_view label)
 void RegisterCategoryIcon(std::string_view category, const char* icon)
 {
    Style::RegisterCategoryIcon(category, icon);
+}
+
+void BeginFlexLayout(std::string_view id)
+{
+   const ImGuiID layout_id = id.empty() ? ImGui::GetID("FlexLayout") : ImGui::GetID(id.data(), id.data() + id.size());
+   FlexState& state = flex_states[layout_id];
+   state.total_height = std::max(0.f, ImGui::GetContentRegionAvail().y);
+   state.curr_fixed_height = 0.f;
+   state.curr_total_weight = 0.f;
+   flex_stack.push_back({.id = layout_id});
+}
+
+void BeginFlexItem(float weight)
+{
+   if (flex_stack.empty())
+      return;
+   ActiveFlex& active = flex_stack.back();
+   active.item_index = active.next_item_index++;
+   active.item_start_y = ImGui::GetCursorPosY();
+   active.weight = std::max(0.f, weight);
+   active.chrome_before = 0.f;
+   active.allocated_content = 0.f;
+   active.flex_requested = false;
+   active.item_open = true;
+}
+
+float GetFlexHeight(float min_height)
+{
+   if (flex_stack.empty())
+      return min_height;
+   ActiveFlex& active = flex_stack.back();
+   if (!active.item_open || active.weight <= 0.f)
+      return min_height;
+
+   const FlexState& state = flex_states[active.id];
+   active.chrome_before = std::max(0.f, ImGui::GetCursorPosY() - active.item_start_y);
+   const float chrome_after = active.item_index < state.chrome_after_by_item.size() ? state.chrome_after_by_item[active.item_index] : ImGui::GetStyle().ItemSpacing.y;
+   float allocated = min_height;
+   if (!state.initialized || state.prev_total_weight <= 0.f)
+   {
+      allocated = std::max(min_height, ImGui::GetContentRegionAvail().y - chrome_after);
+   }
+   else
+   {
+      const float flex_budget = std::max(0.f, state.total_height - state.prev_fixed_height);
+      allocated = std::max(min_height, flex_budget * (active.weight / state.prev_total_weight));
+   }
+   active.allocated_content = allocated;
+   active.flex_requested = true;
+   return allocated;
+}
+
+void EndFlexItem()
+{
+   if (flex_stack.empty())
+      return;
+   ActiveFlex& active = flex_stack.back();
+   if (!active.item_open)
+      return;
+   active.item_open = false;
+
+   FlexState& state = flex_states[active.id];
+   const float item_height = std::max(0.f, ImGui::GetCursorPosY() - active.item_start_y);
+   if (!active.flex_requested)
+   {
+      state.curr_fixed_height += item_height;
+      return;
+   }
+
+   const float content_and_after = std::max(0.f, item_height - active.chrome_before);
+   const float min_expected_after = ImGui::GetStyle().ItemSpacing.y;
+   if (content_and_after + 1.f < active.allocated_content + min_expected_after)
+   {
+      // Short tables fit below their flex cap without scrolling; treat them as fixed height so saturated items use the rest
+      state.curr_fixed_height += item_height;
+      return;
+   }
+
+   const float chrome_after = content_and_after - active.allocated_content;
+   if (active.item_index >= state.chrome_after_by_item.size())
+      state.chrome_after_by_item.resize(active.item_index + 1, min_expected_after);
+   state.chrome_after_by_item[active.item_index] = chrome_after;
+   state.curr_fixed_height += active.chrome_before + chrome_after;
+   state.curr_total_weight += active.weight;
+}
+
+void EndFlexLayout()
+{
+   if (flex_stack.empty())
+      return;
+   const ActiveFlex active = flex_stack.back();
+   flex_stack.pop_back();
+   FlexState& state = flex_states[active.id];
+   state.prev_fixed_height = state.curr_fixed_height;
+   state.prev_total_weight = state.curr_total_weight;
+   state.initialized = true;
 }
 
 bool Tab(std::string_view label, const char* icon)

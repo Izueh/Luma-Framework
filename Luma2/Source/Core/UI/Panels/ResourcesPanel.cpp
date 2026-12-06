@@ -34,9 +34,6 @@ using Widgets::TableRow;
 using Widgets::Tone;
 
 size_t selected_mirror = SIZE_MAX;
-bool samplers_open = true;
-bool pool_open = true;
-bool database_open = true;
 
 std::string DescribeSize(const Resources::Upgrade::TextureInfo& desc)
 {
@@ -101,16 +98,7 @@ void DrawMirrors()
                             DescribeSize(info.original_desc), scaled_tag),
             info.is_scaled ? Tone::Injected : Tone::Info});
       }
-      // Expand into remaining viewport height when sections below are collapsed, pushing collapsed headers to the bottom
-      const float header_height = ImGui::GetFrameHeightWithSpacing() + Style::Scale(Style::Sizes::UNIT * 2.f);
-      float reserved_below = header_height * 3.f;
-      if (samplers_open)
-         reserved_below += ImGui::GetTextLineHeightWithSpacing() * 4.5f;
-      if (pool_open)
-         reserved_below += ImGui::GetTextLineHeightWithSpacing() * 8.5f;
-      if (database_open)
-         reserved_below += ImGui::GetTextLineHeightWithSpacing() * 10.f;
-      const float list_height = std::max(ImGui::GetTextLineHeightWithSpacing() * 8.f, ImGui::GetContentRegionAvail().y - reserved_below);
+      const float list_height = Widgets::GetFlexHeight(ImGui::GetTextLineHeightWithSpacing() * 8.f);
       Widgets::ListDetail(
          "MirrorsList", list, selected_mirror,
          [&](size_t index) {
@@ -157,20 +145,25 @@ void DrawDatabase()
       const size_t kind = std::min<size_t>(size_t(entry.kind), KINDS.size() - 1);
       table.push_back({{entry.name}, {std::string(KINDS[kind]), Tone::Info}, {entry.owner == Resources::Database::Owner::Core ? "Core" : "Game"}, {entry.file}});
    }
-   const float table_height = std::max(ImGui::GetTextLineHeightWithSpacing() * 6.f, ImGui::GetContentRegionAvail().y - Style::Scale(Style::Sizes::UNIT * 2.f));
+   const float table_height = Widgets::GetFlexHeight(ImGui::GetTextLineHeightWithSpacing() * 6.f);
    Widgets::DataTable("Database", COLUMNS, table, table_height);
 }
 } // namespace
 
 void DrawResources()
 {
+   Widgets::BeginFlexLayout("Resources");
+
+   Widgets::BeginFlexItem(1.f);
    if (Widgets::Section("Texture Mirrors"))
    {
       DrawMirrors();
       Widgets::EndSection();
    }
-   samplers_open = Widgets::Section("Samplers");
-   if (samplers_open)
+   Widgets::EndFlexItem();
+
+   Widgets::BeginFlexItem();
+   if (Widgets::Section("Samplers"))
    {
       const std::array<PropertyRow, 3> rows = {{
          {"Upgrade", Resources::Samplers::IsNeeded() ? "on (Game::Options::samplers)" : "off", Resources::Samplers::IsNeeded() ? Tone::Info : Tone::Warning},
@@ -180,8 +173,7 @@ void DrawResources()
       Widgets::PropertyGrid("Samplers", rows);
       Widgets::EndSection();
    }
-   pool_open = Widgets::Section("Resource Pool");
-   if (pool_open)
+   if (Widgets::Section("Resource Pool"))
    {
       const Resources::Pool::Stats pool = Resources::Pool::GetStats();
       const std::array<PropertyRow, 7> rows = {{
@@ -197,12 +189,17 @@ void DrawResources()
       Widgets::PropertyGrid("ResourcePool", rows);
       Widgets::EndSection();
    }
-   database_open = Widgets::Section("Luma's Resources");
-   if (database_open)
+   Widgets::EndFlexItem();
+
+   Widgets::BeginFlexItem(1.f);
+   if (Widgets::Section("Luma's Resources"))
    {
       DrawDatabase();
       Widgets::EndSection();
    }
+   Widgets::EndFlexItem();
+
+   Widgets::EndFlexLayout();
 }
 } // namespace Panels
 } // namespace UI

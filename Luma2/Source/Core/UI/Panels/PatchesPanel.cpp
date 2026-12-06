@@ -98,29 +98,29 @@ void DrawPatches()
       return;
    }
    DrawToolbar(status);
+   Widgets::BeginFlexLayout("Patches");
 
-   static bool shaders_open = true;
    const std::vector<Shaders::Patching::RecipeInfo> recipes = Shaders::Patching::GetRecipes(Shaders::GetShownStore().get());
+   Widgets::BeginFlexItem(1.f);
    if (Widgets::Section("Recipes"))
    {
       std::vector<Widgets::ListEntry> list;
       for (const Shaders::Patching::RecipeInfo& recipe : recipes)
          list.push_back({std::format("{} ({})", recipe.name, recipe.enabled ? "on" : "off"), !recipe.error.empty() ? Tone::Error : recipe.enabled ? Tone::Success
                                                                                                                                                   : Tone::Info});
-      const float header_height = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2.f;
-      const float reserved_below = shaders_open ? ImGui::GetTextLineHeightWithSpacing() * 14.f : header_height;
-      const float recipes_height = std::max(ImGui::GetTextLineHeightWithSpacing() * 6.f, ImGui::GetContentRegionAvail().y - reserved_below);
+      const float recipes_height = Widgets::GetFlexHeight(ImGui::GetTextLineHeightWithSpacing() * 6.f);
       Widgets::ListDetail("Recipes", list, selected_recipe, [&](size_t index) { DrawRecipe(recipes[index]); }, recipes_height);
       Widgets::EndSection();
    }
+   Widgets::EndFlexItem();
 
    const std::shared_ptr<Shaders::Store> store = Shaders::GetShownStore();
    std::vector<Shaders::Patching::PatchInfo> patches = store ? Shaders::Patching::GetPatches(*store) : std::vector<Shaders::Patching::PatchInfo>();
    if (!show_unmatched)
       std::erase_if(patches, [](const Shaders::Patching::PatchInfo& patch) { return !patch.patched && patch.error.empty(); });
    std::ranges::sort(patches, [](const auto& a, const auto& b) { return std::tuple(a.error.empty(), a.stage, a.hash) < std::tuple(b.error.empty(), b.stage, b.hash); });
-   shaders_open = Widgets::Section("Shaders");
-   if (shaders_open)
+   Widgets::BeginFlexItem(1.f);
+   if (Widgets::Section("Shaders"))
    {
       Widgets::FilterChip("Unchanged", show_unmatched, "Also the shaders a recipe ran on and left as they were");
       std::vector<Widgets::ListEntry> list;
@@ -131,10 +131,13 @@ void DrawPatches()
          list.push_back({std::format("0x{:08X}{}", patch.hash, name), patch.patched ? Tone::Success : !patch.error.empty() ? Tone::Error
                                                                                                                            : Tone::Info});
       }
-      const float shaders_height = std::max(ImGui::GetTextLineHeightWithSpacing() * 8.f, ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y);
+      const float shaders_height = Widgets::GetFlexHeight(ImGui::GetTextLineHeightWithSpacing() * 8.f);
       Widgets::ListDetail("Patched", list, selected_shader, [&](size_t index) { DrawPatch(patches[index]); }, shaders_height);
       Widgets::EndSection();
    }
+   Widgets::EndFlexItem();
+
+   Widgets::EndFlexLayout();
 }
 } // namespace Panels
 } // namespace UI

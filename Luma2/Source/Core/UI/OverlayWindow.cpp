@@ -512,6 +512,9 @@ void DrawInfo(const Trace::Status& status)
       Hooks::Verify();
    }
    CallPanel(Game::Registry::GetPanels().info);
+   Widgets::BeginFlexLayout("Info");
+
+   Widgets::BeginFlexItem();
    if (Widgets::Section("Status"))
    {
       const auto row = [](std::string_view name, const std::string& value) { Widgets::Property(name, value); };
@@ -537,53 +540,66 @@ void DrawInfo(const Trace::Status& status)
       row("Validation", status.validation.debug_layer ? std::format("{} errors, {} warnings, {} corruptions", status.validation.errors, status.validation.warnings, status.validation.corruptions) : std::string("off"));
       Widgets::EndSection();
    }
+   Widgets::EndFlexItem();
+
    for (const Trace::PropertyGroup& group : status.properties)
    {
-      if (group.entries.empty() || !Widgets::Section(group.name))
+      if (group.entries.empty())
          continue;
       const bool has_table_fields = std::ranges::any_of(group.entries, [](const Trace::PropertyEntry& e) { return !e.expected.empty() || !e.status.empty(); });
-      if (has_table_fields)
+      Widgets::BeginFlexItem(has_table_fields ? 1.f : 0.f);
+      if (Widgets::Section(group.name))
       {
-         static constexpr std::array columns = {
-            Widgets::TableColumn{"Name", 0.f, true},
-            Widgets::TableColumn{"Target", 80.f, true},
-            Widgets::TableColumn{"Live", 110.f, true},
-            Widgets::TableColumn{"Status", 75.f, false},
-         };
-         std::vector<Widgets::TableRow> rows;
-         rows.reserve(group.entries.size());
-         for (const Trace::PropertyEntry& e : group.entries)
+         if (has_table_fields)
          {
-            Widgets::Tone tone = Widgets::Tone::Info;
-            if (e.status == "ok")
-               tone = Widgets::Tone::Success;
-            else if (e.status == "drifted" || e.status == "unreadable")
-               tone = Widgets::Tone::Warning;
-            rows.push_back({
-               {.text = e.name},
-               {.text = e.expected},
-               {.text = e.value, .tone = tone == Widgets::Tone::Warning ? tone : Widgets::Tone::Info},
-               {.text = e.status, .tone = tone},
-            });
+            static constexpr std::array columns = {
+               Widgets::TableColumn{"Name", 0.f, true},
+               Widgets::TableColumn{"Target", 80.f, true},
+               Widgets::TableColumn{"Live", 110.f, true},
+               Widgets::TableColumn{"Status", 75.f, false},
+            };
+            std::vector<Widgets::TableRow> rows;
+            rows.reserve(group.entries.size());
+            for (const Trace::PropertyEntry& e : group.entries)
+            {
+               Widgets::Tone tone = Widgets::Tone::Info;
+               if (e.status == "ok")
+                  tone = Widgets::Tone::Success;
+               else if (e.status == "drifted" || e.status == "unreadable")
+                  tone = Widgets::Tone::Warning;
+               rows.push_back({
+                  {.text = e.name},
+                  {.text = e.expected},
+                  {.text = e.value, .tone = tone == Widgets::Tone::Warning ? tone : Widgets::Tone::Info},
+                  {.text = e.status, .tone = tone},
+               });
+            }
+            const float table_height = Widgets::GetFlexHeight(ImGui::GetTextLineHeightWithSpacing() * 6.f);
+            Widgets::DataTable(std::format("info_props_{}", group.name), columns, rows, table_height);
          }
-         Widgets::DataTable(std::format("info_props_{}", group.name), columns, rows, 240.f);
+         else
+         {
+            std::vector<Widgets::PropertyRow> rows;
+            rows.reserve(group.entries.size());
+            for (const Trace::PropertyEntry& e : group.entries)
+               rows.push_back({.name = e.name, .value = e.value});
+            Widgets::PropertyGrid(std::format("info_grid_{}", group.name), rows);
+         }
+         Widgets::EndSection();
       }
-      else
-      {
-         std::vector<Widgets::PropertyRow> rows;
-         rows.reserve(group.entries.size());
-         for (const Trace::PropertyEntry& e : group.entries)
-            rows.push_back({.name = e.name, .value = e.value});
-         Widgets::PropertyGrid(std::format("info_grid_{}", group.name), rows);
-      }
-      Widgets::EndSection();
+      Widgets::EndFlexItem();
    }
+
+   Widgets::BeginFlexItem();
 #if DEVELOPMENT
    if (Trace::Stats::D3D12::HasData() &&
       Widgets::Button("Write D3D12 Stats", Widgets::ButtonKind::Secondary, "Writes Luma/Dump/D3D12Stats.json (also written with each frame capture): what the game does on D3D12, for porting research"))
       Trace::Stats::D3D12::Write();
 #endif
    DrawAbout(true);
+   Widgets::EndFlexItem();
+
+   Widgets::EndFlexLayout();
 }
 #endif
 

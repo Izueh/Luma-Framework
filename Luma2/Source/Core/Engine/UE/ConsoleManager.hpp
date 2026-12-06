@@ -44,11 +44,12 @@ Variable FindVariable(std::wstring_view name);
 using Value = std::variant<int32_t, float>;
 
 // Thread-safe reads and writes of int32 / float console variables (writes update both the game-thread and render-thread shadowed
-// slots). The type is the variable's own: UE stores either in the same 32 bits, a mismatch reads the bits as the other type.
+// slots). Setting lock = true raises the IConsoleVariable's ECVF_SetByMask priority so UE updates do not overwrite the value.
+// The type is the variable's own: UE stores either in the same 32 bits, a mismatch reads the bits as the other type.
 template <typename T>
    requires std::is_same_v<T, int32_t> || std::is_same_v<T, float>
 std::optional<T> Get(std::wstring_view name);
-bool Set(std::wstring_view name, Value value);
+bool Set(std::wstring_view name, Value value, bool lock = false);
 
 enum class ApplyMode : uint8_t
 {
@@ -62,6 +63,7 @@ struct CVar
    std::wstring_view name;
    Value value = int32_t(0);
    ApplyMode mode = ApplyMode::Set;
+   bool lock = false;
 };
 
 struct ApplyResult

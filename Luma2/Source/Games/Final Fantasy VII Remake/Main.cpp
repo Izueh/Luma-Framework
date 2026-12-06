@@ -230,11 +230,11 @@ void UpdateLumaInstanceDataCB(CB::LumaInstanceData& data, const GameDeviceData* 
 }
 
 constexpr std::array<Engine::UE::Console::CVar, 5> STREAMING_CVARS = {{
-   {L"r.Streaming.AmortizeCPUToGPUCopy", int32_t(1)},
-   {L"r.Streaming.MaxNumTexturesToStreamPerFrame", int32_t(3)},
-   {L"r.Streaming.NumStaticComponentsProcessedPerFrame", int32_t(3)},
-   {L"r.RenderTargetPoolMin", int32_t(1000)},
-   {L"s.AsyncLoadingTimeLimit", 0.1f},
+   {L"r.Streaming.AmortizeCPUToGPUCopy", int32_t(1), Engine::UE::Console::ApplyMode::Set, true},
+   {L"r.Streaming.MaxNumTexturesToStreamPerFrame", int32_t(3), Engine::UE::Console::ApplyMode::Set, true},
+   {L"r.Streaming.NumStaticComponentsProcessedPerFrame", int32_t(3), Engine::UE::Console::ApplyMode::Set, true},
+   {L"r.RenderTargetPoolMin", int32_t(1000), Engine::UE::Console::ApplyMode::Set, true},
+   {L"s.AsyncLoadingTimeLimit", 0.1f, Engine::UE::Console::ApplyMode::Set, true},
 }};
 
 int32_t ComputeStreamingPoolMb(uint64_t vram_budget_mb, int32_t current_pool_mb)
@@ -278,13 +278,13 @@ void ApplyStreamingCVars()
    cvars.reserve(STREAMING_CVARS.size() + 4);
    if (target_pool > 0)
    {
-      cvars.push_back({L"r.Streaming.UseFixedPoolSize", int32_t(0)});
-      cvars.push_back({L"r.Streaming.LimitPoolSizeToVRAM", int32_t(0)});
-      cvars.push_back({L"r.Streaming.PoolSize", target_pool});
+      cvars.push_back({L"r.Streaming.UseFixedPoolSize", int32_t(0), Engine::UE::Console::ApplyMode::Set, true});
+      cvars.push_back({L"r.Streaming.LimitPoolSizeToVRAM", int32_t(0), Engine::UE::Console::ApplyMode::Set, true});
+      cvars.push_back({L"r.Streaming.PoolSize", target_pool, Engine::UE::Console::ApplyMode::Set, true});
    }
    const int32_t effective_pool = target_pool > 0 ? target_pool : current_pool;
    const float hidden_scale = effective_pool >= 6144 ? 1.0f : 0.75f;
-   cvars.push_back({L"r.Streaming.HiddenPrimitiveScale", hidden_scale});
+   cvars.push_back({L"r.Streaming.HiddenPrimitiveScale", hidden_scale, Engine::UE::Console::ApplyMode::Set, true});
    cvars.insert(cvars.end(), STREAMING_CVARS.begin(), STREAMING_CVARS.end());
 
    const Engine::UE::Console::ApplyResult result = Engine::UE::Console::Apply(cvars);

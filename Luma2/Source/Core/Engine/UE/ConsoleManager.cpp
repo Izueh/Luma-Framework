@@ -171,6 +171,17 @@ bool IsInsideImage(const ImageLayout& layout, uintptr_t address)
    return address >= base && address + sizeof(void*) <= base + layout.size;
 }
 
+bool IsInsideCode(const ImageLayout& layout, uintptr_t address)
+{
+   for (const Section& section : layout.code_sections)
+   {
+      const uintptr_t begin = reinterpret_cast<uintptr_t>(section.begin);
+      if (address >= begin && address < begin + section.size)
+         return true;
+   }
+   return false;
+}
+
 // Looks backward up to `window` bytes from `ref` for `MOV reg64, [rip + disp32]` loading FConsoleManager::Singleton.
 // UE4 TAutoConsoleVariable initializers emit: `mov rcx, [Singleton]; test rcx, rcx; jnz +; call SetupSingleton; mov rcx, [Singleton]`.
 std::vector<uintptr_t> FindPrecedingGlobalLoads(const ImageLayout& layout, const uint8_t* ref, size_t window = 96)
@@ -427,6 +438,41 @@ std::vector<Trace::PropertyEntry> CollectTrackedPropertyEntries()
    }
    return entries;
 }
+
+void WriteShadowedSlots(void* data, Value value)
+{
+   // TConsoleVariableData<T> holds ShadowedValue[2] ([0] = GameThread, [1] = RenderThread)
+   const int32_t bits = std::visit([](auto v) { return std::bit_cast<int32_t>(v); }, value);
+   auto* slots = static_cast<int32_t*>(data);
+   std::atomic_ref<int32_t>(slots[0]).store(bits, std::memory_order_relaxed);
+   std::atomic_ref<int32_t>(slots[1]).store(bits, std::memory_order_relaxed);
+}
+
+bool LockVariablePriority(void** object_slot)
+{
+   constexpr uint32_t ECVF_SET_BY_MASK = 0xFF000000u;
+   constexpr uint32_t ECVF_SET_BY_LUMA = 0x7F000000u;
+   void* obj = nullptr;
+   void* vtable_ptr = nullptr;
+   void* get_flags_ptr = nullptr;
+   void* set_flags_ptr = nullptr;
+   if (!SafeReadPtr(object_slot, obj) || !SafeReadPtr(reinterpret_cast<void**>(obj), vtable_ptr))
+      return false;
+   auto** vtable = static_cast<void**>(vtable_ptr);
+   // UE4 IConsoleObject vtable: GetFlags at +0x18 (slot 3), SetFlags at +0x20 (slot 4)
+   if (!SafeReadPtr(vtable + 3, get_flags_ptr) || !SafeReadPtr(vtable + 4, set_flags_ptr))
+      return false;
+   if (!IsInsideCode(image, reinterpret_cast<uintptr_t>(get_flags_ptr)) || !IsInsideCode(image, reinterpret_cast<uintptr_t>(set_flags_ptr)))
+      return false;
+
+   using GetFlagsFn = uint32_t(__fastcall*)(const void*);
+   using SetFlagsFn = void(__fastcall*)(void*, uint32_t);
+   const uint32_t current = reinterpret_cast<GetFlagsFn>(get_flags_ptr)(obj);
+   const uint32_t locked = (current & ~ECVF_SET_BY_MASK) | ECVF_SET_BY_LUMA;
+   if (locked != current)
+      reinterpret_cast<SetFlagsFn>(set_flags_ptr)(obj, locked);
+   return true;
+}
 } // namespace
 
 void* GetManager()
@@ -495,21 +541,19 @@ std::optional<T> Get(std::wstring_view name)
 template std::optional<int32_t> Get<int32_t>(std::wstring_view name);
 template std::optional<float> Get<float>(std::wstring_view name);
 
-bool Set(std::wstring_view name, Value value)
+bool Set(std::wstring_view name, Value value, bool lock)
 {
    const Variable var = FindVariable(name);
    void* data = nullptr;
    if (!SafeReadPtr(var.data_slot, data))
       return false;
-   // TConsoleVariableData<T> holds ShadowedValue[2] ([0] = GameThread, [1] = RenderThread)
-   const int32_t bits = std::visit([](auto v) { return std::bit_cast<int32_t>(v); }, value);
-   auto* slots = static_cast<int32_t*>(data);
-   std::atomic_ref<int32_t>(slots[0]).store(bits, std::memory_order_relaxed);
-   std::atomic_ref<int32_t>(slots[1]).store(bits, std::memory_order_relaxed);
+   WriteShadowedSlots(data, value);
+   if (lock && !LockVariablePriority(var.object_slot))
+      Log::Warning("UE::Console: could not lock priority for {}", Utils::Strings::ToUtf8(name));
 
    std::call_once(register_provider_once, [] { Trace::RegisterPropertyProvider("Engine CVars", &CollectTrackedPropertyEntries); });
    const std::string utf8_name = Utils::Strings::ToUtf8(name);
-   std::scoped_lock lock(tracked_mutex);
+   std::scoped_lock tracked_lock(tracked_mutex);
    const auto it = std::ranges::find(tracked_variables, utf8_name, &TrackedRecord::name);
    if (it != tracked_variables.end())
    {
@@ -538,7 +582,7 @@ ApplyResult Apply(std::span<const CVar> cvars)
          [&](auto target) {
             const auto prev = Get<decltype(target)>(cvar.name);
             if (!prev || (cvar.mode == ApplyMode::AtLeast && *prev >= target) || (cvar.mode == ApplyMode::AtMost && *prev <= target) ||
-               !Set(cvar.name, target))
+               !Set(cvar.name, target, cvar.lock))
                return false;
             Log::Info("UE::Console: {} {} -> {}", Utils::Strings::ToUtf8(cvar.name), *prev, target);
             return true;

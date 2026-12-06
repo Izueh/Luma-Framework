@@ -225,18 +225,13 @@ void DrawShaders()
       list.push_back({label, failed ? Tone::Error : Tone::Info});
    }
 
-   static bool replaced_open = false;
-   static bool errors_open = true;
    const Shaders::BuildInfo& build = Shaders::GetLastBuild();
+   Widgets::BeginFlexLayout("Shaders");
+
+   Widgets::BeginFlexItem(1.f);
    if (Widgets::Section("Files"))
    {
-      const float header_height = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2.f;
-      float reserved_below = header_height + (!build.errors.empty() ? header_height : 0.f);
-      if (replaced_open)
-         reserved_below += ImGui::GetTextLineHeightWithSpacing() * 5.f;
-      if (!build.errors.empty() && errors_open)
-         reserved_below += ImGui::GetTextLineHeightWithSpacing() * 8.f;
-      const float list_height = std::max(ImGui::GetTextLineHeightWithSpacing() * 8.f, ImGui::GetContentRegionAvail().y - reserved_below);
+      const float list_height = Widgets::GetFlexHeight(ImGui::GetTextLineHeightWithSpacing() * 8.f);
       Widgets::ListDetail(
          "Files", list, selected,
          [&](size_t index) {
@@ -264,6 +259,7 @@ void DrawShaders()
          list_height);
       Widgets::EndSection();
    }
+   Widgets::EndFlexItem();
 
    // What runs replaced now, by stage
    std::vector<const Shaders::Database::Shader*> replaced;
@@ -273,8 +269,8 @@ void DrawShaders()
          replaced.push_back(shader);
    }
    std::ranges::sort(replaced, [](const auto* a, const auto* b) { return std::pair(a->stage, a->hash) < std::pair(b->stage, b->hash); });
-   replaced_open = Widgets::Section("Replaced in the Game", false);
-   if (replaced_open)
+   Widgets::BeginFlexItem();
+   if (Widgets::Section("Replaced in the Game", false))
    {
       Widgets::Caption(std::format("{} shader{} running a replacement", replaced.size(), replaced.size() == 1 ? "" : "s"));
       float line_used = 0.f;
@@ -287,13 +283,14 @@ void DrawShaders()
          Widgets::TextDim("Unloaded: the game's own shaders run");
       Widgets::EndSection();
    }
-
-   errors_open = !build.errors.empty() && Widgets::Section("Compile Errors");
-   if (errors_open)
+   if (!build.errors.empty() && Widgets::Section("Compile Errors"))
    {
       Widgets::Code(build.errors);
       Widgets::EndSection();
    }
+   Widgets::EndFlexItem();
+
+   Widgets::EndFlexLayout();
 }
 } // namespace Panels
 } // namespace UI
