@@ -9,10 +9,11 @@ static const float FF7R_PQ_C1 = 3424.0f / 4096.0f;
 static const float FF7R_PQ_C2 = 2413.0f / 128.0f;
 static const float FF7R_PQ_C3 = 2392.0f / 128.0f;
 
-// C1 unit log-slope join point on Stage 2 (AP1PQToACESAP1PQ) and corresponding CInf anchor (normalized to 250-nit paper white).
+// C1 unit log-slope join point on Stage 2 (AP1PQToACESAP1PQ).
 static const float FF7R_STAGE2_TANGENT_IN_NITS = 39.14f;
 static const float FF7R_STAGE2_TANGENT_OUT_NITS = 155.6434f;
-static const float FF7R_CINF_ANCHOR = FF7R_STAGE2_TANGENT_OUT_NITS / 250.0f;
+// Stage 2 maps scene midgray 0.18 (18 nits) to 65.4692 nits (~0.261877 of 250-nit paper white).
+static const float FF7R_CINF_ANCHOR = 65.4692f / 250.0f;
 
 float FF7R_PQEncodeNits(float nits) {
   float y = pow(max(nits, 0.0f) * 0.0001f, FF7R_PQ_M1);
@@ -133,8 +134,7 @@ float3 FF7R_DirectInvertAndRolloffAP1(float3 lutOutputColor_bt2020, float peak_r
       FF7R_UncompressStage2Nits(ap1_s2_nits.b)) * (1.0f / 250.0f);
 
   if (use_cinf) {
-    float anchor = min(FF7R_CINF_ANCHOR, peak_ratio * 0.5f);
-    return Tonemap::CInfinityRollOff::Apply(ap1_uncomp, (float3)peak_ratio, (float3)anchor, 1.5f);
+    return Tonemap::CInfinityRollOff::Apply(ap1_uncomp, (float3)peak_ratio, (float3)FF7R_CINF_ANCHOR, 1.5f);
   }
   return renodx::tonemap::neutwo::PerChannel(ap1_uncomp, (float3)peak_ratio);
 }
