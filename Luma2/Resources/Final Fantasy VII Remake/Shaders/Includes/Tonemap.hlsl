@@ -1,129 +1,8 @@
-#include "Includes/renodx/tonemap.hlsl"
 #include "Includes/renodx/effects.hlsl"
-#include "Includes/renodx/hermite_spline.hlsl"
 #include "Includes/renodx/neutwo.hlsl"
 #include "Includes/Color/Color.hlsl"
 #include "Includes/Color/Oklab.hlsl"
-#include "Includes/Tonemap/Reinhard.hlsl"
-
-float UpgradeToneMapRatio(float ap1_color_hdr, float ap1_color_sdr, float ap1_post_process_color) {
-  if (ap1_color_hdr < ap1_color_sdr) {
-    // If substracting (user contrast or paperwhite) scale down instead
-    // Should only apply on mismatched HDR
-    return ap1_color_hdr / ap1_color_sdr;
-  } else {
-    float ap1_delta = ap1_color_hdr - ap1_color_sdr;
-    ap1_delta = max(0, ap1_delta);  // Cleans up NaN
-    const float ap1_new = ap1_post_process_color + ap1_delta;
-
-    const bool ap1_valid = (ap1_post_process_color > 0);  // Cleans up NaN and ignore black
-    return ap1_valid ? (ap1_new / ap1_post_process_color) : 0;
-  }
-}
-
-// Restores the source color hue (and optionally brightness) through Oklab (this works on colors beyond SDR in brightness and gamut too).
-// The strength sweet spot for a strong hue restoration seems to be 0.75, while for chrominance, going up to 1 is ok.
-float3 RestoreHueAndChrominance2(float3 targetColor, float3 sourceColor, float hueStrength = 0.75, float chrominanceStrength = 1.0, float minChrominanceChange = 0.0, float maxChrominanceChange = FLT_MAX, float lightnessStrength = 0.0, float clampChrominanceLoss = 0.0, bool useRamp = false, float rampStart = 0.5f, float rampEnd = 1.0f) {
-    if (hueStrength == 0.0 && chrominanceStrength == 0.0 && lightnessStrength == 0.0) // Static optimization (useful if the param is const)
-        return targetColor;
-
-    // Invalid or black colors fail oklab conversions or ab blending so early out
-    if (GetLuminance(targetColor) <= FLT_MIN)
-        return targetColor; // Optionally we could blend the target towards the source, or towards black, but there's no need until proven otherwise
-
-    const float3 sourceOklab = Oklab::linear_srgb_to_oklab(sourceColor);
-    float3 targetOklab = Oklab::linear_srgb_to_oklab(targetColor);
-
-    targetOklab.x = lerp(targetOklab.x, sourceOklab.x, lightnessStrength); // TODOFT5: the alt method was used by Bioshock 2, did it make sense? Should it be here?
-
-    float currentChrominance = length(targetOklab.yz);
-
-    if (hueStrength != 0.0) {
-        // First correct both hue and chrominance at the same time (oklab a and b determine both, they are the color xy coordinates basically).
-        // As long as we don't restore the hue to a 100% (which should be avoided?), this will always work perfectly even if the source color is pure white (or black, any "hueless" and "chromaless" color).
-        // This method also works on white source colors because the center of the oklab ab diagram is a "white hue", thus we'd simply blend towards white (but never flipping beyond it (e.g. from positive to negative coordinates)),
-        // and then restore the original chrominance later (white still conserving the original hue direction, so likely spitting out the same color as the original, or one very close to it).
-        const float chrominancePre = currentChrominance;
-        targetOklab.yz = lerp(targetOklab.yz, sourceOklab.yz, hueStrength);
-        const float chrominancePost = length(targetOklab.yz);
-        // Then restore chrominance to the original one
-        float chrominanceRatio = safeDivision(chrominancePre, chrominancePost, 1);
-        targetOklab.yz *= chrominanceRatio;
-        // currentChrominance = chrominancePre; // Redundant
-    }
-
-    if (chrominanceStrength != 0.0) {
-        const float sourceChrominance = length(sourceOklab.yz);
-        // Scale original chroma vector from 1.0 to ratio of target to new chroma
-        // Note that this might either reduce or increase the chroma.
-        float targetChrominanceRatio = safeDivision(sourceChrominance, currentChrominance, 1);
-        // Optional safe boundaries (0.333x to 2x is a decent range)
-        targetChrominanceRatio = clamp(targetChrominanceRatio, minChrominanceChange, maxChrominanceChange);
-        float chromaScale = lerp(1.0, targetChrominanceRatio, chrominanceStrength);
-
-        if (clampChrominanceLoss > 0.0) {
-            float needsClamp = 1.0f - step(1.0f, chromaScale); // 1 when chromaScale < 1
-            float ramp = 1.0;
-            if (useRamp == true) {
-                ramp = saturate((targetOklab.x - rampStart) / (rampEnd - rampStart));
-            }
-            float clamp_strength = clampChrominanceLoss * ramp;
-            chromaScale = lerp(chromaScale, 1.0, needsClamp * clamp_strength);
-        }
-
-        targetOklab.yz *= chromaScale;
-    }
-
-    return Oklab::oklab_to_linear_srgb(targetOklab);
-}
-
-float3 UpgradeToneMapByLuminance(float3 color_hdr, float3 color_sdr, float3 post_process_color, float post_process_strength) {
-  float3 bt2020_hdr = max(0, BT709_To_BT2020(color_hdr));
-  float3 bt2020_sdr = max(0, BT709_To_BT2020(color_sdr));
-  float3 bt2020_post_process = max(0, BT709_To_BT2020(post_process_color));
-
-  float ratio = UpgradeToneMapRatio(
-      GetLuminance(bt2020_hdr, CS_BT2020),
-      GetLuminance(bt2020_sdr, CS_BT2020),
-      GetLuminance(bt2020_post_process, CS_BT2020));
-
-  float3 color_scaled = max(0, bt2020_post_process * ratio);
-  color_scaled = BT2020_To_BT709(color_scaled);
-  color_scaled = RestoreHueAndChrominance(color_scaled, post_process_color, 1.f, 0.f);
-  return lerp(color_hdr, color_scaled, post_process_strength);
-}
-
-float3 UpgradeToneMapPerChannel(float3 color_hdr, float3 color_sdr, float3 post_process_color, float post_process_strength) {
-  float3 ap1_hdr = max(0, BT709_To_AP1(color_hdr));
-  float3 ap1_sdr = max(0, BT709_To_AP1(color_sdr));
-  float3 ap1_post_process = max(0, BT709_To_AP1(post_process_color));
-
-  float3 ratio = float3(
-    UpgradeToneMapRatio(ap1_hdr.r, ap1_sdr.r, ap1_post_process.r),
-    UpgradeToneMapRatio(ap1_hdr.g, ap1_sdr.g, ap1_post_process.g),
-    UpgradeToneMapRatio(ap1_hdr.b, ap1_sdr.b, ap1_post_process.b));
-
-  float3 color_scaled = max(0, ap1_post_process * ratio);
-  color_scaled = AP1_To_BT709(color_scaled);
-  float peak_correction = saturate(1.f - GetLuminance(ap1_post_process, CS_AP1));
-  color_scaled = RestoreHueAndChrominance(color_scaled, post_process_color, peak_correction, 0.75f);
-  return lerp(color_hdr, color_scaled, post_process_strength);
-}
-
-float3 applyACES(float3 untonemapped, float midGray = 0.1f, float peak_nits = 1000.f, float game_nits = 250.f) {
-  renodx::tonemap::Config aces_config = renodx::tonemap::config::Create();
-  aces_config.peak_nits = peak_nits;
-  aces_config.game_nits = game_nits;
-  aces_config.type = 2u;
-  aces_config.mid_gray_value = midGray;
-  aces_config.mid_gray_nits = midGray * 100.f;
-  aces_config.gamma_correction = 0;
-  return renodx::tonemap::config::ApplyACES(untonemapped, aces_config);
-}
-
-float3 applyReferenceACES(float3 untonemapped, float midGray = 0.1f) {
-  return applyACES(untonemapped, midGray, 1000.f, 250.f);
-}
+#include "Includes/Tonemap/CInfinityRolloff.hlsl"
 
 struct ColorGradeConfig {
   float exposure;
@@ -140,154 +19,252 @@ struct ColorGradeConfig {
 };
 
 ColorGradeConfig DefaultColorGradeConfig() {
-    ColorGradeConfig config;
-    config.exposure = 1.f;
-    config.contrast = 1.f;
-    config.flare = 0.f;
-    config.highlights = 1.f;
-    config.shadows = 1.f;
-    config.saturation = 1.f;
-    config.dechroma = 0.f;
-    config.hue_correction_strength = 0.f;
-    config.hue_correction_source = 0;
-    config.hue_correction_type = 0.f;
-    config.blowout = 0.f;
-    return config;
+  ColorGradeConfig config;
+  config.exposure = 1.f;
+  config.contrast = 1.f;
+  config.flare = 0.f;
+  config.highlights = 1.f;
+  config.shadows = 1.f;
+  config.saturation = 1.f;
+  config.dechroma = 0.f;
+  config.hue_correction_strength = 0.f;
+  config.hue_correction_source = 0;
+  config.hue_correction_type = 0.f;
+  config.blowout = 0.f;
+  return config;
 }
 
 float Highlights(float x, float highlights, float mid_gray) {
-    if (highlights == 1.f) return x;
+  if (highlights == 1.f) return x;
 
-    if (highlights > 1.f) {
-        return max(x, lerp(x, mid_gray * pow(x / mid_gray, highlights), min(x, 5.f)));
-    } else { // highlights < 1.f
-        x /= mid_gray;
-        return lerp(x, pow(x, highlights), step(1.f, x)) * mid_gray;
-    }
+  if (highlights > 1.f) {
+    return max(x, lerp(x, mid_gray * pow(x / mid_gray, highlights), min(x, 5.f)));
+  } else {
+    x /= mid_gray;
+    return lerp(x, pow(x, highlights), step(1.f, x)) * mid_gray;
+  }
 }
 
 float Shadows(float x, float shadows, float mid_gray) {
-    if (shadows == 1.f) return x;
+  if (shadows == 1.f) return x;
 
-    const float ratio = max(safeDivision(x, mid_gray, 0), 0.f);
-    const float base_term = x * mid_gray;
-    const float base_scale = safeDivision(base_term, ratio, 0);
+  const float ratio = max(safeDivision(x, mid_gray, 0), 0.f);
+  const float base_term = x * mid_gray;
+  const float base_scale = safeDivision(base_term, ratio, 0);
 
-    if (shadows > 1.f) {
-        float raised = x * (1.f + safeDivision(base_term, pow(ratio, shadows), 0));
-        float reference = x * (1.f + base_scale);
-        return max(x, x + (raised - reference));
-    } else { // shadows < 1.f
-        float lowered = x * (1.f - safeDivision(base_term, pow(ratio, 2.f - shadows), 0));
-        float reference = x * (1.f - base_scale);
-        return clamp(x + (lowered - reference), 0.f, x);
-    }
+  if (shadows > 1.f) {
+    float raised = x * (1.f + safeDivision(base_term, pow(ratio, shadows), 0));
+    float reference = x * (1.f + base_scale);
+    return max(x, x + (raised - reference));
+  } else {
+    float lowered = x * (1.f - safeDivision(base_term, pow(ratio, 2.f - shadows), 0));
+    float reference = x * (1.f - base_scale);
+    return clamp(x + (lowered - reference), 0.f, x);
+  }
 }
 
 float3 ApplyExposureContrastFlareHighlightsShadowsByLuminance(float3 untonemapped, float y, ColorGradeConfig config, float mid_gray = 0.18f) {
-    if (config.exposure == 1.f && config.shadows == 1.f && config.highlights == 1.f && config.contrast == 1.f && config.flare == 0.f) {
-        return untonemapped;
-    }
-    float3 color = untonemapped;
+  if (config.exposure == 1.f && config.shadows == 1.f && config.highlights == 1.f && config.contrast == 1.f && config.flare == 0.f) {
+    return untonemapped;
+  }
+  float3 color = untonemapped;
 
-    color *= config.exposure;
-    y *= config.exposure;
+  color *= config.exposure;
+  y *= config.exposure;
 
-    // contrast & flare
-    const float y_normalized = y / mid_gray;
-    float flare = safeDivision(y_normalized + config.flare, y_normalized, 1);
-    float exponent = config.contrast * flare;
-    const float y_contrasted = pow(y_normalized, exponent) * mid_gray;
+  // contrast & flare
+  const float y_normalized = y / mid_gray;
+  float flare = safeDivision(y_normalized + config.flare, y_normalized, 1);
+  float exponent = config.contrast * flare;
+  const float y_contrasted = pow(y_normalized, exponent) * mid_gray;
 
-    // highlights
-    float y_highlighted = Highlights(y_contrasted, config.highlights, mid_gray);
+  // highlights
+  float y_highlighted = Highlights(y_contrasted, config.highlights, mid_gray);
 
-    // shadows
-    float y_shadowed = Shadows(y_highlighted, config.shadows, mid_gray);
+  // shadows
+  float y_shadowed = Shadows(y_highlighted, config.shadows, mid_gray);
 
-    const float y_final = y_shadowed;
+  color = RestoreLuminance(color, y_shadowed);
 
-    color = RestoreLuminance(color, y_final);
-
-    return color;
+  return color;
 }
 
 float3 ApplySaturationBlowoutHueCorrectionHighlightSaturation(float3 tonemapped, float3 hue_reference_color, float y, ColorGradeConfig config) {
-    float3 color = tonemapped;
-    if (config.saturation != 1.f || config.dechroma != 0.f || config.hue_correction_strength != 0.f || config.blowout != 0.f) {
-        float3 perceptual_new = Oklab::linear_srgb_to_oklab(color);
+  float3 color = tonemapped;
+  if (config.saturation != 1.f || config.dechroma != 0.f || config.hue_correction_strength != 0.f || config.blowout != 0.f) {
+    float3 perceptual_new = Oklab::linear_srgb_to_oklab(color);
 
-        if (config.hue_correction_strength != 0.f) {
-            float3 perceptual_old = Oklab::linear_srgb_to_oklab(hue_reference_color);
+    if (config.hue_correction_strength != 0.f) {
+      float3 perceptual_old = Oklab::linear_srgb_to_oklab(hue_reference_color);
 
-            // Save chrominance to apply black
-            float chrominance_pre_adjust = distance(perceptual_new.yz, 0);
+      // Save chrominance to apply back
+      float chrominance_pre_adjust = distance(perceptual_new.yz, 0);
 
-            perceptual_new.yz = lerp(perceptual_new.yz, perceptual_old.yz, config.hue_correction_strength);
+      perceptual_new.yz = lerp(perceptual_new.yz, perceptual_old.yz, config.hue_correction_strength);
 
-            float chrominance_post_adjust = distance(perceptual_new.yz, 0);
+      float chrominance_post_adjust = distance(perceptual_new.yz, 0);
 
-            // Apply back previous chrominance
-            perceptual_new.yz *= safeDivision(chrominance_pre_adjust, chrominance_post_adjust, 1);
-        }
-
-        if (config.dechroma != 0.f) {
-            perceptual_new.yz *= lerp(1.f, 0.f, saturate(pow(y / (10000.f / 100.f), (1.f - config.dechroma))));
-        }
-
-        if (config.blowout != 0.f) {
-            float percent_max = saturate(y * 100.f / 10000.f);
-            // positive = 1 to 0, negative = 1 to 2
-            float blowout_strength = 100.f;
-            float blowout_change = pow(1.f - percent_max, blowout_strength * abs(config.blowout));
-            if (config.blowout < 0) {
-                blowout_change = (2.f - blowout_change);
-            }
-
-            perceptual_new.yz *= blowout_change;
-        }
-
-        perceptual_new.yz *= config.saturation;
-
-        color = Oklab::oklab_to_linear_srgb(perceptual_new);
-
-        // color = renodx::color::bt709::clamp::AP1(color);
+      // Apply back previous chrominance
+      perceptual_new.yz *= safeDivision(chrominance_pre_adjust, chrominance_post_adjust, 1);
     }
-    return color;
-}
 
-float3 ApplyHermiteSplineByMaxChannel(float3 input, float diffuse_nits, float peak_nits) {
-  const float peak_ratio = peak_nits / diffuse_nits;
-  float white_clip = max(100.f, peak_ratio * 1.5f);
+    if (config.dechroma != 0.f) {
+      perceptual_new.yz *= lerp(1.f, 0.f, saturate(pow(y / (10000.f / 100.f), (1.f - config.dechroma))));
+    }
 
-  float max_channel = max3(input.r, input.g, input.b);
-  float max_pq = Linear_to_PQ(max_channel * (diffuse_nits / HDR10_MaxWhiteNits));
-  float target_white_pq = Linear_to_PQ(peak_nits * (1.f / HDR10_MaxWhiteNits));
-  float max_white_pq = Linear_to_PQ(white_clip * (diffuse_nits / HDR10_MaxWhiteNits));
-  float target_black_pq = Linear_to_PQ(0.0001f * (1.f / HDR10_MaxWhiteNits));
-  float min_black_pq = Linear_to_PQ(0.f * (1.f / HDR10_MaxWhiteNits));
+    if (config.blowout != 0.f) {
+      float percent_max = saturate(y * 100.f / 10000.f);
+      // positive = 1 to 0, negative = 1 to 2
+      float blowout_strength = 100.f;
+      float blowout_change = pow(1.f - percent_max, blowout_strength * abs(config.blowout));
+      if (config.blowout < 0) {
+        blowout_change = (2.f - blowout_change);
+      }
 
-  float scaled_pq = HermiteSplineRolloff(max_pq, target_white_pq, max_white_pq, target_black_pq, min_black_pq);
-  float mapped_max = PQ_to_Linear(scaled_pq) * (HDR10_MaxWhiteNits / diffuse_nits);
-  mapped_max = min(mapped_max, peak_ratio);
-  float scale = safeDivision(mapped_max, max_channel, 0);
-  return input * scale; 
-}
+      perceptual_new.yz *= blowout_change;
+    }
 
-float3 extractColorGradeAndApplyTonemap(float3 ungraded_bt709, float3 lutOutputColor_bt2020, float midGray, float2 position) {
-    // normalize LUT output paper white and convert to BT.709
-    // ungraded_bt709 = ungraded_bt709 * 1.5f;
-  // The game's HDR grade puts its paper white at 250 nits (as Neutwo assumes below): scale it to Luma's
-  if (LumaSettings.GameSettings.tonemap_type == 0.f) {
-    return lutOutputColor_bt2020 * (LumaSettings.GamePaperWhiteNits / 250.f);
+    perceptual_new.yz *= config.saturation;
+
+    color = Oklab::oklab_to_linear_srgb(perceptual_new);
   }
-  float3 graded_aces_bt709 = BT2020_To_BT709(lutOutputColor_bt2020  / 250.f );
+  return color;
+}
 
-  float ACES_MIN;
-  float aces_min;
-  float aces_max;
-  float3 tonemapped_bt709;
-  float3 pq_color;
+static const float FF7R_PQ_M1 = 2610.0f / 16384.0f;
+static const float FF7R_PQ_M2 = 2523.0f / 32.0f;
+static const float FF7R_PQ_C1 = 3424.0f / 4096.0f;
+static const float FF7R_PQ_C2 = 2413.0f / 128.0f;
+static const float FF7R_PQ_C3 = 2392.0f / 128.0f;
+
+// C1 unit log-slope join point on Stage 2 (AP1PQToACESAP1PQ) and corresponding CInf anchor (normalized to 250-nit paper white).
+static const float FF7R_STAGE2_TANGENT_IN_NITS = 39.14f;
+static const float FF7R_STAGE2_TANGENT_OUT_NITS = 155.6434f;
+static const float FF7R_CINF_ANCHOR = FF7R_STAGE2_TANGENT_OUT_NITS / 250.0f;
+
+float FF7R_PQEncodeNits(float nits) {
+  float y = pow(max(nits, 0.0f) * 0.0001f, FF7R_PQ_M1);
+  return min(1.0f, pow((FF7R_PQ_C1 + FF7R_PQ_C2 * y) / (1.0f + FF7R_PQ_C3 * y), FF7R_PQ_M2));
+}
+
+float FF7R_PQDecodeNits(float pq) {
+  float p = pow(saturate(pq), 1.0f / FF7R_PQ_M2);
+  return 10000.0f * pow(max(p - FF7R_PQ_C1, 0.0f) / max(FF7R_PQ_C2 - FF7R_PQ_C3 * p, 1e-7f), 1.0f / FF7R_PQ_M1);
+}
+
+float3 FF7R_LinearToSRGB(float3 x) {
+  return (x <= 0.0031308f) ? (x * 12.92f) : (1.055f * pow(max(x, 0.0f), 1.0f / 2.4f) - 0.055f);
+}
+
+float FF7R_SRGBToLinear(float c) {
+  return (c <= 0.04045f) ? (c * (1.0f / 12.92f)) : pow(max((c + 0.055f) * (1.0f / 1.055f), 0.0f), 2.4f);
+}
+
+float3 FF7R_SRGBToLinear(float3 c) {
+  return float3(FF7R_SRGBToLinear(c.r), FF7R_SRGBToLinear(c.g), FF7R_SRGBToLinear(c.b));
+}
+
+// Bradford D60 -> D65 AP1 -> BT.2020
+static const float3x3 FF7R_AP1_TO_BT2020 = float3x3(
+     1.02582475f, -0.02005319f, -0.00577156f,
+    -0.00223437f,  1.00458650f, -0.00235213f,
+    -0.00501335f, -0.02529007f,  1.03030342f);
+
+// Inverse of PostProcessDevicemap BT709_TO_BT2020
+static const float3x3 FF7R_BT2020_TO_BT709 = float3x3(
+     1.66049100f, -0.58764114f, -0.07284986f,
+    -0.12455047f,  1.13289990f, -0.00834942f,
+    -0.01815076f, -0.10057890f,  1.11872966f);
+
+// Bradford AP1 -> BT.709 (D60 -> D65), inverse of FF7R_BT709_TO_AP1
+static const float3x3 FF7R_AP1_TO_BT709 = float3x3(
+     1.70505099f, -0.62179212f, -0.08325887f,
+    -0.13025642f,  1.14080474f, -0.01054832f,
+    -0.02400336f, -0.12896898f,  1.15297233f);
+
+// Inverse of Bradford AP1 -> BT.709 (D65 -> D60)
+static const float3x3 FF7R_BT709_TO_AP1 = float3x3(
+    0.61309740f, 0.33952315f, 0.04737945f,
+    0.07019372f, 0.91635388f, 0.01345240f,
+    0.02061559f, 0.10956977f, 0.86981464f);
+
+// De-biased (+0.5 fp16 ULP) Stage 2 PQ knots (AP1PQToACESAP1PQ)
+static const float FF7R_STAGE2_PQ[32] = {
+    0.000473f, 0.030128f, 0.055588f, 0.083160f, 0.119110f, 0.162170f, 0.212585f, 0.269409f,
+    0.328247f, 0.380493f, 0.429565f, 0.475708f, 0.517822f, 0.555420f, 0.589111f, 0.618896f,
+    0.644775f, 0.665771f, 0.682861f, 0.696533f, 0.707764f, 0.717529f, 0.725830f, 0.732666f,
+    0.738525f, 0.742920f, 0.746826f, 0.749268f, 0.751221f, 0.752197f, 0.753174f, 0.754150f
+};
+
+// Precomputed Fritsch-Carlson PCHIP slopes on FF7R_STAGE2_PQ (uniform grid h = 1/31)
+static const float FF7R_STAGE2_PCHIP_M[32] = {
+    0.919305f, 0.849333f, 0.820692f, 0.967464f, 1.214738f, 1.439892f, 1.656268f, 1.792217f,
+    1.715739f, 1.568888f, 1.474436f, 1.365133f, 1.231570f, 1.101661f, 0.980152f, 0.858544f,
+    0.718678f, 0.584124f, 0.470924f, 0.382288f, 0.323851f, 0.278184f, 0.232426f, 0.195607f,
+    0.155697f, 0.128219f, 0.093161f, 0.067279f, 0.040348f, 0.030271f, 0.030271f, 0.030256f
+};
+
+float3 FF7R_Stage3_AP1NitsToBT709Normalized(float3 ap1_nits) {
+  float3 bt2020 = max(0.0f, mul(FF7R_AP1_TO_BT2020, ap1_nits));
+  float3 bt709 = max(0.0f, mul(FF7R_BT2020_TO_BT709, bt2020));
+  bt709 = (bt709 < 250.0f)
+      ? (250.0f * pow(max(0.0f, FF7R_LinearToSRGB(bt709 / 250.0f)), 2.2f))
+      : bt709;
+  return bt709 * (1.0f / 250.0f);
+}
+
+float FF7R_InvStage2PQ(float out_pq) {
+  const float h = 1.0f / 31.0f;
+  float y = clamp(out_pq, FF7R_STAGE2_PQ[0], FF7R_STAGE2_PQ[31]);
+  uint lo = 0u;
+  uint hi = 31u;
+  [unroll]
+  for (int step = 0; step < 5; ++step) {
+    uint mid = (lo + hi) >> 1u;
+    if (FF7R_STAGE2_PQ[mid] <= y) lo = mid;
+    else hi = mid;
+  }
+  uint idx = min(lo, 30u);
+  float y0 = FF7R_STAGE2_PQ[idx];
+  float y1 = FF7R_STAGE2_PQ[idx + 1u];
+  float m0 = FF7R_STAGE2_PCHIP_M[idx] * h;
+  float m1 = FF7R_STAGE2_PCHIP_M[idx + 1u] * h;
+  float t = saturate((y - y0) / max(y1 - y0, 1e-7f));
+  [unroll]
+  for (int iter = 0; iter < 2; ++iter) {
+    float t2 = t * t;
+    float t3 = t2 * t;
+    float f = (2.0f * t3 - 3.0f * t2 + 1.0f) * y0
+            + (t3 - 2.0f * t2 + t) * m0
+            + (-2.0f * t3 + 3.0f * t2) * y1
+            + (t3 - t2) * m1 - y;
+    float df = (6.0f * t2 - 6.0f * t) * y0
+             + (3.0f * t2 - 4.0f * t + 1.0f) * m0
+             + (-6.0f * t2 + 6.0f * t) * y1
+             + (3.0f * t2 - 2.0f * t) * m1;
+    t = saturate(t - f / max(df, 1e-7f));
+  }
+  return ((float)idx + t) * h;
+}
+
+// Identity below the C1 unit log-slope point (s2_out = 155.6434 nits, scene = 39.14 nits);
+// above it, inverts Stage 2 PCHIP and continues linearly at the C1 tangent slope.
+float FF7R_UncompressStage2Nits(float s2_out_nits) {
+  float u_in = FF7R_InvStage2PQ(FF7R_PQEncodeNits(s2_out_nits));
+  float linear_uncomp = FF7R_PQDecodeNits(u_in) * (FF7R_STAGE2_TANGENT_OUT_NITS / FF7R_STAGE2_TANGENT_IN_NITS);
+  return (s2_out_nits <= FF7R_STAGE2_TANGENT_OUT_NITS) ? s2_out_nits : linear_uncomp;
+}
+
+float3 FF7R_DirectInvertAndRolloffAP1(float3 ungraded_bt709, float3 lutOutputColor_bt2020, float peak_ratio, bool use_cinf) {
+  float3 lut_bt709 = max(0.0f, mul(FF7R_BT2020_TO_BT709, lutOutputColor_bt2020));
+  float3 linear_bt709 = (lut_bt709 < 250.0f)
+      ? (250.0f * FF7R_SRGBToLinear(pow(max(lut_bt709 * (1.0f / 250.0f), 0.0f), 1.0f / 2.2f)))
+      : lut_bt709;
+  float3 ap1_s2_nits = max(0.0f, mul(FF7R_BT709_TO_AP1, linear_bt709));
+  float3 ap1_uncomp = float3(
+      FF7R_UncompressStage2Nits(ap1_s2_nits.r),
+      FF7R_UncompressStage2Nits(ap1_s2_nits.g),
+      FF7R_UncompressStage2Nits(ap1_s2_nits.b)) * (1.0f / 250.0f);
 
   ColorGradeConfig cg_config = DefaultColorGradeConfig();
   cg_config.exposure = LumaSettings.GameSettings.exposure;
@@ -300,33 +277,74 @@ float3 extractColorGradeAndApplyTonemap(float3 ungraded_bt709, float3 lutOutputC
   cg_config.hue_correction_strength = LumaSettings.GameSettings.hue_correction_strength;
   cg_config.blowout = -1.f * (LumaSettings.GameSettings.highlight_saturation - 1.f);
 
-  float3 reference_tonemap_bt709 = Reinhard::ReinhardScalable(ungraded_bt709, 1000.f / 250.f, 0.f, 0.18f, 0.18f);
-  float3 graded_untonemapped_bt709 = UpgradeToneMapPerChannel(ungraded_bt709, reference_tonemap_bt709, graded_aces_bt709, 1.f);
-  float y = GetLuminance(graded_untonemapped_bt709, CS_BT709);
-  float3 graded_bt709 = ApplyExposureContrastFlareHighlightsShadowsByLuminance(graded_untonemapped_bt709, y, cg_config);
-  graded_bt709 = ApplySaturationBlowoutHueCorrectionHighlightSaturation(graded_bt709, graded_aces_bt709, y, cg_config);
-  tonemapped_bt709 = graded_bt709;
-  if (LumaSettings.GameSettings.custom_lut_strength != 1.f) {
-    tonemapped_bt709 = lerp(ungraded_bt709, tonemapped_bt709, LumaSettings.GameSettings.custom_lut_strength);
+  if (cg_config.exposure != 1.f || cg_config.highlights != 1.f || cg_config.shadows != 1.f ||
+      cg_config.contrast != 1.f || cg_config.flare != 0.f || cg_config.saturation != 1.f ||
+      cg_config.dechroma != 0.f || cg_config.hue_correction_strength != 0.f || cg_config.blowout != 0.f ||
+      LumaSettings.GameSettings.custom_lut_strength != 1.f) {
+    float3 graded_bt709 = max(0.0f, mul(FF7R_AP1_TO_BT709, ap1_uncomp));
+    float y = GetLuminance(graded_bt709, CS_BT709);
+    graded_bt709 = ApplyExposureContrastFlareHighlightsShadowsByLuminance(graded_bt709, y, cg_config);
+    graded_bt709 = ApplySaturationBlowoutHueCorrectionHighlightSaturation(graded_bt709, lut_bt709 * (1.0f / 250.0f), y, cg_config);
+    if (LumaSettings.GameSettings.custom_lut_strength != 1.f) {
+      graded_bt709 = lerp(ungraded_bt709, graded_bt709, LumaSettings.GameSettings.custom_lut_strength);
+    }
+    ap1_uncomp = max(0.0f, mul(FF7R_BT709_TO_AP1, graded_bt709));
   }
 
-  if (LumaSettings.GameSettings.custom_film_grain_strength != 0) {
-    tonemapped_bt709 = renodx::effects::ApplyFilmGrain(
-        tonemapped_bt709.rgb,
-        position.xy,
+  if (use_cinf) {
+    float anchor = min(FF7R_CINF_ANCHOR, peak_ratio * 0.5f);
+    return Tonemap::CInfinityRollOff::Apply(ap1_uncomp, (float3)peak_ratio, (float3)anchor, 1.5f);
+  }
+  return renodx::tonemap::neutwo::PerChannel(ap1_uncomp, (float3)peak_ratio);
+}
+
+float3 FF7R_ApplyTonemapHDR(float3 ungraded_bt709, float3 lutOutputColor_bt2020, float2 position) {
+  int tm_type = (int)round(LumaSettings.GameSettings.tonemap_type);
+  if (tm_type == 0) {
+    return lutOutputColor_bt2020 * (LumaSettings.GamePaperWhiteNits / 250.f);
+  }
+
+  float peak_ratio = max(1.0f, LumaSettings.PeakWhiteNits / LumaSettings.GamePaperWhiteNits);
+  float3 ap1_mapped = FF7R_DirectInvertAndRolloffAP1(ungraded_bt709, lutOutputColor_bt2020, peak_ratio, tm_type == 2);
+
+  float3 out_bt709 = FF7R_Stage3_AP1NitsToBT709Normalized(ap1_mapped * 250.0f);
+  if (LumaSettings.GameSettings.custom_film_grain_strength != 0.f) {
+    out_bt709 = renodx::effects::ApplyFilmGrain(
+        out_bt709,
+        position,
         LumaSettings.GameSettings.custom_random,
         LumaSettings.GameSettings.custom_film_grain_strength * 0.03f,
         1.f);
   }
 
-  float peak_ratio = LumaSettings.PeakWhiteNits / LumaSettings.GamePaperWhiteNits;
+  float3 out_bt2020 = max(0.0f, BT709_To_BT2020(out_bt709));
+  float max_ch = max3(out_bt2020.r, out_bt2020.g, out_bt2020.b);
+  if (max_ch > peak_ratio) {
+    out_bt2020 *= peak_ratio / max_ch;
+  }
+  return out_bt2020 * LumaSettings.GamePaperWhiteNits;
+}
 
-  tonemapped_bt709 = renodx::tonemap::neutwo::MaxChannel(tonemapped_bt709, peak_ratio);
+float3 FF7R_ApplyTonemapSDR(float3 ungraded_bt709, float3 lutOutputColor_bt2020, float2 position) {
+  int tm_type = (int)round(LumaSettings.GameSettings.tonemap_type);
+  float3 ap1_mapped = FF7R_DirectInvertAndRolloffAP1(ungraded_bt709, lutOutputColor_bt2020, 1.0f, tm_type == 2);
 
-  float3 tonemapped_bt2020 = BT709_To_BT2020(tonemapped_bt709);
+  // Convert directly to linear BT.709 [0, 1] without Stage 3's 250-nit sRGB->2.2 correction:
+  // ComposeUIAndEncode encodes LinearToSRGB, and SDR display / DisplayEncode applies gamma 2.2.
+  float3 out_bt2020 = max(0.0f, mul(FF7R_AP1_TO_BT2020, ap1_mapped));
+  float3 out_bt709 = max(0.0f, mul(FF7R_BT2020_TO_BT709, out_bt2020));
+  float max_ch = max3(out_bt709.r, out_bt709.g, out_bt709.b);
+  if (max_ch > 1.0f) {
+    out_bt709 *= rcp(max_ch);
+  }
 
-//   tonemapped_bt2020 = ApplyHermiteSplineByMaxChannel(tonemapped_bt2020, LumaSettings.GamePaperWhiteNits, LumaSettings.PeakWhiteNits);
-
-  return tonemapped_bt2020 * (LumaSettings.GamePaperWhiteNits);
-  // return lutOutputColor_bt2020;
+  if (LumaSettings.GameSettings.custom_film_grain_strength != 0.f) {
+    out_bt709 = renodx::effects::ApplyFilmGrain(
+        out_bt709,
+        position,
+        LumaSettings.GameSettings.custom_random,
+        LumaSettings.GameSettings.custom_film_grain_strength * 0.03f,
+        1.f);
+  }
+  return saturate(out_bt709);
 }

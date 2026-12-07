@@ -778,6 +778,11 @@ bool IsHdrMode()
    return cb_luma_global_settings.DisplayMode == 1;
 }
 
+bool IsLumaTonemap()
+{
+   return cb_luma_global_settings.GameSettings.tonemap_type != 0.f;
+}
+
 bool IsRcasVisible()
 {
    return Game::Effects::SR::IsActive();
@@ -792,16 +797,13 @@ const std::array RULES = {
             return std::nullopt;
          return "Sharpening runs only when the game renders at the output resolution";
       }},
-   Settings::Compatibility::Rule{.id = "ff7r.tonemap-hdr",
-      .setting = "TonemapType",
-      .check = []() -> std::optional<std::string> {
-         if (IsHdrMode())
-            return std::nullopt;
-         return "HDR only";
-      }},
 };
 
-constexpr std::array<std::string_view, 2> TONEMAP_TYPES = {"Vanilla", "Neutwo"};
+#if DEVELOPMENT || TEST
+constexpr std::array<std::string_view, 3> TONEMAP_TYPES = {"Vanilla", "Luma (Neutwo)", "Luma (CInf)"};
+#else
+constexpr std::array<std::string_view, 2> TONEMAP_TYPES = {"Vanilla", "Luma"};
+#endif
 #if DEVELOPMENT
 constexpr std::array<std::string_view, 4> PRELOAD_REACH_MODES = {"Whole Area", "Ring 1", "Rings 1-2", "Next Zone (Directional)"};
 #endif
@@ -865,7 +867,6 @@ const std::array SETTINGS = {
       .default_value = EnumIndex{1},
       .enum_labels = TONEMAP_TYPES,
       .source = Binding{&cb_luma_global_settings.GameSettings.tonemap_type},
-      .is_visible = &IsHdrMode,
    },
    Setting{
       .key = "CustomLUTStrength",
@@ -876,17 +877,17 @@ const std::array SETTINGS = {
       .range = Range{0.f, 100.f},
       .format = "%.0f",
       .source = Binding{&cb_luma_global_settings.GameSettings.custom_lut_strength, [](float value) { return value * 0.01f; }},
-      .is_visible = &IsHdrMode,
+      .is_visible = &IsLumaTonemap,
    },
    Setting{
       .key = "ColorGradeHueCorrection",
       .label = "Hue Shift",
       .category = "Color Grading",
-      .default_value = 0.3f,
+      .default_value = 0.f,
       .range = Range{0.f, 1.f},
       .format = "%.2f",
       .source = Binding{&cb_luma_global_settings.GameSettings.hue_correction_strength},
-      .is_visible = &IsHdrMode,
+      .is_visible = &IsLumaTonemap,
    },
    Setting{
       .key = "ColorGradeExposure",
@@ -896,7 +897,7 @@ const std::array SETTINGS = {
       .range = Range{0.f, 2.f},
       .format = "%.2f",
       .source = Binding{&cb_luma_global_settings.GameSettings.exposure},
-      .is_visible = &IsHdrMode,
+      .is_visible = &IsLumaTonemap,
    },
    Setting{
       .key = "ColorGradeHighlights",
@@ -906,7 +907,7 @@ const std::array SETTINGS = {
       .range = Range{0.f, 100.f},
       .format = "%.0f",
       .source = Binding{&cb_luma_global_settings.GameSettings.highlights, [](float value) { return value * 0.02f; }},
-      .is_visible = &IsHdrMode,
+      .is_visible = &IsLumaTonemap,
    },
    Setting{
       .key = "ColorGradeShadows",
@@ -916,7 +917,7 @@ const std::array SETTINGS = {
       .range = Range{0.f, 100.f},
       .format = "%.0f",
       .source = Binding{&cb_luma_global_settings.GameSettings.shadows, [](float value) { return value * 0.02f; }},
-      .is_visible = &IsHdrMode,
+      .is_visible = &IsLumaTonemap,
    },
    Setting{
       .key = "ColorGradeContrast",
@@ -926,7 +927,7 @@ const std::array SETTINGS = {
       .range = Range{0.f, 100.f},
       .format = "%.0f",
       .source = Binding{&cb_luma_global_settings.GameSettings.contrast, [](float value) { return value * 0.02f; }},
-      .is_visible = &IsHdrMode,
+      .is_visible = &IsLumaTonemap,
    },
    Setting{
       .key = "ColorGradeSaturation",
@@ -936,7 +937,7 @@ const std::array SETTINGS = {
       .range = Range{0.f, 100.f},
       .format = "%.0f",
       .source = Binding{&cb_luma_global_settings.GameSettings.saturation, [](float value) { return value * 0.02f; }},
-      .is_visible = &IsHdrMode,
+      .is_visible = &IsLumaTonemap,
    },
    Setting{
       .key = "ColorGradeHighlightSaturation",
@@ -946,17 +947,17 @@ const std::array SETTINGS = {
       .range = Range{0.f, 100.f},
       .format = "%.0f",
       .source = Binding{&cb_luma_global_settings.GameSettings.highlight_saturation, [](float value) { return value * 0.02f; }},
-      .is_visible = &IsHdrMode,
+      .is_visible = &IsLumaTonemap,
    },
    Setting{
       .key = "ColorGradeBlowout",
       .label = "Blowout",
       .category = "Color Grading",
-      .default_value = 20.f,
+      .default_value = 0.f,
       .range = Range{0.f, 100.f},
       .format = "%.0f",
       .source = Binding{&cb_luma_global_settings.GameSettings.blowout, [](float value) { return value * 0.02f; }},
-      .is_visible = &IsHdrMode,
+      .is_visible = &IsLumaTonemap,
    },
    Setting{
       .key = "ColorGradeFlare",
@@ -966,7 +967,7 @@ const std::array SETTINGS = {
       .range = Range{0.f, 100.f},
       .format = "%.0f",
       .source = Binding{&cb_luma_global_settings.GameSettings.flare, [](float value) { return value * 0.02f; }},
-      .is_visible = &IsHdrMode,
+      .is_visible = &IsLumaTonemap,
    },
 #if DEVELOPMENT
    Setting{

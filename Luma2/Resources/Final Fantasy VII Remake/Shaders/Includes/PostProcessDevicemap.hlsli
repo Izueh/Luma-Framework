@@ -168,6 +168,76 @@ float3 SampleLUT(Texture3D<float4> LUT, float3 Coord)
 	return LUT.SampleLevel(CommonLUTSampler, (Coord * (Remap.x * Scale)) + Remap.y, 0.0f).rgb;
 }
 
+// Smooth tetrahedral interpolation for 32^3 PQ LUTs (avoids trilinear cross-diagonal hue/step artifacts).
+float3 SampleLUT3DTetrahedral(Texture3D<float4> LUT, float3 Coord)
+{
+	uint Width, Height, Depth, Levels;
+	LUT.GetDimensions(0, Width, Height, Depth, Levels);
+
+	float3 p = saturate(Coord) * 31.0f;
+	uint3 b = min(uint3(p), 30u);
+	uint3 n = b + 1u;
+	float3 f = p - float3(b);
+
+	float3 c000 = LUT.Load(int4(b, 0)).rgb;
+	float3 c111 = LUT.Load(int4(n, 0)).rgb;
+
+	uint3 v1 = b;
+	uint3 v2 = n;
+	float4 w = 0.0f;
+	[flatten]
+	if (f.r >= f.g)
+	{
+		[flatten]
+		if (f.g >= f.b)
+		{
+			v1 = uint3(n.x, b.y, b.z);
+			v2 = uint3(n.x, n.y, b.z);
+			w = float4(1.0f - f.r, f.r - f.g, f.g - f.b, f.b);
+		}
+		else if (f.r >= f.b)
+		{
+			v1 = uint3(n.x, b.y, b.z);
+			v2 = uint3(n.x, b.y, n.z);
+			w = float4(1.0f - f.r, f.r - f.b, f.b - f.g, f.g);
+		}
+		else
+		{
+			v1 = uint3(b.x, b.y, n.z);
+			v2 = uint3(n.x, b.y, n.z);
+			w = float4(1.0f - f.b, f.b - f.r, f.r - f.g, f.g);
+		}
+	}
+	else
+	{
+		[flatten]
+		if (f.b >= f.g)
+		{
+			v1 = uint3(b.x, b.y, n.z);
+			v2 = uint3(b.x, n.y, n.z);
+			w = float4(1.0f - f.b, f.b - f.g, f.g - f.r, f.r);
+		}
+		else if (f.b >= f.r)
+		{
+			v1 = uint3(b.x, n.y, b.z);
+			v2 = uint3(b.x, n.y, n.z);
+			w = float4(1.0f - f.g, f.g - f.b, f.b - f.r, f.r);
+		}
+		else
+		{
+			v1 = uint3(b.x, n.y, b.z);
+			v2 = uint3(n.x, n.y, b.z);
+			w = float4(1.0f - f.g, f.g - f.r, f.r - f.b, f.b);
+		}
+	}
+
+	float3 c1 = LUT.Load(int4(v1, 0)).rgb;
+	float3 c2 = LUT.Load(int4(v2, 0)).rgb;
+	float3 tet = c000 * w.x + c1 * w.y + c2 * w.z + c111 * w.w;
+	bool bIs32 = (Width == 32 && Height == 32 && Depth == 32);
+	return bIs32 ? tet : SampleLUT(LUT, Coord);
+}
+
 // Built-in fallback grade used when DevelopmentColorCorrection.x > 0.
 float3 DevelopmentCurve(float3 Color)
 {
@@ -242,7 +312,10 @@ float3 FetchSceneColor(float2 Pixel, float2 ViewSize)
 	float3 TapBB = PostprocessInput0.SampleLevel(PostprocessInput0Sampler, MirrorToViewTexel(TexelBB, Size, InvSize), 0.0f).rgb * WB.x * WB.y;
 	Sum = (TapBB * InvArea) + Sum;
 #if ENCODE_SDR
-	Sum = saturate(Sum);
+	if (LumaSettings.GameSettings.tonemap_type == 0.f)
+	{
+		Sum = saturate(Sum);
+	}
 #endif
 	return Sum;
 }
@@ -347,9 +420,16 @@ float3 ComputeSceneColor(float4 SvPosition)
 
 	// Grade + ACES (LUT) or the development fallback curve.
 #if CONFIGURATION_LUT
-	float3 Graded = SampleLUT(ColorCorrectionLUTHDR, LinearToPQ(Scene * (100.0f / HDR10_MaxWhiteNits)));
+	const bool bLumaTonemap = (LumaSettings.GameSettings.tonemap_type != 0.f);
+	float3 LutCoord = LinearToPQ(Scene * (100.0f / HDR10_MaxWhiteNits));
+	float3 Graded = bLumaTonemap
+		? SampleLUT3DTetrahedral(ColorCorrectionLUTHDR, LutCoord)
+		: SampleLUT(ColorCorrectionLUTHDR, LutCoord);
 #if ENCODE_SDR
-	Graded = SampleLUT(ACESBT2020PQToACESsRGBLUT, Graded);
+	if (!bLumaTonemap)
+	{
+		Graded = SampleLUT(ACESBT2020PQToACESsRGBLUT, Graded);
+	}
 #endif
 #else
 	float3 Graded = 0.0f;
@@ -357,19 +437,40 @@ float3 ComputeSceneColor(float4 SvPosition)
 	float3 Color = (0.0f < DevelopmentColorCorrection.x) ? DevelopmentCurve(Scene) : Graded;
 
 #if ENCODE_SDR
-	if (LumaSettings.GameSettings.custom_film_grain_strength != 0.f)
-	{
-		Color = renodx::effects::ApplyFilmGrain(Color, GrainPosition, LumaSettings.GameSettings.custom_random, LumaSettings.GameSettings.custom_film_grain_strength * 0.03f, 1.f);
-	}
-
-	// SDR: linearise and apply the device gamma.
-	Color = exp2(log2(abs(SRGBToLinear(Color))) * DeviceSDRContext.x);
-#else
-	// HDR: blend between the 1000 nit and 250 nit mapping (DeviceCorrectContext.z = peak blend).
-	float3 Nits250 = PQToNits(SampleLUT(ACESBT2020PQ1000ToACESBT2020PQ250LUT, Color));
-	Color = lerp(Nits250, PQToNits(Color), DeviceCorrectContext.z);
 #if CONFIGURATION_LUT
-	Color = extractColorGradeAndApplyTonemap(Scene, Color, 0.3414f, GrainPosition);
+	if (bLumaTonemap && DevelopmentColorCorrection.x <= 0.0f)
+	{
+		Color = FF7R_ApplyTonemapSDR(Scene, PQToNits(Color), GrainPosition);
+		if (DeviceSDRContext.x != 1.0f)
+		{
+			Color = (Color > 0.0f) ? exp2(log2(Color) * DeviceSDRContext.x) : 0.0f;
+		}
+	}
+	else
+#endif
+	{
+		if (LumaSettings.GameSettings.custom_film_grain_strength != 0.f)
+		{
+			Color = renodx::effects::ApplyFilmGrain(Color, GrainPosition, LumaSettings.GameSettings.custom_random, LumaSettings.GameSettings.custom_film_grain_strength * 0.03f, 1.f);
+		}
+
+		// SDR: linearise and apply the device gamma.
+		Color = exp2(log2(abs(SRGBToLinear(Color))) * DeviceSDRContext.x);
+	}
+#else
+	// HDR: only apply 1000->250 LUT & DeviceCorrectContext.z blend in Vanilla mode;
+	// custom tonemappers require pure ColorCorrectionLUTHDR (Stage 1->3) output.
+	if (LumaSettings.GameSettings.tonemap_type == 0.f)
+	{
+		float3 Nits250 = PQToNits(SampleLUT(ACESBT2020PQ1000ToACESBT2020PQ250LUT, Color));
+		Color = lerp(Nits250, PQToNits(Color), DeviceCorrectContext.z);
+	}
+	else
+	{
+		Color = PQToNits(Color);
+	}
+#if CONFIGURATION_LUT
+	Color = FF7R_ApplyTonemapHDR(Scene, Color, GrainPosition);
 #endif
 #endif
 
