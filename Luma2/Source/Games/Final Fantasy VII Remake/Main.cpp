@@ -778,11 +778,6 @@ bool IsHdrMode()
    return cb_luma_global_settings.DisplayMode == 1;
 }
 
-bool IsLumaTonemap()
-{
-   return cb_luma_global_settings.GameSettings.tonemap_type != 0.f;
-}
-
 bool IsRcasVisible()
 {
    return Game::Effects::SR::IsActive();
@@ -867,107 +862,6 @@ const std::array SETTINGS = {
       .default_value = EnumIndex{1},
       .enum_labels = TONEMAP_TYPES,
       .source = Binding{&cb_luma_global_settings.GameSettings.tonemap_type},
-   },
-   Setting{
-      .key = "CustomLUTStrength",
-      .label = "LUT Strength",
-      .tooltip = "LUT strength multiplier.",
-      .category = "Color Grading",
-      .default_value = 100.f,
-      .range = Range{0.f, 100.f},
-      .format = "%.0f",
-      .source = Binding{&cb_luma_global_settings.GameSettings.custom_lut_strength, [](float value) { return value * 0.01f; }},
-      .is_visible = &IsLumaTonemap,
-   },
-   Setting{
-      .key = "ColorGradeHueCorrection",
-      .label = "Hue Shift",
-      .category = "Color Grading",
-      .default_value = 0.f,
-      .range = Range{0.f, 1.f},
-      .format = "%.2f",
-      .source = Binding{&cb_luma_global_settings.GameSettings.hue_correction_strength},
-      .is_visible = &IsLumaTonemap,
-   },
-   Setting{
-      .key = "ColorGradeExposure",
-      .label = "Exposure",
-      .category = "Color Grading",
-      .default_value = 1.f,
-      .range = Range{0.f, 2.f},
-      .format = "%.2f",
-      .source = Binding{&cb_luma_global_settings.GameSettings.exposure},
-      .is_visible = &IsLumaTonemap,
-   },
-   Setting{
-      .key = "ColorGradeHighlights",
-      .label = "Highlights",
-      .category = "Color Grading",
-      .default_value = 50.f,
-      .range = Range{0.f, 100.f},
-      .format = "%.0f",
-      .source = Binding{&cb_luma_global_settings.GameSettings.highlights, [](float value) { return value * 0.02f; }},
-      .is_visible = &IsLumaTonemap,
-   },
-   Setting{
-      .key = "ColorGradeShadows",
-      .label = "Shadows",
-      .category = "Color Grading",
-      .default_value = 50.f,
-      .range = Range{0.f, 100.f},
-      .format = "%.0f",
-      .source = Binding{&cb_luma_global_settings.GameSettings.shadows, [](float value) { return value * 0.02f; }},
-      .is_visible = &IsLumaTonemap,
-   },
-   Setting{
-      .key = "ColorGradeContrast",
-      .label = "Contrast",
-      .category = "Color Grading",
-      .default_value = 50.f,
-      .range = Range{0.f, 100.f},
-      .format = "%.0f",
-      .source = Binding{&cb_luma_global_settings.GameSettings.contrast, [](float value) { return value * 0.02f; }},
-      .is_visible = &IsLumaTonemap,
-   },
-   Setting{
-      .key = "ColorGradeSaturation",
-      .label = "Saturation",
-      .category = "Color Grading",
-      .default_value = 50.f,
-      .range = Range{0.f, 100.f},
-      .format = "%.0f",
-      .source = Binding{&cb_luma_global_settings.GameSettings.saturation, [](float value) { return value * 0.02f; }},
-      .is_visible = &IsLumaTonemap,
-   },
-   Setting{
-      .key = "ColorGradeHighlightSaturation",
-      .label = "Highlight Saturation",
-      .category = "Color Grading",
-      .default_value = 50.f,
-      .range = Range{0.f, 100.f},
-      .format = "%.0f",
-      .source = Binding{&cb_luma_global_settings.GameSettings.highlight_saturation, [](float value) { return value * 0.02f; }},
-      .is_visible = &IsLumaTonemap,
-   },
-   Setting{
-      .key = "ColorGradeBlowout",
-      .label = "Blowout",
-      .category = "Color Grading",
-      .default_value = 0.f,
-      .range = Range{0.f, 100.f},
-      .format = "%.0f",
-      .source = Binding{&cb_luma_global_settings.GameSettings.blowout, [](float value) { return value * 0.02f; }},
-      .is_visible = &IsLumaTonemap,
-   },
-   Setting{
-      .key = "ColorGradeFlare",
-      .label = "Flare",
-      .category = "Color Grading",
-      .default_value = 0.f,
-      .range = Range{0.f, 100.f},
-      .format = "%.0f",
-      .source = Binding{&cb_luma_global_settings.GameSettings.flare, [](float value) { return value * 0.02f; }},
-      .is_visible = &IsLumaTonemap,
    },
 #if DEVELOPMENT
    Setting{

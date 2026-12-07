@@ -1,135 +1,7 @@
 #include "Includes/renodx/effects.hlsl"
 #include "Includes/renodx/neutwo.hlsl"
 #include "Includes/Color/Color.hlsl"
-#include "Includes/Color/Oklab.hlsl"
 #include "Includes/Tonemap/CInfinityRolloff.hlsl"
-
-struct ColorGradeConfig {
-  float exposure;
-  float highlights;
-  float shadows;
-  float contrast;
-  float flare;
-  float saturation;
-  float dechroma;
-  float hue_correction_strength;
-  float3 hue_correction_source;
-  float hue_correction_type; // 0 = input, 1 = output
-  float blowout;
-};
-
-ColorGradeConfig DefaultColorGradeConfig() {
-  ColorGradeConfig config;
-  config.exposure = 1.f;
-  config.contrast = 1.f;
-  config.flare = 0.f;
-  config.highlights = 1.f;
-  config.shadows = 1.f;
-  config.saturation = 1.f;
-  config.dechroma = 0.f;
-  config.hue_correction_strength = 0.f;
-  config.hue_correction_source = 0;
-  config.hue_correction_type = 0.f;
-  config.blowout = 0.f;
-  return config;
-}
-
-float Highlights(float x, float highlights, float mid_gray) {
-  if (highlights == 1.f) return x;
-
-  if (highlights > 1.f) {
-    return max(x, lerp(x, mid_gray * pow(x / mid_gray, highlights), min(x, 5.f)));
-  } else {
-    x /= mid_gray;
-    return lerp(x, pow(x, highlights), step(1.f, x)) * mid_gray;
-  }
-}
-
-float Shadows(float x, float shadows, float mid_gray) {
-  if (shadows == 1.f) return x;
-
-  const float ratio = max(safeDivision(x, mid_gray, 0), 0.f);
-  const float base_term = x * mid_gray;
-  const float base_scale = safeDivision(base_term, ratio, 0);
-
-  if (shadows > 1.f) {
-    float raised = x * (1.f + safeDivision(base_term, pow(ratio, shadows), 0));
-    float reference = x * (1.f + base_scale);
-    return max(x, x + (raised - reference));
-  } else {
-    float lowered = x * (1.f - safeDivision(base_term, pow(ratio, 2.f - shadows), 0));
-    float reference = x * (1.f - base_scale);
-    return clamp(x + (lowered - reference), 0.f, x);
-  }
-}
-
-float3 ApplyExposureContrastFlareHighlightsShadowsByLuminance(float3 untonemapped, float y, ColorGradeConfig config, float mid_gray = 0.18f) {
-  if (config.exposure == 1.f && config.shadows == 1.f && config.highlights == 1.f && config.contrast == 1.f && config.flare == 0.f) {
-    return untonemapped;
-  }
-  float3 color = untonemapped;
-
-  color *= config.exposure;
-  y *= config.exposure;
-
-  // contrast & flare
-  const float y_normalized = y / mid_gray;
-  float flare = safeDivision(y_normalized + config.flare, y_normalized, 1);
-  float exponent = config.contrast * flare;
-  const float y_contrasted = pow(y_normalized, exponent) * mid_gray;
-
-  // highlights
-  float y_highlighted = Highlights(y_contrasted, config.highlights, mid_gray);
-
-  // shadows
-  float y_shadowed = Shadows(y_highlighted, config.shadows, mid_gray);
-
-  color = RestoreLuminance(color, y_shadowed);
-
-  return color;
-}
-
-float3 ApplySaturationBlowoutHueCorrectionHighlightSaturation(float3 tonemapped, float3 hue_reference_color, float y, ColorGradeConfig config) {
-  float3 color = tonemapped;
-  if (config.saturation != 1.f || config.dechroma != 0.f || config.hue_correction_strength != 0.f || config.blowout != 0.f) {
-    float3 perceptual_new = Oklab::linear_srgb_to_oklab(color);
-
-    if (config.hue_correction_strength != 0.f) {
-      float3 perceptual_old = Oklab::linear_srgb_to_oklab(hue_reference_color);
-
-      // Save chrominance to apply back
-      float chrominance_pre_adjust = distance(perceptual_new.yz, 0);
-
-      perceptual_new.yz = lerp(perceptual_new.yz, perceptual_old.yz, config.hue_correction_strength);
-
-      float chrominance_post_adjust = distance(perceptual_new.yz, 0);
-
-      // Apply back previous chrominance
-      perceptual_new.yz *= safeDivision(chrominance_pre_adjust, chrominance_post_adjust, 1);
-    }
-
-    if (config.dechroma != 0.f) {
-      perceptual_new.yz *= lerp(1.f, 0.f, saturate(pow(y / (10000.f / 100.f), (1.f - config.dechroma))));
-    }
-
-    if (config.blowout != 0.f) {
-      float percent_max = saturate(y * 100.f / 10000.f);
-      // positive = 1 to 0, negative = 1 to 2
-      float blowout_strength = 100.f;
-      float blowout_change = pow(1.f - percent_max, blowout_strength * abs(config.blowout));
-      if (config.blowout < 0) {
-        blowout_change = (2.f - blowout_change);
-      }
-
-      perceptual_new.yz *= blowout_change;
-    }
-
-    perceptual_new.yz *= config.saturation;
-
-    color = Oklab::oklab_to_linear_srgb(perceptual_new);
-  }
-  return color;
-}
 
 static const float FF7R_PQ_M1 = 2610.0f / 16384.0f;
 static const float FF7R_PQ_M2 = 2523.0f / 32.0f;
@@ -175,12 +47,6 @@ static const float3x3 FF7R_BT2020_TO_BT709 = float3x3(
      1.66049100f, -0.58764114f, -0.07284986f,
     -0.12455047f,  1.13289990f, -0.00834942f,
     -0.01815076f, -0.10057890f,  1.11872966f);
-
-// Bradford AP1 -> BT.709 (D60 -> D65), inverse of FF7R_BT709_TO_AP1
-static const float3x3 FF7R_AP1_TO_BT709 = float3x3(
-     1.70505099f, -0.62179212f, -0.08325887f,
-    -0.13025642f,  1.14080474f, -0.01054832f,
-    -0.02400336f, -0.12896898f,  1.15297233f);
 
 // Inverse of Bradford AP1 -> BT.709 (D65 -> D60)
 static const float3x3 FF7R_BT709_TO_AP1 = float3x3(
@@ -255,7 +121,7 @@ float FF7R_UncompressStage2Nits(float s2_out_nits) {
   return (s2_out_nits <= FF7R_STAGE2_TANGENT_OUT_NITS) ? s2_out_nits : linear_uncomp;
 }
 
-float3 FF7R_DirectInvertAndRolloffAP1(float3 ungraded_bt709, float3 lutOutputColor_bt2020, float peak_ratio, bool use_cinf) {
+float3 FF7R_DirectInvertAndRolloffAP1(float3 lutOutputColor_bt2020, float peak_ratio, bool use_cinf) {
   float3 lut_bt709 = max(0.0f, mul(FF7R_BT2020_TO_BT709, lutOutputColor_bt2020));
   float3 linear_bt709 = (lut_bt709 < 250.0f)
       ? (250.0f * FF7R_SRGBToLinear(pow(max(lut_bt709 * (1.0f / 250.0f), 0.0f), 1.0f / 2.2f)))
@@ -266,31 +132,6 @@ float3 FF7R_DirectInvertAndRolloffAP1(float3 ungraded_bt709, float3 lutOutputCol
       FF7R_UncompressStage2Nits(ap1_s2_nits.g),
       FF7R_UncompressStage2Nits(ap1_s2_nits.b)) * (1.0f / 250.0f);
 
-  ColorGradeConfig cg_config = DefaultColorGradeConfig();
-  cg_config.exposure = LumaSettings.GameSettings.exposure;
-  cg_config.highlights = LumaSettings.GameSettings.highlights;
-  cg_config.shadows = LumaSettings.GameSettings.shadows;
-  cg_config.contrast = LumaSettings.GameSettings.contrast;
-  cg_config.flare = 0.10f * pow(LumaSettings.GameSettings.flare, 10.f);
-  cg_config.saturation = LumaSettings.GameSettings.saturation;
-  cg_config.dechroma = LumaSettings.GameSettings.blowout;
-  cg_config.hue_correction_strength = LumaSettings.GameSettings.hue_correction_strength;
-  cg_config.blowout = -1.f * (LumaSettings.GameSettings.highlight_saturation - 1.f);
-
-  if (cg_config.exposure != 1.f || cg_config.highlights != 1.f || cg_config.shadows != 1.f ||
-      cg_config.contrast != 1.f || cg_config.flare != 0.f || cg_config.saturation != 1.f ||
-      cg_config.dechroma != 0.f || cg_config.hue_correction_strength != 0.f || cg_config.blowout != 0.f ||
-      LumaSettings.GameSettings.custom_lut_strength != 1.f) {
-    float3 graded_bt709 = max(0.0f, mul(FF7R_AP1_TO_BT709, ap1_uncomp));
-    float y = GetLuminance(graded_bt709, CS_BT709);
-    graded_bt709 = ApplyExposureContrastFlareHighlightsShadowsByLuminance(graded_bt709, y, cg_config);
-    graded_bt709 = ApplySaturationBlowoutHueCorrectionHighlightSaturation(graded_bt709, lut_bt709 * (1.0f / 250.0f), y, cg_config);
-    if (LumaSettings.GameSettings.custom_lut_strength != 1.f) {
-      graded_bt709 = lerp(ungraded_bt709, graded_bt709, LumaSettings.GameSettings.custom_lut_strength);
-    }
-    ap1_uncomp = max(0.0f, mul(FF7R_BT709_TO_AP1, graded_bt709));
-  }
-
   if (use_cinf) {
     float anchor = min(FF7R_CINF_ANCHOR, peak_ratio * 0.5f);
     return Tonemap::CInfinityRollOff::Apply(ap1_uncomp, (float3)peak_ratio, (float3)anchor, 1.5f);
@@ -298,14 +139,14 @@ float3 FF7R_DirectInvertAndRolloffAP1(float3 ungraded_bt709, float3 lutOutputCol
   return renodx::tonemap::neutwo::PerChannel(ap1_uncomp, (float3)peak_ratio);
 }
 
-float3 FF7R_ApplyTonemapHDR(float3 ungraded_bt709, float3 lutOutputColor_bt2020, float2 position) {
+float3 FF7R_ApplyTonemapHDR(float3 lutOutputColor_bt2020, float2 position) {
   int tm_type = (int)round(LumaSettings.GameSettings.tonemap_type);
   if (tm_type == 0) {
     return lutOutputColor_bt2020 * (LumaSettings.GamePaperWhiteNits / 250.f);
   }
 
   float peak_ratio = max(1.0f, LumaSettings.PeakWhiteNits / LumaSettings.GamePaperWhiteNits);
-  float3 ap1_mapped = FF7R_DirectInvertAndRolloffAP1(ungraded_bt709, lutOutputColor_bt2020, peak_ratio, tm_type == 2);
+  float3 ap1_mapped = FF7R_DirectInvertAndRolloffAP1(lutOutputColor_bt2020, peak_ratio, tm_type == 2);
 
   float3 out_bt709 = FF7R_Stage3_AP1NitsToBT709Normalized(ap1_mapped * 250.0f);
   if (LumaSettings.GameSettings.custom_film_grain_strength != 0.f) {
@@ -325,9 +166,9 @@ float3 FF7R_ApplyTonemapHDR(float3 ungraded_bt709, float3 lutOutputColor_bt2020,
   return out_bt2020 * LumaSettings.GamePaperWhiteNits;
 }
 
-float3 FF7R_ApplyTonemapSDR(float3 ungraded_bt709, float3 lutOutputColor_bt2020, float2 position) {
+float3 FF7R_ApplyTonemapSDR(float3 lutOutputColor_bt2020, float2 position) {
   int tm_type = (int)round(LumaSettings.GameSettings.tonemap_type);
-  float3 ap1_mapped = FF7R_DirectInvertAndRolloffAP1(ungraded_bt709, lutOutputColor_bt2020, 1.0f, tm_type == 2);
+  float3 ap1_mapped = FF7R_DirectInvertAndRolloffAP1(lutOutputColor_bt2020, 1.0f, tm_type == 2);
 
   // Convert directly to linear BT.709 [0, 1] without Stage 3's 250-nit sRGB->2.2 correction:
   // ComposeUIAndEncode encodes LinearToSRGB, and SDR display / DisplayEncode applies gamma 2.2.

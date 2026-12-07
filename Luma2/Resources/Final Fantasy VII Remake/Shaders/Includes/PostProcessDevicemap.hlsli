@@ -440,7 +440,7 @@ float3 ComputeSceneColor(float4 SvPosition)
 #if CONFIGURATION_LUT
 	if (bLumaTonemap && DevelopmentColorCorrection.x <= 0.0f)
 	{
-		Color = FF7R_ApplyTonemapSDR(Scene, PQToNits(Color), GrainPosition);
+		Color = FF7R_ApplyTonemapSDR(PQToNits(Color), GrainPosition);
 		if (DeviceSDRContext.x != 1.0f)
 		{
 			Color = (Color > 0.0f) ? exp2(log2(Color) * DeviceSDRContext.x) : 0.0f;
@@ -470,7 +470,7 @@ float3 ComputeSceneColor(float4 SvPosition)
 		Color = PQToNits(Color);
 	}
 #if CONFIGURATION_LUT
-	Color = FF7R_ApplyTonemapHDR(Scene, Color, GrainPosition);
+	Color = FF7R_ApplyTonemapHDR(Color, GrainPosition);
 #endif
 #endif
 
