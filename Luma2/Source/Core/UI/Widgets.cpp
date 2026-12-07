@@ -103,6 +103,19 @@ std::string HiddenLabel(std::string_view id)
    return std::format("##{}", id);
 }
 
+std::string EscapePrintf(std::string_view text)
+{
+   std::string escaped;
+   escaped.reserve(text.size());
+   for (const char ch : text)
+   {
+      if (ch == '%')
+         escaped.push_back('%');
+      escaped.push_back(ch);
+   }
+   return escaped;
+}
+
 ImVec4 GetColor(Tone tone)
 {
    switch (tone)
@@ -300,7 +313,7 @@ bool DrawControl(const Settings::Setting& setting, Settings::Value& value, float
          std::vector<std::optional<std::string>> reasons;
          for (int32_t i = 0; i < int32_t(setting.enum_labels.size()); i++)
             reasons.push_back(Settings::Compatibility::GetDisabledReason(setting.key, i));
-         return Segmented(id, typed.value, setting.enum_labels, control_width, reasons);
+         return EnumSelector(id, typed.value, setting.enum_labels, control_width, reasons);
       }
       else if constexpr (std::is_same_v<T, std::string>)
          return TextInput(id, typed);
@@ -765,127 +778,61 @@ bool Combo(std::string_view id, int32_t& index, std::span<const std::string_view
    return changed;
 }
 
-bool Segmented(std::string_view id, int32_t& index, std::span<const std::string_view> labels, float width,
+bool EnumSelector(std::string_view id, int32_t& index, std::span<const std::string_view> labels, float width,
    std::span<const std::optional<std::string>> disabled_reasons)
 {
    if (labels.empty())
       return false;
-   if (labels.size() > MAX_SEGMENTS)
-   {
-      if (width > 0.f)
-      {
-         ImGui::SetNextItemWidth(width);
-      }
-      else
-      {
-         const ImGuiStyle& style = ImGui::GetStyle();
-         float max_label = 0.f;
-         for (const std::string_view label : labels)
-            max_label = std::max(max_label, ImGui::CalcTextSize(label.data(), label.data() + label.size()).x);
-         const float natural_width = max_label + style.FramePadding.x * 2.f + ImGui::GetFrameHeight();
-         const float avail = std::max(ImGui::GetContentRegionAvail().x, Style::Scale(Style::Sizes::UNIT * 16.f));
-         ImGui::SetNextItemWidth(std::min(natural_width, avail));
-      }
-      return Combo(id, index, labels, disabled_reasons);
-   }
-   const ImGuiStyle& style = ImGui::GetStyle();
-   const float height = ImGui::GetFrameHeight();
-   std::vector<float> widths;
-   float natural = 0.f;
-   for (const std::string_view label : labels)
-      natural += widths.emplace_back(ImGui::CalcTextSize(label.data(), label.data() + label.size()).x + style.FramePadding.x * 2.f);
-   // A given width is shared equally, so segments line up between rows; natural widths clamp to available room
-   const float avail = ImGui::GetContentRegionAvail().x;
-   float total = width > 0.f ? width : natural;
+
    if (width > 0.f)
    {
-      std::ranges::fill(widths, width / float(labels.size()));
+      ImGui::SetNextItemWidth(width);
    }
-   else if (avail > 0.f && natural > avail)
+   else
    {
-      const float scale = avail / natural;
-      for (float& w : widths)
-         w *= scale;
-      total = avail;
+      const ImGuiStyle& style = ImGui::GetStyle();
+      float max_label = 0.f;
+      for (const std::string_view label : labels)
+         max_label = std::max(max_label, ImGui::CalcTextSize(label.data(), label.data() + label.size()).x);
+      const float natural_width = max_label + style.FramePadding.x * 2.f + ImGui::GetFrameHeight();
+      const float avail = std::max(ImGui::GetContentRegionAvail().x, Style::Scale(Style::Sizes::UNIT * 16.f));
+      ImGui::SetNextItemWidth(std::min(natural_width, avail));
    }
-   ImGui::PushID(id.data(), id.data() + id.size());
-   const ImVec2 start = ImGui::GetCursorScreenPos();
-   const float rounding = Style::Scale(Style::Sizes::CONTROL_ROUNDING);
-   const bool disabled = style.Alpha < 1.f;
-   ImDrawList* draw_list = ImGui::GetWindowDrawList();
-   draw_list->AddRectFilled(start, ImVec2(start.x + total, start.y + height), ImGui::GetColorU32(Style::Colors::CONTROL), rounding);
 
-   // Single track button so pressing and dragging the cursor smoothly updates the selected option
-   ImGui::InvisibleButton("##Track", ImVec2(total, height), ImGuiButtonFlags_MouseButtonLeft);
-   const bool track_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
-   const bool track_active = !disabled && ImGui::IsItemActive();
-   const auto find_segment = [&](float mouse_x) -> int32_t {
-      float cursor_x = start.x;
-      for (int32_t i = 0; i < int32_t(labels.size()); i++)
-      {
-         cursor_x += widths[size_t(i)];
-         if (mouse_x < cursor_x || i + 1 == int32_t(labels.size()))
-            return i;
-      }
-      return 0;
+   if (labels.size() > MAX_ENUM_SLIDER_OPTIONS)
+      return Combo(id, index, labels, disabled_reasons);
+
+   const int32_t max_index = int32_t(labels.size()) - 1;
+   const int32_t display_index = std::clamp(index, 0, max_index);
+   const std::string_view full_label = labels[size_t(display_index)];
+   const float max_label_w = std::max(0.f, ImGui::CalcItemWidth() - ImGui::GetStyle().FramePadding.x * 2.f);
+   bool truncated = false;
+   const std::string shown = FitWithEllipsis(full_label, max_label_w, truncated);
+   const std::string format = EscapePrintf(shown);
+
+   const int32_t previous = index;
+   int32_t candidate = index;
+   ImGui::SliderInt(HiddenLabel(id).c_str(), &candidate, 0, max_index, format.c_str(), ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
+
+   const auto is_disabled = [&](int32_t opt) {
+      return opt >= 0 && size_t(opt) < disabled_reasons.size() && disabled_reasons[size_t(opt)].has_value();
    };
-   const float mouse_x = ImGui::GetIO().MousePos.x;
-   const int32_t pointer_idx = (track_hovered || track_active) ? find_segment(mouse_x) : -1;
-   bool changed = false;
-   if (track_active && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+   if (candidate != previous && is_disabled(candidate))
    {
-      const int32_t target = find_segment(mouse_x);
-      const bool target_disabled = size_t(target) < disabled_reasons.size() && disabled_reasons[size_t(target)].has_value();
-      if (!target_disabled && target != index)
-      {
-         index = target;
-         changed = true;
-      }
+      const int32_t step = candidate > previous ? 1 : -1;
+      int32_t resolved = candidate + step;
+      while (resolved >= 0 && resolved <= max_index && is_disabled(resolved))
+         resolved += step;
+      candidate = (resolved >= 0 && resolved <= max_index) ? resolved : previous;
    }
 
-   bool hovered_truncated = false;
-   const std::optional<std::string>* hovered_reason = nullptr;
-   float x = start.x;
-   for (int32_t i = 0; i < int32_t(labels.size()); i++)
-   {
-      const std::optional<std::string>* reason = size_t(i) < disabled_reasons.size() && disabled_reasons[size_t(i)] ? &disabled_reasons[size_t(i)] : nullptr;
-      const bool opt_enabled = !disabled && !reason;
-      const float segment = widths[size_t(i)];
-      const bool hovered = opt_enabled && (i == pointer_idx);
-      const ImVec2 min(x, start.y);
-      const ImVec2 max(x + segment, start.y + height);
-      const bool selected = i == index;
-      // Inset, so neighbouring fills never touch
-      const float inset = Style::Scale(2.f);
-      if (selected || hovered)
-      {
-         const ImVec4 fill = selected ? (hovered ? Style::Colors::ACCENT_HOVERED : Style::Colors::ACCENT) : Style::Colors::CONTROL_HOVERED;
-         draw_list->AddRectFilled(ImVec2(min.x + inset, min.y + inset), ImVec2(max.x - inset, max.y - inset), ImGui::GetColorU32(fill), rounding);
-      }
-      else if (i > 0 && i - 1 != index)
-      {
-         draw_list->AddLine(ImVec2(min.x, min.y + height * 0.25f), ImVec2(min.x, max.y - height * 0.25f), ImGui::GetColorU32(Style::Colors::BORDER));
-      }
-      const std::string_view label = labels[size_t(i)];
-      bool truncated = false;
-      const float inner_pad = Style::Scale(Style::Sizes::UNIT);
-      const std::string shown = FitWithEllipsis(label, segment - inner_pad * 2.f, truncated);
-      const ImVec2 text_size = ImGui::CalcTextSize(shown.c_str());
-      const ImVec4 text_color = !opt_enabled ? Style::Colors::ICON_DISABLED : (selected ? Style::Colors::TEXT_BRIGHT : Style::Colors::TEXT_LABEL);
-      draw_list->AddText(ImVec2(min.x + (segment - text_size.x) * 0.5f, min.y + (height - text_size.y) * 0.5f), ImGui::GetColorU32(text_color), shown.c_str());
-      if (i == pointer_idx)
-      {
-         hovered_truncated = truncated;
-         hovered_reason = reason;
-      }
-      x += segment;
-   }
-   if (pointer_idx >= 0)
-   {
-      const std::string_view tip_reason = !disabled && hovered_reason ? std::string_view(**hovered_reason) : std::string_view();
-      CombinedTooltip(labels[size_t(pointer_idx)], hovered_truncated, tip_reason);
-   }
-   ImGui::PopID();
+   const bool changed = candidate != previous;
+   if (changed)
+      index = candidate;
+
+   const int32_t active_index = std::clamp(index, 0, max_index);
+   const std::optional<std::string>* active_reason = is_disabled(active_index) ? &disabled_reasons[size_t(active_index)] : nullptr;
+   CombinedTooltip(labels[size_t(active_index)], truncated, active_reason ? std::string_view(**active_reason) : std::string_view());
    return changed;
 }
 

@@ -84,15 +84,15 @@ bool SettingRow(const Settings::Setting& setting);
 bool Toggle(std::string_view id, bool& value);
 bool Slider(std::string_view id, float& value, float min, float max, std::string_view format = "%.3f");
 bool Slider(std::string_view id, int32_t& value, int32_t min, int32_t max);
-// A dropdown: for many options (more than MAX_SEGMENTS), a Segmented control for fewer
+// A dropdown: for many options (more than MAX_ENUM_SLIDER_OPTIONS), an EnumSelector for fewer
 // An option with a reason in `disabled_reasons` (by index) can't be picked, and its tooltip says why
 bool Combo(std::string_view id, int32_t& index, std::span<const std::string_view> labels, std::span<const std::optional<std::string>> disabled_reasons = {});
-// A row of mutually exclusive options side by side, supporting click and drag across options; switches to Combo automatically
-// when `labels.size() > MAX_SEGMENTS`. `width` 0 sizes it to its labels, otherwise the segments share it. True when the selection changed.
-bool Segmented(std::string_view id, int32_t& index, std::span<const std::string_view> labels, float width = 0.f,
+// An integer slider labeled with the active option for a few options (up to MAX_ENUM_SLIDER_OPTIONS), automatically switching
+// to Combo above that. `width` 0 sizes it to the widest label. True when the selection changed.
+bool EnumSelector(std::string_view id, int32_t& index, std::span<const std::string_view> labels, float width = 0.f,
    std::span<const std::optional<std::string>> disabled_reasons = {});
-// The control SettingRow and Segmented use for `count` options: Segmented up to this many, Combo above
-inline constexpr size_t MAX_SEGMENTS = 4;
+// The control SettingRow and EnumSelector use for `count` options: SliderInt up to this many, Combo above
+inline constexpr size_t MAX_ENUM_SLIDER_OPTIONS = 4;
 // A compact on/off button for list filters, filled in the accent color while on. True when toggled.
 bool FilterChip(std::string_view label, bool& value, std::string_view tooltip = {});
 // A small rounded label inline, tinted by `tone` (a state: "Variant", "pending")

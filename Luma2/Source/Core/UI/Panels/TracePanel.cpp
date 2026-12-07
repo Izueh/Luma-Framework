@@ -690,7 +690,7 @@ void DrawVariantPicker(const Trace::Capture::Shader& shader, Shaders::Database::
    for (const Shaders::Variants::Choice choice : choices)
       labels.push_back(Shaders::Variants::GetLabel(choice));
    int32_t index = int32_t(Shaders::Variants::FindChoice(choices, live.forced_variant.load()));
-   if (Widgets::Segmented("Variant", index, labels))
+   if (Widgets::EnumSelector("Variant", index, labels))
    {
       live.forced_variant = choices[size_t(index)];
       Shaders::Variants::MarkChoiceChanged();
@@ -748,7 +748,7 @@ void DrawShader(const Trace::Capture::Shader& shader)
       constexpr std::array<std::string_view, 3> ACTIONS_FULL = {"Normal", "Skip", "Purple"};
       constexpr std::array<std::string_view, 2> ACTIONS_BASIC = {"Normal", "Skip"};
       const std::span<const std::string_view> choices = supports_purple ? std::span<const std::string_view>(ACTIONS_FULL) : std::span<const std::string_view>(ACTIONS_BASIC);
-      if (Widgets::Segmented("ShaderAction", action, choices))
+      if (Widgets::EnumSelector("ShaderAction", action, choices))
       {
          live->skip_draws = (action == 1);
          live->draw_purple = (action == 2);
@@ -1203,7 +1203,7 @@ const Trace::Capture::Shader* PickInspectedShader(const Event& event)
       for (const Trace::Capture::Shader* shader : inspectable)
          stage_labels.push_back(std::format("{} 0x{:08X}", GetStageName(shader->stage), shader->hash));
       std::vector<std::string_view> views(stage_labels.begin(), stage_labels.end());
-      Widgets::Segmented("InspectStage", inspector_stage, views);
+      Widgets::EnumSelector("InspectStage", inspector_stage, views);
    }
    return inspectable[size_t(inspector_stage)];
 }
@@ -1218,7 +1218,7 @@ void DrawDisassemblyTab(const Event& event)
    }
    const Shaders::Database::Shader* live = Shaders::Database::Find(shader->hash);
    constexpr std::array<std::string_view, 3> SOURCES = {"Original", "Patched", "Replacement"};
-   Widgets::Segmented("DisasmSource", disasm_source, SOURCES);
+   Widgets::EnumSelector("DisasmSource", disasm_source, SOURCES);
 
    const std::string key = std::format("{:08X}_{}", shader->hash, disasm_source);
    if (cached_disasm_key != key)
@@ -1271,7 +1271,7 @@ void DrawHlslTab(const Event& event)
       hlsl_source = has_replacement ? 2 : (has_patched ? 1 : 0);
    }
    constexpr std::array<std::string_view, 3> SOURCES = {"Original", "Patched", "Replacement"};
-   Widgets::Segmented("HlslSource", hlsl_source, SOURCES);
+   Widgets::EnumSelector("HlslSource", hlsl_source, SOURCES);
 
    if (hlsl_source == 2)
    {
