@@ -10061,20 +10061,39 @@ namespace
 
 #if ENABLE_SR
             const char* xess_name = "XeSS";
+#if ENABLE_SR_BRIDGE
+            constexpr const char* dlss_name = "DLSS (SR Bridge)";
+            constexpr const char* fsr3_name = "FSR 3 (SR Bridge)";
+            constexpr const char* fsr4_name = "FSR 4 (DX12 Interop, SR Bridge)";
+#else
+            constexpr const char* dlss_name = "DLSS";
+            constexpr const char* fsr3_name = "FSR 3";
+            constexpr const char* fsr4_name = "FSR 4 (DX12 Interop)";
+#endif
 #if ENABLE_XESS
             if (const auto xess_instance = device_data.sr_implementations_instances.find(SR::Type::XeSS); xess_instance != device_data.sr_implementations_instances.end())
             {
                xess_name = (Intel::XeSS::IsNativeDX11(xess_instance->second) ? "XeSS (Native DX11)" : "XeSS (DX12 Interop)");
             }
 #elif ENABLE_SR_BRIDGE
-            // The helper only tries the native DX11 XeSS on Intel GPUs (and doesn't report whether that worked), the ones it's auto selectable on
-            if (const auto xess_instance = device_data.sr_implementations_instances.find(SR::Type::XeSS); xess_instance != device_data.sr_implementations_instances.end() && xess_instance->second && !xess_instance->second->auto_selectable)
+            xess_name = "XeSS (SR Bridge)";
+            if (const auto xess_instance = device_data.sr_implementations_instances.find(SR::Type::XeSS); xess_instance != device_data.sr_implementations_instances.end() && xess_instance->second && xess_instance->second->requires_dx12_interop)
             {
-               xess_name = "XeSS (DX12 Interop)";
+               xess_name = "XeSS (DX12 Interop, SR Bridge)";
             }
 #endif
             const SR::Type sr_auto_type = SR::GetAutoType(device_data.sr_implementations_instances);
-            const std::string auto_name = (sr_auto_type != SR::Type::None ? std::format("Auto ({})", SR::GetTypeName(sr_auto_type)) : "Auto");
+            const auto get_sr_name = [&](SR::Type type) -> const char* {
+               switch (type)
+               {
+               case SR::Type::DLSS: return dlss_name;
+               case SR::Type::FSR: return fsr3_name;
+               case SR::Type::FSR_4: return fsr4_name;
+               case SR::Type::XeSS: return xess_name;
+               default: return "None";
+               }
+            };
+            const std::string auto_name = (sr_auto_type != SR::Type::None ? std::format("Auto: {}", get_sr_name(sr_auto_type)) : "Auto");
 
             const char* selected_sr_user_type = nullptr;
             switch (sr_user_type)
@@ -10084,11 +10103,11 @@ namespace
             case SR::UserType::Auto:
                selected_sr_user_type = auto_name.c_str(); break;
             case SR::UserType::DLSS:
-               selected_sr_user_type = "DLSS"; break;
+               selected_sr_user_type = dlss_name; break;
             case SR::UserType::FSR_3:
-               selected_sr_user_type = "FSR 3"; break;
+               selected_sr_user_type = fsr3_name; break;
             case SR::UserType::FSR_4:
-               selected_sr_user_type = "FSR 4 (DX12 Interop)"; break;
+               selected_sr_user_type = fsr4_name; break;
             case SR::UserType::XeSS:
                selected_sr_user_type = xess_name; break;
             }
@@ -10127,10 +10146,10 @@ namespace
                constexpr bool always_show_auto_sr = true; // It's the default value, so just always show it
                if (always_show_auto_sr || sr_auto_type != SR::Type::None)
                   AddComboItem(auto_name.c_str(), SR::UserType::Auto, sr_auto_type, sr_auto_type != SR::Type::None);
-               AddComboItem("DLSS", SR::UserType::DLSS, SR::Type::DLSS, device_data.sr_implementations_instances.contains(SR::Type::DLSS));
-               AddComboItem("FSR 3", SR::UserType::FSR_3, SR::Type::FSR, device_data.sr_implementations_instances.contains(SR::Type::FSR));
+               AddComboItem(dlss_name, SR::UserType::DLSS, SR::Type::DLSS, device_data.sr_implementations_instances.contains(SR::Type::DLSS));
+               AddComboItem(fsr3_name, SR::UserType::FSR_3, SR::Type::FSR, device_data.sr_implementations_instances.contains(SR::Type::FSR));
 #if ENABLE_FSR4 || ENABLE_SR_BRIDGE
-               AddComboItem("FSR 4 (DX12 Interop)", SR::UserType::FSR_4, SR::Type::FSR_4, device_data.sr_implementations_instances.contains(SR::Type::FSR_4));
+               AddComboItem(fsr4_name, SR::UserType::FSR_4, SR::Type::FSR_4, device_data.sr_implementations_instances.contains(SR::Type::FSR_4));
 #endif
 #if ENABLE_XESS || ENABLE_SR_BRIDGE
                AddComboItem(xess_name, SR::UserType::XeSS, SR::Type::XeSS, device_data.sr_implementations_instances.contains(SR::Type::XeSS));
@@ -10185,6 +10204,31 @@ namespace
                      ImGui::SetTooltip("Makes FSR draw its debug views in its output.");
                }
 #endif
+
+               if (sr_type == SR::Type::FSR_4)
+               {
+                  const auto instance = device_data.sr_implementations_instances.find(SR::Type::FSR_4);
+                  const uint32_t models = instance != device_data.sr_implementations_instances.end() && instance->second ? instance->second->fsr4_supported_models.load() : 0;
+                  const auto model_setting = SR::fsr4_model.load();
+                  const auto active_model = FidelityFX::SupportsFsr4Model(models, model_setting) ? model_setting : FidelityFX::Fsr4Model::Auto;
+                  if (ImGui::BeginCombo("FSR 4 Model", FidelityFX::FSR4_MODEL_LABELS[static_cast<size_t>(active_model)].data()))
+                  {
+                     for (size_t i = 0; i < FidelityFX::FSR4_MODEL_LABELS.size(); ++i)
+                     {
+                        const auto model = FidelityFX::GetFsr4Model(static_cast<unsigned int>(i));
+                        const auto flags = FidelityFX::SupportsFsr4Model(models, model) ? ImGuiSelectableFlags_None : ImGuiSelectableFlags_Disabled;
+                        if (ImGui::Selectable(FidelityFX::FSR4_MODEL_LABELS[i].data(), active_model == model, flags))
+                        {
+                           SR::fsr4_model = model;
+                           Config::Set(NAME, "FSR4Model", static_cast<int>(model));
+                           device_data.sr_suppressed = false;
+                        }
+                     }
+                     ImGui::EndCombo();
+                  }
+                  if (ImGui::IsItemHovered())
+                     ImGui::SetTooltip("Auto uses the best supported model. An unsupported selection falls back to Auto.");
+               }
 
                const char* selected_dlss_preset = nullptr;
                switch (dlss_render_preset)
@@ -11781,6 +11825,9 @@ void Init(bool async)
       int dlss_render_preset_i = static_cast<int>(dlss_render_preset);
       Config::Get(NAME, "DLSSRenderPreset", dlss_render_preset_i);
       dlss_render_preset = static_cast<unsigned int>(dlss_render_preset_i);
+      int fsr4_model_i = 0;
+      Config::Get(NAME, "FSR4Model", fsr4_model_i);
+      SR::fsr4_model = FidelityFX::GetFsr4Model(static_cast<unsigned int>(fsr4_model_i));
 #endif
       int display_mode_i = int(cb_luma_global_settings.DisplayMode);
       Config::Get(NAME, "DisplayMode", display_mode_i);

@@ -32,6 +32,7 @@ struct State
    Microsoft::WRL::ComPtr<ID3D11Texture2D> default_exposure;
    int phase_count = 16;
    bool spoof_amd = false;
+   ::FidelityFX::Fsr4ModelSupport model_support;
    uint32_t logged_errors = 0;
 };
 

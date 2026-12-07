@@ -8,7 +8,7 @@
 // Text lines over the helper's stdin, its stdout and stderr go to "Luma-Upscaler.log" next to the exe.
 //
 // Settings: "<render width> <render height> <output width> <output height> <hdr> <inverted depth> <jittered motion vectors>
-//   <auto exposure> <dynamic resolution> <motion vector scale x> <motion vector scale y> <DLSS render preset>"
+//   <auto exposure> <dynamic resolution> <motion vector scale x> <motion vector scale y> <DLSS preset or FSR 4 model>"
 // Start line: "<version> <SR::Type> <luid low> <luid high> <settings> <a handle per "Resource" (0: none)> <fence in> <fence out>"
 // The helper signals "out" at READY_FENCE_VALUE once the upscaler exists (it exits if it can't create it).
 // Then a line per message:
@@ -40,4 +40,11 @@ namespace SRBridgeProtocol
    };
 
    constexpr uint64_t READY_FENCE_VALUE = 1;
+
+   // The host opts into capability reporting by initializing the input fence with this value. Older hosts and helpers still use 1 for ready.
+   // An updated helper returns the capabilities in its ready signal. The host starts numbering frames just above that value.
+   constexpr uint64_t REQUEST_READY_CAPABILITIES = 1;
+   constexpr uint64_t READY_CAPABILITIES = 1u << 6;
+   constexpr uint64_t READY_DX12_INTEROP = 1u << 5;
+   constexpr uint64_t READY_FSR4_MODELS = 0x1e; // Bits 1 through 4 are the explicit Fsr4Model options.
 } // namespace SRBridgeProtocol

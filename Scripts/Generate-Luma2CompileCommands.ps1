@@ -22,6 +22,7 @@ $sharedExternalDir = Join-Path $repoRoot "Source\External"
 
 $includes = @(
     $coreDir
+    (Join-Path $repoRoot "Source\Shared")
     $gameResources
     $globalResources
     (Join-Path $externalDir "imgui")

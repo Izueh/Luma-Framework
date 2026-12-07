@@ -424,7 +424,7 @@ VkSemaphore DrawOverlay(const Hooks::Vulkan::DeviceDispatch& dispatch, const Dis
       state->reset_command_pool(state->device, frame.command_pool, 0);
 
    ImGui_ImplVulkan_NewFrame();
-   BuildFrame({state->width, state->height});
+   BuildFrame({state->width, state->height}, Api::Vulkan);
 
    const VkCommandBufferBeginInfo begin_info = {
       .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,

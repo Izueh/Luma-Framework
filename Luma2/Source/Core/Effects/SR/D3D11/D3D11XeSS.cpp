@@ -122,7 +122,9 @@ bool Init([[maybe_unused]] State& state, [[maybe_unused]] ID3D11Device* device, 
    };
    if (is_intel && try_load(XESS_DX11_DLL, true))
       return true;
-   return try_load(XESS_DLL, false);
+   const bool loaded = try_load(XESS_DLL, false);
+   state.capabilities.requires_dx12_interop = loaded || !is_intel;
+   return loaded;
 #else
    return false;
 #endif

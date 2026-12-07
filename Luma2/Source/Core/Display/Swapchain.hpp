@@ -64,9 +64,16 @@ bool SetsHdrMetadata();
 float GetScale();
 // What Auto follows: the game's option, or the development setting over it
 AutoSource GetAutoSource();
+
+struct OutputModeInputs
+{
+   bool display_hdr = false;
+   bool game_hdr = false;
+};
+
 // The output mode the user picked, else Auto's: the game's HDR one when the display has HDR on, or with AutoSource::Game when the game
 // asked for an HDR swapchain (`game_hdr`) and SDR when it asked for SDR. SDR when the display has HDR off, or without the flip model.
-OutputMode GetOutputMode(bool hdr_display, bool game_hdr);
+OutputMode GetOutputMode(OutputModeInputs inputs);
 // HDR10 or scRGB picked, or Auto following a game that asked for HDR: Windows HDR is turned on for it
 bool RequestsHdr(bool game_hdr);
 

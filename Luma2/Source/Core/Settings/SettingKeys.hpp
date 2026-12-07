@@ -95,6 +95,7 @@ inline constexpr Id<float> SAMPLERS_BIAS = {"Luma.Development.Samplers.Bias"};
 // Super Resolution settings (Effects::SR — Luma's own SR)
 inline constexpr Id<Settings::EnumIndex> SR_TYPE = {"Luma.Upscaling.Type"};
 inline constexpr Id<Settings::EnumIndex> SR_DLSS_PRESET = {"Luma.Upscaling.DlssPreset"};
+inline constexpr Id<Settings::EnumIndex> SR_FSR4_MODEL = {"Luma.Upscaling.Fsr4Model"};
 inline constexpr Id<float> SR_VELOCITY_FACTOR = {"Luma.Upscaling.FsrVelocityFactor"};
 inline constexpr Id<Settings::EnumIndex> SR_AUTO_EXPOSURE = {"Luma.Upscaling.AutoExposure"};
 inline constexpr Id<bool> SR_DEBUG_VIEW = {"Luma.Development.SR.DebugView"};

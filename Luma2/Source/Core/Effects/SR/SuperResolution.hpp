@@ -13,6 +13,7 @@
 #include "DeviceData/DeviceData.hpp"
 #include "Hooks/HookFunctions.hpp"
 #include "Resources/ResourceDatabase.hpp"
+#include "FidelityFX/Fsr4Models.hpp"
 
 #if DEVELOPMENT
 namespace Luma::Trace::Capture {
@@ -100,6 +101,7 @@ struct SettingsData
    bool auto_exposure = false;
    uint32_t render_preset = 0;
    bool firefly_swatter = false;
+   ::FidelityFX::Fsr4Model fsr4_model = ::FidelityFX::Fsr4Model::Auto;
 
    bool operator==(const SettingsData& other) const;
 };
@@ -111,6 +113,8 @@ struct Capabilities
    bool auto_selectable = true;
    uint32_t min_resolution = 32;
    std::string provider_version;
+   uint32_t fsr4_supported_models = 0;
+   bool requires_dx12_interop = false;
 };
 
 struct DrawParams

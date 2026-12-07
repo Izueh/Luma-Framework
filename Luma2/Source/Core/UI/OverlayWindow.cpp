@@ -329,7 +329,38 @@ void DrawFgState(const Effects::FG::RuntimeInfo& fg)
       Widgets::Tag(std::format("{} {} not generating", Icons::INFO, name), Tone::Info, GetIdleFgReason(fg));
 }
 
-void DrawSection(const SettingsSection& section, std::optional<bool> force_open)
+void DrawD3D11SettingsRow(const Settings::Setting& setting)
+{
+   if (setting.key == Settings::Core::SR_TYPE.key)
+   {
+      using Effects::SR::Type;
+      using Effects::SR::UserType;
+      const auto sr = Effects::SR::GetRuntimeInfo();
+      const auto needs_interop = [&](Type type) { return type == Type::Fsr4 || (type == Type::XeSS && sr.backends[size_t(type)].requires_dx12_interop); };
+      std::array<std::string_view, size_t(UserType::Count)> labels;
+      std::ranges::copy(setting.enum_labels, labels.begin());
+      labels[size_t(UserType::Fsr4)] = "FSR 4 (DX12 Interop)";
+      if (needs_interop(Type::XeSS))
+         labels[size_t(UserType::XeSS)] = "XeSS (DX12 Interop)";
+      if (needs_interop(Effects::SR::GetAutoType(sr.backends)))
+         labels[size_t(UserType::Auto)] = "Auto (DX12 Interop)";
+      Settings::Setting display = setting;
+      display.enum_labels = labels;
+      Widgets::SettingRow(display);
+   }
+   else if (setting.key == Settings::Core::FG_TYPE.key)
+   {
+      constexpr std::array<std::string_view, size_t(Effects::FG::Provider::Count)> labels = {
+         "Off", "Auto (DX12 Interop)", "DLSS-G (DX12 Interop)", "XeSS-FG (DX12 Interop)", "FSR FG (DX12 Interop)"};
+      Settings::Setting display = setting;
+      display.enum_labels = labels;
+      Widgets::SettingRow(display);
+   }
+   else
+      Widgets::SettingRow(setting);
+}
+
+void DrawSection(const SettingsSection& section, std::optional<bool> force_open, Api api)
 {
    if (section.settings.empty())
       return;
@@ -374,11 +405,16 @@ void DrawSection(const SettingsSection& section, std::optional<bool> force_open)
    if (section.title == "Frame Generation")
       DrawFgState(Effects::FG::GetRuntimeInfo());
    for (const Settings::Setting* setting : section.settings)
-      Widgets::SettingRow(*setting);
+   {
+      if (api == Api::D3D11)
+         DrawD3D11SettingsRow(*setting);
+      else
+         Widgets::SettingRow(*setting);
+   }
    Widgets::EndSection();
 }
 
-void DrawSettingsTab(SettingsTab tab)
+void DrawSettingsTab(SettingsTab tab, Api api)
 {
    const std::vector<SettingsSection> sections = CollectSettingsSections(tab);
    std::optional<bool> force_open;
@@ -393,7 +429,7 @@ void DrawSettingsTab(SettingsTab tab)
       ImGui::PopStyleVar();
    }
    for (const SettingsSection& section : sections)
-      DrawSection(section, force_open);
+      DrawSection(section, force_open, api);
    if (tab == SettingsTab::Settings)
       CallPanel(Game::Registry::GetPanels().settings);
    else if (tab == SettingsTab::Overlay)
@@ -746,15 +782,15 @@ void DrawTabBar()
    ImGui::Separator();
 }
 
-void DrawContent()
+void DrawContent(Api api)
 {
    switch (current_tab)
    {
-   case Tab::Settings: DrawSettingsTab(SettingsTab::Settings); break;
-   case Tab::Framework: DrawSettingsTab(SettingsTab::Framework); break;
-   case Tab::Overlay: DrawSettingsTab(SettingsTab::Overlay); break;
+   case Tab::Settings: DrawSettingsTab(SettingsTab::Settings, api); break;
+   case Tab::Framework: DrawSettingsTab(SettingsTab::Framework, api); break;
+   case Tab::Overlay: DrawSettingsTab(SettingsTab::Overlay, api); break;
 #if DEVELOPMENT
-   case Tab::Development: DrawSettingsTab(SettingsTab::Development); break;
+   case Tab::Development: DrawSettingsTab(SettingsTab::Development, api); break;
    case Tab::Shaders: Panels::DrawShaders(); break;
    case Tab::Patches: Panels::DrawPatches(); break;
    case Tab::Resources: Panels::DrawResources(); break;
@@ -915,7 +951,7 @@ void RequestResetWindowLayout()
    reset_window_layout.store(true, std::memory_order_relaxed);
 }
 
-void DrawWindow()
+void DrawWindow(Api api)
 {
    const Game::Info& info = Game::Registry::GetInfo();
    const std::vector<Game::Link> footer_links = CollectFooterLinks(info);
@@ -976,7 +1012,7 @@ void DrawWindow()
       DrawHeader(summary);
       DrawTabBar();
       if (ImGui::BeginChild("Content", ImVec2(0.f, -GetFooterHeight(footer_links))))
-         DrawContent();
+         DrawContent(api);
       ImGui::EndChild();
       DrawLinks(footer_links);
       const std::vector<Widgets::StatusItem> items = GetStatusItems(summary);

@@ -252,7 +252,7 @@ bool BeginPresent()
    return false;
 }
 
-void BuildFrame(Extent extent)
+void BuildFrame(Extent extent, Api api)
 {
    PumpPlatformWindowMessages();
    ImGui_ImplWin32_NewFrame();
@@ -269,7 +269,7 @@ void BuildFrame(Extent extent)
    Style::Apply(Settings::Get(Settings::Core::OVERLAY_FONT_SIZE), dpi_scale, Settings::Get(Settings::Core::OVERLAY_OPACITY) / 100.f);
    ImGui::NewFrame();
    if (open)
-      DrawWindow();
+      DrawWindow(api);
    Widgets::DrawToasts();
    ImGui::Render();
 }

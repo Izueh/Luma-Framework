@@ -6,6 +6,7 @@
 #include "ffx_api/ffx_api.h"
 #include "ffx_api/ffx_upscale.h"
 #include "ffx_api/dx12/ffx_api_dx12.h"
+#include "../../Shared/FidelityFX/Fsr4Provider.hpp"
 
 #include "../includes/debug.h"
 #include "../utils/system.h"
@@ -15,7 +16,6 @@
 
 #include <format>
 #include <string>
-#include <vector>
 #include <wrl/client.h>
 
 namespace FidelityFX
@@ -71,6 +71,8 @@ namespace FidelityFX
          ffxContext context = nullptr;
          int phase_count = fsr4_default_phase_count;
          bool spoof_amd = false; // Whether the FFX dlls need to see an AMD GPU (the real one isn't)
+         Fsr4Model model = Fsr4Model::Auto;
+         Fsr4ModelSupport models;
 
          D3D12Interop::Context interop;
          D3D12Interop::SharedTexture textures[TexturesCount];
@@ -84,23 +86,27 @@ namespace FidelityFX
             Log(Luma::Utils::Log::Level::Error, message);
       }
 
-      // The FFX dlls only check the GPU when queried for the upscaler versions and on context creation.
-      // Returns whether the spoofing started (and thus needs to be ended).
-      bool BeginAMDSpoofing(const FSR4InstanceData& data)
+      struct ScopedAmdSpoofing
       {
-         if (!data.spoof_amd)
-            return false;
-         const bool spoofing = FidelityFXHooks::BeginAMDSpoofing(data.ffx_upscaler_module);
-         if (!spoofing)
-            Log(Luma::Utils::Log::Level::Error, "Failed to spoof an AMD GPU");
-         return spoofing;
-      }
+         explicit ScopedAmdSpoofing(const FSR4InstanceData& data)
+            : active(data.spoof_amd && FidelityFXHooks::BeginAMDSpoofing(data.ffx_upscaler_module))
+         {
+            if (data.spoof_amd && !active)
+               Log(Luma::Utils::Log::Level::Error, "Failed to spoof an AMD GPU");
+         }
 
-      void EndAMDSpoofing(bool spoofing)
-      {
-         if (spoofing)
-            FidelityFXHooks::EndAMDSpoofing();
-      }
+         ~ScopedAmdSpoofing()
+         {
+            if (active)
+               FidelityFXHooks::EndAMDSpoofing();
+         }
+
+         ScopedAmdSpoofing(const ScopedAmdSpoofing&) = delete;
+         ScopedAmdSpoofing& operator=(const ScopedAmdSpoofing&) = delete;
+
+      private:
+         bool active;
+      };
 
       void DestroyContext(FSR4InstanceData& data)
       {
@@ -112,29 +118,12 @@ namespace FidelityFX
       // Returns the name of the newest FSR 4 upscaler version, or an empty string if there's none
       std::string QueryFSR4Version(FSR4InstanceData& data)
       {
-         uint64_t versions_count = 0;
-         ffxQueryDescGetVersions versions_desc = {};
-         versions_desc.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
-         versions_desc.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
-         versions_desc.device = data.interop.device_12.Get();
-         versions_desc.outputCount = &versions_count;
-         std::vector<uint64_t> version_ids;
-         std::vector<const char*> version_names;
-         const bool spoofing = BeginAMDSpoofing(data);
-         if (data.ffx_query(nullptr, &versions_desc.header) == FFX_API_RETURN_OK && versions_count > 0)
-         {
-            version_ids.resize(versions_count);
-            version_names.resize(versions_count);
-            versions_desc.versionIds = version_ids.data();
-            versions_desc.versionNames = version_names.data();
-            if (data.ffx_query(nullptr, &versions_desc.header) != FFX_API_RETURN_OK)
-               version_names.clear();
-         }
-         EndAMDSpoofing(spoofing);
+         const Fsr4Provider::ScopedModel model_scope(data.models, data.ffx_upscaler_module, Fsr4Model::Auto);
+         const auto versions = Fsr4Provider::QueryVersions(data.ffx_query, data.interop.device_12.Get());
 
          // Sorted from the newest
          std::string available_versions;
-         for (const char* name : version_names)
+         for (const char* name : versions.names)
          {
             if (name && name[0] == '4' && name[1] == '.')
                return name;
@@ -159,18 +148,21 @@ namespace FidelityFX
          if (!D3D12Interop::Init(data.interop, device, adapter))
             return false;
 
-         // The FFX dlls only offer FSR 4 on AMD GPUs, on the others they get to offer the INT8 model if they see an AMD RDNA 3 GPU
          data.auto_selectable = data.interop.adapter_desc.VendorId == vendor_id_amd;
-         if (!data.auto_selectable)
+         Fsr4Provider::SetAdapter(data.models, data.ffx_upscaler_module, data.interop.device_12.Get(), data.interop.adapter_desc);
+         // Keep the legacy RDNA 3 spoof when the SDK can't override its models directly.
+         if (!data.auto_selectable && data.models.forced_models == 0)
          {
             data.spoof_amd = FidelityFXHooks::Init(data.interop.adapter.Get());
             if (!data.spoof_amd)
                Log(Luma::Utils::Log::Level::Error, "Failed to create the hooks to spoof an AMD GPU");
          }
 
+         const ScopedAmdSpoofing spoofing(data);
          const std::string fsr4_version = QueryFSR4Version(data);
          if (fsr4_version.empty())
             return false;
+         data.fsr4_supported_models = Fsr4Provider::ProbeModels(data.models, data.ffx_upscaler_module, data.ffx_query, data.interop.device_12.Get());
          Log(Luma::Utils::Log::Level::Info, std::format("Initialized FSR {}{}", fsr4_version, data.spoof_amd ? std::format(" (spoofing an AMD GPU, the real vendor id is {:#06x})", data.interop.adapter_desc.VendorId) : ""));
          return true;
       }
@@ -254,7 +246,8 @@ namespace FidelityFX
          return false;
 
       // No need to re-instantiate the FSR context if all the params are the same
-      if (custom_data->context && settings_data == custom_data->settings_data)
+      const Fsr4Model model = SR::fsr4_model.load();
+      if (custom_data->context && settings_data == custom_data->settings_data && custom_data->model == model)
          return true;
 
       // The previous context might still be in use by DX12
@@ -294,9 +287,18 @@ namespace FidelityFX
       api_version_desc.version = FFX_UPSCALER_VERSION;
       backend_desc.header.pNext = &api_version_desc.header;
 
-      const bool spoofing = BeginAMDSpoofing(*custom_data);
-      const ffxReturnCode_t ret = custom_data->ffx_create_context(&custom_data->context, &context_desc.header, nullptr);
-      EndAMDSpoofing(spoofing);
+      const auto selected = Fsr4Provider::ResolveModel(custom_data->models, model);
+      ffxOverrideVersion version_override = {};
+      version_override.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
+      version_override.versionId = selected.version_id;
+      if (selected.version_id)
+         api_version_desc.header.pNext = &version_override.header;
+
+      const auto ret = [&] {
+         const ScopedAmdSpoofing spoofing(*custom_data);
+         const Fsr4Provider::ScopedModel model_scope(custom_data->models, custom_data->ffx_upscaler_module, selected.model);
+         return custom_data->ffx_create_context(&custom_data->context, &context_desc.header, nullptr);
+      }();
       if (ret != FFX_API_RETURN_OK)
       {
          LogError(*custom_data, std::format("ffxCreateContext failed (render {}x{}, output {}x{}), error = {}", settings_data.render_width, settings_data.render_height, settings_data.output_width, settings_data.output_height, ret));
@@ -321,6 +323,7 @@ namespace FidelityFX
          provider_version_desc.versionName ? provider_version_desc.versionName : "unknown"));
 
       custom_data->settings_data = settings_data;
+      custom_data->model = model;
       return true;
    }
 

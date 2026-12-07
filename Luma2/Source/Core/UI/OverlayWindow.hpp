@@ -4,6 +4,7 @@
 #include <string_view>
 #include <vector>
 
+#include "Common/Api.hpp"
 #include "Settings/SettingsRegistry.hpp"
 
 namespace Luma {
@@ -40,6 +41,6 @@ std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab = SettingsT
 void RequestResetWindowLayout();
 
 // The overlay's window: pinned header, tabs, scrolling content, pinned footer (links + status bar)
-void DrawWindow();
+void DrawWindow(Api api);
 } // namespace UI
 } // namespace Luma

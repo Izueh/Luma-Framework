@@ -10,8 +10,19 @@ namespace DXGI {
 // Scoped AMD RDNA3 spoofing for FidelityFX API DLLs so FSR 4 INT8 is offered on non-AMD GPUs.
 namespace FidelityFXSpoofing {
 bool Init(IDXGIAdapter* adapter);
-bool Begin(HMODULE ffx_module);
-void End();
+
+struct Scope
+{
+   // A null module keeps the adapter queries unmodified.
+   explicit Scope(HMODULE ffx_module);
+   ~Scope();
+
+   Scope(const Scope&) = delete;
+   Scope& operator=(const Scope&) = delete;
+
+private:
+   bool active = false;
+};
 } // namespace FidelityFXSpoofing
 } // namespace DXGI
 } // namespace SR

@@ -6,7 +6,6 @@
 #include <mutex>
 #include <string>
 #include <unordered_set>
-#include <vector>
 
 #include <dxgi1_4.h>
 
@@ -17,6 +16,7 @@
 #include "System/Modules.hpp"
 
 #if defined(LUMA_USE_FSR4) && LUMA_USE_FSR4
+#include "FidelityFX/Fsr4Provider.hpp"
 #include <ffx_api/dx12/ffx_api_dx12.h>
 #include <ffx_api/ffx_api.h>
 #include <ffx_api/ffx_upscale.h>
@@ -30,6 +30,8 @@ namespace SR {
 namespace D3D12 {
 namespace FfxFsr {
 #if defined(LUMA_USE_FSR4) && LUMA_USE_FSR4
+namespace Fsr4Provider = ::FidelityFX::Fsr4Provider;
+
 namespace {
 constexpr UINT VENDOR_ID_AMD = 0x1002;
 constexpr const wchar_t* FFX_LOADER_DLL = L"amd_fidelityfx_loader_dx12.dll";
@@ -86,35 +88,17 @@ void DestroyContext(State& state)
 
 bool SelectVersion(State& state, std::string& out_name, uint64_t& out_id)
 {
-   auto query_fn = reinterpret_cast<PfnFfxQuery>(state.fn_query);
-   uint64_t count = 0;
-   ffxQueryDescGetVersions desc = {};
-   desc.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
-   desc.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
-   desc.device = state.device.Get();
-   desc.outputCount = &count;
-   std::vector<uint64_t> ids;
-   std::vector<const char*> names;
-   const bool spoofing = state.want_fsr4 && state.spoof_amd && DXGI::FidelityFXSpoofing::Begin(state.upscaler_module);
-   if (query_fn(nullptr, &desc.header) == FFX_API_RETURN_OK && count > 0)
-   {
-      ids.resize(count);
-      names.resize(count);
-      desc.versionIds = ids.data();
-      desc.versionNames = names.data();
-      if (query_fn(nullptr, &desc.header) != FFX_API_RETURN_OK)
-         names.clear();
-   }
-   if (spoofing)
-      DXGI::FidelityFXSpoofing::End();
+   const Fsr4Provider::ScopedModel model_scope(state.model_support, state.upscaler_module, ::FidelityFX::Fsr4Model::Auto);
+   const auto versions = Fsr4Provider::QueryVersions(reinterpret_cast<PfnFfxQuery>(state.fn_query), state.device.Get());
 
    const char want_major = state.want_fsr4 ? '4' : '3';
-   for (size_t i = 0; i < names.size(); i++)
+   for (size_t i = 0; i < versions.names.size(); ++i)
    {
-      if (names[i] && names[i][0] == want_major && names[i][1] == '.')
+      const char* name = versions.names[i];
+      if (name && name[0] == want_major && name[1] == '.')
       {
-         out_name = names[i];
-         out_id = ids[i];
+         out_name = name;
+         out_id = versions.ids[i];
          return true;
       }
    }
@@ -161,13 +145,20 @@ bool Init([[maybe_unused]] State& state, [[maybe_unused]] ID3D12Device* device, 
    DXGI_ADAPTER_DESC adapter_desc = {};
    const bool is_amd = adapter && SUCCEEDED(adapter->GetDesc(&adapter_desc)) && adapter_desc.VendorId == VENDOR_ID_AMD;
    state.capabilities.auto_selectable = !want_fsr4 || is_amd;
-   if (want_fsr4 && !is_amd && adapter)
-      state.spoof_amd = DXGI::FidelityFXSpoofing::Init(adapter.Get());
+   if (want_fsr4)
+   {
+      Fsr4Provider::SetAdapter(state.model_support, upscaler, device, adapter_desc);
+      if (!is_amd && adapter && state.model_support.forced_models == 0)
+         state.spoof_amd = DXGI::FidelityFXSpoofing::Init(adapter.Get());
+   }
 
+   const DXGI::FidelityFXSpoofing::Scope spoofing(state.spoof_amd ? upscaler : nullptr);
    std::string version_name;
    uint64_t version_id = 0;
    if (!SelectVersion(state, version_name, version_id))
       return false;
+   if (want_fsr4)
+      state.capabilities.fsr4_supported_models = Fsr4Provider::ProbeModels(state.model_support, upscaler, reinterpret_cast<PfnFfxQuery>(state.fn_query), device);
    state.version_id = version_id;
    state.capabilities.supported = true;
    state.capabilities.min_resolution = 32;
@@ -211,6 +202,9 @@ void Deinit([[maybe_unused]] State& state)
    state.fn_configure = nullptr;
    state.fn_query = nullptr;
    state.fn_dispatch = nullptr;
+   state.model_support = {};
+   state.spoof_amd = false;
+   state.version_id = 0;
    state.capabilities = {};
    state.settings = {};
 }
@@ -256,17 +250,20 @@ bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D12Graphi
    api_ver.version = FFX_UPSCALER_VERSION;
    backend.header.pNext = &api_ver.header;
 
+   const auto selected = Fsr4Provider::ResolveModel(state.model_support, settings.fsr4_model);
    ffxOverrideVersion override_ver = {};
    override_ver.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
-   override_ver.versionId = state.version_id;
-   if (state.version_id != 0)
+   override_ver.versionId = selected.version_id ? selected.version_id : state.version_id;
+   if (override_ver.versionId != 0)
       api_ver.header.pNext = &override_ver.header;
 
    auto create_fn = reinterpret_cast<PfnFfxCreateContext>(state.fn_create_context);
-   const bool spoofing = state.want_fsr4 && state.spoof_amd && DXGI::FidelityFXSpoofing::Begin(state.upscaler_module);
-   const ffxReturnCode_t ret = create_fn(&state.context, &desc.header, nullptr);
-   if (spoofing)
-      DXGI::FidelityFXSpoofing::End();
+   auto query_fn = reinterpret_cast<PfnFfxQuery>(state.fn_query);
+   const auto ret = [&] {
+      const DXGI::FidelityFXSpoofing::Scope spoofing(state.spoof_amd ? state.upscaler_module : nullptr);
+      const Fsr4Provider::ScopedModel model_scope(state.model_support, state.upscaler_module, selected.model);
+      return create_fn(&state.context, &desc.header, nullptr);
+   }();
    if (ret != FFX_API_RETURN_OK)
    {
       if (state.logged_errors++ < 10)
@@ -289,7 +286,6 @@ bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D12Graphi
    }));
    Hooks::Lifetime::D3D12::Replace(state.context_lifetime, std::move(holder));
 
-   auto query_fn = reinterpret_cast<PfnFfxQuery>(state.fn_query);
    state.phase_count = 16;
    ffxQueryDescUpscaleGetJitterPhaseCount phase = {};
    phase.header.type = FFX_API_QUERY_DESC_TYPE_UPSCALE_GETJITTERPHASECOUNT;

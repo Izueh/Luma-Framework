@@ -79,6 +79,7 @@ int main()
       impl = std::make_unique<FidelityFX::FSR>();
       break;
    case SR::Type::FSR_4:
+      SR::fsr4_model = FidelityFX::GetFsr4Model(settings.render_preset);
       impl = std::make_unique<FidelityFX::FSR4>();
       break;
    case SR::Type::XeSS:
@@ -157,7 +158,14 @@ int main()
       fail(std::string(SR::GetTypeName(type)) + " create");
       return quit(1);
    }
-   context4->Signal(fence_out.Get(), READY_FENCE_VALUE);
+   uint64_t ready = READY_FENCE_VALUE;
+   if (fence_in->GetCompletedValue() == REQUEST_READY_CAPABILITIES)
+   {
+      ready = READY_CAPABILITIES | (data->fsr4_supported_models.load() & READY_FSR4_MODELS);
+      if (type == SR::Type::FSR_4 || (type == SR::Type::XeSS && !Intel::XeSS::IsNativeDX11(data)))
+         ready |= READY_DX12_INTEROP;
+   }
+   context4->Signal(fence_out.Get(), ready);
    context->Flush();
    printf("[Luma Upscaler] ready: %s %ux%u -> %ux%u\n", SR::GetTypeName(type), settings.render_width, settings.render_height, settings.output_width, settings.output_height);
    fflush(stdout);
@@ -189,6 +197,8 @@ int main()
          {
             return fail_running("bad settings line");
          }
+         if (type == SR::Type::FSR_4)
+            SR::fsr4_model = FidelityFX::GetFsr4Model(settings.render_preset);
          if (!impl->UpdateSettings(data, context.Get(), settings))
          {
             return fail_running("recreate");

@@ -6,6 +6,8 @@
 
 #include <Windows.h>
 
+#include "Common/Api.hpp"
+
 namespace Luma {
 namespace UI {
 // Registers the overlay's settings. Once at startup, before the settings are loaded.
@@ -28,7 +30,7 @@ void DetachWindow();
 // Presenting thread, before a present's overlay: false when there's nothing to draw (closed, no toast, no secondary viewports)
 bool BeginPresent();
 // With the lock held, between the renderer's NewFrame and Render
-void BuildFrame(Extent extent);
+void BuildFrame(Extent extent, Api api);
 // With the lock held, during the renderer's Render: updates and renders any detached OS platform windows
 void RenderPlatformWindows();
 // With the lock held, after a drawn frame: the layout and the settings saved once an edit is done

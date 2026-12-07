@@ -275,9 +275,9 @@ AutoSource GetAutoSource()
 #endif
 }
 
-OutputMode GetOutputMode(bool hdr_display, bool game_hdr)
+OutputMode GetOutputMode(OutputModeInputs inputs)
 {
-   if (!UsesFlipModel() || !hdr_display)
+   if (!UsesFlipModel() || !inputs.display_hdr)
       return OutputMode::Sdr;
    switch (Settings::Compatibility::GetEffective(Settings::Core::OUTPUT_MODE).value)
    {
@@ -285,7 +285,7 @@ OutputMode GetOutputMode(bool hdr_display, bool game_hdr)
    case 2: return OutputMode::ScRgb;
    case 3: return OutputMode::Sdr;
    default:
-      if (GetAutoSource() == AutoSource::Game && !game_hdr)
+      if (GetAutoSource() == AutoSource::Game && !inputs.game_hdr)
          return OutputMode::Sdr;
       // Auto takes the mod's HDR choice, as HDR10 while a rule blocks scRGB
       return options.hdr_output == OutputMode::ScRgb && Settings::Compatibility::GetDisabledReason(Settings::Core::OUTPUT_MODE.key, 2)

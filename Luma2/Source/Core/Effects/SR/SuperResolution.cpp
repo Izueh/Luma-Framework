@@ -38,7 +38,7 @@ bool SettingsData::operator==(const SettingsData& other) const
       render_height == other.render_height && dynamic_resolution == other.dynamic_resolution && hdr == other.hdr &&
       inverted_depth == other.inverted_depth && mvs_jittered == other.mvs_jittered && std::fabs(mvs_x_scale - other.mvs_x_scale) < FLT_EPSILON &&
       std::fabs(mvs_y_scale - other.mvs_y_scale) < FLT_EPSILON && auto_exposure == other.auto_exposure && render_preset == other.render_preset &&
-      firefly_swatter == other.firefly_swatter;
+      firefly_swatter == other.firefly_swatter && fsr4_model == other.fsr4_model;
 }
 
 float GetMipLODBias(float render_height, float output_height)
@@ -174,6 +174,13 @@ std::optional<std::string> GetUnavailableReason(Type type)
    return std::nullopt;
 }
 
+template <::FidelityFX::Fsr4Model model>
+std::optional<std::string> GetFsr4ModelUnavailableReason()
+{
+   const uint32_t supported = GetRuntimeInfo().backends[size_t(Type::Fsr4)].fsr4_supported_models;
+   return ::FidelityFX::SupportsFsr4Model(supported, model) ? std::nullopt : std::optional<std::string>("Unavailable on this GPU with the loaded FidelityFX runtime");
+}
+
 constexpr std::array RULES = {
    Settings::Compatibility::Rule{.id = "sr.auto-unavailable",
       .setting = Settings::Core::SR_TYPE.key,
@@ -191,6 +198,26 @@ constexpr std::array RULES = {
       .id = "sr.fsr4-unavailable", .setting = Settings::Core::SR_TYPE.key, .option = int32_t(UserType::Fsr4), .check = [] { return GetUnavailableReason(Type::Fsr4); }},
    Settings::Compatibility::Rule{
       .id = "sr.xess-unavailable", .setting = Settings::Core::SR_TYPE.key, .option = int32_t(UserType::XeSS), .check = [] { return GetUnavailableReason(Type::XeSS); }},
+   Settings::Compatibility::Rule{.id = "sr.fsr4-fp8-unavailable",
+      .setting = Settings::Core::SR_FSR4_MODEL.key,
+      .option = int32_t(::FidelityFX::Fsr4Model::FP8),
+      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::FP8>,
+      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
+   Settings::Compatibility::Rule{.id = "sr.fsr4-int8-unavailable",
+      .setting = Settings::Core::SR_FSR4_MODEL.key,
+      .option = int32_t(::FidelityFX::Fsr4Model::Int8),
+      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8>,
+      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
+   Settings::Compatibility::Rule{.id = "sr.fsr4-int8-rdna2-unavailable",
+      .setting = Settings::Core::SR_FSR4_MODEL.key,
+      .option = int32_t(::FidelityFX::Fsr4Model::Int8Rdna2),
+      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8Rdna2>,
+      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
+   Settings::Compatibility::Rule{.id = "sr.fsr4-int8-lite-unavailable",
+      .setting = Settings::Core::SR_FSR4_MODEL.key,
+      .option = int32_t(::FidelityFX::Fsr4Model::Int8Lite),
+      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8Lite>,
+      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
 };
 } // namespace
 
@@ -214,6 +241,15 @@ void Register()
          .default_value = Settings::EnumIndex{0},
          .enum_labels = DLSS_PRESET_LABELS,
          .is_visible = []() { return options.enable && GetRuntimeInfo().active_type == Type::Dlss; },
+      },
+      Settings::Setting{
+         .key = Settings::Core::SR_FSR4_MODEL.key,
+         .label = "FSR 4 Model",
+         .tooltip = "Auto uses the best supported model. An unsupported selection falls back to Auto.",
+         .category = "Upscaling",
+         .default_value = Settings::EnumIndex{0},
+         .enum_labels = ::FidelityFX::FSR4_MODEL_LABELS,
+         .is_visible = []() { return options.enable && GetRuntimeInfo().active_type == Type::Fsr4; },
       },
       Settings::Setting{
          .key = Settings::Core::SR_VELOCITY_FACTOR.key,
@@ -388,6 +424,8 @@ std::optional<Prepared> PrepareDraw(const Record& record, Device device, const D
    const DeviceData* data = Devices::Find(device);
    const FrameInfo frame = data ? data->GetFrameInfo() : FrameInfo{.resolutions = Devices::DefaultResolutions()};
    Prepared prepared = {BuildSettingsData(GetOptions(), frame.resolutions, overrides), BuildDrawParams(frame.resolutions, frame.camera, frame.timing, overrides)};
+   if (record.active_type == Type::Fsr4)
+      prepared.settings.fsr4_model = ::FidelityFX::GetFsr4Model(uint32_t(Settings::Get(Settings::Core::SR_FSR4_MODEL).value));
    prepared.params.reset |= record.force_reset;
    const uint32_t min_res = record.capabilities[size_t(record.active_type)].min_resolution;
    if (prepared.settings.output_width < min_res || prepared.settings.output_height < min_res || prepared.params.render_width < min_res ||

@@ -223,24 +223,28 @@ bool Init(IDXGIAdapter* adapter)
    return initialized;
 }
 
-bool Begin(HMODULE ffx_module)
+Scope::Scope(HMODULE ffx_module)
 {
+   if (!ffx_module)
+      return;
    active_mutex.lock();
-   if (!initialized || !ffx_module)
+   if (!initialized)
    {
       active_mutex.unlock();
-      return false;
+      return;
    }
    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(ffx_module);
    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(reinterpret_cast<const uint8_t*>(ffx_module) + dos->e_lfanew);
    const auto begin = reinterpret_cast<uintptr_t>(ffx_module);
    target_end.store(begin + nt->OptionalHeader.SizeOfImage, std::memory_order_relaxed);
    target_begin.store(begin, std::memory_order_release);
-   return true;
+   active = true;
 }
 
-void End()
+Scope::~Scope()
 {
+   if (!active)
+      return;
    target_begin.store(0, std::memory_order_release);
    target_end.store(0, std::memory_order_relaxed);
    active_mutex.unlock();

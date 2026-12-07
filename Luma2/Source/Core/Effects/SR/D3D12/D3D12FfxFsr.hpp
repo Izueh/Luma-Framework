@@ -35,6 +35,7 @@ struct State
    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> default_exposure_rtv;
    int phase_count = 16;
    bool spoof_amd = false;
+   ::FidelityFX::Fsr4ModelSupport model_support;
    uint32_t logged_errors = 0;
 };
 

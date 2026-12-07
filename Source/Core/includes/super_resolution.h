@@ -1,9 +1,12 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cfloat>
 #include <map>
+
+#include "../../Shared/FidelityFX/Fsr4Models.hpp"
 
 struct ID3D11Device;
 struct ID3D11DeviceContext;
@@ -12,6 +15,8 @@ struct IDXGIAdapter;
 
 namespace SR
 {
+	inline std::atomic<FidelityFX::Fsr4Model> fsr4_model = FidelityFX::Fsr4Model::Auto;
+
 	// Note that these don't necessarily match 1:1 with classes, some might be different configurations of the same implementation.
 	enum class UserType
 	{
@@ -154,6 +159,8 @@ namespace SR
 		bool							is_supported = false;
 		// Whether "Auto" can pick it. FSR 4 and XeSS turn this off on other vendors' GPUs, where they run a fallback model.
 		bool							auto_selectable = true;
+		std::atomic<uint32_t>			fsr4_supported_models = 0;
+		std::atomic<bool>				requires_dx12_interop = false;
 
 		bool							supports_dynamic_resolution = true;
 		// Whether it supports an input resolution lower than an output one. As opposite to matching resolutions (AA only). None of them support downscaling as of now.

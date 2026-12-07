@@ -94,7 +94,7 @@ namespace SRBridge
       ComPtr<ID3D11Texture2D> shared[RESOURCE_COUNT]; // What the helper opens
       bool copied[RESOURCE_COUNT] = {};
       DXGI_FORMAT source_formats[RESOURCE_COUNT] = {}; // Of the game's textures
-      uint64_t frame = 0;                              // 0 until the upscaler is ready, then the last frame sent (from READY_FENCE_VALUE)
+      uint64_t frame = 0;                              // Ready fence value until the first frame is sent, and the last frame number thereafter
 
       // Depth formats can't be NT-handle shared: such a depth is copied into an R32_FLOAT texture by "DEPTH_COPY_CS"
       ComPtr<ID3D11ComputeShader> depth_copy_cs;
@@ -220,12 +220,13 @@ namespace SRBridge
                return std::format("resource {} has no shared handle", i);
             }
          }
-         const auto create_fence = [&](ComPtr<ID3D11Fence>* fence, HANDLE* handle)
+         const auto create_fence = [&](ComPtr<ID3D11Fence>* fence, HANDLE* handle, uint64_t initial_value)
          {
-            return SUCCEEDED(device->CreateFence(0, D3D11_FENCE_FLAG_SHARED, IID_PPV_ARGS(fence->GetAddressOf()))) &&
+            return SUCCEEDED(device->CreateFence(initial_value, D3D11_FENCE_FLAG_SHARED, IID_PPV_ARGS(fence->GetAddressOf()))) &&
                    SUCCEEDED((*fence)->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, handle));
          };
-         if (!create_fence(&fence_in, &handles[RESOURCE_COUNT]) || !create_fence(&fence_out, &handles[RESOURCE_COUNT + 1]))
+         const uint64_t initial_value = type == SR::Type::FSR_4 || type == SR::Type::XeSS ? REQUEST_READY_CAPABILITIES : 0;
+         if (!create_fence(&fence_in, &handles[RESOURCE_COUNT], initial_value) || !create_fence(&fence_out, &handles[RESOURCE_COUNT + 1], 0))
          {
             return "no shared fences";
          }
@@ -487,6 +488,7 @@ namespace SRBridge
          break;
       case SR::Type::XeSS:
          custom_data->auto_selectable = adapter_desc.VendorId == 0x8086;
+         custom_data->requires_dx12_interop = !custom_data->auto_selectable;
          files_present = file_present(L"libxess.dll");
          break;
       }
@@ -517,9 +519,12 @@ namespace SRBridge
       auto* const custom_data = static_cast<BridgeInstanceData*>(data);
       if (!custom_data || !custom_data->is_supported || !command_list)
          return false;
-      if (settings_data == custom_data->settings_data)
+      auto settings = settings_data;
+      if (type == SR::Type::FSR_4)
+         settings.render_preset = static_cast<unsigned int>(SR::fsr4_model.load());
+      if (settings == custom_data->settings_data)
          return !custom_data->failed;
-      custom_data->settings_data = settings_data;
+      custom_data->settings_data = settings;
       custom_data->settings_pending = custom_data->process != nullptr;
       custom_data->failed = false;
       return true;
@@ -551,13 +556,21 @@ namespace SRBridge
 
       if (custom_data.frame == 0)
       {
-         if (custom_data.fence_out->GetCompletedValue() < READY_FENCE_VALUE)
+         const uint64_t ready = custom_data.fence_out->GetCompletedValue();
+         if (ready == UINT64_MAX)
+            return custom_data.Fail("the helper exited before reporting readiness");
+         if (ready < READY_FENCE_VALUE)
          {
             // Still creating the upscaler
             custom_data.CopyColorToOutput(command_list, draw_data);
             return true;
          }
-         custom_data.frame = READY_FENCE_VALUE;
+         if (ready & READY_CAPABILITIES)
+         {
+            custom_data.fsr4_supported_models = uint32_t(ready & READY_FSR4_MODELS);
+            custom_data.requires_dx12_interop = (ready & READY_DX12_INTEROP) != 0;
+         }
+         custom_data.frame = ready;
          Log(Luma::Utils::Log::Level::Info, std::format("running {}", SR::GetTypeName(custom_data.type)));
       }
       if (custom_data.settings_pending)

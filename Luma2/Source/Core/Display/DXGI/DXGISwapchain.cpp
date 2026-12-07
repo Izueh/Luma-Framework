@@ -232,7 +232,7 @@ Pending Rewrite(const BufferDesc& game, DXGI_SWAP_EFFECT& swap_effect, BOOL& win
    if (chooses_output)
    {
       // The game sets its color space after creating the swapchain: a change from this guess switches at present
-      real.output = GetOutputMode(request.display.hdr_enabled, GameRequestsHdr(game.format, std::nullopt));
+      real.output = GetOutputMode({.display_hdr = request.display.hdr_enabled, .game_hdr = GameRequestsHdr(game.format, std::nullopt)});
       real.format = real.flip ? GetFormat(real.output, game.format) : game.format;
    }
    else
@@ -469,7 +469,7 @@ void FollowOutputMode(IDXGISwapChain* swapchain, State& state, bool display_chan
       display_changed |= RefreshDisplay(swapchain, state, true);
    }
    state.hdr_requested = requests_hdr;
-   const OutputMode desired = GetOutputMode(state.display.hdr_enabled, game_hdr);
+   const OutputMode desired = GetOutputMode({.display_hdr = state.display.hdr_enabled, .game_hdr = game_hdr});
    bool switched = false;
    if (state.mode == Mode::Mirror && state.real.flip && !state.reshade_switch_stopped)
    {
@@ -710,7 +710,7 @@ void PrepareResize(IDXGISwapChain* swapchain, UINT& count, UINT& width, UINT& he
    // real one is read back once resized).
    if (ManagesOutput(state->mode))
    {
-      state->real.output = state->real.flip ? GetOutputMode(state->display.hdr_enabled, GameRequestsHdr(*state)) : OutputMode::Sdr;
+      state->real.output = state->real.flip ? GetOutputMode({.display_hdr = state->display.hdr_enabled, .game_hdr = GameRequestsHdr(*state)}) : OutputMode::Sdr;
       state->real.format = state->real.flip ? GetFormat(state->real.output, format) : format;
       format = state->real.format;
    }

@@ -127,7 +127,7 @@ bool Draw(IDXGISwapChain* swapchain, T* presenter, const DXGI_SWAP_CHAIN_DESC& d
    }
    if (!Traits::NewFrame(presenter, desc))
       return false;
-   BuildFrame({desc.BufferDesc.Width, desc.BufferDesc.Height});
+   BuildFrame({desc.BufferDesc.Width, desc.BufferDesc.Height}, Display::Swapchain::DXGI::GetApi(Display::Swapchain::DXGI::Presenter{presenter}));
    Traits::Render(presenter, swapchain, ImGui::GetDrawData(), GetOutput(swapchain, desc));
    return true;
 }
