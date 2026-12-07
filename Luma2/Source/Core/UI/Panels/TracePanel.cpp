@@ -690,15 +690,12 @@ void DrawVariantPicker(const Trace::Capture::Shader& shader, Shaders::Database::
    for (const Shaders::Variants::Choice choice : choices)
       labels.push_back(Shaders::Variants::GetLabel(choice));
    int32_t index = int32_t(Shaders::Variants::FindChoice(choices, live.forced_variant.load()));
-   if (labels.size() > Widgets::MAX_SEGMENTS)
-      ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.f);
-   const bool changed = labels.size() <= Widgets::MAX_SEGMENTS ? Widgets::Segmented("Variant", index, labels) : Widgets::Combo("Variant", index, labels);
-   if (changed)
+   if (Widgets::Segmented("Variant", index, labels))
    {
       live.forced_variant = choices[size_t(index)];
       Shaders::Variants::MarkChoiceChanged();
    }
-   ImGui::SetItemTooltip("What this shader's binds take from now on: Auto is the highest-priority variant, Original the game's shader");
+   Widgets::Tooltip("What this shader's binds take from now on: Auto is the highest-priority variant, Original the game's shader");
 }
 
 void DrawShader(const Trace::Capture::Shader& shader)
@@ -756,7 +753,7 @@ void DrawShader(const Trace::Capture::Shader& shader)
          live->skip_draws = (action == 1);
          live->draw_purple = (action == 2);
       }
-      ImGui::SetItemTooltip("Normal: run shader | Skip: skip its draws | Purple: draw magenta debug shader");
+      Widgets::Tooltip("Normal: run shader | Skip: skip its draws | Purple: draw magenta debug shader");
    }
    ImGui::PopID();
 }
@@ -953,12 +950,9 @@ void DrawConstantBuffers(const Event& event, size_t index)
          ImGui::BeginGroup();
 
          ImGui::AlignTextToFramePadding();
-         Widgets::Text(chip_title, is_luma ? Tone::Injected : (viewing || tracking || highlighted ? Tone::Success : Tone::Info));
-         if (ImGui::IsItemHovered())
-         {
-            const std::string range = buffer->constant_count ? std::format(", constants {}..{}", buffer->first_constant, buffer->first_constant + buffer->constant_count) : "";
-            ImGui::SetTooltip("%s (%u bytes%s, %s)", is_luma ? buffer->luma_name.c_str() : slot_name.c_str(), buffer->size, range.c_str(), buffer->id.c_str());
-         }
+         const std::string range = buffer->constant_count ? std::format(", constants {}..{}", buffer->first_constant, buffer->first_constant + buffer->constant_count) : "";
+         Widgets::TextEllipsis(chip_title, 0.f, is_luma ? Tone::Injected : (viewing || tracking || highlighted ? Tone::Success : Tone::Info),
+            std::format("{} ({} bytes{}, {})", is_luma ? buffer->luma_name : slot_name, buffer->size, range, buffer->id));
 
          const auto draw_cb_btn = [&](const char* icon, const char* id_suffix, bool active, const char* tooltip) {
             const ImVec2 btn_min = ImGui::GetCursorScreenPos();
@@ -1573,7 +1567,7 @@ void DrawFilters()
 {
    ImGui::AlignTextToFramePadding();
    Widgets::TextDim(Icons::FILTER);
-   ImGui::SetItemTooltip("Trace list filters");
+   Widgets::Tooltip("Trace list filters");
    ImGui::SameLine();
    const float icon_width = ImGui::GetItemRectSize().x + ImGui::GetStyle().ItemSpacing.x;
    const float input_width = Style::Scale(Style::Sizes::LIST_WIDTH);
@@ -1655,18 +1649,18 @@ void DrawDebugDrawBar()
    {
       Trace::DebugDraw::PassTarget edited = *current_pass;
       bool target_changed = false;
-      constexpr const char* MODE_LABELS[] = {"RTV", "SRV", "UAV", "Depth", "Stencil"};
-      int mode_idx = int(edited.mode) - 1;
-      if (mode_idx >= 0 && mode_idx < int(std::size(MODE_LABELS)))
+      constexpr std::array<std::string_view, 5> MODE_LABELS = {"RTV", "SRV", "UAV", "Depth", "Stencil"};
+      int32_t mode_idx = int32_t(edited.mode) - 1;
+      if (mode_idx >= 0 && mode_idx < int32_t(MODE_LABELS.size()))
       {
          ImGui::SetNextItemWidth(Style::Scale(78.f));
-         if (ImGui::Combo("##DebugMode", &mode_idx, MODE_LABELS, int(std::size(MODE_LABELS))))
+         if (Widgets::Combo("DebugMode", mode_idx, MODE_LABELS))
          {
             edited.mode = Trace::DebugDraw::ViewMode(mode_idx + 1);
             edited.slot = 0;
             target_changed = true;
          }
-         ImGui::SetItemTooltip("Debug Draw Mode (RTV / SRV / UAV / Depth / Stencil)");
+         Widgets::Tooltip("Debug Draw Mode (RTV / SRV / UAV / Depth / Stencil)");
       }
       if (edited.mode == Trace::DebugDraw::ViewMode::RenderTarget || edited.mode == Trace::DebugDraw::ViewMode::ShaderResource ||
          edited.mode == Trace::DebugDraw::ViewMode::UnorderedAccess)

@@ -138,8 +138,8 @@ void DrawReport(const Profile::HitchRecorder::Report& report)
       const float busy = thread.samples ? 100.f * float(thread.busy_samples) / float(thread.samples) : 0.f;
       const float luma = thread.samples ? 100.f * float(thread.luma_samples) / float(thread.samples) : 0.f;
       ImGui::PushID(int(thread.thread_id));
-      if (ImGui::TreeNodeEx(std::format("{} {}{}: {} samples, {:.0f}% busy, {:.0f}% in Luma###Thread", thread.thread_id, thread.name, role, thread.samples, busy, luma).c_str(),
-             thread.role.empty() ? 0 : ImGuiTreeNodeFlags_DefaultOpen))
+      if (Widgets::TreeNode("Thread", std::format("{} {}{}: {} samples, {:.0f}% busy, {:.0f}% in Luma", thread.thread_id, thread.name, role, thread.samples, busy, luma),
+             !thread.role.empty()))
       {
          Widgets::SubHeader("Busy in (self)");
          DrawFunctions("Self", thread.self, 15);

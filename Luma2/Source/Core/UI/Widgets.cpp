@@ -134,17 +134,6 @@ void WindowShadow(float rounding)
    Style::DrawShadow(ImGui::GetWindowDrawList(), position, ImVec2(position.x + size.x, position.y + size.y), rounding);
 }
 
-void Tooltip(std::string_view text)
-{
-   if (text.empty() || !ImGui::BeginItemTooltip())
-      return;
-   ImGui::PushTextWrapPos(Style::Scale(Style::Sizes::UNIT * 90.f));
-   ImGui::TextUnformatted(text.data(), text.data() + text.size());
-   ImGui::PopTextWrapPos();
-   WindowShadow(ImGui::GetStyle().PopupRounding);
-   ImGui::EndTooltip();
-}
-
 // Truncates `text` with "..." so it fits within `max_width` pixels without splitting UTF-8 codepoints
 std::string FitWithEllipsis(std::string_view text, float max_width, bool& truncated)
 {
@@ -180,6 +169,24 @@ void CombinedTooltip(std::string_view full_text, bool truncated, std::string_vie
       Tooltip(extra_tooltip);
 }
 
+// Fits the visible portion of an ImGui label (before "##"/"###") to the available width while keeping the original ImGui ID
+std::string FitControlLabel(std::string_view label, float max_width, std::string_view& visible_out, bool& truncated)
+{
+   const size_t hash_pos = label.find("##");
+   visible_out = hash_pos == std::string_view::npos ? label : label.substr(0, hash_pos);
+   if (visible_out.empty())
+   {
+      truncated = false;
+      return std::string(label);
+   }
+   const std::string shown = FitWithEllipsis(visible_out, max_width, truncated);
+   if (!truncated)
+      return std::string(label);
+   if (hash_pos != std::string_view::npos && label.substr(hash_pos).starts_with("###"))
+      return std::format("{}{}", shown, label.substr(hash_pos));
+   return std::format("{}###{}", shown, label);
+}
+
 void DrawTextEllipsis(std::string_view text, float max_width, std::optional<ImVec4> color, std::string_view extra_tooltip = {})
 {
    const float limit = max_width > 0.f ? max_width : ImGui::GetContentRegionAvail().x;
@@ -207,9 +214,13 @@ void DrawIcon(ImVec2 position, const char* icon, ImVec4 tint)
 }
 
 // A button whose label starts with a tinted icon
-bool IconTextButton(const char* icon, ImVec4 tint, std::string_view label)
+bool IconTextButton(const char* icon, ImVec4 tint, std::string_view label, std::string_view& visible_out, bool& truncated)
 {
-   const std::string text = IconRoom(icon) + std::string(label);
+   const std::string room = IconRoom(icon);
+   const float room_w = ImGui::CalcTextSize(room.c_str()).x;
+   const float max_w = std::max(0.f, ImGui::GetContentRegionAvail().x - ImGui::GetStyle().FramePadding.x * 2.f - room_w);
+   const std::string fitted = FitControlLabel(label, max_w, visible_out, truncated);
+   const std::string text = room + fitted;
    const bool clicked = ImGui::Button(text.c_str());
    const ImVec2 min = ImGui::GetItemRectMin();
    DrawIcon(ImVec2(min.x + ImGui::GetStyle().FramePadding.x, min.y + ImGui::GetStyle().FramePadding.y), icon, tint);
@@ -242,18 +253,22 @@ float CalcTagWidth(std::string_view text)
    return size.x + padding_x * 2.f;
 }
 
-void DrawTag(std::string_view text, ImVec4 color)
+bool DrawTag(std::string_view text, ImVec4 color)
 {
-   const ImVec2 size = ImGui::CalcTextSize(text.data(), text.data() + text.size());
    const ImVec2 padding(Style::Scale(Style::Sizes::UNIT * 1.5f), Style::Scale(1.f));
+   const float max_w = std::max(0.f, ImGui::GetContentRegionAvail().x - padding.x * 2.f);
+   bool truncated = false;
+   const std::string shown = FitWithEllipsis(text, max_w, truncated);
+   const ImVec2 size = ImGui::CalcTextSize(shown.c_str());
    const ImVec2 position = ImGui::GetCursorScreenPos();
    const float offset = ImGui::GetStyle().FramePadding.y - padding.y;
    ImDrawList* draw_list = ImGui::GetWindowDrawList();
    const ImVec2 min(position.x, position.y + offset);
    const ImVec2 max(min.x + size.x + padding.x * 2.f, min.y + size.y + padding.y * 2.f);
    draw_list->AddRectFilled(min, max, ImGui::GetColorU32(Style::WithAlpha(color, 0.2f)), Style::Scale(Style::Sizes::CONTROL_ROUNDING));
-   draw_list->AddText(ImVec2(min.x + padding.x, min.y + padding.y), ImGui::GetColorU32(color), text.data(), text.data() + text.size());
+   draw_list->AddText(ImVec2(min.x + padding.x, min.y + padding.y), ImGui::GetColorU32(color), shown.c_str());
    ImGui::Dummy(ImVec2(max.x - min.x, ImGui::GetFrameHeight()));
+   return truncated;
 }
 
 float GetControlWidth(float right_gutter)
@@ -285,9 +300,7 @@ bool DrawControl(const Settings::Setting& setting, Settings::Value& value, float
          std::vector<std::optional<std::string>> reasons;
          for (int32_t i = 0; i < int32_t(setting.enum_labels.size()); i++)
             reasons.push_back(Settings::Compatibility::GetDisabledReason(setting.key, i));
-         if (setting.enum_labels.size() <= MAX_SEGMENTS)
-            return Segmented(id, typed.value, setting.enum_labels, control_width, reasons);
-         return Combo(id, typed.value, setting.enum_labels, reasons);
+         return Segmented(id, typed.value, setting.enum_labels, control_width, reasons);
       }
       else if constexpr (std::is_same_v<T, std::string>)
          return TextInput(id, typed);
@@ -318,7 +331,11 @@ bool Section(std::string_view label, bool default_open, const char* icon)
    draw_list->ChannelsSplit(2);
    draw_list->ChannelsSetCurrent(1);
    const float text_x = ImGui::GetCursorScreenPos().x + ImGui::GetFontSize() + padding.x * 2.5f;
-   const std::string text = std::format("{}{}###{}", IconRoom(icon), label, label);
+   const std::string room = IconRoom(icon);
+   const float max_label_w = std::max(0.f, ImGui::GetContentRegionAvail().x - ImGui::GetFontSize() - padding.x * 2.f - ImGui::GetStyle().ItemInnerSpacing.x - ImGui::CalcTextSize(room.c_str()).x);
+   bool truncated = false;
+   const std::string shown = FitWithEllipsis(label, max_label_w, truncated);
+   const std::string text = std::format("{}{}###{}", room, shown, label);
    const bool open = ImGui::CollapsingHeader(text.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth | (default_open ? ImGuiTreeNodeFlags_DefaultOpen : 0));
    const ImVec2 min = ImGui::GetItemRectMin();
    const ImVec2 max = ImGui::GetItemRectMax();
@@ -331,6 +348,8 @@ bool Section(std::string_view label, bool default_open, const char* icon)
    draw_list->ChannelsMerge();
    ImGui::PopStyleColor(3);
    ImGui::PopStyleVar(2);
+   if (truncated)
+      Tooltip(label);
    if (open)
    {
       ImGui::Indent(unit * 1.5f);
@@ -352,9 +371,25 @@ void SetNextSectionOpen(bool open)
 
 void SubHeader(std::string_view label)
 {
+   const float max_w = std::max(0.f, ImGui::GetContentRegionAvail().x - ImGui::GetStyle().SeparatorTextPadding.x * 2.f);
+   bool truncated = false;
+   const std::string shown = FitWithEllipsis(label, max_w, truncated);
    ImGui::PushStyleColor(ImGuiCol_Text, Style::Colors::TEXT_LABEL);
-   ImGui::SeparatorText(Terminated(label).c_str());
+   ImGui::SeparatorText(shown.c_str());
    ImGui::PopStyleColor();
+   if (truncated)
+      Tooltip(label);
+}
+
+bool TreeNode(std::string_view id, std::string_view label, bool default_open)
+{
+   const float max_w = std::max(0.f, ImGui::GetContentRegionAvail().x - ImGui::GetFontSize() - ImGui::GetStyle().FramePadding.x * 2.f - ImGui::GetStyle().ItemInnerSpacing.x);
+   bool truncated = false;
+   const std::string shown = FitWithEllipsis(label, max_w, truncated);
+   const bool open = ImGui::TreeNodeEx(std::format("{}###{}", shown, id).c_str(), default_open ? ImGuiTreeNodeFlags_DefaultOpen : 0);
+   if (truncated)
+      Tooltip(label);
+   return open;
 }
 
 void RegisterCategoryIcon(std::string_view category, const char* icon)
@@ -520,11 +555,13 @@ float GetLinkWidth(std::string_view label, std::string_view url)
 bool Link(std::string_view label, std::string_view url)
 {
    const Mark mark = GetMark(url);
+   std::string_view visible;
+   bool truncated = false;
    ImGui::PushID(url.data(), url.data() + url.size());
-   const bool clicked = IconTextButton(mark.icon, mark.tint, label);
+   const bool clicked = IconTextButton(mark.icon, mark.tint, label, visible, truncated);
    ImGui::PopID();
    const std::string address(url);
-   Tooltip(address);
+   CombinedTooltip(visible, truncated, address);
    if (clicked)
    {
       ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
@@ -696,28 +733,35 @@ bool Slider(std::string_view id, int32_t& value, int32_t min, int32_t max)
 bool Combo(std::string_view id, int32_t& index, std::span<const std::string_view> labels, std::span<const std::optional<std::string>> disabled_reasons)
 {
    const std::string preview = index >= 0 && size_t(index) < labels.size() ? Terminated(labels[index]) : std::to_string(index);
+   const float preview_limit = std::max(0.f, ImGui::CalcItemWidth() - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2.f);
+   bool preview_truncated = false;
+   const std::string shown_preview = FitWithEllipsis(preview, preview_limit, preview_truncated);
+   const std::string combo_id = HiddenLabel(id);
    bool changed = false;
-   if (ImGui::BeginCombo(HiddenLabel(id).c_str(), preview.c_str()))
+   if (ImGui::BeginCombo(combo_id.c_str(), shown_preview.c_str()))
    {
+      const float item_limit = ImGui::GetContentRegionAvail().x;
       for (int32_t i = 0; i < int32_t(labels.size()); i++)
       {
          const std::optional<std::string>* reason = size_t(i) < disabled_reasons.size() && disabled_reasons[size_t(i)] ? &disabled_reasons[size_t(i)] : nullptr;
          if (reason)
             ImGui::PushStyleColor(ImGuiCol_Text, Style::Colors::ICON_DISABLED);
+         bool item_truncated = false;
+         const std::string shown = FitWithEllipsis(labels[size_t(i)], item_limit, item_truncated);
          const ImGuiSelectableFlags flags = reason ? ImGuiSelectableFlags_Disabled : ImGuiSelectableFlags_None;
-         if (ImGui::Selectable(Terminated(labels[i]).c_str(), i == index, flags) && !reason)
+         if (ImGui::Selectable(std::format("{}###Opt{}", shown, i).c_str(), i == index, flags) && !reason)
          {
             changed = i != index;
             index = i;
          }
          if (reason)
-         {
             ImGui::PopStyleColor();
-            Tooltip(**reason);
-         }
+         CombinedTooltip(labels[size_t(i)], item_truncated, reason ? std::string_view(**reason) : std::string_view());
       }
       ImGui::EndCombo();
    }
+   if (preview_truncated && !ImGui::IsPopupOpen(combo_id.c_str()))
+      Tooltip(preview);
    return changed;
 }
 
@@ -726,38 +770,88 @@ bool Segmented(std::string_view id, int32_t& index, std::span<const std::string_
 {
    if (labels.empty())
       return false;
+   if (labels.size() > MAX_SEGMENTS)
+   {
+      if (width > 0.f)
+      {
+         ImGui::SetNextItemWidth(width);
+      }
+      else
+      {
+         const ImGuiStyle& style = ImGui::GetStyle();
+         float max_label = 0.f;
+         for (const std::string_view label : labels)
+            max_label = std::max(max_label, ImGui::CalcTextSize(label.data(), label.data() + label.size()).x);
+         const float natural_width = max_label + style.FramePadding.x * 2.f + ImGui::GetFrameHeight();
+         const float avail = std::max(ImGui::GetContentRegionAvail().x, Style::Scale(Style::Sizes::UNIT * 16.f));
+         ImGui::SetNextItemWidth(std::min(natural_width, avail));
+      }
+      return Combo(id, index, labels, disabled_reasons);
+   }
    const ImGuiStyle& style = ImGui::GetStyle();
    const float height = ImGui::GetFrameHeight();
    std::vector<float> widths;
    float natural = 0.f;
    for (const std::string_view label : labels)
       natural += widths.emplace_back(ImGui::CalcTextSize(label.data(), label.data() + label.size()).x + style.FramePadding.x * 2.f);
-   // A given width is shared equally, so segments line up between rows
+   // A given width is shared equally, so segments line up between rows; natural widths clamp to available room
+   const float avail = ImGui::GetContentRegionAvail().x;
+   float total = width > 0.f ? width : natural;
    if (width > 0.f)
+   {
       std::ranges::fill(widths, width / float(labels.size()));
+   }
+   else if (avail > 0.f && natural > avail)
+   {
+      const float scale = avail / natural;
+      for (float& w : widths)
+         w *= scale;
+      total = avail;
+   }
    ImGui::PushID(id.data(), id.data() + id.size());
    const ImVec2 start = ImGui::GetCursorScreenPos();
-   const float total = width > 0.f ? width : natural;
    const float rounding = Style::Scale(Style::Sizes::CONTROL_ROUNDING);
    const bool disabled = style.Alpha < 1.f;
    ImDrawList* draw_list = ImGui::GetWindowDrawList();
    draw_list->AddRectFilled(start, ImVec2(start.x + total, start.y + height), ImGui::GetColorU32(Style::Colors::CONTROL), rounding);
+
+   // Single track button so pressing and dragging the cursor smoothly updates the selected option
+   ImGui::InvisibleButton("##Track", ImVec2(total, height), ImGuiButtonFlags_MouseButtonLeft);
+   const bool track_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+   const bool track_active = !disabled && ImGui::IsItemActive();
+   const auto find_segment = [&](float mouse_x) -> int32_t {
+      float cursor_x = start.x;
+      for (int32_t i = 0; i < int32_t(labels.size()); i++)
+      {
+         cursor_x += widths[size_t(i)];
+         if (mouse_x < cursor_x || i + 1 == int32_t(labels.size()))
+            return i;
+      }
+      return 0;
+   };
+   const float mouse_x = ImGui::GetIO().MousePos.x;
+   const int32_t pointer_idx = (track_hovered || track_active) ? find_segment(mouse_x) : -1;
    bool changed = false;
+   if (track_active && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+   {
+      const int32_t target = find_segment(mouse_x);
+      const bool target_disabled = size_t(target) < disabled_reasons.size() && disabled_reasons[size_t(target)].has_value();
+      if (!target_disabled && target != index)
+      {
+         index = target;
+         changed = true;
+      }
+   }
+
+   bool hovered_truncated = false;
+   const std::optional<std::string>* hovered_reason = nullptr;
    float x = start.x;
    for (int32_t i = 0; i < int32_t(labels.size()); i++)
    {
       const std::optional<std::string>* reason = size_t(i) < disabled_reasons.size() && disabled_reasons[size_t(i)] ? &disabled_reasons[size_t(i)] : nullptr;
       const bool opt_enabled = !disabled && !reason;
       const float segment = widths[size_t(i)];
-      ImGui::SetCursorScreenPos(ImVec2(x, start.y));
-      ImGui::PushID(i);
-      if (ImGui::InvisibleButton("##Segment", ImVec2(segment, height)) && opt_enabled && i != index)
-      {
-         index = i;
-         changed = true;
-      }
-      const bool hovered = opt_enabled && ImGui::IsItemHovered();
-      ImGui::PopID();
+      const bool hovered = opt_enabled && (i == pointer_idx);
       const ImVec2 min(x, start.y);
       const ImVec2 max(x + segment, start.y + height);
       const bool selected = i == index;
@@ -779,15 +873,18 @@ bool Segmented(std::string_view id, int32_t& index, std::span<const std::string_
       const ImVec2 text_size = ImGui::CalcTextSize(shown.c_str());
       const ImVec4 text_color = !opt_enabled ? Style::Colors::ICON_DISABLED : (selected ? Style::Colors::TEXT_BRIGHT : Style::Colors::TEXT_LABEL);
       draw_list->AddText(ImVec2(min.x + (segment - text_size.x) * 0.5f, min.y + (height - text_size.y) * 0.5f), ImGui::GetColorU32(text_color), shown.c_str());
-      if (reason && !disabled && ImGui::IsItemHovered())
-         Tooltip(**reason);
-      else if (truncated && hovered)
-         Tooltip(label);
+      if (i == pointer_idx)
+      {
+         hovered_truncated = truncated;
+         hovered_reason = reason;
+      }
       x += segment;
    }
-   // One item for the layout and for the caller's tooltip
-   ImGui::SetCursorScreenPos(start);
-   ImGui::Dummy(ImVec2(total, height));
+   if (pointer_idx >= 0)
+   {
+      const std::string_view tip_reason = !disabled && hovered_reason ? std::string_view(**hovered_reason) : std::string_view();
+      CombinedTooltip(labels[size_t(pointer_idx)], hovered_truncated, tip_reason);
+   }
    ImGui::PopID();
    return changed;
 }
@@ -804,10 +901,13 @@ bool FilterChip(std::string_view label, bool& value, std::string_view tooltip)
    }
    ImGui::PushStyleColor(ImGuiCol_Text, value ? Style::Colors::TEXT_BRIGHT : Style::Colors::TEXT_DIM);
    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ImGui::GetFrameHeight() * 0.5f);
-   const bool clicked = ImGui::Button(Terminated(label).c_str());
+   std::string_view visible;
+   bool truncated = false;
+   const float max_w = std::max(0.f, ImGui::GetContentRegionAvail().x - ImGui::GetStyle().FramePadding.x * 2.f);
+   const bool clicked = ImGui::Button(FitControlLabel(label, max_w, visible, truncated).c_str());
    ImGui::PopStyleVar();
    ImGui::PopStyleColor(colors);
-   Tooltip(tooltip);
+   CombinedTooltip(visible, truncated, tooltip);
    if (clicked)
       value = !value;
    return clicked;
@@ -815,8 +915,8 @@ bool FilterChip(std::string_view label, bool& value, std::string_view tooltip)
 
 void Tag(std::string_view text, Tone tone, std::string_view tooltip)
 {
-   DrawTag(text, GetColor(tone));
-   Tooltip(tooltip);
+   const bool truncated = DrawTag(text, GetColor(tone));
+   CombinedTooltip(text, truncated, tooltip);
 }
 
 bool Banner(Tone tone, std::string_view text, std::string_view action, std::string_view action_tooltip)
@@ -878,8 +978,14 @@ bool KeyBind(std::string_view id, uint32_t& key)
       }
    }
    const std::string text = capturing_key_id == item_id ? "Press a key (Escape cancels)" : Input::GetKeyName(key);
-   const std::string label = std::format("{}{}###{}", IconRoom(Icons::KEYBOARD), text, id);
+   const std::string room = IconRoom(Icons::KEYBOARD);
+   const float max_w = std::max(0.f, ImGui::CalcItemWidth() - ImGui::GetStyle().FramePadding.x * 2.f - ImGui::CalcTextSize(room.c_str()).x);
+   bool truncated = false;
+   const std::string shown = FitWithEllipsis(text, max_w, truncated);
+   const std::string label = std::format("{}{}###{}", room, shown, id);
    const bool clicked = ImGui::Button(label.c_str(), ImVec2(ImGui::CalcItemWidth(), 0.f));
+   if (truncated)
+      Tooltip(text);
    const ImVec2 min = ImGui::GetItemRectMin();
    // Centered, like the button's text
    const float text_width = ImGui::CalcTextSize(label.c_str(), nullptr, true).x;
@@ -915,14 +1021,16 @@ bool Button(std::string_view label, ButtonKind kind, std::string_view tooltip)
       ImGui::PushStyleColor(ImGuiCol_ButtonActive, Style::Colors::DANGER_HOVERED);
       colors = 3;
    }
-   const std::string text = Terminated(label);
-   bool clicked = ImGui::Button(text.c_str());
+   std::string_view visible;
+   bool truncated = false;
+   const float max_w = std::max(0.f, ImGui::GetContentRegionAvail().x - ImGui::GetStyle().FramePadding.x * 2.f);
+   bool clicked = ImGui::Button(FitControlLabel(label, max_w, visible, truncated).c_str());
    ImGui::PopStyleColor(colors);
-   Tooltip(tooltip);
+   CombinedTooltip(visible, truncated, tooltip);
    if (kind != ButtonKind::Danger)
       return clicked;
 
-   const std::string popup = text + "##Confirm";
+   const std::string popup = std::format("{}##Confirm", visible);
    if (clicked)
       ImGui::OpenPopup(popup.c_str());
    clicked = false;
@@ -932,7 +1040,7 @@ bool Button(std::string_view label, ButtonKind kind, std::string_view tooltip)
       ImGui::TextUnformatted(Icons::WARNING);
       ImGui::PopStyleColor();
       ImGui::SameLine();
-      ImGui::TextUnformatted(std::format("{}?", text).c_str());
+      ImGui::TextUnformatted(std::format("{}?", visible).c_str());
       if (Button("Confirm", ButtonKind::Primary))
       {
          clicked = true;
@@ -1082,7 +1190,17 @@ void DataTable(std::string_view id, std::span<const TableColumn> columns, std::s
          column.width > 0.f ? Style::Scale(column.width) : 0.f);
    ImGui::TableSetupScrollFreeze(0, 1);
    ImGui::PushStyleColor(ImGuiCol_Text, Style::Colors::TEXT_DIM);
-   ImGui::TableHeadersRow();
+   ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+   for (size_t column = 0; column < columns.size(); column++)
+   {
+      ImGui::TableSetColumnIndex(int(column));
+      bool truncated = false;
+      const float limit = std::max(0.f, ImGui::GetContentRegionAvail().x - ImGui::GetFontSize());
+      const std::string shown = FitWithEllipsis(columns[column].name, limit, truncated);
+      ImGui::TableHeader(std::format("{}###Col{}", shown, column).c_str());
+      if (truncated)
+         Tooltip(columns[column].name);
+   }
    ImGui::PopStyleColor();
    // Only the visible rows are drawn: a cbuffer can have thousands
    ImGuiListClipper clipper;
@@ -1161,6 +1279,21 @@ void TextDim(std::string_view text)
 void TextEllipsis(std::string_view text, float max_width, Tone tone, std::string_view tooltip)
 {
    DrawTextEllipsis(text, max_width, tone == Tone::Info ? std::nullopt : std::optional(GetColor(tone)), tooltip);
+}
+
+void Tooltip(std::string_view text)
+{
+   if (text.empty() || !ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+      return;
+   if (!ImGui::BeginTooltip())
+      return;
+   if (ImGui::GetCursorPosY() > ImGui::GetStyle().WindowPadding.y)
+      ImGui::Separator();
+   ImGui::PushTextWrapPos(Style::Scale(Style::Sizes::UNIT * 90.f));
+   ImGui::TextUnformatted(text.data(), text.data() + text.size());
+   ImGui::PopTextWrapPos();
+   WindowShadow(ImGui::GetStyle().PopupRounding);
+   ImGui::EndTooltip();
 }
 
 namespace {
@@ -1245,16 +1378,20 @@ ImVec4 GetChipColor(Chip chip)
 }
 
 // A tag on the status bar's text line: its background grows around the text instead of moving it
-void DrawStatusChip(std::string_view text, ImVec4 color)
+bool DrawStatusChip(std::string_view text, ImVec4 color)
 {
-   const ImVec2 size = ImGui::CalcTextSize(text.data(), text.data() + text.size());
    const ImVec2 padding(Style::Scale(Style::Sizes::UNIT * 1.5f), Style::Scale(1.f));
+   const float max_w = std::max(0.f, ImGui::GetContentRegionAvail().x - padding.x * 2.f);
+   bool truncated = false;
+   const std::string shown = FitWithEllipsis(text, max_w, truncated);
+   const ImVec2 size = ImGui::CalcTextSize(shown.c_str());
    const ImVec2 position = ImGui::GetCursorScreenPos();
    ImDrawList* draw_list = ImGui::GetWindowDrawList();
    draw_list->AddRectFilled(ImVec2(position.x, position.y - padding.y), ImVec2(position.x + size.x + padding.x * 2.f, position.y + size.y + padding.y),
       ImGui::GetColorU32(Style::WithAlpha(color, 0.2f)), Style::Scale(Style::Sizes::CONTROL_ROUNDING));
-   draw_list->AddText(ImVec2(position.x + padding.x, position.y), ImGui::GetColorU32(color), text.data(), text.data() + text.size());
+   draw_list->AddText(ImVec2(position.x + padding.x, position.y), ImGui::GetColorU32(color), shown.c_str());
    ImGui::Dummy(ImVec2(size.x + padding.x * 2.f, size.y));
+   return truncated;
 }
 } // namespace
 
@@ -1280,8 +1417,8 @@ void StatusBar(std::span<const StatusItem> items)
          }
          if (item.chip != Chip::None)
          {
-            DrawStatusChip(item.text, GetChipColor(item.chip));
-            Tooltip(item.tooltip);
+            const bool truncated = DrawStatusChip(item.text, GetChipColor(item.chip));
+            CombinedTooltip(item.text, truncated, item.tooltip);
             continue;
          }
          // Status icon: muted neutral for info, semantic tint for warnings/errors

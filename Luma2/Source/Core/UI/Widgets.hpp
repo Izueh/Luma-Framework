@@ -41,6 +41,8 @@ void EndSection();
 void SetNextSectionOpen(bool open);
 // Lightweight sub-header for detail panes (no raised bar)
 void SubHeader(std::string_view label);
+// Collapsible tree node whose label truncates with "..." and shows the full text in a tooltip on hover
+bool TreeNode(std::string_view id, std::string_view label, bool default_open = false);
 // Registers a custom icon for a category name
 void RegisterCategoryIcon(std::string_view category, const char* icon);
 // Vertical flex container: distributes remaining viewport height across active flex items (where
@@ -82,15 +84,15 @@ bool SettingRow(const Settings::Setting& setting);
 bool Toggle(std::string_view id, bool& value);
 bool Slider(std::string_view id, float& value, float min, float max, std::string_view format = "%.3f");
 bool Slider(std::string_view id, int32_t& value, int32_t min, int32_t max);
-// A dropdown: for many options (more than about five), a Segmented control for fewer
+// A dropdown: for many options (more than MAX_SEGMENTS), a Segmented control for fewer
 // An option with a reason in `disabled_reasons` (by index) can't be picked, and its tooltip says why
 bool Combo(std::string_view id, int32_t& index, std::span<const std::string_view> labels, std::span<const std::optional<std::string>> disabled_reasons = {});
-// A row of mutually exclusive options side by side, the selected one filled in the accent color: for a few options (about five or
-// fewer), a Combo for more. `width` 0 sizes it to its labels, otherwise the segments share it. True when the selection changed.
+// A row of mutually exclusive options side by side, supporting click and drag across options; switches to Combo automatically
+// when `labels.size() > MAX_SEGMENTS`. `width` 0 sizes it to its labels, otherwise the segments share it. True when the selection changed.
 bool Segmented(std::string_view id, int32_t& index, std::span<const std::string_view> labels, float width = 0.f,
    std::span<const std::optional<std::string>> disabled_reasons = {});
-// The control SettingRow uses for `count` options: Segmented up to this many, Combo above
-inline constexpr size_t MAX_SEGMENTS = 5;
+// The control SettingRow and Segmented use for `count` options: Segmented up to this many, Combo above
+inline constexpr size_t MAX_SEGMENTS = 4;
 // A compact on/off button for list filters, filled in the accent color while on. True when toggled.
 bool FilterChip(std::string_view label, bool& value, std::string_view tooltip = {});
 // A small rounded label inline, tinted by `tone` (a state: "Variant", "pending")
@@ -162,6 +164,8 @@ void Text(std::string_view text, Tone tone = Tone::Info);
 void TextDim(std::string_view text);
 // Draws text truncated with "..." if wider than `max_width` (0 = available width), showing the full text in a tooltip on hover
 void TextEllipsis(std::string_view text, float max_width = 0.f, Tone tone = Tone::Info, std::string_view tooltip = {});
+// Shows `text` in a wrapped tooltip when the previous item is hovered (including disabled items); multiple calls append cleanly
+void Tooltip(std::string_view text);
 
 // Overlay chrome
 // For the overlay, each frame: Notifications' toasts in the corner of the screen, also while the overlay is closed (raise one with

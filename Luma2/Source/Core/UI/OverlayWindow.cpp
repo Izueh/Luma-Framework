@@ -150,7 +150,7 @@ void DrawHeader(const Trace::OverlaySummary& summary)
    if (ImGui::Button(std::format("{}###HeaderDetach", detach_icon).c_str()))
       Settings::Set(Settings::Core::OVERLAY_DETACHED, !detached);
    ImGui::PopStyleColor();
-   ImGui::SetItemTooltip("%s", detached ? "Reattach overlay to the game window" : "Detach overlay into a separate OS window");
+   Widgets::Tooltip(detached ? "Reattach overlay to the game window" : "Detach overlay into a separate OS window");
    ImGui::SameLine();
 #endif
    ImGui::PushStyleColor(ImGuiCol_Text, capturing_enabled_key ? Style::Colors::ACCENT : Style::Colors::TEXT_DIM);
@@ -160,7 +160,7 @@ void DrawHeader(const Trace::OverlaySummary& summary)
       Input::CaptureKey();
    }
    ImGui::PopStyleColor();
-   ImGui::SetItemTooltip("%s", capturing_enabled_key ? "Press a key for the Luma on/off hotkey (Escape cancels)" : "Luma on/off hotkey (click to rebind)");
+   Widgets::Tooltip(capturing_enabled_key ? "Press a key for the Luma on/off hotkey (Escape cancels)" : "Luma on/off hotkey (click to rebind)");
    ImGui::SameLine();
    bool enabled = Settings::IsEnabled();
    ImGui::PushStyleColor(ImGuiCol_Text, enabled ? Style::Colors::ACCENT : Style::Colors::ICON_DISABLED);
@@ -169,7 +169,7 @@ void DrawHeader(const Trace::OverlaySummary& summary)
    ImGui::SameLine(0.f, style.ItemInnerSpacing.x);
    if (Widgets::Toggle("Enabled", enabled))
       Settings::Set(Settings::Core::ENABLED, enabled);
-   ImGui::SetItemTooltip("%s", std::format("Luma {} ({} switches it)", enabled ? "on" : "off, the game's own image", Input::GetKeyName(enabled_key_code)).c_str());
+   Widgets::Tooltip(std::format("Luma {} ({} switches it)", enabled ? "on" : "off, the game's own image", Input::GetKeyName(enabled_key_code)));
    ImGui::Separator();
 }
 
