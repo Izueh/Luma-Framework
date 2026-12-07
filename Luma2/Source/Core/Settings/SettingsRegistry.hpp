@@ -35,6 +35,8 @@ struct Range
 {
    Value min;
    Value max;
+   // When false, the slider still spans [min, max], but manual input / Set() / TOML can go outside it
+   bool clamp = true;
 };
 
 enum class Visibility : uint8_t

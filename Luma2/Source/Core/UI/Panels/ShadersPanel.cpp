@@ -162,12 +162,16 @@ void DrawLumaShader(const LumaShader& shader)
 
 void DrawToolbar()
 {
-   if (Widgets::Button("Reload", Widgets::ButtonKind::Primary, "Compiles what changed (from the cache when it can) and swaps the replacements in"))
+   const bool compiling = Shaders::IsCompiling();
+   ImGui::BeginDisabled(compiling);
+   if (Widgets::Button("Reload", Widgets::ButtonKind::Primary,
+          compiling ? "Shader reload is already running" : "Compiles what changed (from the cache when it can) and swaps the replacements in"))
    {
       cached_source_file.clear();
       cached_disasm_key.clear();
       Shaders::Reload();
    }
+   ImGui::EndDisabled();
    ImGui::SameLine();
    const bool loaded = Shaders::Variants::IsLoaded();
    if (Widgets::Button(loaded ? "Unload" : "Load", Widgets::ButtonKind::Secondary,

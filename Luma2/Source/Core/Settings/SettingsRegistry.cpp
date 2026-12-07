@@ -354,7 +354,7 @@ Value Clamp(const Setting& setting, const Value& value)
       }
       else
       {
-         return setting.range ? std::clamp(typed, std::get<T>(setting.range->min), std::get<T>(setting.range->max)) : typed;
+         return (setting.range && setting.range->clamp) ? std::clamp(typed, std::get<T>(setting.range->min), std::get<T>(setting.range->max)) : typed;
       }
    },
       value);

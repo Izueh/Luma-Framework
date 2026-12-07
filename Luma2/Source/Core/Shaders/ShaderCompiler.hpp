@@ -40,6 +40,8 @@ struct Preprocessed
    std::string text;
    std::string messages;
    bool failed = false;
+   // Resolved disk paths of the shader and every #include it opened during preprocessing
+   std::vector<std::filesystem::path> dependencies;
 };
 
 struct Compiled

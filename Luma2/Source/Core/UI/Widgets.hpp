@@ -82,8 +82,8 @@ void RowLabel(std::string_view label, std::string_view tooltip = {}, bool emphas
 // value changed (it's already set in the registry).
 bool SettingRow(const Settings::Setting& setting);
 bool Toggle(std::string_view id, bool& value);
-bool Slider(std::string_view id, float& value, float min, float max, std::string_view format = "%.3f");
-bool Slider(std::string_view id, int32_t& value, int32_t min, int32_t max);
+bool Slider(std::string_view id, float& value, float min, float max, std::string_view format = "%.3f", bool clamp = true);
+bool Slider(std::string_view id, int32_t& value, int32_t min, int32_t max, bool clamp = true);
 // A dropdown: for many options (more than MAX_ENUM_SLIDER_OPTIONS), an EnumSelector for fewer
 // An option with a reason in `disabled_reasons` (by index) can't be picked, and its tooltip says why
 bool Combo(std::string_view id, int32_t& index, std::span<const std::string_view> labels, std::span<const std::optional<std::string>> disabled_reasons = {});

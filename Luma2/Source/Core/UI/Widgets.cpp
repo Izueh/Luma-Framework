@@ -103,19 +103,6 @@ std::string HiddenLabel(std::string_view id)
    return std::format("##{}", id);
 }
 
-std::string EscapePrintf(std::string_view text)
-{
-   std::string escaped;
-   escaped.reserve(text.size());
-   for (const char ch : text)
-   {
-      if (ch == '%')
-         escaped.push_back('%');
-      escaped.push_back(ch);
-   }
-   return escaped;
-}
-
 ImVec4 GetColor(Tone tone)
 {
    switch (tone)
@@ -299,13 +286,13 @@ bool DrawControl(const Settings::Setting& setting, Settings::Value& value, float
       else if constexpr (std::is_same_v<T, int32_t>)
       {
          if (setting.range)
-            return Slider(id, typed, std::get<int32_t>(setting.range->min), std::get<int32_t>(setting.range->max));
+            return Slider(id, typed, std::get<int32_t>(setting.range->min), std::get<int32_t>(setting.range->max), setting.range->clamp);
          return ImGui::InputInt(HiddenLabel(id).c_str(), &typed);
       }
       else if constexpr (std::is_same_v<T, float>)
       {
          if (setting.range)
-            return Slider(id, typed, std::get<float>(setting.range->min), std::get<float>(setting.range->max), setting.format);
+            return Slider(id, typed, std::get<float>(setting.range->min), std::get<float>(setting.range->max), setting.format, setting.range->clamp);
          return ImGui::DragFloat(HiddenLabel(id).c_str(), &typed, 0.01f, 0.f, 0.f, Terminated(setting.format).c_str());
       }
       else if constexpr (std::is_same_v<T, Settings::EnumIndex>)
@@ -733,14 +720,14 @@ bool Toggle(std::string_view id, bool& value)
    return clicked;
 }
 
-bool Slider(std::string_view id, float& value, float min, float max, std::string_view format)
+bool Slider(std::string_view id, float& value, float min, float max, std::string_view format, bool clamp)
 {
-   return ImGui::SliderFloat(HiddenLabel(id).c_str(), &value, min, max, Terminated(format).c_str(), ImGuiSliderFlags_AlwaysClamp);
+   return ImGui::SliderFloat(HiddenLabel(id).c_str(), &value, min, max, Terminated(format).c_str(), clamp ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None);
 }
 
-bool Slider(std::string_view id, int32_t& value, int32_t min, int32_t max)
+bool Slider(std::string_view id, int32_t& value, int32_t min, int32_t max, bool clamp)
 {
-   return ImGui::SliderInt(HiddenLabel(id).c_str(), &value, min, max, "%d", ImGuiSliderFlags_AlwaysClamp);
+   return ImGui::SliderInt(HiddenLabel(id).c_str(), &value, min, max, "%d", clamp ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None);
 }
 
 bool Combo(std::string_view id, int32_t& index, std::span<const std::string_view> labels, std::span<const std::optional<std::string>> disabled_reasons)
@@ -784,35 +771,31 @@ bool EnumSelector(std::string_view id, int32_t& index, std::span<const std::stri
    if (labels.empty())
       return false;
 
+   const bool use_combo = labels.size() > MAX_ENUM_SLIDER_OPTIONS;
+   const ImGuiStyle& style = ImGui::GetStyle();
    if (width > 0.f)
    {
       ImGui::SetNextItemWidth(width);
    }
    else
    {
-      const ImGuiStyle& style = ImGui::GetStyle();
       float max_label = 0.f;
       for (const std::string_view label : labels)
          max_label = std::max(max_label, ImGui::CalcTextSize(label.data(), label.data() + label.size()).x);
-      const float natural_width = max_label + style.FramePadding.x * 2.f + ImGui::GetFrameHeight();
+      const float natural_width = use_combo
+         ? (max_label + style.FramePadding.x * 2.f + ImGui::GetFrameHeight())
+         : ((max_label + style.FramePadding.x * 2.f) * float(labels.size()));
       const float avail = std::max(ImGui::GetContentRegionAvail().x, Style::Scale(Style::Sizes::UNIT * 16.f));
       ImGui::SetNextItemWidth(std::min(natural_width, avail));
    }
 
-   if (labels.size() > MAX_ENUM_SLIDER_OPTIONS)
+   if (use_combo)
       return Combo(id, index, labels, disabled_reasons);
 
    const int32_t max_index = int32_t(labels.size()) - 1;
-   const int32_t display_index = std::clamp(index, 0, max_index);
-   const std::string_view full_label = labels[size_t(display_index)];
-   const float max_label_w = std::max(0.f, ImGui::CalcItemWidth() - ImGui::GetStyle().FramePadding.x * 2.f);
-   bool truncated = false;
-   const std::string shown = FitWithEllipsis(full_label, max_label_w, truncated);
-   const std::string format = EscapePrintf(shown);
-
    const int32_t previous = index;
    int32_t candidate = index;
-   ImGui::SliderInt(HiddenLabel(id).c_str(), &candidate, 0, max_index, format.c_str(), ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
+   ImGui::SliderInt(HiddenLabel(id).c_str(), &candidate, 0, max_index, "", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
 
    const auto is_disabled = [&](int32_t opt) {
       return opt >= 0 && size_t(opt) < disabled_reasons.size() && disabled_reasons[size_t(opt)].has_value();
@@ -831,8 +814,34 @@ bool EnumSelector(std::string_view id, int32_t& index, std::span<const std::stri
       index = candidate;
 
    const int32_t active_index = std::clamp(index, 0, max_index);
-   const std::optional<std::string>* active_reason = is_disabled(active_index) ? &disabled_reasons[size_t(active_index)] : nullptr;
-   CombinedTooltip(labels[size_t(active_index)], truncated, active_reason ? std::string_view(**active_reason) : std::string_view());
+   const ImVec2 frame_min = ImGui::GetItemRectMin();
+   const ImVec2 frame_max = ImGui::GetItemRectMax();
+   const float slot_w = (frame_max.x - frame_min.x) / float(labels.size());
+   const float text_pad = style.FramePadding.x;
+   const float max_slot_text_w = std::max(0.f, slot_w - text_pad * 2.f);
+   ImDrawList* draw_list = ImGui::GetWindowDrawList();
+   std::array<bool, MAX_ENUM_SLIDER_OPTIONS> slot_truncated{};
+   for (int32_t i = 0; i <= max_index; i++)
+   {
+      bool truncated = false;
+      const std::string shown = FitWithEllipsis(labels[size_t(i)], max_slot_text_w, truncated);
+      slot_truncated[size_t(i)] = truncated;
+      const ImVec2 text_size = ImGui::CalcTextSize(shown.c_str());
+      const float x0 = frame_min.x + slot_w * float(i);
+      const ImVec2 text_pos(
+         x0 + std::max(text_pad, (slot_w - text_size.x) * 0.5f),
+         frame_min.y + ((frame_max.y - frame_min.y) - text_size.y) * 0.5f);
+      const ImVec4 text_col = is_disabled(i)
+         ? Style::Colors::ICON_DISABLED
+         : (i == active_index ? Style::Colors::TEXT_BRIGHT : Style::Colors::TEXT_DIM);
+      draw_list->AddText(text_pos, ImGui::GetColorU32(text_col), shown.c_str());
+   }
+
+   const int32_t hovered_slot = slot_w > 0.f
+      ? std::clamp(int32_t((ImGui::GetMousePos().x - frame_min.x) / slot_w), 0, max_index)
+      : active_index;
+   const std::optional<std::string>* hovered_reason = is_disabled(hovered_slot) ? &disabled_reasons[size_t(hovered_slot)] : nullptr;
+   CombinedTooltip(labels[size_t(hovered_slot)], slot_truncated[size_t(hovered_slot)], hovered_reason ? std::string_view(**hovered_reason) : std::string_view());
    return changed;
 }
 

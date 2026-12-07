@@ -70,6 +70,8 @@ bool HasReplacementFile(uint32_t hash);
 
 // Presenting thread: every device's store compiles what changed (from the cache when it can) and publishes at a later present
 void Reload();
+// Any thread: true while an async shader build/reload is currently running
+bool IsCompiling();
 // Presenting thread: replaced shaders back to the game's, their objects kept for Load()
 void Unload();
 // Presenting thread: replaced shaders on again, and a reload

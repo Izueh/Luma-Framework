@@ -53,6 +53,70 @@ DeviceTable<std::shared_ptr<Store>> device_stores;
 std::mutex stores_mutex;
 std::vector<std::weak_ptr<Store>> stores;
 std::weak_ptr<Store> shown;
+std::atomic<uint32_t> active_builds = 0;
+
+struct FileStamp
+{
+   std::filesystem::path path;
+   std::filesystem::file_time_type write_time{};
+   uintmax_t size = 0;
+};
+
+struct CompiledCacheEntry
+{
+   std::shared_ptr<const CompiledShader> compiled;
+   std::string messages;
+   std::vector<FileStamp> dependencies;
+};
+
+// In-memory dependency-stamped shader cache so unchanged files skip preprocessing and disk cache on Reload()
+std::mutex compiled_cache_mutex;
+std::unordered_map<std::string, CompiledCacheEntry> compiled_cache;
+
+std::string MakeCompiledCacheKey(Api build_api, std::string_view file, std::string_view target, std::string_view entry, std::span<const Compiler::Define> defines)
+{
+   std::string key = std::format("{}|{}|{}|{}", int(build_api), file, target, entry);
+   for (const Compiler::Define& define : defines)
+   {
+      key.push_back('|');
+      key.append(define.name);
+      key.push_back('=');
+      key.append(define.value);
+   }
+   return key;
+}
+
+std::vector<FileStamp> SnapshotDependencies(std::span<const std::filesystem::path> paths)
+{
+   std::vector<FileStamp> stamps;
+   stamps.reserve(paths.size());
+   for (const std::filesystem::path& path : paths)
+   {
+      std::error_code ec_time;
+      std::error_code ec_size;
+      const auto write_time = std::filesystem::last_write_time(path, ec_time);
+      const auto file_size = std::filesystem::file_size(path, ec_size);
+      if (!ec_time && !ec_size)
+         stamps.push_back({path, write_time, file_size});
+   }
+   return stamps;
+}
+
+bool DependenciesUnchanged(std::span<const FileStamp> stamps)
+{
+   if (stamps.empty())
+      return false;
+   for (const FileStamp& stamp : stamps)
+   {
+      std::error_code ec_time;
+      std::error_code ec_size;
+      const auto write_time = std::filesystem::last_write_time(stamp.path, ec_time);
+      const auto file_size = std::filesystem::file_size(stamp.path, ec_size);
+      if (ec_time || ec_size || write_time != stamp.write_time || file_size != stamp.size)
+         return false;
+   }
+   return true;
+}
 
 struct Build
 {
@@ -135,6 +199,15 @@ Result Compile(std::span<const std::filesystem::path> roots, std::string_view fi
       info.failed++;
       return {nullptr, std::format("target {} is DXIL (Shader Model 6), which {} doesn't support: the game's shader runs", declared, GetName(build_api)), true};
    }
+   const std::string cache_key = MakeCompiledCacheKey(build_api, file, target, entry, defines);
+   {
+      std::scoped_lock lock(compiled_cache_mutex);
+      if (const auto it = compiled_cache.find(cache_key); it != compiled_cache.end() && DependenciesUnchanged(it->second.dependencies))
+      {
+         info.cached++;
+         return {it->second.compiled, it->second.messages, false};
+      }
+   }
    const Compiler::Preprocessed preprocessed = Compiler::Preprocess(roots, file, defines, target);
    if (preprocessed.failed)
    {
@@ -145,7 +218,14 @@ Result Compile(std::span<const std::filesystem::path> roots, std::string_view fi
    if (std::optional<Bytecode> cached = Cache::ReadShader(key))
    {
       info.cached++;
-      return {MakeCompiledShader(std::move(*cached))};
+      auto compiled_shader = MakeCompiledShader(std::move(*cached));
+      std::vector<FileStamp> stamps = SnapshotDependencies(preprocessed.dependencies);
+      if (!stamps.empty())
+      {
+         std::scoped_lock lock(compiled_cache_mutex);
+         compiled_cache.insert_or_assign(cache_key, CompiledCacheEntry{compiled_shader, {}, std::move(stamps)});
+      }
+      return {std::move(compiled_shader)};
    }
    Compiler::Compiled compiled = Compiler::Compile(roots, file, defines, target, entry);
    if (compiled.failed)
@@ -155,7 +235,14 @@ Result Compile(std::span<const std::filesystem::path> roots, std::string_view fi
    }
    info.compiled++;
    Cache::WriteShader(key, compiled.bytecode);
-   return {MakeCompiledShader(std::move(compiled.bytecode)), std::move(compiled.messages)};
+   auto compiled_shader = MakeCompiledShader(std::move(compiled.bytecode));
+   std::vector<FileStamp> stamps = SnapshotDependencies(preprocessed.dependencies);
+   if (!stamps.empty())
+   {
+      std::scoped_lock lock(compiled_cache_mutex);
+      compiled_cache.insert_or_assign(cache_key, CompiledCacheEntry{compiled_shader, compiled.messages, std::move(stamps)});
+   }
+   return {std::move(compiled_shader), std::move(compiled.messages)};
 }
 
 // The log of failures, and of warnings in Development and Test builds
@@ -220,6 +307,7 @@ Build Run(std::vector<Compiler::Define> defines, Api build_api, const std::weak_
       std::string_view entry;
       uint32_t hash_value = 0;
       uint32_t entry_index = 0;
+      uint32_t priority = 0;
       std::vector<Compiler::Define> task_defines;
    };
 
@@ -239,6 +327,9 @@ Build Run(std::vector<Compiler::Define> defines, Api build_api, const std::weak_
          {
             std::vector<Compiler::Define> hash_defines = defines;
             hash_defines.push_back({"_" + hash.text, "1"});
+            uint32_t priority = 0;
+            if (const Database::Shader* shader = Database::Find(hash.value))
+               priority = shader->objects.load(std::memory_order_relaxed) > 0 ? 2 : 1;
             tasks.push_back({
                .is_replacement = true,
                .file_path = file.path,
@@ -246,6 +337,7 @@ Build Run(std::vector<Compiler::Define> defines, Api build_api, const std::weak_
                .target = file.target,
                .entry = "main",
                .hash_value = hash.value,
+               .priority = priority,
                .task_defines = std::move(hash_defines),
             });
          }
@@ -268,10 +360,14 @@ Build Run(std::vector<Compiler::Define> defines, Api build_api, const std::weak_
             .target = declared.target,
             .entry = declared.entry,
             .entry_index = *entry,
+            .priority = 3,
             .task_defines = std::move(shader_defines),
          });
       }
    }
+
+   // Queue custom Luma shaders and currently loaded game shaders first
+   std::ranges::stable_sort(tasks, std::greater<>{}, &Task::priority);
 
    const uint32_t total = uint32_t(tasks.size());
    System::Jobs::SetProgress(0, total);
@@ -474,6 +570,7 @@ void StartBuild(const std::shared_ptr<Store>& shared, BuildMode mode)
       return;
    }
    auto build = std::make_shared<Build>();
+   active_builds.fetch_add(1, std::memory_order_acq_rel);
    System::Jobs::Queue(
       "Compiling shaders",
       [build, defines, api = store.api, weak] {
@@ -482,6 +579,7 @@ void StartBuild(const std::shared_ptr<Store>& shared, BuildMode mode)
             StoreProcessBuild(api, defines, *build);
       },
       [build, compiled_defines = std::move(compiled_defines), weak] {
+         active_builds.fetch_sub(1, std::memory_order_acq_rel);
          const std::shared_ptr<Store> alive = weak.lock();
          return alive ? Publish(alive, std::move(*build), compiled_defines) : System::Jobs::Outcome{};
       });
@@ -654,9 +752,14 @@ bool HasReplacementFile(uint32_t hash)
    return replaced.contains(hash);
 }
 
+bool IsCompiling()
+{
+   return active_builds.load(std::memory_order_acquire) > 0;
+}
+
 void Reload()
 {
-   if (!builds)
+   if (!builds || IsCompiling())
       return;
    ClearProcessBuilds();
    for (const std::shared_ptr<Store>& store : GetStores())

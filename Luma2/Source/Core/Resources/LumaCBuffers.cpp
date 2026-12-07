@@ -138,7 +138,7 @@ void Register()
          .category = "Dev Sliders",
          .visibility = Settings::Visibility::Development,
          .default_value = dev_setting.default_value,
-         .range = Settings::Range{dev_setting.min, dev_setting.max},
+         .range = Settings::Range{dev_setting.min, dev_setting.max, false},
          .source = Settings::Sources::Binding{&(cb_luma_global_settings.*DEV_SETTING_FIELDS[i])},
          .live = true,
          .is_visible = [] { return Game::Registry::HasSupportedApi({Api::D3D11, Api::D3D12}); },

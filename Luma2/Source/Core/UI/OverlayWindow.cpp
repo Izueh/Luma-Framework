@@ -180,8 +180,11 @@ void DrawPendingCompile(const SettingsSection& section)
    if (pending == 0)
       return;
    const std::string text = std::format("{} define{} changed since the shaders were built, applied once they compile", pending, pending == 1 ? "" : "s");
-   if (Widgets::Banner(Tone::Warning, text, "Compile Shaders", "Compiles the shaders with the defines as they are now"))
+   const bool compiling = Shaders::IsCompiling();
+   ImGui::BeginDisabled(compiling);
+   if (Widgets::Banner(Tone::Warning, text, "Compile Shaders", compiling ? "Shader compilation is already running" : "Compiles the shaders with the defines as they are now"))
       Shaders::Reload();
+   ImGui::EndDisabled();
 }
 
 // Super resolution and frame generation status

@@ -186,7 +186,7 @@ const Library& GetLibrary()
    return library;
 }
 
-std::optional<std::string> ReadFile(std::span<const std::filesystem::path> roots, std::string_view file)
+std::optional<std::string> ReadFile(std::span<const std::filesystem::path> roots, std::string_view file, std::filesystem::path* resolved = nullptr)
 {
    const std::filesystem::path path = System::Paths::Find(roots, std::filesystem::path(std::u8string(file.begin(), file.end())));
    if (path.empty())
@@ -194,6 +194,8 @@ std::optional<std::string> ReadFile(std::span<const std::filesystem::path> roots
    std::ifstream stream(path, std::ios::binary);
    if (!stream)
       return std::nullopt;
+   if (resolved)
+      *resolved = path;
    return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
 }
 
@@ -201,14 +203,18 @@ std::optional<std::string> ReadFile(std::span<const std::filesystem::path> roots
 struct Include final : ID3DInclude
 {
    std::span<const std::filesystem::path> roots;
+   std::vector<std::filesystem::path> dependencies;
 
    explicit Include(std::span<const std::filesystem::path> roots_) : roots(roots_) {}
 
    HRESULT STDMETHODCALLTYPE Open(D3D_INCLUDE_TYPE, LPCSTR name, LPCVOID, LPCVOID* data, UINT* size) override
    {
-      const std::optional<std::string> text = ReadFile(roots, name);
+      std::filesystem::path resolved;
+      const std::optional<std::string> text = ReadFile(roots, name, &resolved);
       if (!text)
          return E_FAIL;
+      if (!resolved.empty() && !std::ranges::contains(dependencies, resolved))
+         dependencies.push_back(std::move(resolved));
       char* copy = static_cast<char*>(std::malloc(text->size() + 1));
       std::memcpy(copy, text->c_str(), text->size() + 1);
       *data = copy;
@@ -288,6 +294,7 @@ struct DxcInclude final : IDxcIncludeHandler
 {
    IDxcUtils* utils = nullptr;
    std::span<const std::filesystem::path> roots;
+   std::vector<std::filesystem::path> dependencies;
 
    DxcInclude(IDxcUtils* utils_, std::span<const std::filesystem::path> roots_) : utils(utils_), roots(roots_) {}
 
@@ -314,9 +321,12 @@ struct DxcInclude final : IDxcIncludeHandler
       std::ranges::replace(normalized, '\\', '/');
       while (normalized.starts_with("./"))
          normalized.erase(0, 2);
-      const std::optional<std::string> text = ReadFile(roots, normalized);
+      std::filesystem::path resolved;
+      const std::optional<std::string> text = ReadFile(roots, normalized, &resolved);
       if (!text)
          return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+      if (!resolved.empty() && !std::ranges::contains(dependencies, resolved))
+         dependencies.push_back(std::move(resolved));
       ComPtr<IDxcBlobEncoding> blob;
       const HRESULT hr = utils->CreateBlob(text->data(), UINT32(text->size()), DXC_CP_UTF8, &blob);
       if (FAILED(hr))
@@ -378,7 +388,7 @@ Preprocessed PreprocessDxc(std::span<const std::filesystem::path> roots, std::st
       return {{}, std::format("DXC preprocess failed (0x{:08X})", uint32_t(call_hr)), true};
    HRESULT status = E_FAIL;
    result->GetStatus(&status);
-   return {GetDxcText(result.Get(), DXC_OUT_HLSL), GetDxcText(result.Get(), DXC_OUT_ERRORS), FAILED(status)};
+   return {GetDxcText(result.Get(), DXC_OUT_HLSL), GetDxcText(result.Get(), DXC_OUT_ERRORS), FAILED(status), std::move(include.dependencies)};
 }
 
 Compiled CompileDxc(std::span<const std::filesystem::path> roots, std::string_view file, std::span<const Define> defines, std::string_view target,
@@ -524,7 +534,7 @@ Preprocessed Preprocess(std::span<const std::filesystem::path> roots, std::strin
    ComPtr<ID3DBlob> text;
    ComPtr<ID3DBlob> messages;
    const HRESULT result = fxc.preprocess(source.data(), source.size(), name.c_str(), macros.data(), &include, &text, &messages);
-   return {GetText(text.Get()), GetText(messages.Get()), FAILED(result)};
+   return {GetText(text.Get()), GetText(messages.Get()), FAILED(result), std::move(include.dependencies)};
 }
 
 Compiled Compile(std::span<const std::filesystem::path> roots, std::string_view file, std::span<const Define> defines, std::string_view target,
