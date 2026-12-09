@@ -230,6 +230,13 @@ void Request(uint32_t hash, std::string_view tag, Bytecode bytecode)
       System::Jobs::Priority::Low);
 }
 
+std::filesystem::path FindSourceFile(std::string_view file)
+{
+   if (file.empty())
+      return {};
+   return System::Paths::Find(System::Paths::GetShaderRoots(), std::filesystem::path(std::u8string(file.begin(), file.end())));
+}
+
 std::optional<std::string> ReadReplacementSource(std::string_view file, bool inline_includes)
 {
    if (file.empty())
@@ -243,7 +250,7 @@ std::optional<std::string> ReadReplacementSource(std::string_view file, bool inl
          return preprocessed.text;
       return preprocessed.messages.empty() ? std::nullopt : std::optional(preprocessed.messages);
    }
-   const std::filesystem::path found = System::Paths::Find(roots, std::filesystem::path(std::u8string(file.begin(), file.end())));
+   const std::filesystem::path found = FindSourceFile(file);
    if (found.empty())
       return std::nullopt;
    return ReadTextFile(found);

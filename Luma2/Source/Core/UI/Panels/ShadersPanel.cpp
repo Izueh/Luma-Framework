@@ -70,6 +70,8 @@ void DrawSourceViewer(std::string_view file)
    if (file.empty())
       return;
    bool toggled = inline_includes;
+   Widgets::SourceFileButton(Shaders::Decompiler::FindSourceFile(file));
+   ImGui::SameLine();
    if (Widgets::FilterChip("Inline Includes", toggled, "Runs the HLSL preprocessor so #include headers are expanded inline"))
       inline_includes = toggled;
    ImGui::SameLine();

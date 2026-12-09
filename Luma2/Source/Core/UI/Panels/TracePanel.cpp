@@ -22,6 +22,7 @@
 
 #include "Notifications/Notifications.hpp"
 #include "Resources/ResourceChains.hpp"
+#include "Resources/ResourceDatabase.hpp"
 #include "Shaders/ShaderCompiler.hpp"
 #include "Shaders/ShaderDatabase.hpp"
 #include "Shaders/ShaderDecompiler.hpp"
@@ -35,6 +36,7 @@
 #include "UI/Style.hpp"
 #include "UI/Widgets.hpp"
 #include "Utils/Format.hpp"
+#include "Utils/Hash.hpp"
 
 namespace Luma {
 namespace UI {
@@ -705,6 +707,11 @@ void DrawShader(const Trace::Capture::Shader& shader)
    if (!shader.luma_shader.empty())
    {
       Widgets::Text(std::format("Luma's \"{}\"", shader.luma_shader), Tone::Injected);
+      if (const std::optional<uint32_t> entry = Resources::Database::Find(Utils::Hash::Name(shader.luma_shader)))
+      {
+         ImGui::SameLine();
+         Widgets::SourceFileButton(Shaders::Decompiler::FindSourceFile(Resources::Database::Get(*entry).file));
+      }
       ImGui::PopID();
       return;
    }
@@ -1293,6 +1300,8 @@ void DrawHlslTab(const Event& event)
       Widgets::Property("File", replacement->file);
       if (!replacement->messages.empty())
          Widgets::Code(replacement->messages);
+      Widgets::SourceFileButton(Shaders::Decompiler::FindSourceFile(replacement->file));
+      ImGui::SameLine();
       bool toggled = hlsl_inline_includes;
       if (Widgets::FilterChip("Inline Includes", toggled, "Expands #include directives with active shader defines"))
          hlsl_inline_includes = toggled;

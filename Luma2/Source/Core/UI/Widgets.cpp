@@ -10,6 +10,9 @@
 #include <variant>
 #include <vector>
 
+#include <Windows.h>
+#include <shellapi.h>
+
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
 
@@ -19,6 +22,7 @@
 #include "UI/Icons.hpp"
 #include "UI/OverlayInput.hpp"
 #include "UI/Style.hpp"
+#include "Utils/Strings.hpp"
 
 namespace Luma {
 namespace UI {
@@ -569,6 +573,29 @@ bool Link(std::string_view label, std::string_view url)
          platform.Platform_OpenInShellFn(ImGui::GetCurrentContext(), address.c_str());
    }
    return clicked;
+}
+
+void SourceFileButton(const std::filesystem::path& path)
+{
+   ImGui::BeginDisabled(path.empty());
+   if (Button("Open", ButtonKind::Secondary, "Opens the source file for editing"))
+   {
+      INT_PTR result = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+      if (result == SE_ERR_NOASSOC)
+      {
+         wchar_t system_directory[MAX_PATH];
+         const UINT count = GetSystemDirectoryW(system_directory, MAX_PATH);
+         if (count > 0 && count < MAX_PATH)
+         {
+            const std::filesystem::path notepad = std::filesystem::path(system_directory) / L"notepad.exe";
+            const std::wstring argument = L"\"" + path.native() + L"\"";
+            result = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", notepad.c_str(), argument.c_str(), nullptr, SW_SHOWNORMAL));
+         }
+      }
+      if (result <= 32)
+         Notifications::Post(Notifications::Kind::Error, std::format("Couldn't open {}.", Utils::Strings::ToUtf8(path)));
+   }
+   ImGui::EndDisabled();
 }
 
 float WrapSameLine(float line_used, float width)

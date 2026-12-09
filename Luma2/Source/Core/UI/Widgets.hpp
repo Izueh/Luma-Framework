@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <span>
@@ -71,6 +72,8 @@ float GetLinkWidth(std::string_view label, std::string_view url);
 // A button opening `url` in the browser, with the service's mark in its color (Ko-fi, Buy Me a Coffee, Discord, GitHub) or a
 // generic link icon
 bool Link(std::string_view label, std::string_view url);
+// Opens an existing source file in its associated app, or in Notepad.
+void SourceFileButton(const std::filesystem::path& path);
 // Lays the next item out on the same line if `width` still fits, otherwise on the next one. Returns the item's width.
 float WrapSameLine(float line_used, float width);
 

@@ -2,6 +2,7 @@
 
 #if DEVELOPMENT
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -34,7 +35,9 @@ struct Result
 Result GetResult(uint32_t hash, std::string_view tag);
 // Starts async decompilation on System::Jobs if not already cached or running
 void Request(uint32_t hash, std::string_view tag, Bytecode bytecode);
-// Reads a replacement HLSL file from the shader roots (optionally preprocessed with #includes inlined)
+// The source file as Luma resolves it, with the game's root taking precedence over Global's.
+std::filesystem::path FindSourceFile(std::string_view file);
+// Reads an HLSL file from the shader roots (optionally preprocessed with #includes inlined).
 std::optional<std::string> ReadReplacementSource(std::string_view file, bool inline_includes);
 } // namespace Decompiler
 } // namespace Shaders
