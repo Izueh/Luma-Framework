@@ -2,9 +2,9 @@ version: 2
 # D3D12: Luma sets LUMA_SPACE to its register space, and the patched shader becomes SM5.1 to name it. D3D11 keeps SM5.0.
 upgrade_to_sm51: auto
 # Layer independent stochastic transparency (ported from the FF7 Rebirth recipe): the opacity mask gates read the FAST noise once,
-# at an X/Y/slice offset that a hash of a coarse cell of the pixel's position picks, so overlapping layers (hair cards) get
-# independent thresholds instead of the same pattern. The hash only depends on SV_Position and the View buffer, so the passes that
-# carry the same gate make the same coverage decision. Constant fade gates (cb0[2].x) keep the screen-space FAST read, as in Rebirth.
+# at an X/Y/slice offset picked by a hash of the pixel's position cell and the game's mesh-supplied phase when present.
+# The phase distinguishes nearby shells even when the position cell is shared. Passes using the same inputs make the same coverage
+# decision. Fades, fixed alpha cutoffs and UV or material selection keep the screen-space FAST path.
 # material_noise_mode: 0 = screen-space FAST; 1 = FAST + per-layer offset on opacity gates.
 # material_hash_source: 0 = view depth (bits of the device depth, cells of material_layer_depth_shift); 1 = world position.
 # material_layer_cell_size: world units (cm) of a world cell. material_layer_depth_shift: device depth bits dropped, 23 minus the
@@ -38,11 +38,8 @@ meta:
       tooltip: The device depth bits dropped for the depth hash (layer hash source 0). Higher gives larger cells.
       visibility: development
 steps:
-  # Step 1: Replace the z-computation chain (ishl→iadd→ftoi→and) with
-  #         a mov of the frame counter (cb1[139].y) into z + a new and
-  #         (mask 127,127,31) that matches the 128x128x32 STBN array.
-  #         Family A/B (dither discard / hair): the temporal sample counter
-  #         is summed via iadd; only the trailing AND is rewritten here.
+  # Use the full 128x128x64 FAST cycle. The game's frame counter advances past the eight-sample TAA sequence.
+  # In the phased variant, replace only the AND and leave the phase addition available to the opacity rules.
   - kind: apply_rule
     name: fix_dither
     rewrite_mode: replace_range
@@ -66,11 +63,34 @@ steps:
         - opcode: and
           operands:
             - type: temp
+              indices: [{capture: noise_coord_reg}]
               capture: noise_coord_dest
             - type: temp
+              indices: [{capture: noise_coord_input_reg}]
               capture: noise_coord_src
             - type: immediate32
               immediates_u32: [63, 63, 63, 0]
+        - &noise_mip
+          opcode: mov
+          operands:
+            - type: temp
+              indices: [{match_capture: noise_coord_reg}]
+              components: {selection_mode: mask, value: w}
+            - type: immediate32
+              immediates_u32: [0]
+        - &noise_load
+          opcode: ld
+          operands:
+            - type: temp
+              indices: [{capture: noise_value_reg}]
+              capture: ld_dest
+            - type: temp
+              indices: [{match_capture: noise_coord_reg}]
+              capture: ld_coords
+            - type: resource
+              indices: [{immediate_lo: 0}]
+              decl: {dimension: texture3d}
+              capture: ld_resource
       emit:
         - opcode: mov
           operands:
@@ -86,13 +106,11 @@ steps:
               capture: noise_coord_dest
             - type: temp
               capture: noise_coord_src
-            - type: immediate32
-              immediates_u32: [127, 127, 31, 0]
+            - &fast_noise_mask
+              type: immediate32
+              immediates_u32: [127, 127, 63, 0]
 
-  # Step 1b: Same rewrite for the SampleGrad family (ishl→ftoi→and, no iadd
-  #          — the temporal sample counter is not summed there). Covers the
-  #          ~164 SampleGrad shaders (dithered UV-set blend) that the phase
-  #          rule above cannot match.
+  # Step 1b: The phase-free coordinate variant also feeds UV selection and post-processing noise.
   - kind: apply_rule
     name: fix_dither_nophase
     rewrite_mode: replace_range
@@ -115,11 +133,14 @@ steps:
         - opcode: and
           operands:
             - type: temp
+              indices: [{capture: noise_coord_reg}]
               capture: noise_coord_dest
             - type: temp
               capture: noise_coord_src
             - type: immediate32
               immediates_u32: [63, 63, 63, 0]
+        - *noise_mip
+        - *noise_load
       emit:
         - opcode: mov
           operands:
@@ -135,22 +156,127 @@ steps:
               capture: noise_coord_dest
             - type: temp
               capture: noise_coord_src
+            - *fast_noise_mask
+
+  # The low-amplitude color dither at the end of a filter can reuse pixel coordinates computed earlier.
+  # Confirm the signed noise and its multiplication into color before changing only its lookup.
+  - kind: apply_rule
+    name: fix_dither_color
+    required: false
+    condition:
+      not: true
+      or:
+        - is: fix_dither
+        - is: fix_dither_nophase
+    rewrite_mode: replace_range
+    range_start_offset: 0
+    range_end_offset: 1
+    rule:
+      match:
+        - opcode: ishl
+          operands:
+            - type: temp
+              indices: [{capture: color_coord_input_reg}]
+              components: {selection_mode: mask, value: z}
+              capture: color_coord_slice
+            - type: constant_buffer
+              indices: [{any: true}, {immediate_lo: 139}]
+              components: {selection_mode: select, value: z}
+              capture: temporal_samples
             - type: immediate32
-              immediates_u32: [127, 127, 31, 0]
+              immediates_u32: [3]
+        - opcode: and
+          operands:
+            - type: temp
+              indices: [{capture: noise_coord_reg}]
+              capture: noise_coord_dest
+            - type: temp
+              indices: [{match_capture: color_coord_input_reg}]
+              capture: noise_coord_src
+            - type: immediate32
+              immediates_u32: [63, 63, 63, 0]
+        - *noise_mip
+        - *noise_load
+        - opcode: mad
+          operands:
+            - type: temp
+              indices: [{capture: signed_noise_reg}]
+            - type: temp
+              indices: [{match_capture: noise_value_reg}]
+            - type: immediate32
+              immediates_f32: [2.0]
+            - type: immediate32
+              immediates_f32: [-1.0]
+        - opcode: mul
+          operands:
+            - type: temp
+              indices: [{capture: color_delta_reg}]
+            - type: temp
+              indices: [{match_capture: signed_noise_reg}]
+            - type: temp
+              indices: [{capture: color_value_reg}]
+        - opcode: mad
+          operands:
+            - type: temp
+              indices: [{match_capture: color_value_reg}]
+            - type: temp
+              indices: [{match_capture: color_delta_reg}]
+            - type: immediate32
+              immediates_f32: [0.00048828125, 0.00048828125, 0.00048828125, 0.0]
+            - type: temp
+              indices: [{match_capture: color_value_reg}]
+      emit:
+        - opcode: mov
+          operands:
+            - capture: color_coord_slice
+            - capture: temporal_samples
+              components: {selection_mode: select, value: y}
+        - opcode: and
+          operands:
+            - capture: noise_coord_dest
+            - capture: noise_coord_src
+            - *fast_noise_mask
 
   # Step 2: Add a texture2darray resource declaration for the noise texture
   - kind: add_resource
     name: add_fast_noise
     required: true
-    condition:
+    condition: &fast_noise_coords
       or:
         - is: fix_dither
         - is: fix_dither_nophase
+        - is: fix_dither_color
     textures:
       - handle: fast_noise
         reverse_bind: true
         dimension: texture2darray
         space: LUMA_SPACE
+
+  # Redirect the 3D noise load fed by the rewritten coordinates. Other loads in the shader keep their bindings.
+  - kind: apply_rule
+    name: patch_ld
+    required: true
+    condition: *fast_noise_coords
+    rewrite_mode: replace_range
+    range_start_offset: 1
+    range_end_offset: 1
+    rule:
+      match:
+        - *noise_mip
+        - *noise_load
+      emit:
+        - opcode: ld
+          extended_opcodes:
+            - type: resource_dim
+              resource_dim: {dimension: 8, structure_stride: 0}
+            - type: resource_type
+              resource_return_type: [5, 5, 5, 5]
+          operands:
+            - capture: ld_dest
+            - capture: ld_coords
+            - type: resource
+              handle: {name: fast_noise}
+              capture: ld_resource
 
   # Step 2b: Layered dithering. Find the opacity mask gates: the noise load (its .x/.y feed two gates after the threshold mad),
   #          one channel compared against a per-pixel opacity (a temp) and the other against the constant fade cb0[2].x, then
@@ -165,9 +291,8 @@ steps:
     condition: &layered
       and:
         - eq: {lhs: material_noise_mode, rhs: 1}
-        - or:
-            - is: fix_dither
-            - is: fix_dither_nophase
+        - is: patch_ld
+        - {is: fix_dither_color, not: true}
     rule:
       match:
         - &gate_ld
@@ -175,6 +300,7 @@ steps:
           operands:
             - type: temp
               indices: [{capture: gate_noise_reg}]
+            - match_capture: ld_coords
         - &gate_mad
           opcode: mad
         - &gate_opacity_lt
@@ -230,15 +356,128 @@ steps:
         - *gate_and
         - *gate_discard
 
+  # G-buffer opacity can be evaluated later than the noise load. The threshold mad stores fade in .z and opacity in .w
+  # of a different register. Follow the threshold and both comparisons through the discard.
+  - kind: apply_rule
+    name: probe_layer_gate_gbuffer
+    required: false
+    condition: *layered
+    rewrite_mode: none
+    rule:
+      match:
+        - &gbuffer_mad
+          opcode: mad
+          operands:
+            - type: temp
+              indices: [{capture: gbuffer_threshold_reg}]
+              components: {selection_mode: mask, value: zw}
+            - type: temp
+              indices: [{match_capture: noise_value_reg}]
+              components: {selection_mode: swizzle, value: wwwx}
+            - type: immediate32
+              immediates_f32: [0.0, 0.0, 0.99609375, 0.99609375]
+            - type: immediate32
+              immediates_f32: [0.0, 0.0, 0.001953125, 0.001953125]
+        - &gbuffer_fade_lt
+          opcode: lt
+          operands:
+            - type: temp
+              indices: [{capture: gbuffer_fade_reg}]
+            - type: temp
+              indices: [{match_capture: gbuffer_threshold_reg}]
+              components: {selection_mode: select, value: z}
+            - type: constant_buffer
+              indices: [{immediate_lo: 0}, {immediate_lo: 2}]
+              components: {selection_mode: select, value: x}
+        - &gbuffer_opacity_lt
+          opcode: lt
+          operands:
+            - type: temp
+              indices: [{capture: gbuffer_opacity_reg}]
+              capture: gate_dst
+            - type: temp
+              indices: [{match_capture: gbuffer_threshold_reg}]
+              components: {selection_mode: select, value: w}
+            - type: temp
+              capture: gate_opacity
+        - &gbuffer_and
+          opcode: and
+          operands:
+            - type: temp
+              indices: [{capture: gbuffer_discard_reg}]
+            - type: temp
+              indices: [{match_capture: gbuffer_opacity_reg}]
+            - type: temp
+              indices: [{match_capture: gbuffer_fade_reg}]
+        - &gbuffer_discard
+          opcode: discard
+          operands:
+            - type: temp
+              indices: [{match_capture: gbuffer_discard_reg}]
+
   - kind: add_resource
     name: add_layer_temps
     required: true
-    condition:
+    condition: &layer_probed
       or:
         - is: probe_layer_gate_a
         - is: probe_layer_gate_b
         - is: probe_layer_gate_c
+        - is: probe_layer_gate_gbuffer
     temps: [layer_hash, layer_world, layer_coord]
+
+  # Save the phase operand of the original slice addition. The compiler can schedule the mesh phase calculation much
+  # earlier in the shader, so follow what is added to the shifted temporal sample at the noise coordinates.
+  - kind: apply_rule
+    name: save_mesh_phase
+    required: false
+    condition:
+      and:
+        - is: fix_dither
+        - *layer_probed
+    rewrite_mode: replace_range
+    range_start_offset: 1
+    range_end_offset: 1
+    rule:
+      match:
+        - opcode: ishl
+          operands:
+            - type: temp
+              indices: [{capture: phase_temporal_reg}]
+            - match_capture: temporal_samples
+            - type: immediate32
+              immediates_u32: [3]
+        - opcode: iadd
+          operands:
+            - type: temp
+              indices: [{match_capture: noise_coord_input_reg}]
+              components: {selection_mode: mask, value: z}
+              capture: phase_slice
+            - type: temp
+              capture: mesh_phase
+            - type: temp
+              indices: [{match_capture: phase_temporal_reg}]
+              capture: phase_temporal
+        - opcode: ftoi
+          operands: [{}, {match_capture: noise_pixel}]
+        - opcode: mov
+        - opcode: and
+          operands:
+            - match_capture: noise_coord_dest
+            - match_capture: noise_coord_src
+            - *fast_noise_mask
+      emit:
+        - opcode: iadd
+          operands:
+            - capture: phase_slice
+            - capture: mesh_phase
+            - capture: phase_temporal
+        - opcode: mov
+          operands:
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: mask, value: w}
+            - capture: mesh_phase
 
   # Step 2d: The opacity gate reads its own noise: the FAST texel at the pixel offset by the layer hash (the frame's slice offset
   #          too), mapped to a threshold like the game's (x * 255/256 + 1/512). The fade gate keeps the original load. The
@@ -312,8 +551,7 @@ steps:
             - type: temp
               handle: {name: layer_coord}
               components: {selection_mode: swizzle, value: xyzx}
-            - type: immediate32
-              immediates_u32: [127, 127, 31, 0]
+            - *fast_noise_mask
         - &lg_load
           opcode: ld
           extended_opcodes:
@@ -407,8 +645,33 @@ steps:
         - *lg_threshold
         - *lg_gate
 
-  # Step 2e: The layer hash, in place of the marker: layer_hash.xyz = (h, h >> 7, h >> 14), the X/Y/slice offsets, with h a
-  #          murmur3 finalized hash of the cell (the cell's integer coordinates times large primes, xored, plus the golden ratio).
+  - kind: apply_rule
+    name: layer_gate_gbuffer
+    required: false
+    condition: {is: probe_layer_gate_gbuffer}
+    rewrite_mode: replace_range
+    range_start_offset: 2
+    range_end_offset: 2
+    rule:
+      match:
+        - *gbuffer_mad
+        - *gbuffer_fade_lt
+        - *gbuffer_opacity_lt
+        - *gbuffer_and
+        - *gbuffer_discard
+      emit:
+        - *lg_marker
+        - *lg_xy
+        - *lg_z
+        - *lg_w
+        - *lg_offset
+        - *lg_wrap
+        - *lg_load
+        - *lg_threshold
+        - *lg_gate
+
+  # Step 2e: Hash the position cell, mix in the original mesh phase when present, then finalize the hash with Murmur3.
+  #          Split the hash across the X/Y/slice offsets as (h, h >> 7, h >> 14).
   #          World: SV_Position to world (cm) with the View buffer (the register captured as temporal_samples: rows 36-39
   #          SVPositionToTranslatedWorld, row 62 PreViewTranslation, UE 4.18), floor(world / cell size).
   #          Depth: the bits of min(z, 1 - z) of the device depth (proportional to 1 / view depth with either depth direction)
@@ -586,81 +849,15 @@ steps:
               components: {selection_mode: select, value: x}
             - type: immediate32
               immediates_u32: [2654435769]
-        - &fin_shr16a
-          opcode: ushr
+        - &finalizer_marker_emit
+          opcode: mov
           operands:
             - type: temp
-              handle: {name: layer_hash}
-              components: {selection_mode: mask, value: y}
-            - type: temp
-              handle: {name: layer_hash}
-              components: {selection_mode: select, value: x}
-            - type: immediate32
-              immediates_u32: [16]
-        - &fin_xor
-          opcode: xor
-          operands:
-            - type: temp
-              handle: {name: layer_hash}
+              handle: {name: layer_world}
               components: {selection_mode: mask, value: x}
-            - type: temp
-              handle: {name: layer_hash}
-              components: {selection_mode: select, value: x}
-            - type: temp
-              handle: {name: layer_hash}
-              components: {selection_mode: select, value: y}
-        - &fin_mul1
-          opcode: imad
-          operands:
-            - type: temp
-              handle: {name: layer_hash}
-              components: {selection_mode: mask, value: x}
-            - type: temp
-              handle: {name: layer_hash}
-              components: {selection_mode: select, value: x}
             - type: immediate32
-              immediates_u32: [2246822519]
-            - type: immediate32
-              immediates_u32: [0]
-        - &fin_shr13
-          opcode: ushr
-          operands:
-            - type: temp
-              handle: {name: layer_hash}
-              components: {selection_mode: mask, value: y}
-            - type: temp
-              handle: {name: layer_hash}
-              components: {selection_mode: select, value: x}
-            - type: immediate32
-              immediates_u32: [13]
-        - *fin_xor
-        - &fin_mul2
-          opcode: imad
-          operands:
-            - type: temp
-              handle: {name: layer_hash}
-              components: {selection_mode: mask, value: x}
-            - type: temp
-              handle: {name: layer_hash}
-              components: {selection_mode: select, value: x}
-            - type: immediate32
-              immediates_u32: [3266489917]
-            - type: immediate32
-              immediates_u32: [0]
-        - *fin_shr16a
-        - *fin_xor
-        - &fin_offsets
-          opcode: ushr
-          operands:
-            - type: temp
-              handle: {name: layer_hash}
-              components: {selection_mode: mask, value: xyz}
-            - type: temp
-              handle: {name: layer_hash}
-              components: {selection_mode: swizzle, value: xxxx}
-            - type: immediate32
-              immediates_u32: [0, 7, 14, 0]
-  # Depth, and the fallback of the world source when no View buffer was found
+              immediates_u32: [1280658754]
+  # Hash the depth cell if world reconstruction is disabled or its View buffer operands could not be emitted.
   - kind: apply_rule
     name: layer_hash_depth
     required: false
@@ -712,16 +909,117 @@ steps:
               immediates_u32: [1597334677]
             - type: immediate32
               immediates_u32: [2654435769]
-        - *fin_shr16a
-        - *fin_xor
-        - *fin_mul1
-        - *fin_shr13
-        - *fin_xor
-        - *fin_mul2
-        - *fin_shr16a
-        - *fin_xor
-        - *fin_offsets
+        - *finalizer_marker_emit
 
+  # Mix the phase into either position hash before spreading the bits across all three FAST coordinates.
+  - kind: apply_rule
+    name: mix_mesh_phase
+    required: false
+    condition: {is: save_mesh_phase}
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - &finalizer_marker_match
+          opcode: mov
+          operands:
+            - type: temp
+            - type: immediate32
+              immediates_u32: [1280658754]
+      emit:
+        - opcode: imad
+          operands:
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: mask, value: x}
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: select, value: w}
+            - type: immediate32
+              immediates_u32: [668265263]
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: select, value: x}
+        - *finalizer_marker_emit
+  - kind: apply_rule
+    name: finalize_layer_hash
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - *finalizer_marker_match
+      emit:
+        - &fin_shr16a
+          opcode: ushr
+          operands:
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: mask, value: y}
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: select, value: x}
+            - type: immediate32
+              immediates_u32: [16]
+        - &fin_xor
+          opcode: xor
+          operands:
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: mask, value: x}
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: select, value: x}
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: select, value: y}
+        - opcode: imad
+          operands:
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: mask, value: x}
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: select, value: x}
+            - type: immediate32
+              immediates_u32: [2246822519]
+            - type: immediate32
+              immediates_u32: [0]
+        - opcode: ushr
+          operands:
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: mask, value: y}
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: select, value: x}
+            - type: immediate32
+              immediates_u32: [13]
+        - *fin_xor
+        - opcode: imad
+          operands:
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: mask, value: x}
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: select, value: x}
+            - type: immediate32
+              immediates_u32: [3266489917]
+            - type: immediate32
+              immediates_u32: [0]
+        - *fin_shr16a
+        - *fin_xor
+        - opcode: ushr
+          operands:
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: mask, value: xyz}
+            - type: temp
+              handle: {name: layer_hash}
+              components: {selection_mode: swizzle, value: xxxx}
+            - type: immediate32
+              immediates_u32: [0, 7, 14, 0]
   # Step 2f: The hash reads SV_Position.z, which the depth-only passes don't declare (v#.xy): widen the declaration (the input
   #          signature always carries xyzw), keeping its interpolation.
   - kind: apply_rule
@@ -732,6 +1030,7 @@ steps:
         - is: layer_gate_a
         - is: layer_gate_b
         - is: layer_gate_c
+        - is: layer_gate_gbuffer
     rewrite_mode: replace
     rule:
       match:
@@ -772,40 +1071,3 @@ steps:
               capture: layer_position_dcl_centroid
               components: {selection_mode: mask, value: xyzw}
             - capture: layer_position_name_centroid
-
-  # Step 3: Patch the LD instruction to use the new fast_noise binding
-  - kind: apply_rule
-    name: patch_ld
-    required: true
-    condition:
-      or: 
-        - is: fix_dither
-        - is: fix_dither_nophase
-    rewrite_mode: replace
-    rule:
-      match:
-        - opcode: ld
-          operands:
-            - type: temp
-              capture: ld_dest
-            - type: temp
-              capture: ld_coords
-            - type: resource
-              indices:
-                - immediate_lo: 0
-              capture: ld_resource
-      emit:
-        - opcode: ld
-          extended_opcodes:
-            - type: resource_dim
-              resource_dim: {dimension: 8, structure_stride: 0}
-            - type: resource_type
-              resource_return_type: [5, 5, 5, 5]
-          operands:
-            - type: temp
-              capture: ld_dest
-            - type: temp
-              capture: ld_coords
-            - type: resource
-              handle: { name: fast_noise }
-              capture: ld_resource
