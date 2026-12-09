@@ -291,8 +291,8 @@ void Register()
          .category = "Upscaling",
          .visibility = Settings::Visibility::Development,
          .default_value = 0.f,
-         .range = Settings::Range{0.f, 10.f},
-         .format = "%.2f",
+         .range = Settings::Range{0.f, 10.f, false},
+         .format = "%.4f",
          .is_visible = []() { return options.enable && GetRuntimeInfo().active_type != Type::None; },
       },
    };

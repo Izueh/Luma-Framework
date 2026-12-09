@@ -92,7 +92,8 @@ int ComputeJitterPhases(const SettingsData& settings)
    if (settings.render_height == 0)
       return GetDefaultJitterPhases();
    const float ratio = std::max(float(settings.output_height) / float(settings.render_height), 1.f);
-   return int(std::lrintf(float(GetDefaultJitterPhases()) * ratio * ratio));
+   const float raw = std::clamp(float(GetDefaultJitterPhases()) * ratio * ratio, 8.f, 64.f);
+   return 1 << int(std::lround(std::log2(raw)));
 }
 } // namespace DlssCommon
 } // namespace SR

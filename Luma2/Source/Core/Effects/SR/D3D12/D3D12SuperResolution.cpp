@@ -129,6 +129,19 @@ void TransitionIfNeeded(std::vector<D3D12_RESOURCE_BARRIER>& barriers, ID3D12Res
    barrier.Transition = {resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, before, after};
    barriers.push_back(barrier);
 }
+
+void TransitionInputToCompute(std::vector<D3D12_RESOURCE_BARRIER>& barriers, ID3D12Device* device, uint64_t key, ID3D12Resource* resource)
+{
+   if (!resource)
+      return;
+   if (const std::optional<D3D12_RESOURCE_STATES> managed_state = Resources::Database::D3D12::GetActiveManagedState(device, key))
+   {
+      if ((*managed_state & D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) == 0)
+         TransitionIfNeeded(barriers, resource, *managed_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+      return;
+   }
+   TransitionIfNeeded(barriers, resource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+}
 } // namespace
 
 void CreateDeviceObjects(ID3D12Device* device)
@@ -198,19 +211,16 @@ bool Draw(ID3D12GraphicsCommandList* list, const DrawOverrides& overrides)
    if (!inputs.output_color)
       return false;
 
-   // In TAA's graphics draw, SRVs are in PIXEL_SHADER_RESOURCE and RTV0 is in RENDER_TARGET.
+   // In TAA's graphics draw, game SRVs are in PIXEL_SHADER_RESOURCE and RTV0 is in RENDER_TARGET.
    // Compute SR backends require NON_PIXEL_SHADER_RESOURCE for inputs and UNORDERED_ACCESS for output.
    std::vector<D3D12_RESOURCE_BARRIER> pre_barriers;
    pre_barriers.reserve(7);
-   TransitionIfNeeded(pre_barriers, inputs.source_color, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-   TransitionIfNeeded(pre_barriers, inputs.depth_buffer, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-   TransitionIfNeeded(pre_barriers, inputs.motion_vectors, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-   if (inputs.exposure)
-      TransitionIfNeeded(pre_barriers, inputs.exposure, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-   if (inputs.bias_mask)
-      TransitionIfNeeded(pre_barriers, inputs.bias_mask, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-   if (inputs.transparency_alpha)
-      TransitionIfNeeded(pre_barriers, inputs.transparency_alpha, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+   TransitionInputToCompute(pre_barriers, device.Get(), Resources::Database::Sr::COLOR, inputs.source_color);
+   TransitionInputToCompute(pre_barriers, device.Get(), Resources::Database::Scene::DEPTH, inputs.depth_buffer);
+   TransitionInputToCompute(pre_barriers, device.Get(), Resources::Database::Scene::MOTION_VECTORS, inputs.motion_vectors);
+   TransitionInputToCompute(pre_barriers, device.Get(), Resources::Database::Sr::EXPOSURE, inputs.exposure);
+   TransitionInputToCompute(pre_barriers, device.Get(), Resources::Database::Sr::REACTIVE, inputs.bias_mask);
+   TransitionInputToCompute(pre_barriers, device.Get(), Resources::Database::Sr::TRANSPARENCY, inputs.transparency_alpha);
    if (!needs_copy_back)
       TransitionIfNeeded(pre_barriers, final_output, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 

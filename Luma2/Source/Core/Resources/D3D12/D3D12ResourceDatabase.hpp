@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 #include <d3d12.h>
@@ -59,6 +60,7 @@ ID3D12Resource* ReferenceResource(ID3D12GraphicsCommandList* list, uint64_t name
 // Tagged resources take precedence. Managed textures are retained for the list.
 void ReferenceResources(ID3D12GraphicsCommandList* list, ID3D12Device* device, std::span<const uint64_t> names, std::span<ID3D12Resource*> resources);
 D3D12_RESOURCE_STATES GetManagedState(ID3D12Device* device, uint64_t name_hash);
+std::optional<D3D12_RESOURCE_STATES> GetActiveManagedState(ID3D12Device* device, uint64_t name_hash);
 void SetManagedState(ID3D12Device* device, uint64_t name_hash, D3D12_RESOURCE_STATES state);
 
 // Luma bindings

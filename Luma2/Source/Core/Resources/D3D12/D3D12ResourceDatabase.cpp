@@ -1079,6 +1079,19 @@ D3D12_RESOURCE_STATES D3D12::GetManagedState(ID3D12Device* device, uint64_t name
    return device_resources->runtime[*index].managed_state;
 }
 
+std::optional<D3D12_RESOURCE_STATES> D3D12::GetActiveManagedState(ID3D12Device* device, uint64_t name_hash)
+{
+   DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device);
+   const std::optional<uint32_t> index = Find(name_hash);
+   if (!device_resources || !index || *index >= device_resources->runtime.size())
+      return std::nullopt;
+   std::scoped_lock lock(device_resources->mutex);
+   const RuntimeSlot& slot = device_resources->runtime[*index];
+   if (slot.tagged || !slot.managed.object)
+      return std::nullopt;
+   return slot.managed_state;
+}
+
 void D3D12::SetManagedState(ID3D12Device* device, uint64_t name_hash, D3D12_RESOURCE_STATES state)
 {
    DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device);
