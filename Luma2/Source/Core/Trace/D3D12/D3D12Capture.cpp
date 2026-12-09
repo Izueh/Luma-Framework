@@ -103,9 +103,9 @@ constexpr uint32_t MAX_DECLARED_REGISTERS = 1024;
 std::mutex tracked_mutex;
 std::optional<TrackedReading> tracked_reading;
 
-ListState* GetState(ID3D12GraphicsCommandList* list)
+ListState* GetState(ID3D12GraphicsCommandList* command_list)
 {
-   return Hooks::Lifetime::GetOrCreateStateCached<ListState>(list);
+   return Hooks::Lifetime::GetOrCreateStateCached<ListState>(command_list);
 }
 
 Resource DescribeResource(ID3D12Resource* resource, uint64_t expected_id)
@@ -539,7 +539,7 @@ void AddViews(Event& event, const ListState& state, bool compute, ShaderStage st
 }
 
 // Render targets, blend, depth, rasterizer from the pipeline's desc; viewports, topology from the list
-void AddOutputState(Event& event, ID3D12GraphicsCommandList* list, ListState& state, const Shaders::Database::D3D12::Pipeline* pipeline)
+void AddOutputState(Event& event, ID3D12GraphicsCommandList* command_list, ListState& state, const Shaders::Database::D3D12::Pipeline* pipeline)
 {
    std::optional<Shaders::Database::D3D12::GraphicsState> graphics;
    if (pipeline && pipeline->desc)
@@ -585,7 +585,7 @@ void AddOutputState(Event& event, ID3D12GraphicsCommandList* list, ListState& st
       event.viewports.push_back({viewport.TopLeftX, viewport.TopLeftY, viewport.Width, viewport.Height, viewport.MinDepth, viewport.MaxDepth});
    for (const D3D12_RECT& rect : state.scissor_rects)
       event.scissor_rects.push_back({rect.left, rect.top, rect.right, rect.bottom});
-   if (const std::optional<Resources::Mirrors::D3D12::ListScalingSnapshot> scaling = Resources::Mirrors::D3D12::GetListScalingSnapshot(list))
+   if (const std::optional<Resources::Mirrors::D3D12::ListScalingSnapshot> scaling = Resources::Mirrors::D3D12::GetListScalingSnapshot(command_list))
    {
       event.viewports_scaled = scaling->viewports_scaled;
       if (scaling->viewports_scaled)
@@ -630,18 +630,18 @@ void AddLumaBindings(Event& event, ShaderStage stage, const Shaders::CompiledSha
    }
 }
 
-Recording BeginGameCall(ID3D12GraphicsCommandList* list, EventType type, Shaders::StageSet stages)
+Recording BeginGameCall(ID3D12GraphicsCommandList* command_list, EventType type, Shaders::StageSet stages)
 {
-   Recording recording = {.event = {.type = type}, .list = list};
+   Recording recording = {.event = {.type = type}, .command_list = command_list};
    Event& event = recording.event;
    event.thread = GetCurrentThreadId();
-   ListState* state = GetState(list);
+   ListState* state = GetState(command_list);
    if (!state)
       return recording;
    const bool compute = type == EventType::Dispatch;
-   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(list);
+   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(command_list);
    Microsoft::WRL::ComPtr<ID3D12Device> device;
-   list->GetDevice(IID_PPV_ARGS(&device));
+   command_list->GetDevice(IID_PPV_ARGS(&device));
    const std::shared_ptr<Shaders::Store> store = Shaders::GetStore(device.Get());
    ShaderStage main_stage = compute ? ShaderStage::Compute : ShaderStage::Vertex;
    for (uint32_t index = 0; index <= uint32_t(ShaderStage::Compute); index++)
@@ -668,7 +668,7 @@ Recording BeginGameCall(ID3D12GraphicsCommandList* list, EventType type, Shaders
    const Shaders::Database::Shader* main_shader = bound.tracked ? bound.tracked->shaders[size_t(main_stage)] : nullptr;
    AddViews(event, *state, compute, main_stage, main_shader);
    if (!compute)
-      AddOutputState(event, list, *state, bound.tracked);
+      AddOutputState(event, command_list, *state, bound.tracked);
    if (bound.built)
    {
       for (size_t stage = 0; stage < bound.built->compiled.size(); stage++)
@@ -694,9 +694,9 @@ std::vector<RootArgument>& GetArguments(ListState& state, bool compute, UINT ind
    return arguments;
 }
 
-void AddResourceEvent(ID3D12GraphicsCommandList* list, Event event)
+void AddResourceEvent(ID3D12GraphicsCommandList* command_list, Event event)
 {
-   if (ListState* state = GetState(list))
+   if (ListState* state = GetState(command_list))
    {
       event.thread = GetCurrentThreadId();
       state->events.push_back(std::move(event));
@@ -705,15 +705,15 @@ void AddResourceEvent(ID3D12GraphicsCommandList* list, Event event)
 } // namespace
 
 // Command-list state recording
-void RecordReset(ID3D12GraphicsCommandList* list)
+void RecordReset(ID3D12GraphicsCommandList* command_list)
 {
-   if (ListState* state = GetState(list))
+   if (ListState* state = GetState(command_list))
       *state = {};
 }
 
-void RecordClearState(ID3D12GraphicsCommandList* list)
+void RecordClearState(ID3D12GraphicsCommandList* command_list)
 {
-   if (ListState* state = GetState(list))
+   if (ListState* state = GetState(command_list))
    {
       std::vector<Event> events = std::move(state->events);
       std::vector<std::pair<ID3D12Resource*, D3D12_RESOURCE_STATES>> resource_states = std::move(state->resource_states);
@@ -723,9 +723,9 @@ void RecordClearState(ID3D12GraphicsCommandList* list)
    }
 }
 
-void RecordRootSignature(ID3D12GraphicsCommandList* list, bool compute, ID3D12RootSignature* root_signature)
+void RecordRootSignature(ID3D12GraphicsCommandList* command_list, bool compute, ID3D12RootSignature* root_signature)
 {
-   ListState* state = GetState(list);
+   ListState* state = GetState(command_list);
    if (!state || state->signatures[compute] == root_signature)
       return;
    // Another signature: the arguments set before are gone
@@ -734,10 +734,10 @@ void RecordRootSignature(ID3D12GraphicsCommandList* list, bool compute, ID3D12Ro
    state->arguments[compute].assign(state->layouts[compute] ? state->layouts[compute]->parameters.size() : 0, {});
 }
 
-void RecordRenderTargets(ID3D12GraphicsCommandList* list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* render_targets, BOOL single_range,
+void RecordRenderTargets(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* render_targets, BOOL single_range,
    const D3D12_CPU_DESCRIPTOR_HANDLE* depth_stencil)
 {
-   ListState* state = GetState(list);
+   ListState* state = GetState(command_list);
    if (!state)
       return;
    state->render_targets.clear();
@@ -746,7 +746,7 @@ void RecordRenderTargets(ID3D12GraphicsCommandList* list, UINT count, const D3D1
       if (single_range && !state->render_target_increment)
       {
          Microsoft::WRL::ComPtr<ID3D12Device> device;
-         if (SUCCEEDED(list->GetDevice(IID_PPV_ARGS(&device))))
+         if (SUCCEEDED(command_list->GetDevice(IID_PPV_ARGS(&device))))
             state->render_target_increment = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
       }
       for (UINT i = 0; i < count; i++)
@@ -755,21 +755,21 @@ void RecordRenderTargets(ID3D12GraphicsCommandList* list, UINT count, const D3D1
    state->depth_stencil = depth_stencil ? std::optional(*depth_stencil) : std::nullopt;
 }
 
-void RecordRootTable(ID3D12GraphicsCommandList* list, bool compute, UINT index, D3D12_GPU_DESCRIPTOR_HANDLE table)
+void RecordRootTable(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_DESCRIPTOR_HANDLE table)
 {
-   if (ListState* state = GetState(list))
+   if (ListState* state = GetState(command_list))
       GetArguments(*state, compute, index)[index] = {RootArgument::Type::Table, table.ptr};
 }
 
-void RecordRootDescriptor(ID3D12GraphicsCommandList* list, bool compute, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address)
+void RecordRootDescriptor(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address)
 {
-   if (ListState* state = GetState(list))
+   if (ListState* state = GetState(command_list))
       GetArguments(*state, compute, index)[index] = {RootArgument::Type::Descriptor, address};
 }
 
-void RecordRootConstants(ID3D12GraphicsCommandList* list, bool compute, UINT index, UINT count, const void* values, UINT offset)
+void RecordRootConstants(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, UINT count, const void* values, UINT offset)
 {
-   ListState* state = GetState(list);
+   ListState* state = GetState(command_list);
    if (!state || !values)
       return;
    RootArgument& argument = GetArguments(*state, compute, index)[index];
@@ -779,39 +779,39 @@ void RecordRootConstants(ID3D12GraphicsCommandList* list, bool compute, UINT ind
    std::memcpy(argument.constants.data() + offset, values, size_t(count) * 4);
 }
 
-void RecordViewports(ID3D12GraphicsCommandList* list, UINT count, const D3D12_VIEWPORT* viewports)
+void RecordViewports(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_VIEWPORT* viewports)
 {
-   if (ListState* state = GetState(list))
+   if (ListState* state = GetState(command_list))
       state->viewports.assign(viewports, viewports + (viewports ? count : 0));
 }
 
-void RecordScissorRects(ID3D12GraphicsCommandList* list, UINT count, const D3D12_RECT* rects)
+void RecordScissorRects(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_RECT* rects)
 {
-   if (ListState* state = GetState(list))
+   if (ListState* state = GetState(command_list))
       state->scissor_rects.assign(rects, rects + (rects ? count : 0));
 }
 
-void RecordTopology(ID3D12GraphicsCommandList* list, D3D12_PRIMITIVE_TOPOLOGY topology)
+void RecordTopology(ID3D12GraphicsCommandList* command_list, D3D12_PRIMITIVE_TOPOLOGY topology)
 {
-   if (ListState* state = GetState(list))
+   if (ListState* state = GetState(command_list))
       state->topology = topology;
 }
 
-void RecordBlendFactor(ID3D12GraphicsCommandList* list, const FLOAT factor[4])
+void RecordBlendFactor(ID3D12GraphicsCommandList* command_list, const FLOAT factor[4])
 {
-   if (ListState* state = GetState(list))
+   if (ListState* state = GetState(command_list))
       state->blend_factor = factor ? std::array<float, 4>{factor[0], factor[1], factor[2], factor[3]} : std::array<float, 4>{1.f, 1.f, 1.f, 1.f};
 }
 
-void RecordStencilRef(ID3D12GraphicsCommandList* list, UINT stencil_ref)
+void RecordStencilRef(ID3D12GraphicsCommandList* command_list, UINT stencil_ref)
 {
-   if (ListState* state = GetState(list))
+   if (ListState* state = GetState(command_list))
       state->stencil_ref = stencil_ref;
 }
 
-void RecordBarrier(ID3D12GraphicsCommandList* list, UINT count, const D3D12_RESOURCE_BARRIER* barriers)
+void RecordBarrier(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_RESOURCE_BARRIER* barriers)
 {
-   ListState* state = GetState(list);
+   ListState* state = GetState(command_list);
    if (!state || !barriers)
       return;
    for (UINT i = 0; i < count; i++)
@@ -829,10 +829,10 @@ void RecordBarrier(ID3D12GraphicsCommandList* list, UINT count, const D3D12_RESO
 }
 
 // Event capture
-Recording BeginDraw(ID3D12GraphicsCommandList* list, const Game::D3D12::DrawCall& draw)
+Recording BeginDraw(ID3D12GraphicsCommandList* command_list, const Game::D3D12::DrawCall& draw)
 {
    using Game::D3D12::DrawFunction;
-   Recording recording = BeginGameCall(list, EventType::Draw, Shaders::GRAPHICS_STAGES);
+   Recording recording = BeginGameCall(command_list, EventType::Draw, Shaders::GRAPHICS_STAGES);
    Event& event = recording.event;
    constexpr std::array<std::string_view, 4> NAMES = {"DrawInstanced", "DrawIndexedInstanced", "DispatchMesh", "ExecuteIndirect"};
    event.name = NAMES[size_t(draw.function)];
@@ -849,9 +849,9 @@ Recording BeginDraw(ID3D12GraphicsCommandList* list, const Game::D3D12::DrawCall
    return recording;
 }
 
-Recording BeginDispatch(ID3D12GraphicsCommandList* list, const Game::D3D12::DispatchCall& dispatch)
+Recording BeginDispatch(ID3D12GraphicsCommandList* command_list, const Game::D3D12::DispatchCall& dispatch)
 {
-   Recording recording = BeginGameCall(list, EventType::Dispatch, Shaders::COMPUTE_STAGES);
+   Recording recording = BeginGameCall(command_list, EventType::Dispatch, Shaders::COMPUTE_STAGES);
    recording.event.name = dispatch.indirect_call ? "ExecuteIndirect" : "Dispatch";
    recording.event.dispatch = {dispatch.x, dispatch.y, dispatch.z};
    if (dispatch.indirect_call)
@@ -862,15 +862,15 @@ Recording BeginDispatch(ID3D12GraphicsCommandList* list, const Game::D3D12::Disp
 void End(Recording recording, Outcome outcome)
 {
    recording.event.outcome = outcome;
-   if (ListState* state = GetState(recording.list))
+   if (ListState* state = GetState(recording.command_list))
       state->events.push_back(std::move(recording.event));
 }
 
-void AddFullscreenPass(ID3D12GraphicsCommandList* list, uint32_t vertex_entry, const Shaders::CompiledShader& vertex_shader, uint32_t pixel_entry,
+void AddFullscreenPass(ID3D12GraphicsCommandList* command_list, uint32_t vertex_entry, const Shaders::CompiledShader& vertex_shader, uint32_t pixel_entry,
    const Shaders::CompiledShader& pixel_shader, ID3D12Resource* target, DXGI_FORMAT format, const D3D12_VIEWPORT& viewport, const D3D12_RECT& scissor,
    ID3D12Resource* second_target, DXGI_FORMAT second_format)
 {
-   ListState* state = GetState(list);
+   ListState* state = GetState(command_list);
    if (!state)
       return;
    Event event = {.type = EventType::LumaPass,
@@ -912,7 +912,7 @@ void AddFullscreenPass(ID3D12GraphicsCommandList* list, uint32_t vertex_entry, c
             continue;
          if (const std::optional<uint32_t> buffer_entry = Resources::Database::Find(Utils::Hash::Name(buffer.luma_name)))
          {
-            const std::span<const std::byte> bytes = Resources::Database::D3D12::GetBoundCbuffer(list, stage, *buffer_entry);
+            const std::span<const std::byte> bytes = Resources::Database::D3D12::GetBoundCbuffer(command_list, stage, *buffer_entry);
             buffer.contents.assign(bytes.begin(), bytes.end());
          }
       }
@@ -922,7 +922,7 @@ void AddFullscreenPass(ID3D12GraphicsCommandList* list, uint32_t vertex_entry, c
    state->events.push_back(std::move(event));
 }
 
-void AddCopy(ID3D12GraphicsCommandList* list, std::string_view name, ID3D12Resource* destination, ID3D12Resource* source, const Copy& copy)
+void AddCopy(ID3D12GraphicsCommandList* command_list, std::string_view name, ID3D12Resource* destination, ID3D12Resource* source, const Copy& copy)
 {
    Event event = {.type = EventType::Copy, .name = std::string(name)};
    if (source)
@@ -930,32 +930,32 @@ void AddCopy(ID3D12GraphicsCommandList* list, std::string_view name, ID3D12Resou
    if (destination)
       event.target = DescribeResource(destination, 0);
    event.copy = copy;
-   AddResourceEvent(list, std::move(event));
+   AddResourceEvent(command_list, std::move(event));
 }
 
-void AddClear(ID3D12GraphicsCommandList* list, std::string_view name, ID3D12Resource* resource, const std::array<float, 4>& values)
+void AddClear(ID3D12GraphicsCommandList* command_list, std::string_view name, ID3D12Resource* resource, const std::array<float, 4>& values)
 {
    Event event = {.type = EventType::Clear, .name = std::string(name)};
    if (resource)
       event.target = DescribeResource(resource, 0);
    event.clear_values = values;
-   AddResourceEvent(list, std::move(event));
+   AddResourceEvent(command_list, std::move(event));
 }
 
-void AddClear(ID3D12GraphicsCommandList* list, std::string_view name, D3D12_CPU_DESCRIPTOR_HANDLE view, const std::array<float, 4>& values)
+void AddClear(ID3D12GraphicsCommandList* command_list, std::string_view name, D3D12_CPU_DESCRIPTOR_HANDLE view, const std::array<float, 4>& values)
 {
    const std::optional<Descriptor> descriptor = Resources::Descriptors::D3D12::Read(view);
    Event event = {.type = EventType::Clear, .name = std::string(name)};
    if (descriptor && descriptor->resource)
       event.target = DescribeResource(descriptor->resource, descriptor->resource_id);
    event.clear_values = values;
-   AddResourceEvent(list, std::move(event));
+   AddResourceEvent(command_list, std::move(event));
 }
 
-void AddSrPass(ID3D12GraphicsCommandList* list, const SrInfo& info, ID3D12Resource* color, ID3D12Resource* depth, ID3D12Resource* motion_vectors,
+void AddSrPass(ID3D12GraphicsCommandList* command_list, const SrInfo& info, ID3D12Resource* color, ID3D12Resource* depth, ID3D12Resource* motion_vectors,
    ID3D12Resource* exposure, ID3D12Resource* reactive, ID3D12Resource* transparency, ID3D12Resource* output)
 {
-   ListState* state = GetState(list);
+   ListState* state = GetState(command_list);
    if (!state)
       return;
    Event event = {.type = EventType::LumaPass, .thread = GetCurrentThreadId(), .name = std::format("Super Resolution ({})", info.backend)};
@@ -998,15 +998,15 @@ void AddSrPass(ID3D12GraphicsCommandList* list, const SrInfo& info, ID3D12Resour
    state->events.push_back(std::move(event));
 }
 
-void RecordExecuteBundle(ID3D12GraphicsCommandList* list, ID3D12GraphicsCommandList* bundle)
+void RecordExecuteBundle(ID3D12GraphicsCommandList* command_list, ID3D12GraphicsCommandList* bundle)
 {
-   ListState* to = GetState(list);
+   ListState* to = GetState(command_list);
    const ListState* from = bundle ? GetState(bundle) : nullptr;
    if (to && from)
       to->events.insert(to->events.end(), from->events.begin(), from->events.end());
 }
 
-void RecordExecute(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists)
+void RecordExecute(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* command_lists)
 {
    const bool capturing = IsCapturing();
    const bool tracking = Track::IsActive();
@@ -1017,10 +1017,10 @@ void RecordExecute(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* con
    const std::optional<Track::Target> track_target = tracking ? Track::GetTarget() : std::nullopt;
    for (UINT i = 0; i < count; i++)
    {
-      Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> list;
-      if (!lists[i] || FAILED(lists[i]->QueryInterface(IID_PPV_ARGS(&list))))
+      Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> command_list;
+      if (!command_lists[i] || FAILED(command_lists[i]->QueryInterface(IID_PPV_ARGS(&command_list))))
          continue;
-      const ListState* state = Hooks::Lifetime::GetState<ListState>(list.Get());
+      const ListState* state = Hooks::Lifetime::GetState<ListState>(command_list.Get());
       if (!state)
          continue;
       if (tracking && track_target && state->track_generation == track_gen && state->track_match_count > 0)
@@ -1038,30 +1038,30 @@ void RecordExecute(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* con
       }
       if (!capturing)
          continue;
-      const std::string list_id = GetObjectId(list.Get());
+      const std::string command_list_id = GetObjectId(command_list.Get());
       // A list can be executed again: its events are copied
       for (Event event : state->events)
       {
          event.queue = queue_id;
-         event.list = list_id;
+         event.command_list_id = command_list_id;
          Add(std::move(event));
       }
    }
 }
 
 // Readback view queries
-std::optional<D3D12_RESOURCE_STATES> FindListState(ID3D12GraphicsCommandList* list, ID3D12Resource* resource)
+std::optional<D3D12_RESOURCE_STATES> FindListState(ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource)
 {
-   const ListState* state = GetState(list);
+   const ListState* state = GetState(command_list);
    if (!state)
       return std::nullopt;
    const auto it = std::ranges::find(state->resource_states, resource, &std::pair<ID3D12Resource*, D3D12_RESOURCE_STATES>::first);
    return it != state->resource_states.end() ? std::optional(it->second) : std::nullopt;
 }
 
-std::optional<BoundView> FindBoundView(ID3D12GraphicsCommandList* list, Readback::ViewKind view, ShaderStage stage, uint32_t slot)
+std::optional<BoundView> FindBoundView(ID3D12GraphicsCommandList* command_list, Readback::ViewKind view, ShaderStage stage, uint32_t slot)
 {
-   const ListState* state = GetState(list);
+   const ListState* state = GetState(command_list);
    if (!state)
       return std::nullopt;
    const auto found = [&](const Descriptor& descriptor, std::optional<D3D12_RESOURCE_STATES> required) -> std::optional<BoundView> {
@@ -1133,19 +1133,19 @@ std::optional<BoundView> FindBoundView(ID3D12GraphicsCommandList* list, Readback
 }
 
 // Cbuffer tracking and shader skipping
-bool IsSkipped(ID3D12GraphicsCommandList* list, Shaders::StageSet stages)
+bool IsSkipped(ID3D12GraphicsCommandList* command_list, Shaders::StageSet stages)
 {
-   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(list);
+   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(command_list);
    return bound.tracked && IsAnyStageSkipped(bound.tracked->shaders, stages);
 }
 
-std::optional<Track::Target> TrackCall(ID3D12GraphicsCommandList* list, Shaders::StageSet stages)
+std::optional<Track::Target> TrackCall(ID3D12GraphicsCommandList* command_list, Shaders::StageSet stages)
 {
-   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(list);
+   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(command_list);
    const std::optional<Track::MatchedCall> matched = bound.tracked ? Track::MatchPass(bound.tracked->shaders, stages, bound.tracked->pipeline_hash) : std::nullopt;
    if (!matched)
       return std::nullopt;
-   ListState* state = GetState(list);
+   ListState* state = GetState(command_list);
    if (!state)
       return std::nullopt;
    const uint64_t generation = Track::GetGeneration();
@@ -1176,17 +1176,17 @@ std::optional<Track::Target> TrackCall(ID3D12GraphicsCommandList* list, Shaders:
    return std::nullopt;
 }
 
-void ReadLumaCbuffers(ID3D12GraphicsCommandList* list, Recording* recording, const std::optional<Track::Target>& target)
+void ReadLumaCbuffers(ID3D12GraphicsCommandList* command_list, Recording* recording, const std::optional<Track::Target>& target)
 {
-   const Shaders::Variants::D3D12::Built* bound = Shaders::Variants::D3D12::GetBound(list);
+   const Shaders::Variants::D3D12::Built* bound = Shaders::Variants::D3D12::GetBound(command_list);
    if (!bound)
       return;
-   const auto read = [list, bound](ShaderStage stage, uint32_t slot, std::string_view name) -> std::span<const std::byte> {
+   const auto read = [command_list, bound](ShaderStage stage, uint32_t slot, std::string_view name) -> std::span<const std::byte> {
       const std::optional<uint32_t> entry = Resources::Database::Find(Utils::Hash::Name(name));
       const auto& shader = bound->compiled[size_t(stage)];
       if (!entry || !shader || !std::ranges::any_of(shader->requests, [&](const Shaders::Request& request) { return request.entry == *entry && request.slot == slot; }))
          return {};
-      return Resources::Database::D3D12::GetBoundCbuffer(list, stage, *entry);
+      return Resources::Database::D3D12::GetBoundCbuffer(command_list, stage, *entry);
    };
    if (recording)
       for (ConstantBuffer& buffer : recording->event.constant_buffers)
@@ -1201,7 +1201,7 @@ void ReadLumaCbuffers(ID3D12GraphicsCommandList* list, Recording* recording, con
       const std::span<const std::byte> bytes = read(target->stage, target->slot, target->luma_name);
       if (bytes.empty())
          return;
-      if (ListState* state = GetState(list); state && !state->track_candidates.empty())
+      if (ListState* state = GetState(command_list); state && !state->track_candidates.empty())
       {
          Track::Reading reading = {.buffer = target->luma_name, .contents = {bytes.begin(), bytes.end()}};
          state->track_candidates.back() = TrackedReading{*target, std::move(reading)};

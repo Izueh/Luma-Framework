@@ -1468,7 +1468,7 @@ void SpoofDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC1& desc)
       desc.Width = entry->requested_width;
 }
 
-std::span<const D3D12_RESOURCE_BARRIER> PreResourceBarrier([[maybe_unused]] ID3D12GraphicsCommandList* list,
+std::span<const D3D12_RESOURCE_BARRIER> PreResourceBarrier([[maybe_unused]] ID3D12GraphicsCommandList* command_list,
    std::span<const D3D12_RESOURCE_BARRIER> barriers)
 {
    if (!IsNeeded() || barriers.empty() || g_tracked_texture_count.load(std::memory_order_relaxed) == 0)
@@ -1617,11 +1617,11 @@ std::span<const D3D12_RESOURCE_BARRIER> PreResourceBarrier([[maybe_unused]] ID3D
    return modified ? std::span<const D3D12_RESOURCE_BARRIER>(rewritten) : barriers;
 }
 
-void AddListUse(ID3D12GraphicsCommandList* list, ID3D12Resource* resource, const std::shared_ptr<TrackedEntry>& entry)
+void AddListUse(ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource, const std::shared_ptr<TrackedEntry>& entry)
 {
-   ListPoolUses* list_uses = Hooks::Lifetime::GetState<ListPoolUses>(list);
+   ListPoolUses* list_uses = Hooks::Lifetime::GetState<ListPoolUses>(command_list);
    if (!list_uses)
-      list_uses = Hooks::Lifetime::SetState<ListPoolUses>(list);
+      list_uses = Hooks::Lifetime::SetState<ListPoolUses>(command_list);
    if (!list_uses)
       return;
    const size_t slot = (reinterpret_cast<uintptr_t>(resource) >> 4) % list_uses->recent.size();
@@ -1632,9 +1632,9 @@ void AddListUse(ID3D12GraphicsCommandList* list, ID3D12Resource* resource, const
    list_uses->uses.push_back(ListPoolUse{entry, false});
 }
 
-void PrepareCopyResource(ID3D12GraphicsCommandList* list, ID3D12Resource* resource, UINT subresource)
+void PrepareCopyResource(ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource, UINT subresource)
 {
-   if (!list || !resource)
+   if (!command_list || !resource)
       return;
    const std::shared_ptr<TrackedEntry> entry = FindTracked(resource);
    if (!entry || !entry->poolable)
@@ -1667,31 +1667,31 @@ void PrepareCopyResource(ID3D12GraphicsCommandList* list, ID3D12Resource* resour
             }
          }
       }
-      if (!pre_barriers.empty() && list->GetType() == D3D12_COMMAND_LIST_TYPE_DIRECT)
+      if (!pre_barriers.empty() && command_list->GetType() == D3D12_COMMAND_LIST_TYPE_DIRECT)
       {
          Hooks::Scope::Guard scope;
-         list->ResourceBarrier(UINT(pre_barriers.size()), pre_barriers.data());
+         command_list->ResourceBarrier(UINT(pre_barriers.size()), pre_barriers.data());
       }
    }
 
-   AddListUse(list, resource, entry);
+   AddListUse(command_list, resource, entry);
 }
 
-void RecordCommandListUse(ID3D12GraphicsCommandList* list, ID3D12Resource* resource)
+void RecordCommandListUse(ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource)
 {
-   if (!list || !resource)
+   if (!command_list || !resource)
       return;
    const std::shared_ptr<TrackedEntry> entry = FindTracked(resource);
    if (!entry || !entry->poolable)
       return;
-   AddListUse(list, resource, entry);
+   AddListUse(command_list, resource, entry);
 }
 
-void ForgetCommandList(ID3D12GraphicsCommandList* list)
+void ForgetCommandList(ID3D12GraphicsCommandList* command_list)
 {
-   if (!list)
+   if (!command_list)
       return;
-   if (ListPoolUses* list_uses = Hooks::Lifetime::GetState<ListPoolUses>(list))
+   if (ListPoolUses* list_uses = Hooks::Lifetime::GetState<ListPoolUses>(command_list))
    {
       for (const ListPoolUse& use : list_uses->uses)
       {
@@ -1703,17 +1703,17 @@ void ForgetCommandList(ID3D12GraphicsCommandList* list)
    }
 }
 
-void OnExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists)
+void OnExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* command_lists)
 {
-   if (!IsNeeded() || !queue || !lists || count == 0)
+   if (!IsNeeded() || !queue || !command_lists || count == 0)
       return;
 
    std::vector<ListPoolUses*> list_uses_ptrs;
    for (UINT i = 0; i < count; ++i)
    {
-      if (!lists[i])
+      if (!command_lists[i])
          continue;
-      if (ListPoolUses* u = Hooks::Lifetime::GetState<ListPoolUses>(lists[i]); u && !u->uses.empty())
+      if (ListPoolUses* u = Hooks::Lifetime::GetState<ListPoolUses>(command_lists[i]); u && !u->uses.empty())
          list_uses_ptrs.push_back(u);
    }
 

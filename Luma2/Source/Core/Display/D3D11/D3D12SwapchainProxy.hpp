@@ -18,7 +18,7 @@ namespace D3D12SwapchainProxy {
 using SwapchainCreateHook = std::expected<Microsoft::WRL::ComPtr<IDXGISwapChain1>, HRESULT> (*)(ID3D11Device* device_11, IDXGIFactory4* factory,
    ID3D12CommandQueue* queue, HWND hwnd, const DXGI_SWAP_CHAIN_DESC1* desc);
 // `list` is the proxy's, recorded before its Present: where the D3D11 inputs it shares are in the common state
-using PrePresentHook = void (*)(ID3D11Device* device_11, ID3D12CommandQueue* queue, IDXGISwapChain* swapchain, ID3D12GraphicsCommandList* list, bool hdr);
+using PrePresentHook = void (*)(ID3D11Device* device_11, ID3D12CommandQueue* queue, IDXGISwapChain* swapchain, ID3D12GraphicsCommandList* command_list, bool hdr);
 using PostPresentHook = void (*)(ID3D11Device* device_11, ID3D12CommandQueue* queue, IDXGISwapChain* swapchain);
 using SuspendHook = void (*)(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain);
 using ReleaseHook = void (*)(IDXGISwapChain* swapchain);

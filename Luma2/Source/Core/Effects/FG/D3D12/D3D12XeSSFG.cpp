@@ -304,13 +304,13 @@ void TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const FrameInputs&
       const uint32_t height = clamp_to_render && constants.render_size.y > 0 ? std::min(desc.Height, constants.render_size.y) : desc.Height;
       const xefg_swapchain_d3d12_resource_data_t resource_data = {
          .type = type,
-         .validity = inputs.list ? XEFG_SWAPCHAIN_RV_ONLY_NOW : XEFG_SWAPCHAIN_RV_UNTIL_NEXT_PRESENT,
+         .validity = inputs.command_list ? XEFG_SWAPCHAIN_RV_ONLY_NOW : XEFG_SWAPCHAIN_RV_UNTIL_NEXT_PRESENT,
          .resourceBase = {0, 0},
          .resourceSize = {width, height},
          .pResource = resource,
          .incomingState = D3D12_RESOURCE_STATE_COMMON,
       };
-      if (const xefg_swapchain_result_t result = api->tag_resource(handle, inputs.list, present_id, &resource_data); result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
+      if (const xefg_swapchain_result_t result = api->tag_resource(handle, inputs.command_list, present_id, &resource_data); result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
          Warn(state, "xefgSwapChainD3D12TagFrameResource", result);
    };
    tag(XEFG_SWAPCHAIN_RES_DEPTH, inputs.depth, true);

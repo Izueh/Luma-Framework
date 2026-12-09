@@ -13,7 +13,7 @@ void UpdateAtPresent(ID3D12Device* device);
 
 // Runs the active native D3D12 SR backend using inputs/output tagged in Resources::Database (Sr::*) and camera/resolutions in Frame.
 // Transitions resources, handles UAV temp output + copy-back automatically, restores tracked command list state, and marks DeviceData::passes.sr.
-bool Draw(ID3D12GraphicsCommandList* list, const DrawOverrides& overrides = {});
+bool Draw(ID3D12GraphicsCommandList* command_list, const DrawOverrides& overrides = {});
 Type GetActiveType(ID3D12Device* device);
 int GetJitterPhases(ID3D12Device* device);
 } // namespace SR

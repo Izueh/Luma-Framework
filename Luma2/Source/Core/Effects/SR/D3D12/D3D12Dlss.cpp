@@ -103,10 +103,10 @@ void Deinit([[maybe_unused]] State& state)
    state.settings = {};
 }
 
-bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsCommandList* list, [[maybe_unused]] const SettingsData& settings)
+bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] const SettingsData& settings)
 {
 #if defined(LUMA_USE_NGX) && LUMA_USE_NGX
-   if (!list || !state.capabilities.supported || !state.capabilities_params)
+   if (!command_list || !state.capabilities.supported || !state.capabilities_params)
       return false;
    if (state.feature && state.runtime_params && state.settings == settings)
       return true;
@@ -130,12 +130,12 @@ bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D12Graphi
    create_params.InFeatureCreateFlags = DlssCommon::BuildCreateFlags(settings);
 
    NVSDK_NGX_Handle* feature = nullptr;
-   NVSDK_NGX_Result result = NGX_D3D12_CREATE_DLSS_EXT(list, 1, 1, &feature, runtime_params, &create_params);
+   NVSDK_NGX_Result result = NGX_D3D12_CREATE_DLSS_EXT(command_list, 1, 1, &feature, runtime_params, &create_params);
    if (NVSDK_NGX_FAILED(result))
    {
       NVSDK_NGX_Parameter_SetUI(runtime_params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced, NVSDK_NGX_DLSS_Hint_Render_Preset_Default);
       create_params.Feature.InPerfQualityValue = NVSDK_NGX_PerfQuality_Value_Balanced;
-      result = NGX_D3D12_CREATE_DLSS_EXT(list, 1, 1, &feature, runtime_params, &create_params);
+      result = NGX_D3D12_CREATE_DLSS_EXT(command_list, 1, 1, &feature, runtime_params, &create_params);
    }
    if (NVSDK_NGX_FAILED(result) || !feature)
    {
@@ -171,13 +171,13 @@ bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D12Graphi
 #endif
 }
 
-bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsCommandList* list, [[maybe_unused]] const DrawInputs<ID3D12Resource>& inputs,
+bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] const DrawInputs<ID3D12Resource>& inputs,
    [[maybe_unused]] const DrawParams& params)
 {
 #if defined(LUMA_USE_NGX) && LUMA_USE_NGX
-   if (!state.capabilities.supported || !state.feature || !state.runtime_params || !list)
+   if (!state.capabilities.supported || !state.feature || !state.runtime_params || !command_list)
       return false;
-   Hooks::Lifetime::D3D12::Reference(list, state.feature_lifetime);
+   Hooks::Lifetime::D3D12::Reference(command_list, state.feature_lifetime);
    Hooks::Scope::Guard scope;
    NVSDK_NGX_D3D12_DLSS_Eval_Params eval = {};
    eval.pInDepth = inputs.depth_buffer;
@@ -194,7 +194,7 @@ bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsComm
    eval.InMVScaleY = state.settings.mvs_y_scale;
    eval.InJitterOffsetX = params.jitter_x;
    eval.InJitterOffsetY = params.jitter_y;
-   return NVSDK_NGX_SUCCEED(NGX_D3D12_EVALUATE_DLSS_EXT(list, state.feature, state.runtime_params, &eval));
+   return NVSDK_NGX_SUCCEED(NGX_D3D12_EVALUATE_DLSS_EXT(command_list, state.feature, state.runtime_params, &eval));
 #else
    return false;
 #endif

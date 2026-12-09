@@ -69,14 +69,14 @@ void Replace(RetainedObject& retained, ComPtr<IUnknown> replacement)
    // The previous object is released when `replacement` goes, after the lock
 }
 
-IUnknown* Reference(ID3D12GraphicsCommandList* list, RetainedObject& retained)
+IUnknown* Reference(ID3D12GraphicsCommandList* command_list, RetainedObject& retained)
 {
    IUnknown* current = retained.current.load(std::memory_order_acquire);
    if (!current)
       return nullptr;
-   ListReferences* references = GetState<ListReferences>(list);
+   ListReferences* references = GetState<ListReferences>(command_list);
    if (!references)
-      references = SetState<ListReferences>(list);
+      references = SetState<ListReferences>(command_list);
    if (!references)
       return nullptr;
    // The list holds a reference to it, so it's alive and it's this object, even if it was replaced since
@@ -96,21 +96,21 @@ IUnknown* Reference(ID3D12GraphicsCommandList* list, RetainedObject& retained)
    return current;
 }
 
-void ForgetReferences(ID3D12GraphicsCommandList* list)
+void ForgetReferences(ID3D12GraphicsCommandList* command_list)
 {
-   if (ListReferences* references = GetState<ListReferences>(list))
+   if (ListReferences* references = GetState<ListReferences>(command_list))
    {
       references->objects.clear();
       references->held.fill(nullptr);
    }
 }
 
-void MoveReferencesToQueue(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists)
+void MoveReferencesToQueue(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* command_lists)
 {
    References executed;
    for (UINT i = 0; i < count; i++)
    {
-      ListReferences* references = lists[i] ? GetState<ListReferences>(lists[i]) : nullptr;
+      ListReferences* references = command_lists[i] ? GetState<ListReferences>(command_lists[i]) : nullptr;
       if (!references)
          continue;
       executed.insert(executed.end(), references->objects.begin(), references->objects.end());

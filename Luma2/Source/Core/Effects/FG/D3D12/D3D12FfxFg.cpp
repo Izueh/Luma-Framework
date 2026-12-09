@@ -209,11 +209,11 @@ bool InitPrepareList(State& state)
          return false;
    if (FAILED(state.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state.prepare_fence))))
       return false;
-   ComPtr<ID3D12GraphicsCommandList> list;
-   if (FAILED(state.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, state.prepare_frames[0].allocator.Get(), nullptr, IID_PPV_ARGS(&list))) ||
-      FAILED(list->Close()))
+   ComPtr<ID3D12GraphicsCommandList> command_list;
+   if (FAILED(state.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, state.prepare_frames[0].allocator.Get(), nullptr, IID_PPV_ARGS(&command_list))) ||
+      FAILED(command_list->Close()))
       return false;
-   state.prepare_list = std::move(list);
+   state.prepare_list = std::move(command_list);
    return true;
 }
 
@@ -354,9 +354,9 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const Config& conf
       !CreateGenerationContext(state, provider, flags, max_size))
       return false;
 
-   ID3D12GraphicsCommandList* list = inputs.list;
+   ID3D12GraphicsCommandList* command_list = inputs.command_list;
    State::PrepareFrame* native_frame = nullptr;
-   if (!list)
+   if (!command_list)
    {
       if (!InitPrepareList(state))
          return false;
@@ -366,7 +366,7 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const Config& conf
          return false;
       if (FAILED(native_frame->allocator->Reset()) || FAILED(state.prepare_list->Reset(native_frame->allocator.Get(), nullptr)))
          return false;
-      list = state.prepare_list.Get();
+      command_list = state.prepare_list.Get();
    }
 
    ID3D12Resource* const hudless = FindHudless(state, inputs);
@@ -380,7 +380,7 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const Config& conf
    ffxDispatchDescFrameGenerationPrepareV2 prepare = {};
    prepare.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_V2;
    prepare.frameID = frame_id;
-   prepare.commandList = list;
+   prepare.commandList = command_list;
    prepare.renderSize = {frame.render_size.x, frame.render_size.y};
    prepare.jitterOffset = {frame.jitter_x, frame.jitter_y};
    prepare.motionVectorScale = {frame.mvs_x_scale, frame.mvs_y_scale};
@@ -398,11 +398,11 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const Config& conf
    bool submitted = true;
    if (native_frame)
    {
-      submitted = SUCCEEDED(list->Close());
+      submitted = SUCCEEDED(command_list->Close());
       if (submitted && prepared)
       {
          native_frame->inputs = {ComPtr<ID3D12Resource>(inputs.depth), ComPtr<ID3D12Resource>(inputs.motion_vectors)};
-         ID3D12CommandList* command_lists[] = {list};
+         ID3D12CommandList* command_lists[] = {command_list};
          state.queue->ExecuteCommandLists(1, command_lists);
          const uint64_t value = state.prepare_fence_value + 1;
          submitted = SUCCEEDED(state.queue->Signal(state.prepare_fence.Get(), value));

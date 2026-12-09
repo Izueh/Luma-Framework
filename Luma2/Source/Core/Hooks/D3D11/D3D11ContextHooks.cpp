@@ -422,25 +422,25 @@ void STDMETHODCALLTYPE DispatchIndirect(ID3D11DeviceContext* context, ID3D11Buff
 }
 
 template <size_t V>
-HRESULT STDMETHODCALLTYPE FinishCommandList(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList** list)
+HRESULT STDMETHODCALLTYPE FinishCommandList(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList** command_list)
 {
    DepthGuard guard(context_depth);
-   const HRESULT result = original<&FinishCommandList<V>>(context, restore, list);
-   if (Detours::IsGameCall(guard, _ReturnAddress()) && SUCCEEDED(result) && list && *list)
+   const HRESULT result = original<&FinishCommandList<V>>(context, restore, command_list);
+   if (Detours::IsGameCall(guard, _ReturnAddress()) && SUCCEEDED(result) && command_list && *command_list)
    {
       Scope::Guard scope;
       Microsoft::WRL::ComPtr<ID3D11Device> device;
       context->GetDevice(&device);
-      Lifetime::Track(*list, device.Get(), &Detours::OnDestroyed<Handlers::OnCommandListDestroyed>);
-      Handlers::PostFinishCommandList(context, restore, *list);
+      Lifetime::Track(*command_list, device.Get(), &Detours::OnDestroyed<Handlers::OnCommandListDestroyed>);
+      Handlers::PostFinishCommandList(context, restore, *command_list);
    }
    return result;
 }
 
 template <size_t V>
-void STDMETHODCALLTYPE ExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* list, BOOL restore)
+void STDMETHODCALLTYPE ExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* command_list, BOOL restore)
 {
-   ReportBefore<&ExecuteCommandList<V>, &Handlers::PreExecuteCommandList>(_ReturnAddress(), context, list, restore);
+   ReportBefore<&ExecuteCommandList<V>, &Handlers::PreExecuteCommandList>(_ReturnAddress(), context, command_list, restore);
 }
 
 template <size_t V>

@@ -815,24 +815,24 @@ void ReadLumaCbuffers(ID3D11DeviceContext* context, Recording* recording, const 
    }
 }
 
-void FinishCommandList(const ID3D11DeviceContext* context, const ID3D11CommandList* list)
+void FinishCommandList(const ID3D11DeviceContext* context, const ID3D11CommandList* command_list)
 {
    std::scoped_lock lock(tracked_mutex);
    for (TrackedCopy& copy : tracked)
    {
       if (copy.deferred_context == context && !copy.command_list)
-         copy.command_list = list;
+         copy.command_list = command_list;
    }
 }
 
-void MergeCommandList(ID3D11DeviceContext* context, const ID3D11CommandList* list)
+void MergeCommandList(ID3D11DeviceContext* context, const ID3D11CommandList* command_list)
 {
    // A list executed into another deferred context is recorded by that one now
    const bool immediate = context->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE;
    std::scoped_lock lock(tracked_mutex);
    for (TrackedCopy& copy : tracked)
    {
-      if (copy.command_list != list || copy.executed)
+      if (copy.command_list != command_list || copy.executed)
          continue;
       if (immediate)
          copy.executed = true;

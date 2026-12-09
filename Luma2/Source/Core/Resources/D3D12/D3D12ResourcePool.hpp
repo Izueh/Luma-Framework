@@ -40,11 +40,11 @@ void SpoofDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC& desc);
 void SpoofDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC1& desc);
 
 // Copy-path, barrier state tracking, and submission GPU fence tracking.
-std::span<const D3D12_RESOURCE_BARRIER> PreResourceBarrier(ID3D12GraphicsCommandList* list, std::span<const D3D12_RESOURCE_BARRIER> barriers);
-void PrepareCopyResource(ID3D12GraphicsCommandList* list, ID3D12Resource* resource, UINT subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES);
-void RecordCommandListUse(ID3D12GraphicsCommandList* list, ID3D12Resource* resource);
-void ForgetCommandList(ID3D12GraphicsCommandList* list);
-void OnExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists);
+std::span<const D3D12_RESOURCE_BARRIER> PreResourceBarrier(ID3D12GraphicsCommandList* command_list, std::span<const D3D12_RESOURCE_BARRIER> barriers);
+void PrepareCopyResource(ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource, UINT subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES);
+void RecordCommandListUse(ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource);
+void ForgetCommandList(ID3D12GraphicsCommandList* command_list);
+void OnExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* command_lists);
 
 // Present-frame maintenance: retires completed buffers, evicts long-idle pool entries, drains deferred releases on budget.
 void OnPresent(ID3D12Device* device);

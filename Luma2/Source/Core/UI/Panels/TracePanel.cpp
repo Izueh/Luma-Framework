@@ -907,7 +907,7 @@ void DrawConstantBuffers(const Event& event, size_t index)
       ImGui::PushID(int(shader.stage));
       auto& open_slot = open_cb_slots[size_t(shader.stage)];
       const bool trackable = shader.luma_shader.empty() && shader.hash != 0;
-      const uint64_t track_pipeline_hash = !event.list.empty() ? event.pipeline_hash : 0;
+      const uint64_t track_pipeline_hash = !event.command_list_id.empty() ? event.pipeline_hash : 0;
       const uint32_t instance = trackable ? Trace::Capture::GetPassInstance(*frame, index, shader.stage, track_pipeline_hash, shader.hash, 0, false, 0) : 0;
 
       // Compact stage tag + wrapping CB mini-cards (3-4 per row)
@@ -1073,7 +1073,7 @@ void DrawConstantBuffers(const Event& event, size_t index)
          }
          else if (buffer.contents.empty())
          {
-            Widgets::TextDim(!event.list.empty() ? "Contents not read: not in an upload heap (D3D12), or the capture's copy limit"
+            Widgets::TextDim(!event.command_list_id.empty() ? "Contents not read: not in an upload heap (D3D12), or the capture's copy limit"
                   : event.deferred               ? "Contents not read: recorded on a deferred context (Track reads them)"
                                                  : "Contents not read (the capture's copy limit)");
          }
@@ -1393,7 +1393,7 @@ void DrawResourceEvent(const Event& event, size_t index)
       std::vector<PropertyRow> rows = {
          {"Index", std::to_string(index)},
          {"Function", event.name},
-         {"Thread", event.list.empty() ? std::format("{}{}", event.thread, event.deferred ? " (deferred context)" : " (immediate context)") : std::format("{} (command list {}, queue {})", event.thread, event.list, event.queue)},
+         {"Thread", event.command_list_id.empty() ? std::format("{}{}", event.thread, event.deferred ? " (deferred context)" : " (immediate context)") : std::format("{} (command list {}, queue {})", event.thread, event.command_list_id, event.queue)},
       };
       if (const std::optional<Trace::Capture::Copy>& copy = event.copy)
       {
@@ -1475,7 +1475,7 @@ void DrawEventState(const Event& event, size_t index)
       {"Index", std::to_string(index)},
       {"Function", event.name},
       {"Outcome", std::string(GetOutcomeName(event.outcome)), event.outcome == Outcome::Ran ? Tone::Info : Tone::Warning},
-      {"Thread", event.list.empty() ? std::format("{}{}", event.thread, event.deferred ? " (deferred context)" : " (immediate context)") : std::format("{} (command list {}, queue {})", event.thread, event.list, event.queue)},
+      {"Thread", event.command_list_id.empty() ? std::format("{}{}", event.thread, event.deferred ? " (deferred context)" : " (immediate context)") : std::format("{} (command list {}, queue {})", event.thread, event.command_list_id, event.queue)},
    };
    if (event.sr)
    {

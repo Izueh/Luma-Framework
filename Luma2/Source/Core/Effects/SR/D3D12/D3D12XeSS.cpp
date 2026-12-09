@@ -133,10 +133,10 @@ void Deinit([[maybe_unused]] State& state)
    state.settings = {};
 }
 
-bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsCommandList* list, [[maybe_unused]] const SettingsData& settings)
+bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] const SettingsData& settings)
 {
 #if defined(LUMA_USE_XESS) && LUMA_USE_XESS
-   if (!list || !state.capabilities.supported || !state.context)
+   if (!command_list || !state.capabilities.supported || !state.context)
       return false;
    if (state.context_initialized && state.settings == settings)
       return true;
@@ -222,14 +222,14 @@ bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D12Graphi
 #endif
 }
 
-bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsCommandList* list, [[maybe_unused]] const DrawInputs<ID3D12Resource>& inputs,
+bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] const DrawInputs<ID3D12Resource>& inputs,
    [[maybe_unused]] const DrawParams& params)
 {
 #if defined(LUMA_USE_XESS) && LUMA_USE_XESS
-   if (!state.capabilities.supported || !state.context_initialized || !list || !inputs.source_color || !inputs.output_color || !inputs.depth_buffer ||
+   if (!state.capabilities.supported || !state.context_initialized || !command_list || !inputs.source_color || !inputs.output_color || !inputs.depth_buffer ||
       !inputs.motion_vectors)
       return false;
-   Hooks::Lifetime::D3D12::Reference(list, state.context_lifetime);
+   Hooks::Lifetime::D3D12::Reference(command_list, state.context_lifetime);
    Hooks::Scope::Guard scope;
    xess_d3d12_execute_params_t exec = {
       .pColorTexture = inputs.source_color,
@@ -244,7 +244,7 @@ bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsComm
       .inputHeight = params.render_height ? params.render_height : state.settings.render_height,
    };
    const xess_result_t res =
-      reinterpret_cast<decltype(&xessD3D12Execute)>(state.fn_execute_12)(static_cast<xess_context_handle_t>(state.context), list, &exec);
+      reinterpret_cast<decltype(&xessD3D12Execute)>(state.fn_execute_12)(static_cast<xess_context_handle_t>(state.context), command_list, &exec);
    if (Failed(res) && state.logged_errors++ < 10)
       Log::Error("SR: D3D12 xessD3D12Execute failed ({})", int(res));
    return !Failed(res);

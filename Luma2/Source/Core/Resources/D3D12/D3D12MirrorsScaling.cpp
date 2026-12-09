@@ -36,7 +36,7 @@ using Internal::Slot;
 using Internal::TrackedResourceState;
 
 // The scaled values the list has bound for the game's (`scale` 1: the game's)
-void BindInPlaceViewports(ID3D12GraphicsCommandList* list, ListState& state)
+void BindInPlaceViewports(ID3D12GraphicsCommandList* command_list, ListState& state)
 {
    const UINT count = state.in_place_viewport_count;
    if (count == 0)
@@ -49,11 +49,11 @@ void BindInPlaceViewports(ID3D12GraphicsCommandList* list, ListState& state)
       viewports[i] = {scaled.x, scaled.y, scaled.width, scaled.height, scaled.min_depth, scaled.max_depth};
    }
    Hooks::Scope::Guard scope;
-   list->RSSetViewports(count, viewports.data());
-   Draw::D3D12::RecordViewports(list, count, viewports.data());
+   command_list->RSSetViewports(count, viewports.data());
+   Draw::D3D12::RecordViewports(command_list, count, viewports.data());
 }
 
-void BindInPlaceScissors(ID3D12GraphicsCommandList* list, ListState& state)
+void BindInPlaceScissors(ID3D12GraphicsCommandList* command_list, ListState& state)
 {
    const UINT count = state.in_place_scissor_count;
    if (count == 0)
@@ -66,15 +66,15 @@ void BindInPlaceScissors(ID3D12GraphicsCommandList* list, ListState& state)
       rects[i] = {scaled.left, scaled.top, scaled.right, scaled.bottom};
    }
    Hooks::Scope::Guard scope;
-   list->RSSetScissorRects(count, rects.data());
-   Draw::D3D12::RecordScissorRects(list, count, rects.data());
+   command_list->RSSetScissorRects(count, rects.data());
+   Draw::D3D12::RecordScissorRects(command_list, count, rects.data());
 }
 
-void SwapRenderTargets(ID3D12GraphicsCommandList* list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE*& render_targets, BOOL& single_range,
+void SwapRenderTargets(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE*& render_targets, BOOL& single_range,
    const D3D12_CPU_DESCRIPTOR_HANDLE*& depth_stencil, Shaders::Database::D3D12::TargetFormats& formats)
 {
    formats = {};
-   ListState* list_state = list ? Hooks::Lifetime::GetOrCreateStateCached<ListState>(list) : nullptr;
+   ListState* list_state = command_list ? Hooks::Lifetime::GetOrCreateStateCached<ListState>(command_list) : nullptr;
    if (list_state)
    {
       list_state->game_render_target_count = 0;
@@ -154,9 +154,9 @@ void SwapRenderTargets(ID3D12GraphicsCommandList* list, UINT count, const D3D12_
    single_range = FALSE;
 }
 
-void RecordViewports(ID3D12GraphicsCommandList* list, UINT& count, const D3D12_VIEWPORT*& viewports)
+void RecordViewports(ID3D12GraphicsCommandList* command_list, UINT& count, const D3D12_VIEWPORT*& viewports)
 {
-   ListState* state = Hooks::Lifetime::GetOrCreateStateCached<ListState>(list);
+   ListState* state = Hooks::Lifetime::GetOrCreateStateCached<ListState>(command_list);
    if (!state || !viewports)
       return;
    const UINT clamped = std::min<UINT>(count, D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE);
@@ -170,7 +170,7 @@ void RecordViewports(ID3D12GraphicsCommandList* list, UINT& count, const D3D12_V
    if (Scaling::GetOptions().mode == Scaling::Mode::ViewportsOnly)
    {
       ComPtr<ID3D12Device> device;
-      if (FAILED(list->GetDevice(IID_PPV_ARGS(&device))))
+      if (FAILED(command_list->GetDevice(IID_PPV_ARGS(&device))))
          return;
       if (Scaling::CheckCrossThreadOverlap(device.Get()))
       {
@@ -208,9 +208,9 @@ void RecordViewports(ID3D12GraphicsCommandList* list, UINT& count, const D3D12_V
    }
 }
 
-void RecordScissorRects(ID3D12GraphicsCommandList* list, UINT& count, const D3D12_RECT*& rects)
+void RecordScissorRects(ID3D12GraphicsCommandList* command_list, UINT& count, const D3D12_RECT*& rects)
 {
-   ListState* state = Hooks::Lifetime::GetOrCreateStateCached<ListState>(list);
+   ListState* state = Hooks::Lifetime::GetOrCreateStateCached<ListState>(command_list);
    if (!state || !rects)
       return;
    const UINT clamped = std::min<UINT>(count, D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE);
@@ -224,7 +224,7 @@ void RecordScissorRects(ID3D12GraphicsCommandList* list, UINT& count, const D3D1
    if (Scaling::GetOptions().mode == Scaling::Mode::ViewportsOnly)
    {
       ComPtr<ID3D12Device> device;
-      if (FAILED(list->GetDevice(IID_PPV_ARGS(&device))))
+      if (FAILED(command_list->GetDevice(IID_PPV_ARGS(&device))))
          return;
       if (Scaling::CheckCrossThreadOverlap(device.Get()))
       {
@@ -260,10 +260,10 @@ void RecordScissorRects(ID3D12GraphicsCommandList* list, UINT& count, const D3D1
    }
 }
 
-void BindInPlaceTargets(ID3D12GraphicsCommandList* list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* render_targets, BOOL single_range,
+void BindInPlaceTargets(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* render_targets, BOOL single_range,
    const D3D12_CPU_DESCRIPTOR_HANDLE* depth_stencil, Shaders::Database::D3D12::TargetFormats& formats)
 {
-   if (!list || !HasAnyInPlace())
+   if (!command_list || !HasAnyInPlace())
       return;
    Math::float2 scale = NO_SCALE;
    if (Internal::HasInPlaceTargets())
@@ -272,7 +272,7 @@ void BindInPlaceTargets(ID3D12GraphicsCommandList* list, UINT count, const D3D12
       if (render_targets && single_range && count > 1)
       {
          ComPtr<ID3D12Device> device;
-         if (SUCCEEDED(list->GetDevice(IID_PPV_ARGS(&device))))
+         if (SUCCEEDED(command_list->GetDevice(IID_PPV_ARGS(&device))))
             increment = Internal::GetIncrement(device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
       }
       count = render_targets ? std::min<UINT>(count, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT) : 0;
@@ -302,19 +302,19 @@ void BindInPlaceTargets(ID3D12GraphicsCommandList* list, UINT count, const D3D12
    }
    if (!HasAnyResizedInPlace())
       return;
-   ListState* state = Hooks::Lifetime::GetOrCreateStateCached<ListState>(list);
+   ListState* state = Hooks::Lifetime::GetOrCreateStateCached<ListState>(command_list);
    if (!state || state->in_place_scale == scale)
       return;
    state->in_place_scale = scale;
-   BindInPlaceViewports(list, *state);
-   BindInPlaceScissors(list, *state);
+   BindInPlaceViewports(command_list, *state);
+   BindInPlaceScissors(command_list, *state);
 }
 
-void ScaleInPlaceViewports(ID3D12GraphicsCommandList* list, UINT& count, const D3D12_VIEWPORT*& viewports)
+void ScaleInPlaceViewports(ID3D12GraphicsCommandList* command_list, UINT& count, const D3D12_VIEWPORT*& viewports)
 {
    if (!viewports || !HasAnyResizedInPlace())
       return;
-   ListState* state = Hooks::Lifetime::GetOrCreateStateCached<ListState>(list);
+   ListState* state = Hooks::Lifetime::GetOrCreateStateCached<ListState>(command_list);
    if (!state)
       return;
    state->in_place_viewport_count = std::min<UINT>(count, D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE);
@@ -333,11 +333,11 @@ void ScaleInPlaceViewports(ID3D12GraphicsCommandList* list, UINT& count, const D
    Scaling::CountViewportRescale();
 }
 
-void ScaleInPlaceScissors(ID3D12GraphicsCommandList* list, UINT& count, const D3D12_RECT*& rects)
+void ScaleInPlaceScissors(ID3D12GraphicsCommandList* command_list, UINT& count, const D3D12_RECT*& rects)
 {
    if (!rects || !HasAnyResizedInPlace())
       return;
-   ListState* state = Hooks::Lifetime::GetOrCreateStateCached<ListState>(list);
+   ListState* state = Hooks::Lifetime::GetOrCreateStateCached<ListState>(command_list);
    if (!state)
       return;
    state->in_place_scissor_count = std::min<UINT>(count, D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE);
@@ -358,7 +358,7 @@ void ScaleInPlaceScissors(ID3D12GraphicsCommandList* list, UINT& count, const D3
 
 namespace D3D12 {
 namespace Internal {
-void TryQueueDirectChain(ID3D12GraphicsCommandList* list, ID3D12Resource* destination, ID3D12Resource* source)
+void TryQueueDirectChain(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source)
 {
    if (Chains::GetMode() < Chains::Mode::Direct || !destination || !source)
       return;
@@ -377,7 +377,7 @@ void TryQueueDirectChain(ID3D12GraphicsCommandList* list, ID3D12Resource* destin
    if (!Chains::CanPropagate(source_mirror->info, dst_info, rules.aspect_ratio_pixel_threshold))
       return;
    ComPtr<ID3D12Device> device;
-   if (FAILED(list->GetDevice(IID_PPV_ARGS(&device))))
+   if (FAILED(command_list->GetDevice(IID_PPV_ARGS(&device))))
       return;
    Upgrade::TextureInfo mirror_info = dst_info;
    mirror_info.format = source_mirror->info.format;
@@ -396,18 +396,18 @@ void TryQueueDirectChain(ID3D12GraphicsCommandList* list, ID3D12Resource* destin
 } // namespace Internal
 } // namespace D3D12
 
-std::optional<D3D12::ListScalingSnapshot> D3D12::GetListScalingSnapshot(ID3D12GraphicsCommandList* list)
+std::optional<D3D12::ListScalingSnapshot> D3D12::GetListScalingSnapshot(ID3D12GraphicsCommandList* command_list)
 {
-   if (const ListState* state = Hooks::Lifetime::GetState<ListState>(list))
+   if (const ListState* state = Hooks::Lifetime::GetState<ListState>(command_list))
       return state->scaling;
    return std::nullopt;
 }
 
-std::span<const D3D12_RESOURCE_BARRIER> D3D12::AddMirrorBarriers(ID3D12GraphicsCommandList* list, std::span<const D3D12_RESOURCE_BARRIER> barriers)
+std::span<const D3D12_RESOURCE_BARRIER> D3D12::AddMirrorBarriers(ID3D12GraphicsCommandList* command_list, std::span<const D3D12_RESOURCE_BARRIER> barriers)
 {
-   if (Chains::IsNeeded() && list)
+   if (Chains::IsNeeded() && command_list)
    {
-      if (ListState* state = Hooks::Lifetime::GetOrCreateStateCached<ListState>(list))
+      if (ListState* state = Hooks::Lifetime::GetOrCreateStateCached<ListState>(command_list))
       {
          for (const D3D12_RESOURCE_BARRIER& barrier : barriers)
          {
@@ -445,15 +445,15 @@ std::span<const D3D12_RESOURCE_BARRIER> D3D12::AddMirrorBarriers(ID3D12GraphicsC
    return extended;
 }
 
-void D3D12::CommitExecutedBarriers(UINT count, ID3D12CommandList* const* lists)
+void D3D12::CommitExecutedBarriers(UINT count, ID3D12CommandList* const* command_lists)
 {
-   if (!Chains::IsNeeded() || !lists)
+   if (!Chains::IsNeeded() || !command_lists)
       return;
    for (UINT i = 0; i < count; i++)
    {
-      if (!lists[i])
+      if (!command_lists[i])
          continue;
-      const ListState* state = Hooks::Lifetime::GetState<ListState>(lists[i]);
+      const ListState* state = Hooks::Lifetime::GetState<ListState>(command_lists[i]);
       if (!state || state->recorded_barriers.empty())
          continue;
       for (const BarrierTransition& transition : state->recorded_barriers)
@@ -464,40 +464,40 @@ void D3D12::CommitExecutedBarriers(UINT count, ID3D12CommandList* const* lists)
    }
 }
 
-void D3D12::ForgetListState(ID3D12GraphicsCommandList* list)
+void D3D12::ForgetListState(ID3D12GraphicsCommandList* command_list)
 {
-   if (ListState* state = Hooks::Lifetime::GetOrCreateStateCached<ListState>(list))
+   if (ListState* state = Hooks::Lifetime::GetOrCreateStateCached<ListState>(command_list))
       *state = {};
 }
 
-Shaders::Database::D3D12::TargetFormats D3D12::BindRenderTargets(ID3D12GraphicsCommandList* list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE*& render_targets, BOOL& single_range,
+Shaders::Database::D3D12::TargetFormats D3D12::BindRenderTargets(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE*& render_targets, BOOL& single_range,
    const D3D12_CPU_DESCRIPTOR_HANDLE*& depth_stencil, bool swapping)
 {
    Shaders::Database::D3D12::TargetFormats formats;
    if (swapping)
-      SwapRenderTargets(list, count, render_targets, single_range, depth_stencil, formats);
+      SwapRenderTargets(command_list, count, render_targets, single_range, depth_stencil, formats);
    // In-place targets aren't swapped: their formats, and their scale, whether Luma swaps or not
-   BindInPlaceTargets(list, count, render_targets, single_range, depth_stencil, formats);
+   BindInPlaceTargets(command_list, count, render_targets, single_range, depth_stencil, formats);
    return formats;
 }
 
-void BindViewports(ID3D12GraphicsCommandList* list, UINT& count, const D3D12_VIEWPORT*& viewports)
+void BindViewports(ID3D12GraphicsCommandList* command_list, UINT& count, const D3D12_VIEWPORT*& viewports)
 {
    const D3D12_VIEWPORT* game_viewports = viewports;
-   RecordViewports(list, count, viewports);
+   RecordViewports(command_list, count, viewports);
    if (viewports == game_viewports)
-      ScaleInPlaceViewports(list, count, viewports);
+      ScaleInPlaceViewports(command_list, count, viewports);
 }
 
-void BindScissorRects(ID3D12GraphicsCommandList* list, UINT& count, const D3D12_RECT*& rects)
+void BindScissorRects(ID3D12GraphicsCommandList* command_list, UINT& count, const D3D12_RECT*& rects)
 {
    const D3D12_RECT* game_rects = rects;
-   RecordScissorRects(list, count, rects);
+   RecordScissorRects(command_list, count, rects);
    if (rects == game_rects)
-      ScaleInPlaceScissors(list, count, rects);
+      ScaleInPlaceScissors(command_list, count, rects);
 }
 
-void PrepareDrawOrDispatch(ID3D12GraphicsCommandList* list, bool is_dispatch)
+void PrepareDrawOrDispatch(ID3D12GraphicsCommandList* command_list, bool is_dispatch)
 {
    if (!IsSwapping())
       return;
@@ -505,7 +505,7 @@ void PrepareDrawOrDispatch(ID3D12GraphicsCommandList* list, bool is_dispatch)
    const bool scaling_active = Scaling::IsNeeded() && Scaling::IsEnabled();
    if (!chains_active && !scaling_active)
       return;
-   ListState* state = Hooks::Lifetime::GetOrCreateStateCached<ListState>(list);
+   ListState* state = Hooks::Lifetime::GetOrCreateStateCached<ListState>(command_list);
    if (!state)
       return;
    state->scaling.chain_seed = false;
@@ -513,11 +513,11 @@ void PrepareDrawOrDispatch(ID3D12GraphicsCommandList* list, bool is_dispatch)
    state->scaling.cross_thread_overlap = false;
 
    ComPtr<ID3D12Device> device;
-   if (FAILED(list->GetDevice(IID_PPV_ARGS(&device))))
+   if (FAILED(command_list->GetDevice(IID_PPV_ARGS(&device))))
       return;
 
    uint32_t shader_hash = 0;
-   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(list);
+   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(command_list);
    if (bound.tracked)
    {
       const ShaderStage stage = is_dispatch ? ShaderStage::Compute : ShaderStage::Pixel;
@@ -582,16 +582,16 @@ void PrepareDrawOrDispatch(ID3D12GraphicsCommandList* list, bool is_dispatch)
          if (Scaling::GetOptions().scale_viewports && !state->scaling.viewports_scaled && state->scaling.game_viewport_count > 0)
          {
             const D3D12_VIEWPORT full = {0.f, 0.f, float(target.x), float(target.y), 0.f, 1.f};
-            list->RSSetViewports(1, &full);
-            Draw::D3D12::RecordViewports(list, 1, &full);
+            command_list->RSSetViewports(1, &full);
+            Draw::D3D12::RecordViewports(command_list, 1, &full);
             state->scaling.viewports_scaled = true;
             Scaling::CountViewportRescale();
          }
          if (Scaling::GetOptions().scale_scissors && !state->scaling.scissors_scaled && state->scaling.game_scissor_count > 0)
          {
             const D3D12_RECT full = {0, 0, LONG(target.x), LONG(target.y)};
-            list->RSSetScissorRects(1, &full);
-            Draw::D3D12::RecordScissorRects(list, 1, &full);
+            command_list->RSSetScissorRects(1, &full);
+            Draw::D3D12::RecordScissorRects(command_list, 1, &full);
             state->scaling.scissors_scaled = true;
             Scaling::CountScissorRescale();
          }
@@ -610,8 +610,8 @@ void PrepareDrawOrDispatch(ID3D12GraphicsCommandList* list, bool is_dispatch)
                Scaling::RescaleViewport({game.TopLeftX, game.TopLeftY, game.Width, game.Height, game.MinDepth, game.MaxDepth}, state->target_scale);
             scaled[i] = {r.x, r.y, r.width, r.height, r.min_depth, r.max_depth};
          }
-         list->RSSetViewports(state->scaling.game_viewport_count, scaled.data());
-         Draw::D3D12::RecordViewports(list, state->scaling.game_viewport_count, scaled.data());
+         command_list->RSSetViewports(state->scaling.game_viewport_count, scaled.data());
+         Draw::D3D12::RecordViewports(command_list, state->scaling.game_viewport_count, scaled.data());
          state->scaling.viewports_scaled = true;
          Scaling::CountViewportRescale();
       }
@@ -624,19 +624,19 @@ void PrepareDrawOrDispatch(ID3D12GraphicsCommandList* list, bool is_dispatch)
             const Scaling::Rect r = Scaling::RescaleRect({game.left, game.top, game.right, game.bottom}, state->target_scale);
             scaled[i] = {r.left, r.top, r.right, r.bottom};
          }
-         list->RSSetScissorRects(state->scaling.game_scissor_count, scaled.data());
-         Draw::D3D12::RecordScissorRects(list, state->scaling.game_scissor_count, scaled.data());
+         command_list->RSSetScissorRects(state->scaling.game_scissor_count, scaled.data());
+         Draw::D3D12::RecordScissorRects(command_list, state->scaling.game_scissor_count, scaled.data());
          state->scaling.scissors_scaled = true;
          Scaling::CountScissorRescale();
       }
    }
 }
 
-void FinishDrawOrDispatch(ID3D12GraphicsCommandList* list, bool is_dispatch)
+void FinishDrawOrDispatch(ID3D12GraphicsCommandList* command_list, bool is_dispatch)
 {
    if (!Scaling::IsNeeded() || !Scaling::IsEnabled())
       return;
-   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(list);
+   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(command_list);
    if (!bound.tracked)
       return;
    const ShaderStage stage = is_dispatch ? ShaderStage::Compute : ShaderStage::Pixel;
@@ -645,7 +645,7 @@ void FinishDrawOrDispatch(ID3D12GraphicsCommandList* list, bool is_dispatch)
    if (Scaling::ShouldActivateAfter(bound.tracked->shaders[size_t(stage)]->hash))
    {
       ComPtr<ID3D12Device> device;
-      if (SUCCEEDED(list->GetDevice(IID_PPV_ARGS(&device))))
+      if (SUCCEEDED(command_list->GetDevice(IID_PPV_ARGS(&device))))
          Scaling::Begin(device.Get());
    }
 }

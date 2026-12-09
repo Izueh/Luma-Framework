@@ -54,7 +54,7 @@ struct Renderer
    ComPtr<ID3D12DescriptorHeap> rtv_heap;
 
    std::vector<Frame> frames;
-   ComPtr<ID3D12GraphicsCommandList> list;
+   ComPtr<ID3D12GraphicsCommandList> command_list;
    ComPtr<ID3D12Fence> fence;
    uint64_t fence_value = 0;
    HANDLE event = nullptr;
@@ -238,12 +238,12 @@ std::array<float, 16> GetProjection(const ImDrawData* data)
 
 void BindEncodingPipeline(const ImDrawList*, const ImDrawCmd*)
 {
-   ID3D12GraphicsCommandList* list = ImGui_ImplDX12_GetRenderState()->CommandList;
-   list->SetGraphicsRootSignature(renderer->encoding_signature.Get());
-   list->SetPipelineState(renderer->encoding_pipeline.Get());
+   ID3D12GraphicsCommandList* command_list = ImGui_ImplDX12_GetRenderState()->CommandList;
+   command_list->SetGraphicsRootSignature(renderer->encoding_signature.Get());
+   command_list->SetPipelineState(renderer->encoding_pipeline.Get());
    // A new root signature drops the root arguments: the backend binds the texture (parameter 1) at each command after this one
-   list->SetGraphicsRoot32BitConstants(0, 16, projection.data(), 0);
-   list->SetGraphicsRoot32BitConstants(2, sizeof(encoding_constants) / 4, &encoding_constants, 0);
+   command_list->SetGraphicsRoot32BitConstants(0, 16, projection.data(), 0);
+   command_list->SetGraphicsRoot32BitConstants(2, sizeof(encoding_constants) / 4, &encoding_constants, 0);
 }
 
 // False if the pipeline isn't available
@@ -269,7 +269,7 @@ struct SecondaryViewport
    std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> rtv_handles;
    std::vector<ComPtr<ID3D12CommandAllocator>> allocators;
    std::vector<uint64_t> frame_fences;
-   ComPtr<ID3D12GraphicsCommandList> list;
+   ComPtr<ID3D12GraphicsCommandList> command_list;
 };
 
 void PopulateSecondaryBackBuffers(SecondaryViewport& vd)
@@ -304,8 +304,8 @@ void CreateSecondaryWindow(ImGuiViewport* viewport)
       if (FAILED(renderer->device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&vd->allocators[i]))))
          return;
    }
-   if (FAILED(renderer->device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, vd->allocators[0].Get(), nullptr, IID_PPV_ARGS(&vd->list))) ||
-      FAILED(vd->list->Close()))
+   if (FAILED(renderer->device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, vd->allocators[0].Get(), nullptr, IID_PPV_ARGS(&vd->command_list))) ||
+      FAILED(vd->command_list->Close()))
       return;
 
    DXGI_SWAP_CHAIN_DESC1 sd1 = {};
@@ -362,7 +362,7 @@ void ResizeSecondaryWindow(ImGuiViewport* viewport, ImVec2 size)
 void RenderSecondaryWindow(ImGuiViewport* viewport, void*)
 {
    auto* vd = static_cast<SecondaryViewport*>(viewport->RendererUserData);
-   if (!vd || !vd->swapchain || !vd->list || !renderer || !viewport->DrawData)
+   if (!vd || !vd->swapchain || !vd->command_list || !renderer || !viewport->DrawData)
       return;
    const uint32_t index = vd->swapchain->GetCurrentBackBufferIndex();
    if (index >= vd->back_buffers.size() || !vd->back_buffers[index])
@@ -374,8 +374,8 @@ void RenderSecondaryWindow(ImGuiViewport* viewport, void*)
 
    ID3D12CommandAllocator* allocator = vd->allocators[slot].Get();
    allocator->Reset();
-   ID3D12GraphicsCommandList* list = vd->list.Get();
-   list->Reset(allocator, nullptr);
+   ID3D12GraphicsCommandList* command_list = vd->command_list.Get();
+   command_list->Reset(allocator, nullptr);
 
    D3D12_RESOURCE_BARRIER barrier = {
       .Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
@@ -387,29 +387,29 @@ void RenderSecondaryWindow(ImGuiViewport* viewport, void*)
             .StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET,
          },
    };
-   list->ResourceBarrier(1, &barrier);
-   list->OMSetRenderTargets(1, &vd->rtv_handles[index], FALSE, nullptr);
+   command_list->ResourceBarrier(1, &barrier);
+   command_list->OMSetRenderTargets(1, &vd->rtv_handles[index], FALSE, nullptr);
    constexpr float clear_color[4] = {0.f, 0.f, 0.f, 1.f};
    if (!(viewport->Flags & ImGuiViewportFlags_NoRendererClear))
-      list->ClearRenderTargetView(vd->rtv_handles[index], clear_color, 0, nullptr);
+      command_list->ClearRenderTargetView(vd->rtv_handles[index], clear_color, 0, nullptr);
    // Secondary D3D12 viewports inherit the main swapchain's format: FP16 is linear scRGB in DWM and needs encoding
    if (renderer->format == DXGI_FORMAT_R16G16B16A16_FLOAT &&
       PrepareEncoding(viewport->DrawData, {Encoding::Kind::ScRgb, Settings::Get(Settings::Core::OVERLAY_HDR_PAPER_WHITE)}))
       Encoding::InsertCallback(viewport->DrawData, &BindEncodingPipeline);
    ID3D12DescriptorHeap* heaps[] = {renderer->srv_heap.Get()};
-   list->SetDescriptorHeaps(1, heaps);
+   command_list->SetDescriptorHeaps(1, heaps);
 
    // ImGui_ImplDX12_RenderDrawData reads FrameRenderBuffers from OwnerViewport->RendererUserData; main viewport's is idle after Wait()
    ImDrawData draw_copy = *viewport->DrawData;
    draw_copy.OwnerViewport = ImGui::GetMainViewport();
-   ImGui_ImplDX12_RenderDrawData(&draw_copy, list);
+   ImGui_ImplDX12_RenderDrawData(&draw_copy, command_list);
 
    std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-   list->ResourceBarrier(1, &barrier);
-   list->Close();
+   command_list->ResourceBarrier(1, &barrier);
+   command_list->Close();
 
-   ID3D12CommandList* lists[] = {list};
-   renderer->queue->ExecuteCommandLists(1, lists);
+   ID3D12CommandList* command_lists[] = {command_list};
+   renderer->queue->ExecuteCommandLists(1, command_lists);
    renderer->queue->Signal(renderer->fence.Get(), ++renderer->fence_value);
    vd->frame_fences[slot] = renderer->fence_value;
 }
@@ -454,11 +454,11 @@ bool Create(ID3D12CommandQueue* queue, DXGI_FORMAT format, uint32_t buffer_count
       if (FAILED(r.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&frame.allocator))))
          return false;
    }
-   if (FAILED(r.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, r.frames[0].allocator.Get(), nullptr, IID_PPV_ARGS(&r.list))) ||
-      FAILED(r.list->Close()) || FAILED(r.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&r.fence))))
+   if (FAILED(r.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, r.frames[0].allocator.Get(), nullptr, IID_PPV_ARGS(&r.command_list))) ||
+      FAILED(r.command_list->Close()) || FAILED(r.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&r.fence))))
       return false;
    r.srv_heap->SetName(L"Luma overlay textures");
-   r.list->SetName(L"Luma overlay");
+   r.command_list->SetName(L"Luma overlay");
    r.event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
    renderer = created.release();
@@ -524,8 +524,8 @@ void Render(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain, ImDrawData* da
    Frame& frame = renderer->frames[index % renderer->frames.size()];
    Wait(frame.fence_value);
    frame.allocator->Reset();
-   ID3D12GraphicsCommandList* list = renderer->list.Get();
-   list->Reset(frame.allocator.Get(), nullptr);
+   ID3D12GraphicsCommandList* command_list = renderer->command_list.Get();
+   command_list->Reset(frame.allocator.Get(), nullptr);
 
    D3D12_RESOURCE_BARRIER barrier = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
       .Transition = {
@@ -534,21 +534,21 @@ void Render(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain, ImDrawData* da
          .StateBefore = D3D12_RESOURCE_STATE_PRESENT,
          .StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET,
       }};
-   list->ResourceBarrier(1, &barrier);
+   command_list->ResourceBarrier(1, &barrier);
    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = renderer->rtv_heap->GetCPUDescriptorHandleForHeapStart();
    renderer->device->CreateRenderTargetView(buffer.Get(), nullptr, rtv);
-   list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+   command_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
    if (output.kind != Encoding::Kind::Sdr && PrepareEncoding(data, output))
       Encoding::InsertCallback(data, &BindEncodingPipeline);
    ID3D12DescriptorHeap* heaps[] = {renderer->srv_heap.Get()};
-   list->SetDescriptorHeaps(1, heaps);
-   ImGui_ImplDX12_RenderDrawData(data, list);
+   command_list->SetDescriptorHeaps(1, heaps);
+   ImGui_ImplDX12_RenderDrawData(data, command_list);
    std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-   list->ResourceBarrier(1, &barrier);
-   list->Close();
+   command_list->ResourceBarrier(1, &barrier);
+   command_list->Close();
 
-   ID3D12CommandList* lists[] = {list};
-   queue->ExecuteCommandLists(1, lists);
+   ID3D12CommandList* command_lists[] = {command_list};
+   queue->ExecuteCommandLists(1, command_lists);
    queue->Signal(renderer->fence.Get(), ++renderer->fence_value);
    frame.fence_value = renderer->fence_value;
 }

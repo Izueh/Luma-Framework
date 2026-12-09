@@ -388,8 +388,8 @@ void WriteSummary(Reply& reply, const Event& event, size_t index)
       reply.deferred = true;
    if (!event.queue.empty())
       reply.queue = event.queue;
-   if (!event.list.empty())
-      reply.list = event.list;
+   if (!event.command_list_id.empty())
+      reply.list = event.command_list_id;
    if (event.type == EventType::LumaPass || event.type == EventType::Present || event.type == EventType::ThirdPartyWork || Trace::Capture::IsResourceEvent(event))
       reply.name = event.name;
    // A copy's, clear's or CPU access's target

@@ -89,7 +89,7 @@ std::expected<ComPtr<IDXGISwapChain1>, HRESULT> CreateSwapchain(ID3D11Device*, I
    return D3D12::CreateSwapchain({.factory = factory, .queue = queue, .window = hwnd, .desc = desc});
 }
 
-void BeginPresent(ID3D11Device* device, ID3D12CommandQueue* queue, IDXGISwapChain* swapchain, ID3D12GraphicsCommandList* list, bool hdr)
+void BeginPresent(ID3D11Device* device, ID3D12CommandQueue* queue, IDXGISwapChain* swapchain, ID3D12GraphicsCommandList* command_list, bool hdr)
 {
    DeviceState* state = FindState(device);
    if (!state)
@@ -99,7 +99,7 @@ void BeginPresent(ID3D11Device* device, ID3D12CommandQueue* queue, IDXGISwapChai
    if (state->released || !interop || !interop->initialized)
       return;
    D3D12::BeginPresent(queue, swapchain, {
-                                            .list = list,
+                                            .command_list = command_list,
                                             .constants = state->constants,
                                             .depth = GetShared(*interop, TextureSlot::FgDepth, state->captured_depth),
                                             .motion_vectors = GetShared(*interop, TextureSlot::FgMotionVectors, state->captured_mvs),

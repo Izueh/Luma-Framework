@@ -118,9 +118,9 @@ void PostDispatch(ID3D11DeviceContext* context);
 // Deferred contexts and command lists
 void PostCreateDeferredContext(ID3D11Device* device, ID3D11DeviceContext* context);
 void OnDeferredContextDestroyed(ID3D11Device* device, const ID3D11DeviceContext* context);
-void PostFinishCommandList(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList* list);
-void OnCommandListDestroyed(ID3D11Device* device, const ID3D11CommandList* list);
-bool PreExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* list, BOOL restore);
+void PostFinishCommandList(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList* command_list);
+void OnCommandListDestroyed(ID3D11Device* device, const ID3D11CommandList* command_list);
+bool PreExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* command_list, BOOL restore);
 bool PreFlush(ID3D11DeviceContext* context);
 
 // Present (presenting thread, at a D3D11 present, after the game's on_present)

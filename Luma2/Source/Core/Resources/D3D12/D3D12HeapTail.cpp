@@ -107,7 +107,7 @@ struct ListRing
    uint32_t used = 0;
 };
 
-RingBlock* TakeBlock(ID3D12GraphicsCommandList* list, Tail& tail)
+RingBlock* TakeBlock(ID3D12GraphicsCommandList* command_list, Tail& tail)
 {
    uint32_t index = RING_BLOCKS;
    {
@@ -136,7 +136,7 @@ RingBlock* TakeBlock(ID3D12GraphicsCommandList* list, Tail& tail)
    // Only the list's reference is left once `holder` goes
    Hooks::Lifetime::D3D12::RetainedObject holder;
    Hooks::Lifetime::D3D12::Replace(holder, std::move(block));
-   return Hooks::Lifetime::D3D12::Reference(list, holder) ? taken : nullptr;
+   return Hooks::Lifetime::D3D12::Reference(command_list, holder) ? taken : nullptr;
 }
 } // namespace
 
@@ -227,15 +227,15 @@ D3D12_GPU_DESCRIPTOR_HANDLE GetRange(ID3D12DescriptorHeap* heap, uint32_t offset
    return {tail->gpu.ptr + UINT64(tail->increment) * offset};
 }
 
-std::optional<RingRange> AllocateRing(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap, uint32_t count)
+std::optional<RingRange> AllocateRing(ID3D12GraphicsCommandList* command_list, ID3D12DescriptorHeap* heap, uint32_t count)
 {
    Tail* tail = heap ? Hooks::Lifetime::GetState<Tail>(heap) : nullptr;
-   ListRing* state = Hooks::Lifetime::GetOrCreateStateCached<ListRing>(list);
+   ListRing* state = Hooks::Lifetime::GetOrCreateStateCached<ListRing>(command_list);
    if (!tail || !tail->ring || !state || count == 0 || count > RING_BLOCK_SIZE)
       return std::nullopt;
    if (state->heap != heap || !state->block || state->used + count > RING_BLOCK_SIZE)
    {
-      RingBlock* block = TakeBlock(list, *tail);
+      RingBlock* block = TakeBlock(command_list, *tail);
       if (!block)
          return std::nullopt;
       *state = {heap, block, 0};
@@ -245,9 +245,9 @@ std::optional<RingRange> AllocateRing(ID3D12GraphicsCommandList* list, ID3D12Des
    return RingRange{{tail->cpu.ptr + SIZE_T(tail->increment) * offset}, {tail->gpu.ptr + UINT64(tail->increment) * offset}, tail->increment};
 }
 
-void ForgetList(ID3D12GraphicsCommandList* list)
+void ForgetList(ID3D12GraphicsCommandList* command_list)
 {
-   if (ListRing* state = Hooks::Lifetime::GetState<ListRing>(list))
+   if (ListRing* state = Hooks::Lifetime::GetState<ListRing>(command_list))
       *state = {};
 }
 

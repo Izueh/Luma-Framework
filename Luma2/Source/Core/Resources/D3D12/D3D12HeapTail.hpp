@@ -36,8 +36,8 @@ struct RingRange
 };
 
 // Valid until the list's executions complete
-std::optional<RingRange> AllocateRing(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap, uint32_t count);
-void ForgetList(ID3D12GraphicsCommandList* list);
+std::optional<RingRange> AllocateRing(ID3D12GraphicsCommandList* command_list, ID3D12DescriptorHeap* heap, uint32_t count);
+void ForgetList(ID3D12GraphicsCommandList* command_list);
 
 struct Stats
 {

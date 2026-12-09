@@ -33,10 +33,10 @@ void InvalidateScaledMirrors(ID3D12Device* device);
 void ReleaseDeviceObjects(ID3D12Device* device);
 
 // Barriers, scaling and draw hooks (D3D12MirrorsScaling.cpp)
-void BindViewports(ID3D12GraphicsCommandList* list, UINT& count, const D3D12_VIEWPORT*& viewports);
-void BindScissorRects(ID3D12GraphicsCommandList* list, UINT& count, const D3D12_RECT*& rects);
-void PrepareDrawOrDispatch(ID3D12GraphicsCommandList* list, bool is_dispatch);
-void FinishDrawOrDispatch(ID3D12GraphicsCommandList* list, bool is_dispatch);
+void BindViewports(ID3D12GraphicsCommandList* command_list, UINT& count, const D3D12_VIEWPORT*& viewports);
+void BindScissorRects(ID3D12GraphicsCommandList* command_list, UINT& count, const D3D12_RECT*& rects);
+void PrepareDrawOrDispatch(ID3D12GraphicsCommandList* command_list, bool is_dispatch);
+void FinishDrawOrDispatch(ID3D12GraphicsCommandList* command_list, bool is_dispatch);
 
 namespace D3D12 {
 struct ListScalingSnapshot
@@ -153,27 +153,27 @@ std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> GetResourceDescriptors(ID3D12Resource* 
 // Copies, resolves and clears (D3D12MirrorsCopies.cpp)
 // Copies and resolves with an upgraded texture. True: Luma ran it (converted or scaled), or skipped one it couldn't; the game's doesn't run.
 // False: the game's runs, with `region` rescaled for a resized texture and on the mirrors while `swapping`.
-bool Copy(ID3D12GraphicsCommandList* list, ID3D12Resource*& destination, ID3D12Resource*& source, CopyRegion& region, bool swapping);
+bool Copy(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& destination, ID3D12Resource*& source, CopyRegion& region, bool swapping);
 // An upload or a readback: a footprint of the game's format and size
-bool CopyFootprint(ID3D12GraphicsCommandList* list, D3D12_TEXTURE_COPY_LOCATION& destination, D3D12_TEXTURE_COPY_LOCATION& source, CopyRegion& region, bool swapping);
-bool Resolve(ID3D12GraphicsCommandList* list, ID3D12Resource*& destination, UINT destination_subresource, ID3D12Resource*& source, UINT source_subresource,
+bool CopyFootprint(ID3D12GraphicsCommandList* command_list, D3D12_TEXTURE_COPY_LOCATION& destination, D3D12_TEXTURE_COPY_LOCATION& source, CopyRegion& region, bool swapping);
+bool Resolve(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& destination, UINT destination_subresource, ID3D12Resource*& source, UINT source_subresource,
    DXGI_FORMAT& format, bool swapping);
 // Clears: the rects of a resized in-place target in its size, the mirror's view while `swapping`
 void PrepareClear(D3D12_CPU_DESCRIPTOR_HANDLE& view, UINT rect_count, const D3D12_RECT*& rects, bool swapping);
-void PrepareClearUnorderedAccess(ID3D12GraphicsCommandList* list, D3D12_GPU_DESCRIPTOR_HANDLE& gpu, D3D12_CPU_DESCRIPTOR_HANDLE& cpu, ID3D12Resource*& resource,
+void PrepareClearUnorderedAccess(ID3D12GraphicsCommandList* command_list, D3D12_GPU_DESCRIPTOR_HANDLE& gpu, D3D12_CPU_DESCRIPTOR_HANDLE& cpu, ID3D12Resource*& resource,
    UINT rect_count, bool swapping);
 
 // Barriers, scaling and draw hooks (D3D12MirrorsScaling.cpp)
 // The game's barriers with the mirrors' appended, and tracks per-list barrier transitions for submission-order state tracking
-std::span<const D3D12_RESOURCE_BARRIER> AddMirrorBarriers(ID3D12GraphicsCommandList* list, std::span<const D3D12_RESOURCE_BARRIER> barriers);
+std::span<const D3D12_RESOURCE_BARRIER> AddMirrorBarriers(ID3D12GraphicsCommandList* command_list, std::span<const D3D12_RESOURCE_BARRIER> barriers);
 // Commits each executed command list's final barrier states in submission order
-void CommitExecutedBarriers(UINT count, ID3D12CommandList* const* lists);
+void CommitExecutedBarriers(UINT count, ID3D12CommandList* const* command_lists);
 // The game's targets: mirrors swapped in while `swapping` (the handles point into thread-local storage valid until the next call), the
 // formats a pipeline's variant needs returned, and the viewports and scissors of a resized in-place target scaled while it's bound
-Shaders::Database::D3D12::TargetFormats BindRenderTargets(ID3D12GraphicsCommandList* list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE*& render_targets, BOOL& single_range,
+Shaders::Database::D3D12::TargetFormats BindRenderTargets(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE*& render_targets, BOOL& single_range,
    const D3D12_CPU_DESCRIPTOR_HANDLE*& depth_stencil, bool swapping);
-void ForgetListState(ID3D12GraphicsCommandList* list);
-std::optional<ListScalingSnapshot> GetListScalingSnapshot(ID3D12GraphicsCommandList* list);
+void ForgetListState(ID3D12GraphicsCommandList* command_list);
+std::optional<ListScalingSnapshot> GetListScalingSnapshot(ID3D12GraphicsCommandList* command_list);
 } // namespace D3D12
 } // namespace Mirrors
 } // namespace Resources

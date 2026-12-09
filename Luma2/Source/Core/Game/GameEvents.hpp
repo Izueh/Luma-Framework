@@ -170,9 +170,9 @@ struct Events
    void (*on_init_deferred_context)(ID3D11Device* device, ID3D11DeviceContext* context) = nullptr;
    void (*on_deferred_context_destroyed)(ID3D11Device* device, const ID3D11DeviceContext* context) = nullptr;
    // After Core's handling
-   void (*on_finish_command_list)(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList* list) = nullptr;
+   void (*on_finish_command_list)(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList* command_list) = nullptr;
    // Before Core's handling, so the game can run its own lists first. True skips the execution.
-   bool (*on_execute_command_list)(ID3D11DeviceContext* context, ID3D11CommandList* list, BOOL restore) = nullptr;
+   bool (*on_execute_command_list)(ID3D11DeviceContext* context, ID3D11CommandList* command_list, BOOL restore) = nullptr;
 };
 
 } // namespace D3D11
@@ -223,7 +223,7 @@ struct DispatchCall
 struct Call
 {
    ID3D12Device* device = nullptr;
-   ID3D12GraphicsCommandList* list = nullptr;
+   ID3D12GraphicsCommandList* command_list = nullptr;
    DeviceData* device_data = nullptr;
    const DrawCall* draw = nullptr; // Null for a dispatch
    const DispatchCall* dispatch = nullptr; // Null for a draw

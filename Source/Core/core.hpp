@@ -5103,14 +5103,14 @@ namespace
    }
 
    // After the deferred context closed its commands into "list"
-   void OnFinishCommandList(CommandListData& deferred_cmd_list_data, BOOL restore, ID3D11CommandList* list)
+   void OnFinishCommandList(CommandListData& deferred_cmd_list_data, BOOL restore, ID3D11CommandList* command_list)
    {
       auto list_data = std::make_unique<CommandListData>();
       InitCommandListData(*list_data, nullptr, *deferred_cmd_list_data.device_data, false);
       CommandListData& list_data_ref = *list_data;
       {
          const std::unique_lock lock(s_mutex_command_lists);
-         global_command_lists_data[list] = std::move(list_data);
+         global_command_lists_data[command_list] = std::move(list_data);
       }
       OnExecuteSecondaryCommandList(list_data_ref, deferred_cmd_list_data, true);
       if (!restore)
@@ -5118,9 +5118,9 @@ namespace
    }
 
    // Before the context executes "list". Without "restore", its state is reset by the execution.
-   void OnExecuteCommandList(CommandListData& cmd_list_data, ID3D11CommandList* list, BOOL restore)
+   void OnExecuteCommandList(CommandListData& cmd_list_data, ID3D11CommandList* command_list, BOOL restore)
    {
-      if (CommandListData* list_data = GetCommandListData(list))
+      if (CommandListData* list_data = GetCommandListData(command_list))
          OnExecuteSecondaryCommandList(cmd_list_data, *list_data, false);
       if (!restore)
          OnResetContextState(cmd_list_data);
@@ -12964,27 +12964,27 @@ void OnDeferredContextDestroyed(ID3D11Device* device, const ID3D11DeviceContext*
    OnDestroyCommandList(context);
 }
 
-void PostFinishCommandList(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList* list)
+void PostFinishCommandList(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList* command_list)
 {
    if (CommandListData* data = GetData(context))
-      OnFinishCommandList(*data, restore, list);
+      OnFinishCommandList(*data, restore, command_list);
    if (LUMA_GAME_WANTS(FinishCommandList))
-      game->PostFinishCommandList(context, restore, list);
+      game->PostFinishCommandList(context, restore, command_list);
 }
 
-void OnCommandListDestroyed(ID3D11Device* device, const ID3D11CommandList* list)
+void OnCommandListDestroyed(ID3D11Device* device, const ID3D11CommandList* command_list)
 {
    if (LUMA_GAME_WANTS(FinishCommandList))
-      game->OnCommandListDestroyed(device, list);
-   OnDestroyCommandList(list);
+      game->OnCommandListDestroyed(device, command_list);
+   OnDestroyCommandList(command_list);
 }
 
-bool PreExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* list, BOOL restore)
+bool PreExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* command_list, BOOL restore)
 {
-   if (LUMA_GAME_WANTS(ExecuteCommandList) && game->PreExecuteCommandList(context, list, restore))
+   if (LUMA_GAME_WANTS(ExecuteCommandList) && game->PreExecuteCommandList(context, command_list, restore))
       return true;
    if (CommandListData* data = GetData(context))
-      OnExecuteCommandList(*data, list, restore);
+      OnExecuteCommandList(*data, command_list, restore);
    return false;
 }
 

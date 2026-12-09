@@ -120,7 +120,7 @@ std::optional<InPlaceTarget> FindInPlaceTarget(SIZE_T handle);
 bool HasInPlaceTargets();
 
 // D3D12MirrorsScaling.cpp
-void TryQueueDirectChain(ID3D12GraphicsCommandList* list, ID3D12Resource* destination, ID3D12Resource* source);
+void TryQueueDirectChain(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source);
 } // namespace Internal
 } // namespace D3D12
 } // namespace Mirrors

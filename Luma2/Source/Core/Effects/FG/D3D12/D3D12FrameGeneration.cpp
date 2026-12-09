@@ -176,7 +176,7 @@ struct DeviceState
 };
 
 // Snapshots
-ID3D12Resource* EnsureSnapshot(ID3D12Device* device, ID3D12GraphicsCommandList* list, SnapshotTexture& slot, ID3D12Resource* source)
+ID3D12Resource* EnsureSnapshot(ID3D12Device* device, ID3D12GraphicsCommandList* command_list, SnapshotTexture& slot, ID3D12Resource* source)
 {
    const D3D12_RESOURCE_DESC source_desc = source->GetDesc();
    if (!slot.object.object || slot.desc.Width != source_desc.Width || slot.desc.Height != source_desc.Height || slot.desc.Format != source_desc.Format)
@@ -193,28 +193,28 @@ ID3D12Resource* EnsureSnapshot(ID3D12Device* device, ID3D12GraphicsCommandList* 
       slot.desc = desc;
       Hooks::Lifetime::D3D12::Replace(slot.object, std::move(created));
    }
-   return static_cast<ID3D12Resource*>(Hooks::Lifetime::D3D12::Reference(list, slot.object));
+   return static_cast<ID3D12Resource*>(Hooks::Lifetime::D3D12::Reference(command_list, slot.object));
 }
 
-bool CopySnapshot(ID3D12Device* device, ID3D12GraphicsCommandList* list, SnapshotTexture& slot, ID3D12Resource* source, D3D12_RESOURCE_STATES state)
+bool CopySnapshot(ID3D12Device* device, ID3D12GraphicsCommandList* command_list, SnapshotTexture& slot, ID3D12Resource* source, D3D12_RESOURCE_STATES state)
 {
    if (!source)
       return false;
    Hooks::Scope::Guard scope;
-   ID3D12Resource* destination = EnsureSnapshot(device, list, slot, source);
+   ID3D12Resource* destination = EnsureSnapshot(device, command_list, slot, source);
    if (!destination)
       return false;
    const bool transition = state != D3D12_RESOURCE_STATE_COPY_SOURCE;
    D3D12_RESOURCE_BARRIER barrier = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION};
    barrier.Transition = {source, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, state, D3D12_RESOURCE_STATE_COPY_SOURCE};
    if (transition)
-      list->ResourceBarrier(1, &barrier);
-   list->CopyResource(destination, source);
+      command_list->ResourceBarrier(1, &barrier);
+   command_list->CopyResource(destination, source);
    std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
    // The backends are told the snapshot is in COMMON
    D3D12_RESOURCE_BARRIER after[2] = {{.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION}, barrier};
    after[0].Transition = {destination, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON};
-   list->ResourceBarrier(transition ? 2 : 1, after);
+   command_list->ResourceBarrier(transition ? 2 : 1, after);
    return true;
 }
 
@@ -224,11 +224,11 @@ struct ListDevice
    DeviceState* state = nullptr;
 };
 
-ListDevice FindState(ID3D12GraphicsCommandList* list)
+ListDevice FindState(ID3D12GraphicsCommandList* command_list)
 {
    Hooks::Scope::Guard scope;
    ListDevice found;
-   if (SUCCEEDED(list->GetDevice(IID_PPV_ARGS(&found.device))))
+   if (SUCCEEDED(command_list->GetDevice(IID_PPV_ARGS(&found.device))))
       found.state = Hooks::Lifetime::GetState<DeviceState>(found.device.Get());
    return found;
 }
@@ -380,42 +380,42 @@ void ReleaseDeviceObjects(ID3D12Device* device)
    state->session.reset();
 }
 
-void CaptureInputs(ID3D12GraphicsCommandList* list, bool dynamic_resolution)
+void CaptureInputs(ID3D12GraphicsCommandList* command_list, bool dynamic_resolution)
 {
-   if (!ShouldGenerate() || !list)
+   if (!ShouldGenerate() || !command_list)
       return;
-   ID3D12Resource* const depth = Resources::Database::D3D12::ReferenceResource(list, Resources::Database::Scene::DEPTH);
-   ID3D12Resource* const motion_vectors = Resources::Database::D3D12::ReferenceResource(list, Resources::Database::Scene::MOTION_VECTORS);
+   ID3D12Resource* const depth = Resources::Database::D3D12::ReferenceResource(command_list, Resources::Database::Scene::DEPTH);
+   ID3D12Resource* const motion_vectors = Resources::Database::D3D12::ReferenceResource(command_list, Resources::Database::Scene::MOTION_VECTORS);
    if (!depth || !motion_vectors)
       return;
    constexpr D3D12_RESOURCE_STATES depth_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
    constexpr D3D12_RESOURCE_STATES mv_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-   const ListDevice found = FindState(list);
+   const ListDevice found = FindState(command_list);
    if (!found.state)
       return;
    DeviceState& state = *found.state;
    std::scoped_lock lock(state.mutex);
    if (state.released)
       return;
-   state.captured_depth = CopySnapshot(found.device.Get(), list, state.depth, depth, depth_state);
-   state.captured_mvs = CopySnapshot(found.device.Get(), list, state.motion_vectors, motion_vectors, mv_state);
+   state.captured_depth = CopySnapshot(found.device.Get(), command_list, state.depth, depth, depth_state);
+   state.captured_mvs = CopySnapshot(found.device.Get(), command_list, state.motion_vectors, motion_vectors, mv_state);
    state.dynamic_resolution = dynamic_resolution;
 }
 
-void CaptureHudless(ID3D12GraphicsCommandList* list, ID3D12Resource* hudless, D3D12_RESOURCE_STATES hudless_state, ID3D12Resource* ui,
+void CaptureHudless(ID3D12GraphicsCommandList* command_list, ID3D12Resource* hudless, D3D12_RESOURCE_STATES hudless_state, ID3D12Resource* ui,
    D3D12_RESOURCE_STATES ui_state)
 {
-   if (!ShouldGenerate() || !list)
+   if (!ShouldGenerate() || !command_list)
       return;
-   const ListDevice found = FindState(list);
+   const ListDevice found = FindState(command_list);
    if (!found.state)
       return;
    DeviceState& state = *found.state;
    std::scoped_lock lock(state.mutex);
    if (state.released)
       return;
-   state.captured_hudless = CopySnapshot(found.device.Get(), list, state.hudless, hudless, hudless_state);
-   state.captured_ui = CopySnapshot(found.device.Get(), list, state.ui, ui, ui_state);
+   state.captured_hudless = CopySnapshot(found.device.Get(), command_list, state.hudless, hudless, hudless_state);
+   state.captured_ui = CopySnapshot(found.device.Get(), command_list, state.ui, ui, ui_state);
 }
 
 void SetComposedHudless(ID3D12Device* device, ID3D12Resource* hudless)

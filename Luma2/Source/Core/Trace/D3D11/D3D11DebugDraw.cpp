@@ -970,9 +970,9 @@ bool CaptureCallD3D11(const Game::D3D11::Call& call, Shaders::StageSet stages, b
    return handled;
 }
 
-void FinishCommandListD3D11(ID3D11DeviceContext* context, ID3D11CommandList* list)
+void FinishCommandListD3D11(ID3D11DeviceContext* context, ID3D11CommandList* command_list)
 {
-   if (!context || !list)
+   if (!context || !command_list)
       return;
    DeferredListState* src = Hooks::Lifetime::GetState<DeferredListState>(context);
    if (!src)
@@ -993,7 +993,7 @@ void FinishCommandListD3D11(ID3D11DeviceContext* context, ID3D11CommandList* lis
       src->captured_local_index = -1;
       src->candidate = {};
    }
-   if (DeferredListState* dst = Hooks::Lifetime::SetState<DeferredListState>(list))
+   if (DeferredListState* dst = Hooks::Lifetime::SetState<DeferredListState>(command_list))
    {
       dst->generation = generation;
       dst->match_count = match_count;
@@ -1002,11 +1002,11 @@ void FinishCommandListD3D11(ID3D11DeviceContext* context, ID3D11CommandList* lis
    }
 }
 
-void ExecuteCommandListD3D11(ID3D11DeviceContext* context, ID3D11CommandList* list)
+void ExecuteCommandListD3D11(ID3D11DeviceContext* context, ID3D11CommandList* command_list)
 {
-   if (!context || !list)
+   if (!context || !command_list)
       return;
-   DeferredListState* src = Hooks::Lifetime::GetState<DeferredListState>(list);
+   DeferredListState* src = Hooks::Lifetime::GetState<DeferredListState>(command_list);
    if (!src)
       return;
    uint64_t generation = 0;

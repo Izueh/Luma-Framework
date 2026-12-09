@@ -85,7 +85,7 @@ std::shared_ptr<const Shaders::CompiledShader> GetCompiled(ID3D12Device* device,
    return index && store ? Resources::Database::GetShader(*store, *index).compiled : nullptr;
 }
 
-ID3D12PipelineState* GetCopyPipeline(ID3D12GraphicsCommandList* list, ID3D12Device* device, CopyState& copy, ID3D12RootSignature* root_signature, DXGI_FORMAT format,
+ID3D12PipelineState* GetCopyPipeline(ID3D12GraphicsCommandList* command_list, ID3D12Device* device, CopyState& copy, ID3D12RootSignature* root_signature, DXGI_FORMAT format,
    bool scale)
 {
    std::shared_ptr<const Shaders::CompiledShader> vertex_shader = GetCompiled(device, scale ? "Luma_Scale_VS"_h : "Luma_Copy_VS"_h);
@@ -113,7 +113,7 @@ ID3D12PipelineState* GetCopyPipeline(ID3D12GraphicsCommandList* list, ID3D12Devi
    for (const CopyPipelineEntry& entry : copy.pipelines)
    {
       if (entry.root_signature == root_signature && entry.format == format && entry.scale == scale)
-         return static_cast<ID3D12PipelineState*>(Hooks::Lifetime::D3D12::Reference(list, *entry.object));
+         return static_cast<ID3D12PipelineState*>(Hooks::Lifetime::D3D12::Reference(command_list, *entry.object));
    }
    D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = {};
    desc.pRootSignature = root_signature;
@@ -135,7 +135,7 @@ ID3D12PipelineState* GetCopyPipeline(ID3D12GraphicsCommandList* list, ID3D12Devi
    }
    CopyPipelineEntry& entry = copy.pipelines.emplace_back(root_signature, format, scale, std::make_unique<Hooks::Lifetime::D3D12::RetainedObject>());
    Hooks::Lifetime::D3D12::Replace(*entry.object, std::move(pipeline));
-   return static_cast<ID3D12PipelineState*>(Hooks::Lifetime::D3D12::Reference(list, *entry.object));
+   return static_cast<ID3D12PipelineState*>(Hooks::Lifetime::D3D12::Reference(command_list, *entry.object));
 }
 
 D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource, UINT subresource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
@@ -155,12 +155,12 @@ DXGI_FORMAT GetCopyFormat(DXGI_FORMAT format)
    return encoding == Encoding::Uint || encoding == Encoding::Sint || encoding == Encoding::Other ? DXGI_FORMAT_UNKNOWN : typed;
 }
 
-bool DrawTextureCopy(ID3D12GraphicsCommandList* list, ID3D12Resource* destination, ID3D12Resource* source, const CopyOptions& options, bool scale)
+bool DrawTextureCopy(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source, const CopyOptions& options, bool scale)
 {
-   if (!list || !destination || !source)
+   if (!command_list || !destination || !source)
       return false;
-   const RecordedGraphicsBindings* state = Hooks::Lifetime::GetState<RecordedGraphicsBindings>(list);
-   if (list->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT || !state || !state->root_signature)
+   const RecordedGraphicsBindings* state = Hooks::Lifetime::GetState<RecordedGraphicsBindings>(command_list);
+   if (command_list->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT || !state || !state->root_signature)
       return false;
    const D3D12_RESOURCE_DESC destination_desc = destination->GetDesc();
    const D3D12_RESOURCE_DESC source_desc = source->GetDesc();
@@ -175,15 +175,15 @@ bool DrawTextureCopy(ID3D12GraphicsCommandList* list, ID3D12Resource* destinatio
    if (target_format == DXGI_FORMAT_UNKNOWN || source_format == DXGI_FORMAT_UNKNOWN)
       return false;
    ComPtr<ID3D12Device> device;
-   if (FAILED(list->GetDevice(IID_PPV_ARGS(&device))))
+   if (FAILED(command_list->GetDevice(IID_PPV_ARGS(&device))))
       return false;
    CopyState* copy = GetOrCreateCopyState(device.Get());
-   ID3D12PipelineState* pipeline = copy ? GetCopyPipeline(list, device.Get(), *copy, state->root_signature, target_format, scale) : nullptr;
+   ID3D12PipelineState* pipeline = copy ? GetCopyPipeline(command_list, device.Get(), *copy, state->root_signature, target_format, scale) : nullptr;
    if (!pipeline)
       return false;
    D3D12_SHADER_RESOURCE_VIEW_DESC source_view = {source_format, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
    source_view.Texture2D = {options.source_subresource, 1};
-   if (!Resources::Database::D3D12::BindCopySource(list, source, &source_view))
+   if (!Resources::Database::D3D12::BindCopySource(command_list, source, &source_view))
       return false;
 
    const UINT dst_width = UINT(std::max<UINT64>(destination_desc.Width >> options.destination_subresource, 1));
@@ -201,20 +201,20 @@ bool DrawTextureCopy(ID3D12GraphicsCommandList* list, ID3D12Resource* destinatio
       if (options.destination_state != D3D12_RESOURCE_STATE_RENDER_TARGET)
          to_draw[barrier_count++] = Transition(destination, options.destination_subresource, options.destination_state, D3D12_RESOURCE_STATE_RENDER_TARGET);
       if (barrier_count)
-         list->ResourceBarrier(barrier_count, to_draw.data());
+         command_list->ResourceBarrier(barrier_count, to_draw.data());
       D3D12_RENDER_TARGET_VIEW_DESC view = {target_format, D3D12_RTV_DIMENSION_TEXTURE2D};
       view.Texture2D.MipSlice = options.destination_subresource;
       const D3D12_CPU_DESCRIPTOR_HANDLE handle = copy->rtv_heap->GetCPUDescriptorHandleForHeapStart();
       device->CreateRenderTargetView(destination, &view, handle);
-      list->OMSetRenderTargets(1, &handle, FALSE, nullptr);
+      command_list->OMSetRenderTargets(1, &handle, FALSE, nullptr);
    }
    const D3D12_VIEWPORT viewport = {0.f, 0.f, float(dst_width), float(dst_height), 0.f, 1.f};
    const D3D12_RECT scissor = {0, 0, LONG(dst_width), LONG(dst_height)};
-   list->RSSetViewports(1, &viewport);
-   list->RSSetScissorRects(1, &scissor);
-   list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-   list->SetPipelineState(pipeline);
-   list->DrawInstanced(4, 1, 0, 0);
+   command_list->RSSetViewports(1, &viewport);
+   command_list->RSSetScissorRects(1, &scissor);
+   command_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+   command_list->SetPipelineState(pipeline);
+   command_list->DrawInstanced(4, 1, 0, 0);
 
    std::array<D3D12_RESOURCE_BARRIER, 2> back = {};
    UINT back_count = 0;
@@ -223,23 +223,23 @@ bool DrawTextureCopy(ID3D12GraphicsCommandList* list, ID3D12Resource* destinatio
    if (options.destination_state != D3D12_RESOURCE_STATE_RENDER_TARGET)
       back[back_count++] = Transition(destination, options.destination_subresource, D3D12_RESOURCE_STATE_RENDER_TARGET, options.destination_state);
    if (back_count)
-      list->ResourceBarrier(back_count, back.data());
+      command_list->ResourceBarrier(back_count, back.data());
 
-   Restore(list);
+   Restore(command_list);
    return true;
 }
 } // namespace
 
-void RecordRootSignature(ID3D12GraphicsCommandList* list, ID3D12RootSignature* root_signature)
+void RecordRootSignature(ID3D12GraphicsCommandList* command_list, ID3D12RootSignature* root_signature)
 {
-   if (RecordedGraphicsBindings* state = list ? Hooks::Lifetime::GetOrCreateStateCached<RecordedGraphicsBindings>(list) : nullptr)
+   if (RecordedGraphicsBindings* state = command_list ? Hooks::Lifetime::GetOrCreateStateCached<RecordedGraphicsBindings>(command_list) : nullptr)
       state->root_signature = root_signature;
 }
 
-void RecordRenderTargets(ID3D12GraphicsCommandList* list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* render_targets, BOOL single_range,
+void RecordRenderTargets(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* render_targets, BOOL single_range,
    const D3D12_CPU_DESCRIPTOR_HANDLE* depth_stencil)
 {
-   RecordedGraphicsBindings* state = list ? Hooks::Lifetime::GetOrCreateStateCached<RecordedGraphicsBindings>(list) : nullptr;
+   RecordedGraphicsBindings* state = command_list ? Hooks::Lifetime::GetOrCreateStateCached<RecordedGraphicsBindings>(command_list) : nullptr;
    if (!state)
       return;
    count = render_targets ? std::min<UINT>(count, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT) : 0;
@@ -247,7 +247,7 @@ void RecordRenderTargets(ID3D12GraphicsCommandList* list, UINT count, const D3D1
    if (single_range && count > 1 && !increment)
    {
       ComPtr<ID3D12Device> device;
-      if (SUCCEEDED(list->GetDevice(IID_PPV_ARGS(&device))))
+      if (SUCCEEDED(command_list->GetDevice(IID_PPV_ARGS(&device))))
       {
          increment = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
          cached_rtv_increment.store(increment, std::memory_order_relaxed);
@@ -260,9 +260,9 @@ void RecordRenderTargets(ID3D12GraphicsCommandList* list, UINT count, const D3D1
    state->depth = depth_stencil ? *depth_stencil : D3D12_CPU_DESCRIPTOR_HANDLE{};
 }
 
-void RecordViewports(ID3D12GraphicsCommandList* list, UINT count, const D3D12_VIEWPORT* viewports)
+void RecordViewports(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_VIEWPORT* viewports)
 {
-   RecordedGraphicsBindings* state = list ? Hooks::Lifetime::GetOrCreateStateCached<RecordedGraphicsBindings>(list) : nullptr;
+   RecordedGraphicsBindings* state = command_list ? Hooks::Lifetime::GetOrCreateStateCached<RecordedGraphicsBindings>(command_list) : nullptr;
    if (!state || !viewports)
       return;
    const UINT clamped = std::min<UINT>(count, UINT(state->viewports.size()));
@@ -270,9 +270,9 @@ void RecordViewports(ID3D12GraphicsCommandList* list, UINT count, const D3D12_VI
    std::copy_n(viewports, clamped, state->viewports.begin());
 }
 
-void RecordScissorRects(ID3D12GraphicsCommandList* list, UINT count, const D3D12_RECT* rects)
+void RecordScissorRects(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_RECT* rects)
 {
-   RecordedGraphicsBindings* state = list ? Hooks::Lifetime::GetOrCreateStateCached<RecordedGraphicsBindings>(list) : nullptr;
+   RecordedGraphicsBindings* state = command_list ? Hooks::Lifetime::GetOrCreateStateCached<RecordedGraphicsBindings>(command_list) : nullptr;
    if (!state || !rects)
       return;
    const UINT clamped = std::min<UINT>(count, UINT(state->scissors.size()));
@@ -280,34 +280,34 @@ void RecordScissorRects(ID3D12GraphicsCommandList* list, UINT count, const D3D12
    std::copy_n(rects, clamped, state->scissors.begin());
 }
 
-void RecordTopology(ID3D12GraphicsCommandList* list, D3D12_PRIMITIVE_TOPOLOGY topology)
+void RecordTopology(ID3D12GraphicsCommandList* command_list, D3D12_PRIMITIVE_TOPOLOGY topology)
 {
-   if (RecordedGraphicsBindings* state = list ? Hooks::Lifetime::GetOrCreateStateCached<RecordedGraphicsBindings>(list) : nullptr)
+   if (RecordedGraphicsBindings* state = command_list ? Hooks::Lifetime::GetOrCreateStateCached<RecordedGraphicsBindings>(command_list) : nullptr)
       state->topology = topology;
 }
 
-void ForgetList(ID3D12GraphicsCommandList* list)
+void ForgetList(ID3D12GraphicsCommandList* command_list)
 {
-   if (RecordedGraphicsBindings* state = list ? Hooks::Lifetime::GetOrCreateStateCached<RecordedGraphicsBindings>(list) : nullptr)
+   if (RecordedGraphicsBindings* state = command_list ? Hooks::Lifetime::GetOrCreateStateCached<RecordedGraphicsBindings>(command_list) : nullptr)
       *state = {};
 }
 
-void Restore(ID3D12GraphicsCommandList* list)
+void Restore(ID3D12GraphicsCommandList* command_list)
 {
-   if (!list)
+   if (!command_list)
       return;
-   if (const RecordedGraphicsBindings* state = Hooks::Lifetime::GetState<RecordedGraphicsBindings>(list))
+   if (const RecordedGraphicsBindings* state = Hooks::Lifetime::GetState<RecordedGraphicsBindings>(command_list))
    {
-      list->OMSetRenderTargets(state->render_target_count, state->render_target_count ? state->render_targets.data() : nullptr, FALSE,
+      command_list->OMSetRenderTargets(state->render_target_count, state->render_target_count ? state->render_targets.data() : nullptr, FALSE,
          state->has_depth ? &state->depth : nullptr);
       if (state->viewport_count)
-         list->RSSetViewports(state->viewport_count, state->viewports.data());
+         command_list->RSSetViewports(state->viewport_count, state->viewports.data());
       if (state->scissor_count)
-         list->RSSetScissorRects(state->scissor_count, state->scissors.data());
+         command_list->RSSetScissorRects(state->scissor_count, state->scissors.data());
       if (state->topology != D3D_PRIMITIVE_TOPOLOGY_UNDEFINED)
-         list->IASetPrimitiveTopology(state->topology);
+         command_list->IASetPrimitiveTopology(state->topology);
    }
-   Shaders::Variants::D3D12::RestorePipeline(list);
+   Shaders::Variants::D3D12::RestorePipeline(command_list);
 }
 
 void ReleaseDeviceObjects(ID3D12Device* device)
@@ -321,22 +321,22 @@ void ReleaseDeviceObjects(ID3D12Device* device)
    }
 }
 
-bool Copy(ID3D12GraphicsCommandList* list, ID3D12Resource* destination, ID3D12Resource* source, const CopyOptions& options)
+bool Copy(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source, const CopyOptions& options)
 {
-   return DrawTextureCopy(list, destination, source, options, false);
+   return DrawTextureCopy(command_list, destination, source, options, false);
 }
 
-bool Scale(ID3D12GraphicsCommandList* list, ID3D12Resource* destination, ID3D12Resource* source, const CopyOptions& options)
+bool Scale(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source, const CopyOptions& options)
 {
-   return DrawTextureCopy(list, destination, source, options, true);
+   return DrawTextureCopy(command_list, destination, source, options, true);
 }
 
-ID3D12Resource* CreateTemporary(ID3D12GraphicsCommandList* list, const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state)
+ID3D12Resource* CreateTemporary(ID3D12GraphicsCommandList* command_list, const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state)
 {
-   if (!list)
+   if (!command_list)
       return nullptr;
    ComPtr<ID3D12Device> device;
-   if (FAILED(list->GetDevice(IID_PPV_ARGS(&device))))
+   if (FAILED(command_list->GetDevice(IID_PPV_ARGS(&device))))
       return nullptr;
    const D3D12_HEAP_PROPERTIES heap = {D3D12_HEAP_TYPE_DEFAULT};
    ComPtr<ID3D12Resource> resource;
@@ -347,10 +347,10 @@ ID3D12Resource* CreateTemporary(ID3D12GraphicsCommandList* list, const D3D12_RES
    }
    Hooks::Lifetime::D3D12::RetainedObject holder;
    Hooks::Lifetime::D3D12::Replace(holder, resource);
-   return static_cast<ID3D12Resource*>(Hooks::Lifetime::D3D12::Reference(list, holder));
+   return static_cast<ID3D12Resource*>(Hooks::Lifetime::D3D12::Reference(command_list, holder));
 }
 
-ID3D12Resource* CreateTemporary2D(ID3D12GraphicsCommandList* list, DXGI_FORMAT format, uint32_t width, uint32_t height, D3D12_RESOURCE_FLAGS flags,
+ID3D12Resource* CreateTemporary2D(ID3D12GraphicsCommandList* command_list, DXGI_FORMAT format, uint32_t width, uint32_t height, D3D12_RESOURCE_FLAGS flags,
    D3D12_RESOURCE_STATES state)
 {
    const D3D12_RESOURCE_DESC desc = {.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
@@ -361,7 +361,7 @@ ID3D12Resource* CreateTemporary2D(ID3D12GraphicsCommandList* list, DXGI_FORMAT f
       .Format = format,
       .SampleDesc = {1, 0},
       .Flags = flags};
-   return CreateTemporary(list, desc, state);
+   return CreateTemporary(command_list, desc, state);
 }
 } // namespace D3D12
 } // namespace Draw

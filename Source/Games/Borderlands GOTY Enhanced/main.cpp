@@ -1861,7 +1861,7 @@ public:
       PatchedDraws::OnResetStates<GetBoundStates>(context);
    }
 
-   bool PreExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* list, BOOL restore) override
+   bool PreExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* command_list, BOOL restore) override
    {
       if (!restore)
          PatchedDraws::OnResetStates<GetBoundStates>(context);

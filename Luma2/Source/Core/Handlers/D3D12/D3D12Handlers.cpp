@@ -63,25 +63,25 @@ Shaders::Database::D3D12::PipelineDesc Describe(PipelineKind kind, const void* d
 
 // Before a draw, dispatch or indirect execution: the variant bound requests its resources. One it can't have (Luma's textures
 // with a heap without a tail) runs the game's pipeline for the call, as D3D11's UseOriginal.
-void BindVariantRequests(ID3D12GraphicsCommandList* list)
+void BindVariantRequests(ID3D12GraphicsCommandList* command_list)
 {
-   if (const Shaders::Variants::D3D12::Built* bound = Shaders::Variants::D3D12::GetBound(list))
+   if (const Shaders::Variants::D3D12::Built* bound = Shaders::Variants::D3D12::GetBound(command_list))
    {
       if ((bound->textures && bound->table == Resources::Database::D3D12::NO_TABLE) ||
-         !Resources::Database::D3D12::BindRequested(list, bound->compute, bound->entries, {}, bound->table))
-         Shaders::Variants::D3D12::UseOriginal(list);
+         !Resources::Database::D3D12::BindRequested(command_list, bound->compute, bound->entries, {}, bound->table))
+         Shaders::Variants::D3D12::UseOriginal(command_list);
    }
 }
 
 template <typename Call>
-bool RunCall(ID3D12GraphicsCommandList* list, const Call& call)
+bool RunCall(ID3D12GraphicsCommandList* command_list, const Call& call)
 {
    constexpr bool dispatch = std::is_same_v<Call, Game::D3D12::DispatchCall>;
 #if DEVELOPMENT
-   Trace::Stats::D3D12::RecordDraw(list, dispatch);
+   Trace::Stats::D3D12::RecordDraw(command_list, dispatch);
 #endif
 #if DEVELOPMENT
-   Game::D3D12::Call original = {.list = list};
+   Game::D3D12::Call original = {.command_list = command_list};
    if constexpr (dispatch)
       original.dispatch = &call;
    else
@@ -94,21 +94,21 @@ bool RunCall(ID3D12GraphicsCommandList* list, const Call& call)
    const auto run_draw = [&](Shaders::StageSet stages, Game::DrawResult& result, bool& skipped) {
 #endif
       if (Resources::Mirrors::IsNeeded())
-         Resources::Mirrors::PrepareDrawOrDispatch(list, dispatch);
-      result = Game::Registry::HasDrawCallbacks<Api::D3D12>() ? Game::DrawEvents::D3D12::Run(list, call) : Game::DrawResult::None;
+         Resources::Mirrors::PrepareDrawOrDispatch(command_list, dispatch);
+      result = Game::Registry::HasDrawCallbacks<Api::D3D12>() ? Game::DrawEvents::D3D12::Run(command_list, call) : Game::DrawResult::None;
 #if DEVELOPMENT
-      skipped = result == Game::DrawResult::None && Trace::Capture::D3D12::IsSkipped(list, stages);
+      skipped = result == Game::DrawResult::None && Trace::Capture::D3D12::IsSkipped(command_list, stages);
 #else
       (void)stages;
 #endif
       if (result == Game::DrawResult::None && !skipped)
       {
-         BindVariantRequests(list);
+         BindVariantRequests(command_list);
          if constexpr (!dispatch)
-            Shaders::Variants::D3D12::BindFormatVariant(list);
+            Shaders::Variants::D3D12::BindFormatVariant(command_list);
 #if DEVELOPMENT
          if (recording || tracked_luma)
-            Trace::Capture::D3D12::ReadLumaCbuffers(list, recording, tracked_luma);
+            Trace::Capture::D3D12::ReadLumaCbuffers(command_list, recording, tracked_luma);
 #endif
       }
       bool handled = result != Game::DrawResult::None || skipped;
@@ -122,11 +122,11 @@ bool RunCall(ID3D12GraphicsCommandList* list, const Call& call)
    return HandleDrawOrDispatch<dispatch>(
       [&] {
          if constexpr (dispatch)
-            return Trace::Capture::D3D12::BeginDispatch(list, call);
+            return Trace::Capture::D3D12::BeginDispatch(command_list, call);
          else
-            return Trace::Capture::D3D12::BeginDraw(list, call);
+            return Trace::Capture::D3D12::BeginDraw(command_list, call);
       },
-      [&](Shaders::StageSet stages) { return Trace::Capture::D3D12::TrackCall(list, stages); },
+      [&](Shaders::StageSet stages) { return Trace::Capture::D3D12::TrackCall(command_list, stages); },
       [&](Shaders::StageSet stages, bool handled) { return Trace::Readback::D3D12::ReadAfterCall(original, stages, handled); },
       [](Trace::Capture::D3D12::Recording recording, Trace::Capture::Outcome outcome) { Trace::Capture::D3D12::End(std::move(recording), outcome); },
       run_draw);
@@ -181,19 +181,19 @@ void OnDeviceDestroyed(ID3D12Device* device)
       [&] { Validation::D3D12::StopWatchingDevice(device); });
 }
 
-void PostExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists)
+void PostExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* command_lists)
 {
    if (Resources::Mirrors::IsNeeded())
-      Resources::Mirrors::D3D12::CommitExecutedBarriers(count, lists);
+      Resources::Mirrors::D3D12::CommitExecutedBarriers(count, command_lists);
    if (Resources::Pool::IsNeeded())
-      Resources::Pool::D3D12::OnExecuteCommandLists(queue, count, lists);
-   Hooks::Lifetime::D3D12::MoveReferencesToQueue(queue, count, lists);
+      Resources::Pool::D3D12::OnExecuteCommandLists(queue, count, command_lists);
+   Hooks::Lifetime::D3D12::MoveReferencesToQueue(queue, count, command_lists);
 #if DEVELOPMENT
-   Trace::Capture::D3D12::RecordExecute(queue, count, lists);
-   Trace::Readback::D3D12::CommitExecuted(queue, count, lists);
+   Trace::Capture::D3D12::RecordExecute(queue, count, command_lists);
+   Trace::Readback::D3D12::CommitExecuted(queue, count, command_lists);
    Trace::Stats::D3D12::RecordExecute(count);
    if (Trace::DebugDraw::IsActive())
-      Trace::DebugDraw::ExecuteCommandListsD3D12(queue, count, lists);
+      Trace::DebugDraw::ExecuteCommandListsD3D12(queue, count, command_lists);
 #endif
 }
 
@@ -507,201 +507,201 @@ void PostGetDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC1& desc)
 }
 
 // Command list lifecycle and pipeline binds
-void PreReset(ID3D12GraphicsCommandList* list, ID3D12PipelineState*& pipeline)
+void PreReset(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState*& pipeline)
 {
    // No targets bound any more
-   Draw::D3D12::ForgetList(list);
+   Draw::D3D12::ForgetList(command_list);
    if (Resources::Mirrors::IsNeeded())
    {
-      Shaders::Variants::D3D12::SetTargetFormats(list, {});
-      Resources::Mirrors::D3D12::ForgetListState(list);
+      Shaders::Variants::D3D12::SetTargetFormats(command_list, {});
+      Resources::Mirrors::D3D12::ForgetListState(command_list);
    }
    if (Resources::Pool::IsNeeded())
-      Resources::Pool::D3D12::ForgetCommandList(list);
+      Resources::Pool::D3D12::ForgetCommandList(command_list);
    // What the list recorded before is the queues' to release now, and it starts with nothing of Luma's
-   Hooks::Lifetime::D3D12::ForgetReferences(list);
-   Resources::HeapTail::D3D12::ForgetList(list);
-   Resources::Database::D3D12::ForgetList(list);
-   Shaders::Variants::D3D12::SwapInVariant(list, pipeline);
+   Hooks::Lifetime::D3D12::ForgetReferences(command_list);
+   Resources::HeapTail::D3D12::ForgetList(command_list);
+   Resources::Database::D3D12::ForgetList(command_list);
+   Shaders::Variants::D3D12::SwapInVariant(command_list, pipeline);
 #if DEVELOPMENT
-   Trace::Capture::D3D12::RecordReset(list);
-   Trace::Stats::D3D12::RecordReset(list);
-   Trace::DebugDraw::ResetCommandListD3D12(list);
+   Trace::Capture::D3D12::RecordReset(command_list);
+   Trace::Stats::D3D12::RecordReset(command_list);
+   Trace::DebugDraw::ResetCommandListD3D12(command_list);
    if (pipeline)
-      Trace::Stats::D3D12::RecordBind(list, Trace::Stats::D3D12::Bind::PipelineState);
+      Trace::Stats::D3D12::RecordBind(command_list, Trace::Stats::D3D12::Bind::PipelineState);
 #endif
 }
 
-void PreClearState(ID3D12GraphicsCommandList* list, ID3D12PipelineState*& pipeline)
+void PreClearState(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState*& pipeline)
 {
-   Draw::D3D12::ForgetList(list);
+   Draw::D3D12::ForgetList(command_list);
    if (Resources::Mirrors::IsNeeded())
    {
-      Shaders::Variants::D3D12::SetTargetFormats(list, {});
-      Resources::Mirrors::D3D12::ForgetListState(list);
+      Shaders::Variants::D3D12::SetTargetFormats(command_list, {});
+      Resources::Mirrors::D3D12::ForgetListState(command_list);
    }
-   Resources::Database::D3D12::ForgetList(list);
-   Shaders::Variants::D3D12::SwapInVariant(list, pipeline);
+   Resources::Database::D3D12::ForgetList(command_list);
+   Shaders::Variants::D3D12::SwapInVariant(command_list, pipeline);
 #if DEVELOPMENT
-   Trace::Capture::D3D12::RecordClearState(list);
+   Trace::Capture::D3D12::RecordClearState(command_list);
 #endif
 }
 
-void PreSetPipelineState(ID3D12GraphicsCommandList* list, ID3D12PipelineState*& pipeline)
+void PreSetPipelineState(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState*& pipeline)
 {
-   Shaders::Variants::D3D12::SwapInVariant(list, pipeline);
+   Shaders::Variants::D3D12::SwapInVariant(command_list, pipeline);
    if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers)
-      Resources::Database::D3D12::SetPipelineState(list, pipeline);
+      Resources::Database::D3D12::SetPipelineState(command_list, pipeline);
 #if DEVELOPMENT
-   Trace::Stats::D3D12::RecordBind(list, Trace::Stats::D3D12::Bind::PipelineState);
+   Trace::Stats::D3D12::RecordBind(command_list, Trace::Stats::D3D12::Bind::PipelineState);
 #endif
 }
 
-void PreSetStateObject(ID3D12GraphicsCommandList* list)
+void PreSetStateObject(ID3D12GraphicsCommandList* command_list)
 {
-   Shaders::Variants::D3D12::ForgetBound(list);
+   Shaders::Variants::D3D12::ForgetBound(command_list);
 }
 
-void PreSetRootSignature(ID3D12GraphicsCommandList* list, bool compute, ID3D12RootSignature* root_signature)
+void PreSetRootSignature(ID3D12GraphicsCommandList* command_list, bool compute, ID3D12RootSignature* root_signature)
 {
-   Resources::Database::D3D12::SetRootSignature(list, compute, root_signature);
+   Resources::Database::D3D12::SetRootSignature(command_list, compute, root_signature);
    if (!compute)
-      Draw::D3D12::RecordRootSignature(list, root_signature);
+      Draw::D3D12::RecordRootSignature(command_list, root_signature);
 #if DEVELOPMENT
-   Trace::Capture::D3D12::RecordRootSignature(list, compute, root_signature);
-   Trace::Stats::D3D12::RecordBind(list, Trace::Stats::D3D12::Bind::RootSignature);
+   Trace::Capture::D3D12::RecordRootSignature(command_list, compute, root_signature);
+   Trace::Stats::D3D12::RecordBind(command_list, Trace::Stats::D3D12::Bind::RootSignature);
 #endif
 }
 
 // Trace reads descriptor tables through the heaps' GPU ranges; Luma's table is in the bound heap's tail
-void PreSetDescriptorHeaps(ID3D12GraphicsCommandList* list, UINT count, ID3D12DescriptorHeap* const* heaps)
+void PreSetDescriptorHeaps(ID3D12GraphicsCommandList* command_list, UINT count, ID3D12DescriptorHeap* const* heaps)
 {
-   Resources::Database::D3D12::SetDescriptorHeaps(list, count, heaps);
+   Resources::Database::D3D12::SetDescriptorHeaps(command_list, count, heaps);
 }
 
-void PreSetRootTable(ID3D12GraphicsCommandList* list, bool compute, UINT index, D3D12_GPU_DESCRIPTOR_HANDLE table)
+void PreSetRootTable(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_DESCRIPTOR_HANDLE table)
 {
    if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers)
-      Resources::Database::D3D12::SetRootTable(list, compute, index, table);
+      Resources::Database::D3D12::SetRootTable(command_list, compute, index, table);
 #if DEVELOPMENT
-   Trace::Capture::D3D12::RecordRootTable(list, compute, index, table);
+   Trace::Capture::D3D12::RecordRootTable(command_list, compute, index, table);
 #endif
 }
 
-void PreSetRootDescriptor(ID3D12GraphicsCommandList* list, bool compute, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address)
+void PreSetRootDescriptor(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address)
 {
    if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers)
-      Resources::Database::D3D12::SetRootDescriptor(list, compute, index, address);
+      Resources::Database::D3D12::SetRootDescriptor(command_list, compute, index, address);
 #if DEVELOPMENT
-   Trace::Capture::D3D12::RecordRootDescriptor(list, compute, index, address);
+   Trace::Capture::D3D12::RecordRootDescriptor(command_list, compute, index, address);
 #endif
 }
 
-void PreSetRootConstants([[maybe_unused]] ID3D12GraphicsCommandList* list, [[maybe_unused]] bool compute, [[maybe_unused]] UINT index, [[maybe_unused]] UINT count,
+void PreSetRootConstants([[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] bool compute, [[maybe_unused]] UINT index, [[maybe_unused]] UINT count,
    [[maybe_unused]] const void* values, [[maybe_unused]] UINT offset)
 {
 #if DEVELOPMENT
-   Trace::Capture::D3D12::RecordRootConstants(list, compute, index, count, values, offset);
+   Trace::Capture::D3D12::RecordRootConstants(command_list, compute, index, count, values, offset);
 #endif
 }
 
 // Render targets and rasterizer/OM state
-void PreOMSetRenderTargets(ID3D12GraphicsCommandList* list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE*& render_targets, BOOL& single_range,
+void PreOMSetRenderTargets(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE*& render_targets, BOOL& single_range,
    const D3D12_CPU_DESCRIPTOR_HANDLE*& depth_stencil)
 {
 #if DEVELOPMENT
    // The game's targets
-   Trace::Capture::D3D12::RecordRenderTargets(list, count, render_targets, single_range, depth_stencil);
-   Trace::Stats::D3D12::RecordBind(list, Trace::Stats::D3D12::Bind::RenderTargets);
+   Trace::Capture::D3D12::RecordRenderTargets(command_list, count, render_targets, single_range, depth_stencil);
+   Trace::Stats::D3D12::RecordBind(command_list, Trace::Stats::D3D12::Bind::RenderTargets);
 #endif
    if (Resources::Mirrors::IsNeeded())
    {
       const Shaders::Database::D3D12::TargetFormats formats =
-         Resources::Mirrors::D3D12::BindRenderTargets(list, count, render_targets, single_range, depth_stencil, Resources::Mirrors::IsSwapping());
-      Shaders::Variants::D3D12::SetTargetFormats(list, formats);
+         Resources::Mirrors::D3D12::BindRenderTargets(command_list, count, render_targets, single_range, depth_stencil, Resources::Mirrors::IsSwapping());
+      Shaders::Variants::D3D12::SetTargetFormats(command_list, formats);
    }
-   Draw::D3D12::RecordRenderTargets(list, count, render_targets, single_range, depth_stencil);
+   Draw::D3D12::RecordRenderTargets(command_list, count, render_targets, single_range, depth_stencil);
    if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers)
-      Resources::Database::D3D12::SetRenderTargets(list, count, render_targets, single_range, depth_stencil);
+      Resources::Database::D3D12::SetRenderTargets(command_list, count, render_targets, single_range, depth_stencil);
 }
 
-void PreSetViewports(ID3D12GraphicsCommandList* list, UINT& count, const D3D12_VIEWPORT*& viewports)
+void PreSetViewports(ID3D12GraphicsCommandList* command_list, UINT& count, const D3D12_VIEWPORT*& viewports)
 {
    if (Resources::Mirrors::IsNeeded())
-      Resources::Mirrors::BindViewports(list, count, viewports);
-   Draw::D3D12::RecordViewports(list, count, viewports);
+      Resources::Mirrors::BindViewports(command_list, count, viewports);
+   Draw::D3D12::RecordViewports(command_list, count, viewports);
 #if DEVELOPMENT
-   Trace::Capture::D3D12::RecordViewports(list, count, viewports);
+   Trace::Capture::D3D12::RecordViewports(command_list, count, viewports);
 #endif
 }
 
-void PreSetScissorRects(ID3D12GraphicsCommandList* list, UINT& count, const D3D12_RECT*& rects)
+void PreSetScissorRects(ID3D12GraphicsCommandList* command_list, UINT& count, const D3D12_RECT*& rects)
 {
    if (Resources::Mirrors::IsNeeded())
-      Resources::Mirrors::BindScissorRects(list, count, rects);
-   Draw::D3D12::RecordScissorRects(list, count, rects);
+      Resources::Mirrors::BindScissorRects(command_list, count, rects);
+   Draw::D3D12::RecordScissorRects(command_list, count, rects);
 #if DEVELOPMENT
-   Trace::Capture::D3D12::RecordScissorRects(list, count, rects);
+   Trace::Capture::D3D12::RecordScissorRects(command_list, count, rects);
 #endif
 }
 
-void PreSetTopology(ID3D12GraphicsCommandList* list, D3D12_PRIMITIVE_TOPOLOGY topology)
+void PreSetTopology(ID3D12GraphicsCommandList* command_list, D3D12_PRIMITIVE_TOPOLOGY topology)
 {
 #if DEVELOPMENT
-   Trace::Capture::D3D12::RecordTopology(list, topology);
+   Trace::Capture::D3D12::RecordTopology(command_list, topology);
 #endif
-   Draw::D3D12::RecordTopology(list, topology);
+   Draw::D3D12::RecordTopology(command_list, topology);
 }
 
-void PreSetBlendFactor([[maybe_unused]] ID3D12GraphicsCommandList* list, [[maybe_unused]] const FLOAT factor[4])
+void PreSetBlendFactor([[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] const FLOAT factor[4])
 {
 #if DEVELOPMENT
-   Trace::Capture::D3D12::RecordBlendFactor(list, factor);
+   Trace::Capture::D3D12::RecordBlendFactor(command_list, factor);
 #endif
 }
 
-void PreSetStencilRef([[maybe_unused]] ID3D12GraphicsCommandList* list, [[maybe_unused]] UINT stencil_ref)
+void PreSetStencilRef([[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] UINT stencil_ref)
 {
 #if DEVELOPMENT
-   Trace::Capture::D3D12::RecordStencilRef(list, stencil_ref);
+   Trace::Capture::D3D12::RecordStencilRef(command_list, stencil_ref);
 #endif
 }
 
 // Barriers, copies and clears
-std::span<const D3D12_RESOURCE_BARRIER> PreResourceBarrier([[maybe_unused]] ID3D12GraphicsCommandList* list, std::span<const D3D12_RESOURCE_BARRIER> barriers)
+std::span<const D3D12_RESOURCE_BARRIER> PreResourceBarrier([[maybe_unused]] ID3D12GraphicsCommandList* command_list, std::span<const D3D12_RESOURCE_BARRIER> barriers)
 {
 #if DEVELOPMENT
-   Trace::Capture::D3D12::RecordBarrier(list, UINT(barriers.size()), barriers.data());
+   Trace::Capture::D3D12::RecordBarrier(command_list, UINT(barriers.size()), barriers.data());
    if (Trace::DebugDraw::IsActive())
    {
       for (const D3D12_RESOURCE_BARRIER& barrier : barriers)
       {
          if (barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION && barrier.Transition.pResource && barrier.Flags != D3D12_RESOURCE_BARRIER_FLAG_END_ONLY)
-            Trace::DebugDraw::CaptureD3D12(list, barrier.Transition.pResource, barrier.Transition.StateBefore);
+            Trace::DebugDraw::CaptureD3D12(command_list, barrier.Transition.pResource, barrier.Transition.StateBefore);
       }
    }
 #endif
    if (Resources::Pool::IsNeeded())
-      barriers = Resources::Pool::D3D12::PreResourceBarrier(list, barriers);
-   return Resources::Mirrors::IsNeeded() ? Resources::Mirrors::D3D12::AddMirrorBarriers(list, barriers) : barriers;
+      barriers = Resources::Pool::D3D12::PreResourceBarrier(command_list, barriers);
+   return Resources::Mirrors::IsNeeded() ? Resources::Mirrors::D3D12::AddMirrorBarriers(command_list, barriers) : barriers;
 }
 
-bool PreCopyResource([[maybe_unused]] ID3D12GraphicsCommandList* list, [[maybe_unused]] ID3D12Resource*& destination, [[maybe_unused]] ID3D12Resource*& source)
+bool PreCopyResource([[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] ID3D12Resource*& destination, [[maybe_unused]] ID3D12Resource*& source)
 {
 #if DEVELOPMENT
    if (Trace::Capture::IsCapturing())
-      Trace::Capture::D3D12::AddCopy(list, "CopyResource", destination, source, {});
+      Trace::Capture::D3D12::AddCopy(command_list, "CopyResource", destination, source, {});
 #endif
    if (Resources::Pool::IsNeeded())
    {
-      Resources::Pool::D3D12::PrepareCopyResource(list, destination);
-      Resources::Pool::D3D12::PrepareCopyResource(list, source);
+      Resources::Pool::D3D12::PrepareCopyResource(command_list, destination);
+      Resources::Pool::D3D12::PrepareCopyResource(command_list, source);
    }
    Resources::Mirrors::D3D12::CopyRegion region = {.convertible = true, .whole_resource = true};
-   return Resources::Mirrors::IsNeeded() && Resources::Mirrors::D3D12::Copy(list, destination, source, region, Resources::Mirrors::IsSwapping());
+   return Resources::Mirrors::IsNeeded() && Resources::Mirrors::D3D12::Copy(command_list, destination, source, region, Resources::Mirrors::IsSwapping());
 }
 
-bool PreCopyTextureRegion([[maybe_unused]] ID3D12GraphicsCommandList* list, [[maybe_unused]] D3D12_TEXTURE_COPY_LOCATION& destination, [[maybe_unused]] UINT& x,
+bool PreCopyTextureRegion([[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] D3D12_TEXTURE_COPY_LOCATION& destination, [[maybe_unused]] UINT& x,
    [[maybe_unused]] UINT& y, [[maybe_unused]] UINT& z, [[maybe_unused]] D3D12_TEXTURE_COPY_LOCATION& source, [[maybe_unused]] const D3D12_BOX*& box)
 {
 #if DEVELOPMENT
@@ -717,15 +717,15 @@ bool PreCopyTextureRegion([[maybe_unused]] ID3D12GraphicsCommandList* list, [[ma
          .destination_offset = {x, y, z}};
       if (box)
          copy.source_box = std::array<uint64_t, 6>{box->left, box->top, box->front, box->right, box->bottom, box->back};
-      Trace::Capture::D3D12::AddCopy(list, "CopyTextureRegion", destination.pResource, source.pResource, copy);
+      Trace::Capture::D3D12::AddCopy(command_list, "CopyTextureRegion", destination.pResource, source.pResource, copy);
    }
 #endif
    if (Resources::Pool::IsNeeded())
    {
       const UINT dst_sub = destination.Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX ? destination.SubresourceIndex : D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
       const UINT src_sub = source.Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX ? source.SubresourceIndex : D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-      Resources::Pool::D3D12::PrepareCopyResource(list, destination.pResource, dst_sub);
-      Resources::Pool::D3D12::PrepareCopyResource(list, source.pResource, src_sub);
+      Resources::Pool::D3D12::PrepareCopyResource(command_list, destination.pResource, dst_sub);
+      Resources::Pool::D3D12::PrepareCopyResource(command_list, source.pResource, src_sub);
    }
    // A footprint side is a buffer: never mirrored, never converted
    const bool subresources = destination.Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX && source.Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -737,8 +737,8 @@ bool PreCopyTextureRegion([[maybe_unused]] ID3D12GraphicsCommandList* list, [[ma
    if (!Resources::Mirrors::IsNeeded())
       return false;
    const bool swapping = Resources::Mirrors::IsSwapping();
-   if (subresources ? Resources::Mirrors::D3D12::Copy(list, destination.pResource, source.pResource, region, swapping)
-                    : Resources::Mirrors::D3D12::CopyFootprint(list, destination, source, region, swapping))
+   if (subresources ? Resources::Mirrors::D3D12::Copy(command_list, destination.pResource, source.pResource, region, swapping)
+                    : Resources::Mirrors::D3D12::CopyFootprint(command_list, destination, source, region, swapping))
       return true;
    x = region.offset[0];
    y = region.offset[1];
@@ -747,54 +747,54 @@ bool PreCopyTextureRegion([[maybe_unused]] ID3D12GraphicsCommandList* list, [[ma
    return false;
 }
 
-bool PreCopyBufferRegion([[maybe_unused]] ID3D12GraphicsCommandList* list, [[maybe_unused]] ID3D12Resource* destination, [[maybe_unused]] UINT64 destination_offset,
+bool PreCopyBufferRegion([[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] ID3D12Resource* destination, [[maybe_unused]] UINT64 destination_offset,
    [[maybe_unused]] ID3D12Resource* source, [[maybe_unused]] UINT64 source_offset, [[maybe_unused]] UINT64 size)
 {
 #if DEVELOPMENT
    if (Trace::Capture::IsCapturing())
-      Trace::Capture::D3D12::AddCopy(list, "CopyBufferRegion", destination, source,
+      Trace::Capture::D3D12::AddCopy(command_list, "CopyBufferRegion", destination, source,
          {.kind = Trace::Capture::CopyKind::BufferRegion,
             .destination_offset = {destination_offset, 0, 0},
             .source_box = std::array<uint64_t, 6>{source_offset, 0, 0, source_offset + size, 1, 1}});
 #endif
    if (Resources::Pool::IsNeeded())
    {
-      Resources::Pool::D3D12::PrepareCopyResource(list, destination);
-      Resources::Pool::D3D12::PrepareCopyResource(list, source);
+      Resources::Pool::D3D12::PrepareCopyResource(command_list, destination);
+      Resources::Pool::D3D12::PrepareCopyResource(command_list, source);
    }
    return false;
 }
 
-bool PreResolveSubresource(ID3D12GraphicsCommandList* list, ID3D12Resource*& destination, UINT destination_subresource, ID3D12Resource*& source,
+bool PreResolveSubresource(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& destination, UINT destination_subresource, ID3D12Resource*& source,
    UINT source_subresource, DXGI_FORMAT& format)
 {
 #if DEVELOPMENT
    if (Trace::Capture::IsCapturing())
-      Trace::Capture::D3D12::AddCopy(list, "ResolveSubresource", destination, source,
+      Trace::Capture::D3D12::AddCopy(command_list, "ResolveSubresource", destination, source,
          {.kind = Trace::Capture::CopyKind::Resolve, .source_subresource = source_subresource, .destination_subresource = destination_subresource, .resolve_format = uint32_t(format)});
 #endif
    return Resources::Mirrors::IsNeeded() &&
-      Resources::Mirrors::D3D12::Resolve(list, destination, destination_subresource, source, source_subresource, format, Resources::Mirrors::IsSwapping());
+      Resources::Mirrors::D3D12::Resolve(command_list, destination, destination_subresource, source, source_subresource, format, Resources::Mirrors::IsSwapping());
 }
 
-bool PreClearRenderTargetView([[maybe_unused]] ID3D12GraphicsCommandList* list, [[maybe_unused]] D3D12_CPU_DESCRIPTOR_HANDLE& view, [[maybe_unused]] const FLOAT color[4],
+bool PreClearRenderTargetView([[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] D3D12_CPU_DESCRIPTOR_HANDLE& view, [[maybe_unused]] const FLOAT color[4],
    [[maybe_unused]] UINT rect_count, [[maybe_unused]] const D3D12_RECT*& rects)
 {
 #if DEVELOPMENT
    if (Trace::Capture::IsCapturing())
-      Trace::Capture::D3D12::AddClear(list, "ClearRenderTargetView", view, {color[0], color[1], color[2], color[3]});
+      Trace::Capture::D3D12::AddClear(command_list, "ClearRenderTargetView", view, {color[0], color[1], color[2], color[3]});
 #endif
    if (Resources::Mirrors::IsNeeded())
       Resources::Mirrors::D3D12::PrepareClear(view, rect_count, rects, Resources::Mirrors::IsSwapping());
    return false;
 }
 
-bool PreClearDepthStencilView([[maybe_unused]] ID3D12GraphicsCommandList* list, [[maybe_unused]] D3D12_CPU_DESCRIPTOR_HANDLE& view, [[maybe_unused]] D3D12_CLEAR_FLAGS flags,
+bool PreClearDepthStencilView([[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] D3D12_CPU_DESCRIPTOR_HANDLE& view, [[maybe_unused]] D3D12_CLEAR_FLAGS flags,
    [[maybe_unused]] FLOAT depth, [[maybe_unused]] UINT8 stencil, [[maybe_unused]] UINT rect_count, [[maybe_unused]] const D3D12_RECT*& rects)
 {
 #if DEVELOPMENT
    if (Trace::Capture::IsCapturing())
-      Trace::Capture::D3D12::AddClear(list, "ClearDepthStencilView", view,
+      Trace::Capture::D3D12::AddClear(command_list, "ClearDepthStencilView", view,
          {(flags & D3D12_CLEAR_FLAG_DEPTH) ? depth : 0.f, (flags & D3D12_CLEAR_FLAG_STENCIL) ? float(stencil) : 0.f, 0.f, 0.f});
 #endif
    if (Resources::Mirrors::IsNeeded())
@@ -802,7 +802,7 @@ bool PreClearDepthStencilView([[maybe_unused]] ID3D12GraphicsCommandList* list, 
    return false;
 }
 
-bool PreClearUnorderedAccessView([[maybe_unused]] ID3D12GraphicsCommandList* list, [[maybe_unused]] D3D12_GPU_DESCRIPTOR_HANDLE& gpu, [[maybe_unused]] D3D12_CPU_DESCRIPTOR_HANDLE& cpu,
+bool PreClearUnorderedAccessView([[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] D3D12_GPU_DESCRIPTOR_HANDLE& gpu, [[maybe_unused]] D3D12_CPU_DESCRIPTOR_HANDLE& cpu,
    [[maybe_unused]] ID3D12Resource*& resource, [[maybe_unused]] ClearValues values, [[maybe_unused]] UINT rect_count, [[maybe_unused]] const D3D12_RECT* rects)
 {
 #if DEVELOPMENT
@@ -811,68 +811,68 @@ bool PreClearUnorderedAccessView([[maybe_unused]] ID3D12GraphicsCommandList* lis
       const std::array<float, 4> cleared = values.float_values
          ? std::array<float, 4>{values.float_values[0], values.float_values[1], values.float_values[2], values.float_values[3]}
          : std::array<float, 4>{float(values.uint_values[0]), float(values.uint_values[1]), float(values.uint_values[2]), float(values.uint_values[3])};
-      Trace::Capture::D3D12::AddClear(list, values.float_values ? "ClearUnorderedAccessViewFloat" : "ClearUnorderedAccessViewUint", resource, cleared);
+      Trace::Capture::D3D12::AddClear(command_list, values.float_values ? "ClearUnorderedAccessViewFloat" : "ClearUnorderedAccessViewUint", resource, cleared);
    }
 #endif
    if (Resources::Mirrors::IsNeeded())
-      Resources::Mirrors::D3D12::PrepareClearUnorderedAccess(list, gpu, cpu, resource, rect_count, Resources::Mirrors::IsSwapping());
+      Resources::Mirrors::D3D12::PrepareClearUnorderedAccess(command_list, gpu, cpu, resource, rect_count, Resources::Mirrors::IsSwapping());
    return false;
 }
 
 // Draws, dispatches and bundles
-bool PreDraw(ID3D12GraphicsCommandList* list, const Game::D3D12::DrawCall& draw)
+bool PreDraw(ID3D12GraphicsCommandList* command_list, const Game::D3D12::DrawCall& draw)
 {
-   return RunCall(list, draw);
+   return RunCall(command_list, draw);
 }
 
-void PostDraw(ID3D12GraphicsCommandList* list)
+void PostDraw(ID3D12GraphicsCommandList* command_list)
 {
    if (Resources::Mirrors::IsNeeded())
-      Resources::Mirrors::FinishDrawOrDispatch(list, false);
+      Resources::Mirrors::FinishDrawOrDispatch(command_list, false);
 }
 
-bool PreDispatch(ID3D12GraphicsCommandList* list, const Game::D3D12::DispatchCall& dispatch)
+bool PreDispatch(ID3D12GraphicsCommandList* command_list, const Game::D3D12::DispatchCall& dispatch)
 {
-   return RunCall(list, dispatch);
+   return RunCall(command_list, dispatch);
 }
 
-void PostDispatch(ID3D12GraphicsCommandList* list)
+void PostDispatch(ID3D12GraphicsCommandList* command_list)
 {
    if (Resources::Mirrors::IsNeeded())
-      Resources::Mirrors::FinishDrawOrDispatch(list, true);
+      Resources::Mirrors::FinishDrawOrDispatch(command_list, true);
 }
 
 // Its draws or dispatches use the pipeline bound: a draw or a dispatch by the pipeline's kind. A command signature changes only the
 // game's root arguments.
-bool PreExecuteIndirect(ID3D12GraphicsCommandList* list, const Game::D3D12::IndirectArguments& arguments)
+bool PreExecuteIndirect(ID3D12GraphicsCommandList* command_list, const Game::D3D12::IndirectArguments& arguments)
 {
 #if DEVELOPMENT
    Trace::Stats::D3D12::RecordExecuteIndirect();
 #endif
-   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(list);
+   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(command_list);
    if (bound.tracked && bound.tracked->shaders[size_t(ShaderStage::Compute)])
-      return RunCall(list, Game::D3D12::DispatchCall{.indirect_call = true, .indirect = arguments});
-   return RunCall(list, Game::D3D12::DrawCall{.function = Game::D3D12::DrawFunction::ExecuteIndirect, .indirect = arguments});
+      return RunCall(command_list, Game::D3D12::DispatchCall{.indirect_call = true, .indirect = arguments});
+   return RunCall(command_list, Game::D3D12::DrawCall{.function = Game::D3D12::DrawFunction::ExecuteIndirect, .indirect = arguments});
 }
 
-void PostExecuteIndirect(ID3D12GraphicsCommandList* list)
+void PostExecuteIndirect(ID3D12GraphicsCommandList* command_list)
 {
    if (!Resources::Mirrors::IsNeeded())
       return;
-   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(list);
+   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(command_list);
    const bool is_dispatch = bound.tracked && bound.tracked->shaders[size_t(ShaderStage::Compute)];
-   Resources::Mirrors::FinishDrawOrDispatch(list, is_dispatch);
+   Resources::Mirrors::FinishDrawOrDispatch(command_list, is_dispatch);
 }
 
 // A bundle inherits the list's root arguments: Luma's cbuffers are bound for the variants it may bind
-void PreExecuteBundle(ID3D12GraphicsCommandList* list, [[maybe_unused]] ID3D12GraphicsCommandList* bundle)
+void PreExecuteBundle(ID3D12GraphicsCommandList* command_list, [[maybe_unused]] ID3D12GraphicsCommandList* bundle)
 {
 #if DEVELOPMENT
    Trace::Stats::D3D12::RecordExecuteBundle();
    if (Trace::Capture::IsCapturing())
-      Trace::Capture::D3D12::RecordExecuteBundle(list, bundle);
+      Trace::Capture::D3D12::RecordExecuteBundle(command_list, bundle);
 #endif
-   Resources::Database::D3D12::BindForBundle(list);
+   Resources::Database::D3D12::BindForBundle(command_list);
 }
 
 // Present

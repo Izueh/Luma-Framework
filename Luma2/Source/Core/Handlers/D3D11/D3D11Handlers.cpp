@@ -851,7 +851,7 @@ void OnDeferredContextDestroyed(ID3D11Device* device, const ID3D11DeviceContext*
    Game::Registry::Call(GameEvents().on_deferred_context_destroyed, device, context);
 }
 
-void PostFinishCommandList(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList* list)
+void PostFinishCommandList(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList* command_list)
 {
    if (!restore)
       ForgetContextState(context);
@@ -859,26 +859,26 @@ void PostFinishCommandList(ID3D11DeviceContext* context, BOOL restore, ID3D11Com
       Resources::Database::D3D11::ForgetUploads(context);
 #if DEVELOPMENT
    if (Trace::Track::IsActive())
-      Trace::Capture::D3D11::FinishCommandList(context, list);
+      Trace::Capture::D3D11::FinishCommandList(context, command_list);
    if (Trace::DebugDraw::IsActive())
-      Trace::DebugDraw::FinishCommandListD3D11(context, list);
+      Trace::DebugDraw::FinishCommandListD3D11(context, command_list);
 #endif
-   Game::Registry::Call(GameEvents().on_finish_command_list, context, restore, list);
+   Game::Registry::Call(GameEvents().on_finish_command_list, context, restore, command_list);
 }
 
 void OnCommandListDestroyed(ID3D11Device*, const ID3D11CommandList*) {}
 
-bool PreExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* list, BOOL restore)
+bool PreExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* command_list, BOOL restore)
 {
    // Before Core's handling: the game may execute its own lists or passes first, or skip this one
-   if (Game::Registry::Call(GameEvents().on_execute_command_list, context, list, restore))
+   if (Game::Registry::Call(GameEvents().on_execute_command_list, context, command_list, restore))
       return true;
 #if DEVELOPMENT
    // Executed right after this, before the present reads the copy back
    if (Trace::Track::IsActive())
-      Trace::Capture::D3D11::MergeCommandList(context, list);
+      Trace::Capture::D3D11::MergeCommandList(context, command_list);
    if (Trace::DebugDraw::IsActive())
-      Trace::DebugDraw::ExecuteCommandListD3D11(context, list);
+      Trace::DebugDraw::ExecuteCommandListD3D11(context, command_list);
 #endif
    // Without restoring, the execution leaves the context's state at the defaults
    if (!restore)

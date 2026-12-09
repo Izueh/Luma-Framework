@@ -48,11 +48,11 @@ void AttachVariants(ID3D12PipelineState* pipeline, const Database::D3D12::Pipeli
 // Command-list bind, restore and format variants
 // The game binds `pipeline` (null unbinds): its variant goes in its place while Luma is enabled and the variants are loaded, and
 // the list's record follows
-void SwapInVariant(ID3D12GraphicsCommandList* list, ID3D12PipelineState*& pipeline);
+void SwapInVariant(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState*& pipeline);
 // The list was reset, or bound a state object: no variant is bound
-void ForgetBound(ID3D12GraphicsCommandList* list);
+void ForgetBound(ID3D12GraphicsCommandList* command_list);
 // The variant bound on the list, null for none. Valid until the list's next bind.
-const Built* GetBound(ID3D12GraphicsCommandList* list);
+const Built* GetBound(ID3D12GraphicsCommandList* command_list);
 
 // What the list runs: the game's pipeline it bound (null for none, or a state object) and its record, and the variant in its place
 struct BoundPipeline
@@ -62,13 +62,13 @@ struct BoundPipeline
    const Built* built = nullptr; // Null when the game's pipeline runs
 };
 
-BoundPipeline GetBoundPipeline(ID3D12GraphicsCommandList* list);
+BoundPipeline GetBoundPipeline(ID3D12GraphicsCommandList* command_list);
 // Binds the game's pipeline in place of the variant until the game binds another (a draw event's UseOriginal)
-void UseOriginal(ID3D12GraphicsCommandList* list);
+void UseOriginal(ID3D12GraphicsCommandList* command_list);
 // Restores the game's bound pipeline after an internal Luma pass on the same list
-void RestorePipeline(ID3D12GraphicsCommandList* list);
-void SetTargetFormats(ID3D12GraphicsCommandList* list, const Database::D3D12::TargetFormats& formats);
-void BindFormatVariant(ID3D12GraphicsCommandList* list);
+void RestorePipeline(ID3D12GraphicsCommandList* command_list);
+void SetTargetFormats(ID3D12GraphicsCommandList* command_list, const Database::D3D12::TargetFormats& formats);
+void BindFormatVariant(ID3D12GraphicsCommandList* command_list);
 
 // Frame update and stats
 // Presenting thread

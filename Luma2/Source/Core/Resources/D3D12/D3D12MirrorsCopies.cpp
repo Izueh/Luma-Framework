@@ -56,7 +56,7 @@ D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource, UINT subresource, D3
    return barrier;
 }
 
-bool ConvertingCopy(ID3D12GraphicsCommandList* list, ID3D12Resource* destination, ID3D12Resource* source, const CopyRegion& region)
+bool ConvertingCopy(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source, const CopyRegion& region)
 {
    const UINT destination_subresource = region.destination_subresource;
    const UINT source_subresource = region.source_subresource;
@@ -75,7 +75,7 @@ bool ConvertingCopy(ID3D12GraphicsCommandList* list, ID3D12Resource* destination
    const UINT dst_height = std::max<UINT>(destination_desc.Height >> destination_subresource, 1);
    const bool same_size = dst_width == src_width && dst_height == src_height;
    const Draw::D3D12::CopyOptions options = {.destination_subresource = destination_subresource, .source_subresource = source_subresource};
-   if (!(same_size ? Draw::D3D12::Copy(list, destination, source, options) : Draw::D3D12::Scale(list, destination, source, options)))
+   if (!(same_size ? Draw::D3D12::Copy(command_list, destination, source, options) : Draw::D3D12::Scale(command_list, destination, source, options)))
       return false;
    if (!same_size)
       Scaling::CountScaledBlit();
@@ -93,25 +93,25 @@ void LogInPlaceCopy(std::string_view what)
 
 // `source` (in COPY_SOURCE) converted and scaled into a whole subresource of `destination` (in COPY_DEST); a destination that can't be a
 // render target through one of its format, copied natively
-bool ConvertInto(ID3D12GraphicsCommandList* list, ID3D12Resource* destination, UINT destination_subresource, ID3D12Resource* source, UINT source_subresource)
+bool ConvertInto(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, UINT destination_subresource, ID3D12Resource* source, UINT source_subresource)
 {
    const D3D12_RESOURCE_DESC destination_desc = destination->GetDesc();
    const CopyRegion region = {.convertible = true, .destination_subresource = destination_subresource, .source_subresource = source_subresource};
    if (destination_desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)
-      return ConvertingCopy(list, destination, source, region);
+      return ConvertingCopy(command_list, destination, source, region);
    if (destination_desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || destination_desc.DepthOrArraySize != 1 || destination_desc.SampleDesc.Count != 1 ||
       (destination_desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))
       return false;
    const uint32_t level = destination_subresource % std::max<UINT16>(destination_desc.MipLevels, 1);
-   ID3D12Resource* target = Draw::D3D12::CreateTemporary2D(list, destination_desc.Format, Upgrade::GetMipSize(uint32_t(destination_desc.Width), level),
+   ID3D12Resource* target = Draw::D3D12::CreateTemporary2D(command_list, destination_desc.Format, Upgrade::GetMipSize(uint32_t(destination_desc.Width), level),
       Upgrade::GetMipSize(destination_desc.Height, level), D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST);
-   if (!target || !ConvertingCopy(list, target, source, {.convertible = true, .source_subresource = source_subresource}))
+   if (!target || !ConvertingCopy(command_list, target, source, {.convertible = true, .source_subresource = source_subresource}))
       return false;
    const D3D12_RESOURCE_BARRIER to_source = Transition(target, 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
-   list->ResourceBarrier(1, &to_source);
+   command_list->ResourceBarrier(1, &to_source);
    const D3D12_TEXTURE_COPY_LOCATION to = {.pResource = destination, .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = destination_subresource};
    const D3D12_TEXTURE_COPY_LOCATION from = {.pResource = target, .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = 0};
-   list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+   command_list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
    return true;
 }
 
@@ -144,9 +144,9 @@ bool SwapHandle(D3D12_CPU_DESCRIPTOR_HANDLE& handle, UINT rect_count = 0, const 
    return true;
 }
 
-bool SwapCopy(ID3D12GraphicsCommandList* list, ID3D12Resource*& destination, ID3D12Resource*& source, CopyRegion& region)
+bool SwapCopy(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& destination, ID3D12Resource*& source, CopyRegion& region)
 {
-   Internal::TryQueueDirectChain(list, destination, source);
+   Internal::TryQueueDirectChain(command_list, destination, source);
    const CopyPlan<ID3D12Resource> plan = PlanCopy(destination, source, &FindMirror, &GetFormat);
    if (plan.action == CopyAction::Original)
       return false;
@@ -183,7 +183,7 @@ bool SwapCopy(ID3D12GraphicsCommandList* list, ID3D12Resource*& destination, ID3
    }
    if (!source || !destination)
       return false;
-   if (region.convertible && ConvertingCopy(list, plan.destination, plan.source, region))
+   if (region.convertible && ConvertingCopy(command_list, plan.destination, plan.source, region))
    {
       Internal::converted_copies++;
       return true;
@@ -195,12 +195,12 @@ bool SwapCopy(ID3D12GraphicsCommandList* list, ID3D12Resource*& destination, ID3
    return false;
 }
 
-bool SwapResolve(ID3D12GraphicsCommandList* list, ID3D12Resource*& destination, UINT destination_subresource, ID3D12Resource*& source, UINT source_subresource,
+bool SwapResolve(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& destination, UINT destination_subresource, ID3D12Resource*& source, UINT source_subresource,
    DXGI_FORMAT& format)
 {
-   if (!list || !destination || !source)
+   if (!command_list || !destination || !source)
       return false;
-   Internal::TryQueueDirectChain(list, destination, source);
+   Internal::TryQueueDirectChain(command_list, destination, source);
    const CopyPlan<ID3D12Resource> plan = PlanCopy(destination, source, &FindMirror, &GetFormat);
    if (plan.action == CopyAction::Original)
       return false;
@@ -223,25 +223,25 @@ bool SwapResolve(ID3D12GraphicsCommandList* list, ID3D12Resource*& destination, 
    const DXGI_FORMAT resolve_format = GetResolveFormat(format, GetFormat(source), src_format);
    if (resolve_format == DXGI_FORMAT_UNKNOWN)
       return false;
-   ID3D12Resource* resolved = Draw::D3D12::CreateTemporary2D(list, resolve_format, UINT(std::max<UINT64>(src_desc.Width >> source_subresource, 1)),
+   ID3D12Resource* resolved = Draw::D3D12::CreateTemporary2D(command_list, resolve_format, UINT(std::max<UINT64>(src_desc.Width >> source_subresource, 1)),
       std::max<UINT>(src_desc.Height >> source_subresource, 1), D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_RESOLVE_DEST);
    if (!resolved)
       return false;
    {
       Hooks::Scope::Guard scope;
-      list->ResolveSubresource(resolved, 0, plan.source, source_subresource, resolve_format);
+      command_list->ResolveSubresource(resolved, 0, plan.source, source_subresource, resolve_format);
       const D3D12_RESOURCE_BARRIER to_copy[] = {
          Transition(resolved, 0, D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE),
          Transition(plan.destination, destination_subresource, D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_RESOURCE_STATE_COPY_DEST),
       };
-      list->ResourceBarrier(UINT(std::size(to_copy)), to_copy);
+      command_list->ResourceBarrier(UINT(std::size(to_copy)), to_copy);
    }
    const CopyRegion region = {.convertible = true, .destination_subresource = destination_subresource, .source_subresource = 0};
-   const bool ok = ConvertingCopy(list, plan.destination, resolved, region);
+   const bool ok = ConvertingCopy(command_list, plan.destination, resolved, region);
    {
       Hooks::Scope::Guard scope;
       const D3D12_RESOURCE_BARRIER back = Transition(plan.destination, destination_subresource, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RESOLVE_DEST);
-      list->ResourceBarrier(1, &back);
+      command_list->ResourceBarrier(1, &back);
    }
    if (ok)
    {
@@ -254,14 +254,14 @@ bool SwapResolve(ID3D12GraphicsCommandList* list, ID3D12Resource*& destination, 
    return false;
 }
 
-void SwapClearUnorderedAccess(ID3D12GraphicsCommandList* list, D3D12_GPU_DESCRIPTOR_HANDLE& gpu, D3D12_CPU_DESCRIPTOR_HANDLE& cpu, ID3D12Resource*& resource)
+void SwapClearUnorderedAccess(ID3D12GraphicsCommandList* command_list, D3D12_GPU_DESCRIPTOR_HANDLE& gpu, D3D12_CPU_DESCRIPTOR_HANDLE& cpu, ID3D12Resource*& resource)
 {
    ID3D12Resource* mirror = FindMirror(resource);
    if (!mirror)
       return;
    const std::shared_ptr<Slot> slot = Internal::FindSlot(cpu.ptr);
-   ID3D12DescriptorHeap* heap = Database::D3D12::GetBoundHeap(list);
-   const std::optional<HeapTail::D3D12::RingRange> range = slot && heap ? HeapTail::D3D12::AllocateRing(list, heap, 1) : std::nullopt;
+   ID3D12DescriptorHeap* heap = Database::D3D12::GetBoundHeap(command_list);
+   const std::optional<HeapTail::D3D12::RingRange> range = slot && heap ? HeapTail::D3D12::AllocateRing(command_list, heap, 1) : std::nullopt;
    if (!range)
    {
       Internal::unhandled_clears++;
@@ -305,9 +305,9 @@ void ScaleInPlaceClear(D3D12_CPU_DESCRIPTOR_HANDLE view, UINT rect_count, const 
    Scaling::CountClearRectRescale();
 }
 
-bool CopyInPlace(ID3D12GraphicsCommandList* list, ID3D12Resource* destination, ID3D12Resource* source, CopyRegion& region)
+bool CopyInPlace(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source, CopyRegion& region)
 {
-   if (!list || !destination || !source || !HasAnyInPlace())
+   if (!command_list || !destination || !source || !HasAnyInPlace())
       return false;
    const InPlaceState* destination_state = FindInPlace(destination);
    const InPlaceState* source_state = FindInPlace(source);
@@ -337,7 +337,7 @@ bool CopyInPlace(ID3D12GraphicsCommandList* list, ID3D12Resource* destination, I
       return false;
    }
    bool converted = false;
-   if (list->GetType() == D3D12_COMMAND_LIST_TYPE_DIRECT && region.convertible)
+   if (command_list->GetType() == D3D12_COMMAND_LIST_TYPE_DIRECT && region.convertible)
    {
       if (region.whole_resource)
       {
@@ -345,7 +345,7 @@ bool CopyInPlace(ID3D12GraphicsCommandList* list, ID3D12Resource* destination, I
          const UINT16 levels = std::min(std::max<UINT16>(destination_desc.MipLevels, 1), std::max<UINT16>(source_desc.MipLevels, 1));
          converted = destination_desc.DepthOrArraySize == 1 && source_desc.DepthOrArraySize == 1;
          for (UINT16 level = 0; level < levels && converted; level++)
-            converted = ConvertInto(list, destination, level, source, level);
+            converted = ConvertInto(command_list, destination, level, source, level);
       }
       else if (region.offset == std::array<UINT, 3>{})
       {
@@ -355,7 +355,7 @@ bool CopyInPlace(ID3D12GraphicsCommandList* list, ID3D12Resource* destination, I
          const bool whole = !region.box ||
             (region.box->left == 0 && region.box->top == 0 && region.box->front == 0 && region.box->right == Upgrade::GetMipSize(game.width, level) &&
                region.box->bottom == Upgrade::GetMipSize(game.height, level) && region.box->back == 1);
-         converted = whole && ConvertInto(list, destination, region.destination_subresource, source, region.source_subresource);
+         converted = whole && ConvertInto(command_list, destination, region.destination_subresource, source, region.source_subresource);
       }
    }
    if (converted)
@@ -365,10 +365,10 @@ bool CopyInPlace(ID3D12GraphicsCommandList* list, ID3D12Resource* destination, I
    return true;
 }
 
-bool CopyInPlaceFootprint(ID3D12GraphicsCommandList* list, const D3D12_TEXTURE_COPY_LOCATION& destination, UINT x, UINT y, UINT z,
+bool CopyInPlaceFootprint(ID3D12GraphicsCommandList* command_list, const D3D12_TEXTURE_COPY_LOCATION& destination, UINT x, UINT y, UINT z,
    const D3D12_TEXTURE_COPY_LOCATION& source, const D3D12_BOX* box)
 {
-   if (!list || !HasAnyInPlace())
+   if (!command_list || !HasAnyInPlace())
       return false;
    const bool upload = destination.Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX && source.Type == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
    const bool readback = source.Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX && destination.Type == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
@@ -387,7 +387,7 @@ bool CopyInPlaceFootprint(ID3D12GraphicsCommandList* list, const D3D12_TEXTURE_C
    const uint32_t game_width = Upgrade::GetMipSize(state->original_info.width, level);
    const uint32_t game_height = Upgrade::GetMipSize(state->original_info.height, level);
    bool converted = false;
-   if (list->GetType() == D3D12_COMMAND_LIST_TYPE_DIRECT && desc.DepthOrArraySize == 1)
+   if (command_list->GetType() == D3D12_COMMAND_LIST_TYPE_DIRECT && desc.DepthOrArraySize == 1)
    {
       const D3D12_TEXTURE_COPY_LOCATION temporary_location = {.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = 0};
       if (upload)
@@ -398,28 +398,28 @@ bool CopyInPlaceFootprint(ID3D12GraphicsCommandList* list, const D3D12_TEXTURE_C
          if (x == 0 && y == 0 && z == 0 && width == game_width && height == game_height)
          {
             if (ID3D12Resource* temporary =
-                   Draw::D3D12::CreateTemporary2D(list, footprint.Format, game_width, game_height, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST))
+                   Draw::D3D12::CreateTemporary2D(command_list, footprint.Format, game_width, game_height, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST))
             {
                D3D12_TEXTURE_COPY_LOCATION into = temporary_location;
                into.pResource = temporary;
-               list->CopyTextureRegion(&into, 0, 0, 0, &source, box);
+               command_list->CopyTextureRegion(&into, 0, 0, 0, &source, box);
                const D3D12_RESOURCE_BARRIER to_source = Transition(temporary, 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
-               list->ResourceBarrier(1, &to_source);
-               converted = ConvertInto(list, destination.pResource, destination.SubresourceIndex, temporary, 0);
+               command_list->ResourceBarrier(1, &to_source);
+               converted = ConvertInto(command_list, destination.pResource, destination.SubresourceIndex, temporary, 0);
             }
          }
       }
-      else if (ID3D12Resource* temporary = Draw::D3D12::CreateTemporary2D(list, footprint.Format, game_width, game_height, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+      else if (ID3D12Resource* temporary = Draw::D3D12::CreateTemporary2D(command_list, footprint.Format, game_width, game_height, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
                   D3D12_RESOURCE_STATE_COPY_DEST))
       {
          // The subresource converted and scaled into a texture of the game's format and size, which the game's copy reads (its box is in its size)
-         if (ConvertingCopy(list, temporary, source.pResource, {.convertible = true, .source_subresource = source.SubresourceIndex}))
+         if (ConvertingCopy(command_list, temporary, source.pResource, {.convertible = true, .source_subresource = source.SubresourceIndex}))
          {
             const D3D12_RESOURCE_BARRIER to_source = Transition(temporary, 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
-            list->ResourceBarrier(1, &to_source);
+            command_list->ResourceBarrier(1, &to_source);
             D3D12_TEXTURE_COPY_LOCATION from = temporary_location;
             from.pResource = temporary;
-            list->CopyTextureRegion(&destination, x, y, z, &from, box);
+            command_list->CopyTextureRegion(&destination, x, y, z, &from, box);
             converted = true;
          }
       }
@@ -450,26 +450,26 @@ bool ResolveInPlace(ID3D12GraphicsCommandList*, ID3D12Resource* destination, ID3
 }
 } // namespace
 
-bool Copy(ID3D12GraphicsCommandList* list, ID3D12Resource*& destination, ID3D12Resource*& source, CopyRegion& region, bool swapping)
+bool Copy(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& destination, ID3D12Resource*& source, CopyRegion& region, bool swapping)
 {
-   if (CopyInPlace(list, destination, source, region))
+   if (CopyInPlace(command_list, destination, source, region))
       return true;
-   return swapping && SwapCopy(list, destination, source, region);
+   return swapping && SwapCopy(command_list, destination, source, region);
 }
 
-bool CopyFootprint(ID3D12GraphicsCommandList* list, D3D12_TEXTURE_COPY_LOCATION& destination, D3D12_TEXTURE_COPY_LOCATION& source, CopyRegion& region, bool swapping)
+bool CopyFootprint(ID3D12GraphicsCommandList* command_list, D3D12_TEXTURE_COPY_LOCATION& destination, D3D12_TEXTURE_COPY_LOCATION& source, CopyRegion& region, bool swapping)
 {
-   if (CopyInPlaceFootprint(list, destination, region.offset[0], region.offset[1], region.offset[2], source, region.box))
+   if (CopyInPlaceFootprint(command_list, destination, region.offset[0], region.offset[1], region.offset[2], source, region.box))
       return true;
-   return swapping && SwapCopy(list, destination.pResource, source.pResource, region);
+   return swapping && SwapCopy(command_list, destination.pResource, source.pResource, region);
 }
 
-bool Resolve(ID3D12GraphicsCommandList* list, ID3D12Resource*& destination, UINT destination_subresource, ID3D12Resource*& source, UINT source_subresource,
+bool Resolve(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& destination, UINT destination_subresource, ID3D12Resource*& source, UINT source_subresource,
    DXGI_FORMAT& format, bool swapping)
 {
-   if (ResolveInPlace(list, destination, source, format))
+   if (ResolveInPlace(command_list, destination, source, format))
       return true;
-   return swapping && SwapResolve(list, destination, destination_subresource, source, source_subresource, format);
+   return swapping && SwapResolve(command_list, destination, destination_subresource, source, source_subresource, format);
 }
 
 void PrepareClear(D3D12_CPU_DESCRIPTOR_HANDLE& view, UINT rect_count, const D3D12_RECT*& rects, bool swapping)
@@ -479,12 +479,12 @@ void PrepareClear(D3D12_CPU_DESCRIPTOR_HANDLE& view, UINT rect_count, const D3D1
       SwapHandle(view, rect_count, &rects);
 }
 
-void PrepareClearUnorderedAccess(ID3D12GraphicsCommandList* list, D3D12_GPU_DESCRIPTOR_HANDLE& gpu, D3D12_CPU_DESCRIPTOR_HANDLE& cpu, ID3D12Resource*& resource,
+void PrepareClearUnorderedAccess(ID3D12GraphicsCommandList* command_list, D3D12_GPU_DESCRIPTOR_HANDLE& gpu, D3D12_CPU_DESCRIPTOR_HANDLE& cpu, ID3D12Resource*& resource,
    UINT rect_count, bool swapping)
 {
    CheckInPlaceUnorderedAccessClear(resource, rect_count);
    if (swapping)
-      SwapClearUnorderedAccess(list, gpu, cpu, resource);
+      SwapClearUnorderedAccess(command_list, gpu, cpu, resource);
 }
 } // namespace D3D12
 } // namespace Mirrors

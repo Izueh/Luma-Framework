@@ -18,9 +18,9 @@ void ReleaseDeviceObjects(ID3D12Device* device);
 // Inputs
 // At the game's TAA draw, on its command list: copies the tagged Scene::DEPTH and Scene::MOTION_VECTORS (in PIXEL_SHADER_RESOURCE there,
 // restored after the copy). FG reads them at the present, when the game may already have reused the originals, and in a known state.
-void CaptureInputs(ID3D12GraphicsCommandList* list, bool dynamic_resolution);
+void CaptureInputs(ID3D12GraphicsCommandList* command_list, bool dynamic_resolution);
 // Snapshots of a D3D12 game, taken on its command list. `*_state` is each resource's state there, restored after the copy.
-void CaptureHudless(ID3D12GraphicsCommandList* list, ID3D12Resource* hudless, D3D12_RESOURCE_STATES hudless_state, ID3D12Resource* ui = nullptr,
+void CaptureHudless(ID3D12GraphicsCommandList* command_list, ID3D12Resource* hudless, D3D12_RESOURCE_STATES hudless_state, ID3D12Resource* ui = nullptr,
    D3D12_RESOURCE_STATES ui_state = D3D12_RESOURCE_STATE_COMMON);
 // A D3D12 game's present work: its snapshots for BeginPresent
 void UpdateAtPresent(ID3D12Device* device, IDXGISwapChain* swapchain);
@@ -44,7 +44,7 @@ struct SwapchainRequest
 struct FrameInputs
 {
    // Where the resources are in their current state; null: they stay valid until the next present
-   ID3D12GraphicsCommandList* list = nullptr;
+   ID3D12GraphicsCommandList* command_list = nullptr;
    FrameConstants constants;
    ID3D12Resource* depth = nullptr;
    ID3D12Resource* motion_vectors = nullptr;

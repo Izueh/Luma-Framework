@@ -47,7 +47,7 @@ struct Copy
    std::string resource;
    bool mirrored = false; // Read from Luma's mirror of `resource`
    // Compared only: the list the copy was recorded on, then the queue that executed it
-   const void* list = nullptr;
+   const void* command_list = nullptr;
    ComPtr<ID3D12CommandQueue> queue;
 };
 
@@ -55,10 +55,10 @@ std::mutex mutex;
 std::optional<Copy> pending;
 
 // Records the copy of `mip` (every array slice) of `resource`, in `state`, into a new readback buffer
-std::expected<Copy, std::string> RecordCopy(ID3D12GraphicsCommandList* list, ID3D12Resource* resource, D3D12_RESOURCE_STATES state, uint32_t mip)
+std::expected<Copy, std::string> RecordCopy(ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource, D3D12_RESOURCE_STATES state, uint32_t mip)
 {
    ComPtr<ID3D12Device> device;
-   if (FAILED(list->GetDevice(IID_PPV_ARGS(&device))))
+   if (FAILED(command_list->GetDevice(IID_PPV_ARGS(&device))))
       return std::unexpected("the list's device couldn't be found");
    Copy copy = {.desc = resource->GetDesc(), .mip = mip};
    const D3D12_RESOURCE_DESC& desc = copy.desc;
@@ -101,12 +101,12 @@ std::expected<Copy, std::string> RecordCopy(ID3D12GraphicsCommandList* list, ID3
    if (state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
       barriers.insert(barriers.begin(), D3D12_RESOURCE_BARRIER{.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV, .UAV = {resource}});
    if (!barriers.empty())
-      list->ResourceBarrier(UINT(barriers.size()), barriers.data());
+      command_list->ResourceBarrier(UINT(barriers.size()), barriers.data());
    for (UINT slice = 0; slice < slices; slice++)
    {
       const D3D12_TEXTURE_COPY_LOCATION destination = {.pResource = copy.buffer.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .PlacedFootprint = copy.footprints[slice]};
       const D3D12_TEXTURE_COPY_LOCATION source = {.pResource = resource, .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = mip + slice * desc.MipLevels};
-      list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+      command_list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
    }
    for (D3D12_RESOURCE_BARRIER& barrier : barriers)
    {
@@ -115,9 +115,9 @@ std::expected<Copy, std::string> RecordCopy(ID3D12GraphicsCommandList* list, ID3
    }
    std::erase_if(barriers, [](const D3D12_RESOURCE_BARRIER& barrier) { return barrier.Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; });
    if (!barriers.empty())
-      list->ResourceBarrier(UINT(barriers.size()), barriers.data());
+      command_list->ResourceBarrier(UINT(barriers.size()), barriers.data());
    copy.resource = Capture::GetObjectId(resource);
-   copy.list = list;
+   copy.command_list = command_list;
    return copy;
 }
 
@@ -183,18 +183,18 @@ Result ReadBackBuffer(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue, uint
       back_buffer = mirror;
    ComPtr<ID3D12Device> device;
    ComPtr<ID3D12CommandAllocator> allocator;
-   ComPtr<ID3D12GraphicsCommandList> list;
+   ComPtr<ID3D12GraphicsCommandList> command_list;
    const D3D12_COMMAND_LIST_TYPE type = queue->GetDesc().Type;
    if (FAILED(queue->GetDevice(IID_PPV_ARGS(&device))) || FAILED(device->CreateCommandAllocator(type, IID_PPV_ARGS(&allocator))) ||
-      FAILED(device->CreateCommandList(0, type, allocator.Get(), nullptr, IID_PPV_ARGS(&list))))
+      FAILED(device->CreateCommandList(0, type, allocator.Get(), nullptr, IID_PPV_ARGS(&command_list))))
       return {.error = "the readback command list couldn't be created"};
    // A back buffer is in the present state between frames
-   std::expected<Copy, std::string> copy = RecordCopy(list.Get(), back_buffer.Get(), D3D12_RESOURCE_STATE_PRESENT, mip);
-   list->Close();
+   std::expected<Copy, std::string> copy = RecordCopy(command_list.Get(), back_buffer.Get(), D3D12_RESOURCE_STATE_PRESENT, mip);
+   command_list->Close();
    if (!copy)
       return {.error = std::move(copy.error())};
-   ID3D12CommandList* const lists[] = {list.Get()};
-   queue->ExecuteCommandLists(1, lists);
+   ID3D12CommandList* const command_lists[] = {command_list.Get()};
+   queue->ExecuteCommandLists(1, command_lists);
    if (!WaitForQueue(queue))
       return {.error = "the readback couldn't be waited for"};
    return Read(*copy);
@@ -203,14 +203,14 @@ Result ReadBackBuffer(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue, uint
 
 // The armed view, found at its call, copied on the call's list: from Luma's mirror of it while mirrors are swapped in (unless the game's
 // is asked for). The result comes at a later present.
-void CopyView(ID3D12GraphicsCommandList* list, const Target& target, ID3D12Resource* resource, std::optional<D3D12_RESOURCE_STATES> state,
+void CopyView(ID3D12GraphicsCommandList* command_list, const Target& target, ID3D12Resource* resource, std::optional<D3D12_RESOURCE_STATES> state,
    DXGI_FORMAT view_format)
 {
    if (!state)
       return Finish({.error = "the list didn't transition the resource before the call, so its state isn't known (a render target or UAV is)"});
    // The mirror is in the original's state: it gets every barrier the original does
    ID3D12Resource* mirror = !target.original && Resources::Mirrors::IsSwapping() ? Resources::Mirrors::FindMirror(resource) : nullptr;
-   std::expected<Copy, std::string> copy = RecordCopy(list, mirror ? mirror : resource, *state, target.mip);
+   std::expected<Copy, std::string> copy = RecordCopy(command_list, mirror ? mirror : resource, *state, target.mip);
    if (!copy)
       return Finish({.error = copy.error().empty() ? "the copy couldn't be recorded" : std::move(copy.error())});
    copy->view_format = target.view == ViewKind::Depth || target.view == ViewKind::Stencil ? GetDepthReadFormat(view_format, target.view == ViewKind::Stencil) : view_format;
@@ -230,12 +230,12 @@ bool ReadAfterCall(const Game::D3D12::Call& call, Shaders::StageSet stages, bool
    const std::optional<Target> target = GetTarget();
    if (!target || target->view == ViewKind::Swapchain || !target->luma_pass.empty() || !stages.Has(target->stage))
       return handled;
-   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(call.list);
+   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(call.command_list);
    const Shaders::Database::Shader* shader = bound.tracked ? bound.tracked->shaders[size_t(target->stage)] : nullptr;
    if (!shader || shader->hash != target->hash || !CountCall())
       return handled;
    // The view is found before the call: a callback's own work after it doesn't change the list's record
-   const std::optional<Capture::D3D12::BoundView> view = Capture::D3D12::FindBoundView(call.list, target->view, target->stage, target->slot);
+   const std::optional<Capture::D3D12::BoundView> view = Capture::D3D12::FindBoundView(call.command_list, target->view, target->stage, target->slot);
    if (!handled)
       Game::RunOriginal(call);
    MarkCopied();
@@ -244,11 +244,11 @@ bool ReadAfterCall(const Game::D3D12::Call& call, Shaders::StageSet stages, bool
       Finish({.error = std::format("the call has no {} at slot {} (space 0)", GetName(target->view), target->slot)});
       return true;
    }
-   CopyView(call.list, *target, view->resource, view->state, view->format);
+   CopyView(call.command_list, *target, view->resource, view->state, view->format);
    return true;
 }
 
-void ReadAfterLumaPass(ID3D12GraphicsCommandList* list, std::string_view name, std::span<ID3D12Resource* const> targets,
+void ReadAfterLumaPass(ID3D12GraphicsCommandList* command_list, std::string_view name, std::span<ID3D12Resource* const> targets,
    std::span<const DXGI_FORMAT> formats, std::span<const Shaders::Request> requests)
 {
    const std::optional<Target> target = GetTarget();
@@ -259,7 +259,7 @@ void ReadAfterLumaPass(ID3D12GraphicsCommandList* list, std::string_view name, s
    {
    case ViewKind::RenderTarget:
       if (target->slot < targets.size() && targets[target->slot])
-         return CopyView(list, *target, targets[target->slot], D3D12_RESOURCE_STATE_RENDER_TARGET, formats[target->slot]);
+         return CopyView(command_list, *target, targets[target->slot], D3D12_RESOURCE_STATE_RENDER_TARGET, formats[target->slot]);
       break;
    case ViewKind::ShaderResource:
    {
@@ -270,7 +270,7 @@ void ReadAfterLumaPass(ID3D12GraphicsCommandList* list, std::string_view name, s
       if (target->slot >= Resources::Bindings::D3D12_FIRST_TEXTURE_REGISTER && request != requests.end())
       {
          ComPtr<ID3D12Device> device;
-         if (FAILED(list->GetDevice(IID_PPV_ARGS(&device))))
+         if (FAILED(command_list->GetDevice(IID_PPV_ARGS(&device))))
             return Finish({.error = "the list's device couldn't be found"});
          const uint64_t name_hash = Resources::Database::Get(request->entry).name_hash;
          ID3D12Resource* const resource = Resources::Database::GetResource(device.Get(), name_hash);
@@ -279,11 +279,11 @@ void ReadAfterLumaPass(ID3D12GraphicsCommandList* list, std::string_view name, s
          // A managed texture's state is Luma's own; a game resource tagged as one is in the state this list moved it to
          std::optional<D3D12_RESOURCE_STATES> state = Resources::Database::D3D12::GetActiveManagedState(device.Get(), name_hash);
          if (!state)
-            state = Capture::D3D12::FindListState(list, resource);
-         return CopyView(list, *target, resource, state, DXGI_FORMAT_UNKNOWN);
+            state = Capture::D3D12::FindListState(command_list, resource);
+         return CopyView(command_list, *target, resource, state, DXGI_FORMAT_UNKNOWN);
       }
-      if (const std::optional<Capture::D3D12::BoundView> view = Capture::D3D12::FindBoundView(list, ViewKind::ShaderResource, ShaderStage::Pixel, target->slot))
-         return CopyView(list, *target, view->resource, view->state, view->format);
+      if (const std::optional<Capture::D3D12::BoundView> view = Capture::D3D12::FindBoundView(command_list, ViewKind::ShaderResource, ShaderStage::Pixel, target->slot))
+         return CopyView(command_list, *target, view->resource, view->state, view->format);
       break;
    }
    default: return Finish({.error = "a Luma pass is read at its render targets (rtv) and shader resources (srv) only"});
@@ -291,7 +291,7 @@ void ReadAfterLumaPass(ID3D12GraphicsCommandList* list, std::string_view name, s
    Finish({.error = std::format("the Luma pass {} has no {} at slot {}", name, GetName(target->view), target->slot)});
 }
 
-void CommitExecuted(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists)
+void CommitExecuted(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* command_lists)
 {
    if (!IsArmed())
       return;
@@ -300,7 +300,7 @@ void CommitExecuted(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* co
       return;
    for (UINT i = 0; i < count; i++)
    {
-      if (lists[i] && static_cast<const void*>(static_cast<ID3D12GraphicsCommandList*>(lists[i])) == pending->list)
+      if (command_lists[i] && static_cast<const void*>(static_cast<ID3D12GraphicsCommandList*>(command_lists[i])) == pending->command_list)
          pending->queue = queue;
    }
 }

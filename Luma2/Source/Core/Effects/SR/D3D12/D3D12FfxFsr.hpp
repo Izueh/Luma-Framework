@@ -42,8 +42,8 @@ struct State
 bool Init(State& state, ID3D12Device* device, bool want_fsr4);
 void Deinit(State& state);
 void ReleaseResources(State& state);
-bool UpdateSettings(State& state, ID3D12GraphicsCommandList* list, const SettingsData& settings);
-bool Evaluate(State& state, ID3D12GraphicsCommandList* list, const DrawInputs<ID3D12Resource>& inputs, const DrawParams& params);
+bool UpdateSettings(State& state, ID3D12GraphicsCommandList* command_list, const SettingsData& settings);
+bool Evaluate(State& state, ID3D12GraphicsCommandList* command_list, const DrawInputs<ID3D12Resource>& inputs, const DrawParams& params);
 int GetJitterPhases(const State& state);
 
 static_assert(SrBackend<State, ID3D12GraphicsCommandList, ID3D12Resource>);

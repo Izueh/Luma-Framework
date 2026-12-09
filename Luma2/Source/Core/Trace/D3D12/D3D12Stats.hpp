@@ -34,9 +34,9 @@ enum class Bind : uint8_t
    RenderTargets = 3,
 };
 
-void RecordReset(ID3D12GraphicsCommandList* list);
-void RecordBind(ID3D12GraphicsCommandList* list, Bind bind);
-void RecordDraw(ID3D12GraphicsCommandList* list, bool dispatch);
+void RecordReset(ID3D12GraphicsCommandList* command_list);
+void RecordBind(ID3D12GraphicsCommandList* command_list, Bind bind);
+void RecordDraw(ID3D12GraphicsCommandList* command_list, bool dispatch);
 void RecordExecuteIndirect();
 void RecordExecuteBundle();
 void RecordExecute(UINT count);

@@ -306,8 +306,8 @@ bool Present(IDXGISwapChain* game_swapchain, ID3D11DeviceContext* context, ID3D1
    Hooks::Scope::Guard scope;
    context->CopyResource(shared_bb.resource_11.Get(), composed_back_buffer);
 
-   ID3D12GraphicsCommandList* const list = D3D12Interop::BeginCommandList(interop, context);
-   if (!list)
+   ID3D12GraphicsCommandList* const command_list = D3D12Interop::BeginCommandList(interop, context);
+   if (!command_list)
       return false;
 
    const UINT bb_index = state->swapchain_12->GetCurrentBackBufferIndex();
@@ -321,9 +321,9 @@ bool Present(IDXGISwapChain* game_swapchain, ID3D11DeviceContext* context, ID3D1
    pre[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
    pre[1].Transition = {shared_bb.resource_12.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_COMMON,
       D3D12_RESOURCE_STATE_COPY_SOURCE};
-   list->ResourceBarrier(2, pre);
+   command_list->ResourceBarrier(2, pre);
 
-   list->CopyResource(d3d12_bb.Get(), shared_bb.resource_12.Get());
+   command_list->CopyResource(d3d12_bb.Get(), shared_bb.resource_12.Get());
 
    D3D12_RESOURCE_BARRIER post[2] = {};
    post[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -331,10 +331,10 @@ bool Present(IDXGISwapChain* game_swapchain, ID3D11DeviceContext* context, ID3D1
    post[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
    post[1].Transition = {shared_bb.resource_12.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_COPY_SOURCE,
       D3D12_RESOURCE_STATE_COMMON};
-   list->ResourceBarrier(2, post);
+   command_list->ResourceBarrier(2, post);
 
    if (PrePresentHook pre_cb = pre_present_hook.load(std::memory_order_acquire))
-      pre_cb(interop.device_11.Get(), interop.command_queue.Get(), state->swapchain_12.Get(), list,
+      pre_cb(interop.device_11.Get(), interop.command_queue.Get(), state->swapchain_12.Get(), command_list,
          state->color_space == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
 
    if (!D3D12Interop::ExecuteCommandListAsync(interop, context))

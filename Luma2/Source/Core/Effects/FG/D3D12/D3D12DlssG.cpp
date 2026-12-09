@@ -223,7 +223,7 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] Reflex::State& ref
       {use_hudless ? &hudless_resource : nullptr, sl::kBufferTypeHUDLessColor, UNTIL_PRESENT, &output_extent},
       {use_ui ? &ui_resource : nullptr, sl::kBufferTypeUIColorAndAlpha, UNTIL_PRESENT, &output_extent},
    };
-   if (const sl::Result result = Streamline::GetApi().set_tags(*token, VIEWPORT, tags, uint32_t(std::size(tags)), inputs.list); result != sl::Result::eOk)
+   if (const sl::Result result = Streamline::GetApi().set_tags(*token, VIEWPORT, tags, uint32_t(std::size(tags)), inputs.command_list); result != sl::Result::eOk)
    {
       Warn(state, "slSetTagForFrame", uint32_t(result));
       state.idle_reason = "slSetTagForFrame failed";

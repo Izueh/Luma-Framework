@@ -212,14 +212,14 @@ HRESULT STDMETHODCALLTYPE GetDevice(ID3D12DeviceChild* child, REFIID riid, void*
    return result;
 }
 
-using ExecuteCommandListsFunction = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists);
+using ExecuteCommandListsFunction = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* command_lists);
 ExecuteCommandListsFunction original_execute_command_lists = nullptr;
 
 // Luma's own submissions too: they may use objects released after use
-void STDMETHODCALLTYPE ExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists)
+void STDMETHODCALLTYPE ExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* command_lists)
 {
-   original_execute_command_lists(queue, count, lists);
-   Handlers::PostExecuteCommandLists(queue, count, lists);
+   original_execute_command_lists(queue, count, command_lists);
+   Handlers::PostExecuteCommandLists(queue, count, command_lists);
 }
 
 template <size_t... Indices>

@@ -242,9 +242,9 @@ public:
    virtual bool PreDispatchIndirect(ID3D11DeviceContext* context, ID3D11Buffer* arguments, UINT offset) { return false; }
    virtual void PostCreateDeferredContext(ID3D11Device* device, ID3D11DeviceContext* context) {}
    virtual void OnDeferredContextDestroyed(ID3D11Device* device, const ID3D11DeviceContext* context) {}
-   virtual void PostFinishCommandList(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList* list) {}
-   virtual void OnCommandListDestroyed(ID3D11Device* device, const ID3D11CommandList* list) {}
-   virtual bool PreExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* list, BOOL restore) { return false; }
+   virtual void PostFinishCommandList(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList* command_list) {}
+   virtual void OnCommandListDestroyed(ID3D11Device* device, const ID3D11CommandList* command_list) {}
+   virtual bool PreExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* command_list, BOOL restore) { return false; }
    virtual bool PreFlush(ID3D11DeviceContext* context) { return false; }
 };
 

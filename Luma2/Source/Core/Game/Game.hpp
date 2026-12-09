@@ -299,7 +299,7 @@ void RunOriginal(const D3D12::Call& call);
 // game binds another pipeline
 void UseOriginal(const D3D12::Call& call);
 // The viewport the game last bound at `index` on `list` (requires RSSetViewports hook, e.g. Scaling enabled)
-std::optional<D3D12_VIEWPORT> GetViewport(ID3D12GraphicsCommandList* list, UINT index = 0);
+std::optional<D3D12_VIEWPORT> GetViewport(ID3D12GraphicsCommandList* command_list, UINT index = 0);
 // RuntimeTexture Resource Database helpers
 ID3D12Resource* TagBoundSRV(const D3D12::Call& call, ShaderStage stage, UINT slot, uint64_t name_hash);
 ID3D12Resource* TagBoundRTV(const D3D12::Call& call, UINT slot, uint64_t name_hash);

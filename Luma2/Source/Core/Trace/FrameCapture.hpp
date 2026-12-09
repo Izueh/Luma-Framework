@@ -230,7 +230,7 @@ struct Event
    bool deferred = false; // Recorded on a deferred context, in recording order
    // D3D12: the queue that executed the command list the call was recorded on (events are in submission order), and the list
    std::string queue;
-   std::string list;
+   std::string command_list_id;
    std::string name; // A Luma pass's name, or the native function
    std::vector<Shader> shaders;
    // API-agnostic pass hash: D3D12 64-bit PSO hash, or D3D11 primary shader's 32-bit hash (0 when unknown)

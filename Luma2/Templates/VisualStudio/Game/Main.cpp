@@ -242,7 +242,7 @@ Game::DrawResult OnExampleDrawD3D12(const Game::D3D12::Call& call)
 {
    if (!RUN_EXAMPLE || call.draw == nullptr)
       return Game::DrawResult::None;
-   (void)Game::GetViewport(call.list);
+   (void)Game::GetViewport(call.command_list);
    Game::RunOriginal(call);
    Game::UseOriginal(call);
    return Game::DrawResult::Skip;
@@ -333,9 +333,9 @@ void OnBindDepthStencilState(ID3D11DeviceContext*, ID3D11DepthStencilState* /*st
 
 void OnClearState(ID3D11DeviceContext*) {}
 
-void OnFinishCommandList(ID3D11DeviceContext*, BOOL /*restore*/, ID3D11CommandList* /*list*/) {}
+void OnFinishCommandList(ID3D11DeviceContext*, BOOL /*restore*/, ID3D11CommandList* /*command_list*/) {}
 
-bool OnExecuteCommandList(ID3D11DeviceContext*, ID3D11CommandList* /*list*/, BOOL /*restore*/) { return false; }
+bool OnExecuteCommandList(ID3D11DeviceContext*, ID3D11CommandList* /*command_list*/, BOOL /*restore*/) { return false; }
 } // namespace D3D11Events
 
 // D3D12 events

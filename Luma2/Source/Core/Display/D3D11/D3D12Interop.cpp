@@ -308,8 +308,8 @@ bool ExecuteCommandList(Context& context, ID3D11DeviceContext* device_context)
       LogError(context, std::format("Failed to submit DX12 work (0x{:08X})", uint32_t(hr)));
       return false;
    }
-   ID3D12CommandList* const lists[] = {context.command_list.Get()};
-   context.command_queue->ExecuteCommandLists(1, lists);
+   ID3D12CommandList* const command_lists[] = {context.command_list.Get()};
+   context.command_queue->ExecuteCommandLists(1, command_lists);
    hr = context.command_queue->Signal(context.fence_12.Get(), output_ready);
    ComPtr<ID3D11DeviceContext4> device_context_4;
    if (SUCCEEDED(hr))
@@ -349,8 +349,8 @@ bool ExecuteCommandListAsync(Context& context, ID3D11DeviceContext* device_conte
       LogError(context, std::format("Failed to submit async DX12 work (0x{:08X})", uint32_t(hr)));
       return false;
    }
-   ID3D12CommandList* const lists[] = {context.command_list.Get()};
-   context.command_queue->ExecuteCommandLists(1, lists);
+   ID3D12CommandList* const command_lists[] = {context.command_list.Get()};
+   context.command_queue->ExecuteCommandLists(1, command_lists);
    hr = context.command_queue->Signal(context.fence_12.Get(), output_ready);
    if (SUCCEEDED(hr))
    {

@@ -106,12 +106,12 @@ constexpr D3D12_RESOURCE_STATES GRAPHICS_ONLY_STATES = D3D12_RESOURCE_STATE_VERT
 // Snapshots `resource` into `snapshot` on `list`.
 // Resting state is D3D12_RESOURCE_STATE_COMMON so both Direct and Compute command lists can legally transition COMMON <-> COPY_DEST
 // without touching PIXEL_SHADER_RESOURCE (which is illegal on async Compute lists). BindD3D12 on the Direct queue implicitly promotes COMMON -> PSR.
-bool RecordSnapshot(D3D12Snapshot& snapshot, ID3D12GraphicsCommandList* list, ID3D12Resource* resource, D3D12_RESOURCE_STATES current_state,
+bool RecordSnapshot(D3D12Snapshot& snapshot, ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource, D3D12_RESOURCE_STATES current_state,
    DXGI_FORMAT view_format, bool stencil)
 {
-   if (!list || !resource)
+   if (!command_list || !resource)
       return false;
-   const D3D12_COMMAND_LIST_TYPE list_type = list->GetType();
+   const D3D12_COMMAND_LIST_TYPE list_type = command_list->GetType();
    if (list_type == D3D12_COMMAND_LIST_TYPE_BUNDLE)
       return false;
    if (list_type == D3D12_COMMAND_LIST_TYPE_COMPUTE && (current_state & GRAPHICS_ONLY_STATES) != 0)
@@ -136,7 +136,7 @@ bool RecordSnapshot(D3D12Snapshot& snapshot, ID3D12GraphicsCommandList* list, ID
       return false;
 
    ComPtr<ID3D12Device> device;
-   if (FAILED(list->GetDevice(IID_PPV_ARGS(&device))) || !device)
+   if (FAILED(command_list->GetDevice(IID_PPV_ARGS(&device))) || !device)
       return false;
 
    Hooks::Scope::Guard scope;
@@ -183,7 +183,7 @@ bool RecordSnapshot(D3D12Snapshot& snapshot, ID3D12GraphicsCommandList* list, ID
       }
    }
 
-   Hooks::Lifetime::D3D12::Reference(list, snapshot.lifetime);
+   Hooks::Lifetime::D3D12::Reference(command_list, snapshot.lifetime);
    std::array<D3D12_RESOURCE_BARRIER, 2> before = {};
    UINT before_count = 0;
    before[before_count++] = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
@@ -191,18 +191,18 @@ bool RecordSnapshot(D3D12Snapshot& snapshot, ID3D12GraphicsCommandList* list, ID
    if (current_state != D3D12_RESOURCE_STATE_COPY_SOURCE)
       before[before_count++] = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
          .Transition = {resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, current_state, D3D12_RESOURCE_STATE_COPY_SOURCE}};
-   list->ResourceBarrier(before_count, before.data());
-   list->CopyResource(snapshot.texture.Get(), resource);
+   command_list->ResourceBarrier(before_count, before.data());
+   command_list->CopyResource(snapshot.texture.Get(), resource);
    for (UINT i = 0; i < before_count; i++)
       std::swap(before[i].Transition.StateBefore, before[i].Transition.StateAfter);
-   list->ResourceBarrier(before_count, before.data());
+   command_list->ResourceBarrier(before_count, before.data());
    return true;
 }
 
-void RecordAddressSnapshot(ID3D12GraphicsCommandList* list, ID3D12Resource* resource, D3D12_RESOURCE_STATES current_state,
+void RecordAddressSnapshot(ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource, D3D12_RESOURCE_STATES current_state,
    DXGI_FORMAT view_format = DXGI_FORMAT_UNKNOWN)
 {
-   ListDebugDrawState* state = Hooks::Lifetime::GetOrCreateStateCached<ListDebugDrawState>(list);
+   ListDebugDrawState* state = Hooks::Lifetime::GetOrCreateStateCached<ListDebugDrawState>(command_list);
    if (!state)
       return;
    const uint64_t generation = Detail::target_generation.load(std::memory_order_acquire);
@@ -218,13 +218,13 @@ void RecordAddressSnapshot(ID3D12GraphicsCommandList* list, ID3D12Resource* reso
    }
    if (!state->address_snapshot)
       state->address_snapshot = std::make_shared<D3D12Snapshot>();
-   state->has_address_snapshot = RecordSnapshot(*state->address_snapshot, list, resource, current_state, view_format, false);
+   state->has_address_snapshot = RecordSnapshot(*state->address_snapshot, command_list, resource, current_state, view_format, false);
 }
 
-void RecordPassCandidate(ID3D12GraphicsCommandList* list, const PassTarget& target, ID3D12Resource* resource, D3D12_RESOURCE_STATES current_state,
+void RecordPassCandidate(ID3D12GraphicsCommandList* command_list, const PassTarget& target, ID3D12Resource* resource, D3D12_RESOURCE_STATES current_state,
    DXGI_FORMAT view_format, bool stencil)
 {
-   ListDebugDrawState* state = Hooks::Lifetime::GetOrCreateStateCached<ListDebugDrawState>(list);
+   ListDebugDrawState* state = Hooks::Lifetime::GetOrCreateStateCached<ListDebugDrawState>(command_list);
    if (!state)
       return;
    const uint64_t generation = Detail::target_generation.load(std::memory_order_acquire);
@@ -245,7 +245,7 @@ void RecordPassCandidate(ID3D12GraphicsCommandList* list, const PassTarget& targ
    {
       if (!state->candidate)
          state->candidate = std::make_shared<D3D12Snapshot>();
-      if (RecordSnapshot(*state->candidate, list, resource, current_state, view_format, stencil))
+      if (RecordSnapshot(*state->candidate, command_list, resource, current_state, view_format, stencil))
          state->captured_local_index = local_index;
    }
 }
@@ -258,7 +258,7 @@ void TryCaptureAddressOnCallD3D12(const Game::D3D12::Call& call, Shaders::StageS
    {
       for (UINT slot = 0; slot < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; slot++)
       {
-         const auto view = Capture::D3D12::FindBoundView(call.list, Readback::ViewKind::RenderTarget, ShaderStage::Pixel, slot);
+         const auto view = Capture::D3D12::FindBoundView(call.command_list, Readback::ViewKind::RenderTarget, ShaderStage::Pixel, slot);
          if (view && MatchesD3D12Target(view->resource, address))
          {
             if (!handled)
@@ -269,11 +269,11 @@ void TryCaptureAddressOnCallD3D12(const Game::D3D12::Call& call, Shaders::StageS
             ID3D12Resource* res = view->resource;
             if (ID3D12Resource* mirror = Resources::Mirrors::FindMirror(res))
                res = mirror;
-            RecordAddressSnapshot(call.list, res, view->state.value_or(D3D12_RESOURCE_STATE_RENDER_TARGET), view->format);
+            RecordAddressSnapshot(call.command_list, res, view->state.value_or(D3D12_RESOURCE_STATE_RENDER_TARGET), view->format);
             return;
          }
       }
-      if (const auto dsv = Capture::D3D12::FindBoundView(call.list, Readback::ViewKind::Depth, ShaderStage::Pixel, 0);
+      if (const auto dsv = Capture::D3D12::FindBoundView(call.command_list, Readback::ViewKind::Depth, ShaderStage::Pixel, 0);
          dsv && MatchesD3D12Target(dsv->resource, address))
       {
          if (!handled)
@@ -284,14 +284,14 @@ void TryCaptureAddressOnCallD3D12(const Game::D3D12::Call& call, Shaders::StageS
          ID3D12Resource* res = dsv->resource;
          if (ID3D12Resource* mirror = Resources::Mirrors::FindMirror(res))
             res = mirror;
-         RecordAddressSnapshot(call.list, res, dsv->state.value_or(D3D12_RESOURCE_STATE_DEPTH_WRITE), dsv->format);
+         RecordAddressSnapshot(call.command_list, res, dsv->state.value_or(D3D12_RESOURCE_STATE_DEPTH_WRITE), dsv->format);
          return;
       }
    }
    const ShaderStage primary_stage = is_compute ? ShaderStage::Compute : ShaderStage::Pixel;
    for (UINT slot = 0; slot < 8; slot++)
    {
-      const auto uav = Capture::D3D12::FindBoundView(call.list, Readback::ViewKind::UnorderedAccess, primary_stage, slot);
+      const auto uav = Capture::D3D12::FindBoundView(call.command_list, Readback::ViewKind::UnorderedAccess, primary_stage, slot);
       if (uav && MatchesD3D12Target(uav->resource, address))
       {
          if (!handled)
@@ -302,7 +302,7 @@ void TryCaptureAddressOnCallD3D12(const Game::D3D12::Call& call, Shaders::StageS
          ID3D12Resource* res = uav->resource;
          if (ID3D12Resource* mirror = Resources::Mirrors::FindMirror(res))
             res = mirror;
-         RecordAddressSnapshot(call.list, res, uav->state.value_or(D3D12_RESOURCE_STATE_UNORDERED_ACCESS), uav->format);
+         RecordAddressSnapshot(call.command_list, res, uav->state.value_or(D3D12_RESOURCE_STATE_UNORDERED_ACCESS), uav->format);
          return;
       }
    }
@@ -314,13 +314,13 @@ void TryCaptureAddressOnCallD3D12(const Game::D3D12::Call& call, Shaders::StageS
          stage == ShaderStage::Pixel ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
       for (UINT slot = 0; slot < 16; slot++)
       {
-         const auto srv = Capture::D3D12::FindBoundView(call.list, Readback::ViewKind::ShaderResource, stage, slot);
+         const auto srv = Capture::D3D12::FindBoundView(call.command_list, Readback::ViewKind::ShaderResource, stage, slot);
          if (srv && MatchesD3D12Target(srv->resource, address))
          {
             ID3D12Resource* res = srv->resource;
             if (ID3D12Resource* mirror = Resources::Mirrors::FindMirror(res))
                res = mirror;
-            RecordAddressSnapshot(call.list, res, srv->state.value_or(default_srv_state), srv->format);
+            RecordAddressSnapshot(call.command_list, res, srv->state.value_or(default_srv_state), srv->format);
             return;
          }
       }
@@ -336,19 +336,19 @@ void ClearD3D12StateLocked()
 } // namespace Detail
 
 // D3D12 capture, command-list tracking, and bind
-void CaptureD3D12(ID3D12GraphicsCommandList* list, ID3D12Resource* resource, D3D12_RESOURCE_STATES current_state)
+void CaptureD3D12(ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource, D3D12_RESOURCE_STATES current_state)
 {
    const uintptr_t address = Detail::target_address.load(std::memory_order_acquire);
-   if (!list || !MatchesD3D12Target(resource, address))
+   if (!command_list || !MatchesD3D12Target(resource, address))
       return;
    if (ID3D12Resource* mirror = Resources::Mirrors::FindMirror(resource))
       resource = mirror;
-   RecordAddressSnapshot(list, resource, current_state);
+   RecordAddressSnapshot(command_list, resource, current_state);
 }
 
 bool CaptureCallD3D12(const Game::D3D12::Call& call, Shaders::StageSet stages, bool handled)
 {
-   if (!IsActive() || !call.list)
+   if (!IsActive() || !call.command_list)
       return handled;
    if (!Detail::pass_active.load(std::memory_order_acquire))
    {
@@ -368,7 +368,7 @@ bool CaptureCallD3D12(const Game::D3D12::Call& call, Shaders::StageSet stages, b
    if (!target || !target->luma_pass.empty() || !stages.Has(target->stage))
       return handled;
 
-   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(call.list);
+   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(call.command_list);
    const Shaders::Database::Shader* shader = bound.tracked ? bound.tracked->shaders[size_t(target->stage)] : nullptr;
    const uint64_t pipeline_hash = bound.tracked ? bound.tracked->pipeline_hash : 0;
    const uint32_t shader_hash = shader ? shader->hash : 0;
@@ -412,7 +412,7 @@ bool CaptureCallD3D12(const Game::D3D12::Call& call, Shaders::StageSet stages, b
       handled = true;
    }
 
-   const std::optional<Capture::D3D12::BoundView> view = Capture::D3D12::FindBoundView(call.list, kind, target->stage, target->slot);
+   const std::optional<Capture::D3D12::BoundView> view = Capture::D3D12::FindBoundView(call.command_list, kind, target->stage, target->slot);
    if (!view || !view->resource)
       return handled;
    ID3D12Resource* resource = view->resource;
@@ -422,15 +422,15 @@ bool CaptureCallD3D12(const Game::D3D12::Call& call, Shaders::StageSet stages, b
       resource = mirror;
       view_format = DXGI_FORMAT_UNKNOWN;
    }
-   RecordPassCandidate(call.list, *target, resource, view->state.value_or(default_state), view_format, stencil);
+   RecordPassCandidate(call.command_list, *target, resource, view->state.value_or(default_state), view_format, stencil);
    return handled;
 }
 
-void ResetCommandListD3D12(ID3D12GraphicsCommandList* list)
+void ResetCommandListD3D12(ID3D12GraphicsCommandList* command_list)
 {
-   if (!list)
+   if (!command_list)
       return;
-   if (ListDebugDrawState* state = Hooks::Lifetime::GetState<ListDebugDrawState>(list))
+   if (ListDebugDrawState* state = Hooks::Lifetime::GetState<ListDebugDrawState>(command_list))
    {
       std::scoped_lock lock(state->mutex);
       // Keep the allocated snapshot texture cached for reuse across frames; only reset per-recording counters.
@@ -447,17 +447,17 @@ void ResetCommandListD3D12(ID3D12GraphicsCommandList* list)
    }
 }
 
-void ExecuteCommandListsD3D12(ID3D12CommandQueue*, UINT count, ID3D12CommandList* const* lists)
+void ExecuteCommandListsD3D12(ID3D12CommandQueue*, UINT count, ID3D12CommandList* const* command_lists)
 {
-   if (!IsActive() || !lists || count == 0)
+   if (!IsActive() || !command_lists || count == 0)
       return;
    const uint64_t generation = Detail::target_generation.load(std::memory_order_acquire);
    for (UINT i = 0; i < count; i++)
    {
-      ComPtr<ID3D12GraphicsCommandList> list;
-      if (!lists[i] || FAILED(lists[i]->QueryInterface(IID_PPV_ARGS(&list))))
+      ComPtr<ID3D12GraphicsCommandList> command_list;
+      if (!command_lists[i] || FAILED(command_lists[i]->QueryInterface(IID_PPV_ARGS(&command_list))))
          continue;
-      ListDebugDrawState* state = Hooks::Lifetime::GetState<ListDebugDrawState>(list.Get());
+      ListDebugDrawState* state = Hooks::Lifetime::GetState<ListDebugDrawState>(command_list.Get());
       if (!state)
          continue;
 
@@ -516,10 +516,10 @@ void ExecuteCommandListsD3D12(ID3D12CommandQueue*, UINT count, ID3D12CommandList
    }
 }
 
-void CaptureSrPassD3D12(ID3D12GraphicsCommandList* list, std::string_view pass_name, ID3D12Resource* color, ID3D12Resource* depth,
+void CaptureSrPassD3D12(ID3D12GraphicsCommandList* command_list, std::string_view pass_name, ID3D12Resource* color, ID3D12Resource* depth,
    ID3D12Resource* motion_vectors, ID3D12Resource* exposure, ID3D12Resource* reactive, ID3D12Resource* transparency, ID3D12Resource* output)
 {
-   if (!IsActive() || !list)
+   if (!IsActive() || !command_list)
       return;
    const std::array<ID3D12Resource*, 6> inputs = {color, depth, motion_vectors, exposure, reactive, transparency};
    if (Detail::pass_active.load(std::memory_order_acquire))
@@ -528,9 +528,9 @@ void CaptureSrPassD3D12(ID3D12GraphicsCommandList* list, std::string_view pass_n
       if (!target || target->luma_pass.empty() || target->luma_pass != pass_name)
          return;
       if (target->mode == ViewMode::RenderTarget && target->slot == 0 && output)
-         RecordPassCandidate(list, *target, output, D3D12_RESOURCE_STATE_RENDER_TARGET, DXGI_FORMAT_UNKNOWN, false);
+         RecordPassCandidate(command_list, *target, output, D3D12_RESOURCE_STATE_RENDER_TARGET, DXGI_FORMAT_UNKNOWN, false);
       else if (target->mode == ViewMode::ShaderResource && target->slot < inputs.size() && inputs[target->slot])
-         RecordPassCandidate(list, *target, inputs[target->slot], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, DXGI_FORMAT_UNKNOWN, false);
+         RecordPassCandidate(command_list, *target, inputs[target->slot], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, DXGI_FORMAT_UNKNOWN, false);
       return;
    }
    const uintptr_t address = Detail::target_address.load(std::memory_order_acquire);
@@ -538,14 +538,14 @@ void CaptureSrPassD3D12(ID3D12GraphicsCommandList* list, std::string_view pass_n
       return;
    if (MatchesD3D12Target(output, address))
    {
-      RecordAddressSnapshot(list, output, D3D12_RESOURCE_STATE_RENDER_TARGET);
+      RecordAddressSnapshot(command_list, output, D3D12_RESOURCE_STATE_RENDER_TARGET);
       return;
    }
    for (ID3D12Resource* res : inputs)
    {
       if (MatchesD3D12Target(res, address))
       {
-         RecordAddressSnapshot(list, res, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+         RecordAddressSnapshot(command_list, res, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
          return;
       }
    }

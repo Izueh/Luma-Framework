@@ -53,8 +53,8 @@ std::optional<Track::Target> TrackCall(ID3D11DeviceContext* context, Shaders::St
 // Named Luma buffers become readable after the requests were bound, before any game buffers are restored.
 void ReadLumaCbuffers(ID3D11DeviceContext* context, Recording* recording, const std::optional<Track::Target>& target);
 // While Track is active: a deferred context's copy belongs to the command list it ended in, and is read once that list was executed
-void FinishCommandList(const ID3D11DeviceContext* context, const ID3D11CommandList* list);
-void MergeCommandList(ID3D11DeviceContext* context, const ID3D11CommandList* list);
+void FinishCommandList(const ID3D11DeviceContext* context, const ID3D11CommandList* command_list);
+void MergeCommandList(ID3D11DeviceContext* context, const ID3D11CommandList* command_list);
 
 // Present readbacks
 // Presenting thread: the newest copy of the tracked slot whose contents are there read back into Track (none: the reading is stale)

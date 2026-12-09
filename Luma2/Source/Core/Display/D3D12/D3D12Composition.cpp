@@ -56,7 +56,7 @@ struct Renderer
    ComPtr<ID3D12CommandQueue> queue;
    std::array<FrameSlot, FRAMES> frames;
    uint32_t frame = 0;
-   ComPtr<ID3D12GraphicsCommandList> list;
+   ComPtr<ID3D12GraphicsCommandList> command_list;
    ComPtr<ID3D12Fence> fence;
    uint64_t fence_value = 0;
    HANDLE event = nullptr;
@@ -258,7 +258,7 @@ RendererPtr CreateRenderer(ID3D12CommandQueue* queue)
       if (FAILED(r.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&frame.allocator))))
          return nullptr;
    }
-   if (FAILED(r.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, r.frames[0].allocator.Get(), nullptr, IID_PPV_ARGS(&r.list))) || FAILED(r.list->Close()) ||
+   if (FAILED(r.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, r.frames[0].allocator.Get(), nullptr, IID_PPV_ARGS(&r.command_list))) || FAILED(r.command_list->Close()) ||
       FAILED(r.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&r.fence))))
       return nullptr;
    r.event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -267,7 +267,7 @@ RendererPtr CreateRenderer(ID3D12CommandQueue* queue)
    for (uint32_t i = 0; i < FRAMES; i++)
       WriteNullViews(r, {r.views->GetCPUDescriptorHandleForHeapStart().ptr + SIZE_T(i) * VIEWS * r.view_increment});
    r.views->SetName(L"Luma display composition views");
-   r.list->SetName(L"Luma display composition");
+   r.command_list->SetName(L"Luma display composition");
    return renderer;
 }
 
@@ -290,8 +290,8 @@ bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target,
    FrameSlot& frame = renderer.frames[index];
    Wait(renderer, frame.fence_value);
    frame.allocator->Reset();
-   ID3D12GraphicsCommandList* list = renderer.list.Get();
-   list->Reset(frame.allocator.Get(), nullptr);
+   ID3D12GraphicsCommandList* command_list = renderer.command_list.Get();
+   command_list->Reset(frame.allocator.Get(), nullptr);
 
    // The game's image at t0, null views at t1..t8 (then debug draw if active)
    const D3D12_CPU_DESCRIPTOR_HANDLE views = {renderer.views->GetCPUDescriptorHandleForHeapStart().ptr + SIZE_T(index) * VIEWS * renderer.view_increment};
@@ -333,8 +333,8 @@ bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target,
    if (in_place)
    {
       barriers = {Transition(target, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE), Transition(source, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST)};
-      list->ResourceBarrier(UINT(barriers.size()), barriers.data());
-      list->CopyResource(source, target);
+      command_list->ResourceBarrier(UINT(barriers.size()), barriers.data());
+      command_list->CopyResource(source, target);
       barriers = {Transition(target, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
          Transition(source, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)};
    }
@@ -345,33 +345,33 @@ bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target,
       if ((source_state & D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) == 0)
          barriers.push_back(Transition(source, source_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
    }
-   list->ResourceBarrier(UINT(barriers.size()), barriers.data());
+   command_list->ResourceBarrier(UINT(barriers.size()), barriers.data());
 
    ID3D12DescriptorHeap* heaps[] = {renderer.views.Get()};
-   list->SetDescriptorHeaps(1, heaps);
-   list->SetGraphicsRootSignature(pipeline->signature.Get());
-   list->SetPipelineState(pipeline->state.Get());
-   list->SetGraphicsRootDescriptorTable(0, {renderer.views->GetGPUDescriptorHandleForHeapStart().ptr + uint64_t(index) * VIEWS * renderer.view_increment});
+   command_list->SetDescriptorHeaps(1, heaps);
+   command_list->SetGraphicsRootSignature(pipeline->signature.Get());
+   command_list->SetPipelineState(pipeline->state.Get());
+   command_list->SetGraphicsRootDescriptorTable(0, {renderer.views->GetGPUDescriptorHandleForHeapStart().ptr + uint64_t(index) * VIEWS * renderer.view_increment});
    for (uint32_t i = 0; i < addresses.size(); i++)
-      list->SetGraphicsRootConstantBufferView(i + 1, addresses[i]);
-   list->OMSetRenderTargets(1, &target_view, FALSE, nullptr);
+      command_list->SetGraphicsRootConstantBufferView(i + 1, addresses[i]);
+   command_list->OMSetRenderTargets(1, &target_view, FALSE, nullptr);
    const D3D12_VIEWPORT viewport = {0.f, 0.f, float(target_desc.Width), float(target_desc.Height), 0.f, 1.f};
    const D3D12_RECT scissor = {0, 0, LONG(target_desc.Width), LONG(target_desc.Height)};
-   list->RSSetViewports(1, &viewport);
-   list->RSSetScissorRects(1, &scissor);
-   list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-   list->DrawInstanced(4, 1, 0, 0);
+   command_list->RSSetViewports(1, &viewport);
+   command_list->RSSetScissorRects(1, &scissor);
+   command_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+   command_list->DrawInstanced(4, 1, 0, 0);
 
    for (D3D12_RESOURCE_BARRIER& barrier : barriers)
       std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
    barriers[0].Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
    if (barriers.size() > 1)
       barriers[1].Transition.StateAfter = in_place ? D3D12_RESOURCE_STATE_COMMON : source_state;
-   list->ResourceBarrier(UINT(barriers.size()), barriers.data());
-   list->Close();
+   command_list->ResourceBarrier(UINT(barriers.size()), barriers.data());
+   command_list->Close();
 
-   ID3D12CommandList* lists[] = {list};
-   renderer.queue->ExecuteCommandLists(1, lists);
+   ID3D12CommandList* command_lists[] = {command_list};
+   renderer.queue->ExecuteCommandLists(1, command_lists);
    renderer.queue->Signal(renderer.fence.Get(), ++renderer.fence_value);
    frame.fence_value = renderer.fence_value;
    return true;

@@ -308,8 +308,8 @@ std::string DescribeShaders()
    }
    for (const uint32_t hash : replaced)
    {
-      std::string& list = Shaders::Database::Find(hash) ? found : missing;
-      list += std::format("{}\"0x{:08X}\"", list.empty() ? "" : ", ", hash);
+      std::string& hash_text = Shaders::Database::Find(hash) ? found : missing;
+      hash_text += std::format("{}\"0x{:08X}\"", hash_text.empty() ? "" : ", ", hash);
    }
    text += std::format("  \"replaced_hashes_created\": [{}],\n  \"replaced_hashes_not_created\": [{}],\n", found, missing);
 
@@ -518,28 +518,28 @@ void RecordCopy(D3D12_CPU_DESCRIPTOR_HANDLE destination, UINT count)
    Add(visible ? Counter::CopiedShaderVisible : Counter::CopiedCpu, count);
 }
 
-void RecordReset(ID3D12GraphicsCommandList* list)
+void RecordReset(ID3D12GraphicsCommandList* command_list)
 {
    Add(Counter::Resets);
-   if (ListOrder* order = Hooks::Lifetime::GetOrCreateStateCached<ListOrder>(list))
+   if (ListOrder* order = Hooks::Lifetime::GetOrCreateStateCached<ListOrder>(command_list))
       *order = {};
    std::scoped_lock lock(mutex);
    recording_threads.insert(GetCurrentThreadId());
 }
 
-void RecordBind(ID3D12GraphicsCommandList* list, Bind bind)
+void RecordBind(ID3D12GraphicsCommandList* command_list, Bind bind)
 {
-   ListOrder* order = Hooks::Lifetime::GetOrCreateStateCached<ListOrder>(list);
+   ListOrder* order = Hooks::Lifetime::GetOrCreateStateCached<ListOrder>(command_list);
    if (!order || (order->seen & (1 << uint8_t(bind))))
       return;
    order->seen |= 1 << uint8_t(bind);
    order->code = uint8_t(order->code << 2 | uint8_t(bind));
 }
 
-void RecordDraw(ID3D12GraphicsCommandList* list, bool dispatch)
+void RecordDraw(ID3D12GraphicsCommandList* command_list, bool dispatch)
 {
    Add(dispatch ? Counter::Dispatches : Counter::Draws);
-   ListOrder* order = Hooks::Lifetime::GetOrCreateStateCached<ListOrder>(list);
+   ListOrder* order = Hooks::Lifetime::GetOrCreateStateCached<ListOrder>(command_list);
    if (!order)
       return;
    bind_orders[dispatch][order->code & 63].fetch_add(1, std::memory_order_relaxed);

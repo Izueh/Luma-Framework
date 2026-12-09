@@ -555,7 +555,7 @@ public:
    }
 
    // A command list is about to be replayed on a context, usually the immediate one (ReShade's "execute_secondary_command_list" on a context)
-   bool PreExecuteCommandList(ID3D11DeviceContext* native_device_context, ID3D11CommandList* list, BOOL restore) override
+   bool PreExecuteCommandList(ID3D11DeviceContext* native_device_context, ID3D11CommandList* command_list, BOOL restore) override
    {
       CommandListData* cmd_list_data_ptr = GetCommandListData(native_device_context);
       if (!cmd_list_data_ptr)
@@ -567,7 +567,7 @@ public:
       // This is an ExecuteCommandList callback — a command list is about to be replayed
       // on the immediate context. Patch the ring buffer before the first one runs
       // (Map/Unmap already happened on the immediate context at start of frame).
-      ID3D11CommandList* const native_command_list = list;
+      ID3D11CommandList* const native_command_list = command_list;
 
 #if ENABLE_UI_SCALING
       if (native_command_list &&

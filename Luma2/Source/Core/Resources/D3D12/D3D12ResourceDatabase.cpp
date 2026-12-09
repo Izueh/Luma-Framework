@@ -154,15 +154,15 @@ struct CommandListBindingState
 
 std::atomic<uint32_t> view_tables = 0;
 
-CommandListBindingState* GetCommandListBindings(ID3D12GraphicsCommandList* list)
+CommandListBindingState* GetCommandListBindings(ID3D12GraphicsCommandList* command_list)
 {
-   CommandListBindingState* bindings = Hooks::Lifetime::GetOrCreateStateCached<CommandListBindingState>(list);
+   CommandListBindingState* bindings = Hooks::Lifetime::GetOrCreateStateCached<CommandListBindingState>(command_list);
    if (!bindings || bindings->found)
       return bindings;
    bindings->found = true;
-   bindings->bundle = list->GetType() == D3D12_COMMAND_LIST_TYPE_BUNDLE;
+   bindings->bundle = command_list->GetType() == D3D12_COMMAND_LIST_TYPE_BUNDLE;
    ComPtr<ID3D12Device> device;
-   if (FAILED(list->GetDevice(IID_PPV_ARGS(&device))))
+   if (FAILED(command_list->GetDevice(IID_PPV_ARGS(&device))))
       return bindings;
    bindings->device_resources = Hooks::Lifetime::GetState<DeviceResources>(device.Get());
    bindings->target = {device.Get(), Devices::Find(device.Get())};
@@ -194,7 +194,7 @@ bool NewChunk(ID3D12Device* device, DeviceResources& device_resources)
 
 // `write` fills the `size` bytes at the address returned, 0 if there's no memory. The list holds the chunk until it executed.
 template <typename Write>
-D3D12_GPU_VIRTUAL_ADDRESS UploadBytes(ID3D12GraphicsCommandList* list, const CommandListBindingState& bindings, uint32_t size, Write&& write)
+D3D12_GPU_VIRTUAL_ADDRESS UploadBytes(ID3D12GraphicsCommandList* command_list, const CommandListBindingState& bindings, uint32_t size, Write&& write)
 {
    DeviceResources& device_resources = *bindings.device_resources;
    const uint64_t aligned = (uint64_t(size) + CBV_ALIGNMENT - 1) / CBV_ALIGNMENT * CBV_ALIGNMENT;
@@ -204,7 +204,7 @@ D3D12_GPU_VIRTUAL_ADDRESS UploadBytes(ID3D12GraphicsCommandList* list, const Com
    if ((!device_resources.chunk || device_resources.chunk->used + aligned > CHUNK_SIZE) && !NewChunk(std::get<ID3D12Device*>(bindings.target.device), device_resources))
       return 0;
    Chunk& chunk = *device_resources.chunk;
-   if (!Hooks::Lifetime::D3D12::Reference(list, chunk.object))
+   if (!Hooks::Lifetime::D3D12::Reference(command_list, chunk.object))
       return 0;
    write(std::span(chunk.mapped + chunk.used, size));
    const D3D12_GPU_VIRTUAL_ADDRESS address = chunk.address + chunk.used;
@@ -213,15 +213,15 @@ D3D12_GPU_VIRTUAL_ADDRESS UploadBytes(ID3D12GraphicsCommandList* list, const Com
    return address;
 }
 
-void UploadEntry(ID3D12GraphicsCommandList* list, CommandListBindingState& bindings, uint32_t index, const Entry& entry, const CustomData& custom)
+void UploadEntry(ID3D12GraphicsCommandList* command_list, CommandListBindingState& bindings, uint32_t index, const Entry& entry, const CustomData& custom)
 {
    UploadIfDirty(entry, bindings.uploads[index], bindings.written, custom, bindings.target, [&](auto&& write) {
-      bindings.addresses[index] = UploadBytes(list, bindings, entry.size, write);
+      bindings.addresses[index] = UploadBytes(command_list, bindings, entry.size, write);
       return bindings.addresses[index] != 0;
    });
 }
 
-void Bind(ID3D12GraphicsCommandList* list, CommandListBindingState& bindings, bool compute, uint32_t index)
+void Bind(ID3D12GraphicsCommandList* command_list, CommandListBindingState& bindings, bool compute, uint32_t index)
 {
    const uint32_t first = bindings.luma_parameter[compute];
    const D3D12_GPU_VIRTUAL_ADDRESS address = bindings.addresses[index];
@@ -229,9 +229,9 @@ void Bind(ID3D12GraphicsCommandList* list, CommandListBindingState& bindings, bo
       return;
    Hooks::Scope::Guard scope;
    if (compute)
-      list->SetComputeRootConstantBufferView(first + index, address);
+      command_list->SetComputeRootConstantBufferView(first + index, address);
    else
-      list->SetGraphicsRootConstantBufferView(first + index, address);
+      command_list->SetGraphicsRootConstantBufferView(first + index, address);
    bindings.set[compute][index] = address;
 }
 
@@ -275,11 +275,11 @@ HRESULT Upload(ID3D12Device* device, ID3D12Resource* texture, std::span<const D3
    const D3D12_COMMAND_QUEUE_DESC queue_desc = {D3D12_COMMAND_LIST_TYPE_COPY};
    ComPtr<ID3D12CommandQueue> queue;
    ComPtr<ID3D12CommandAllocator> allocator;
-   ComPtr<ID3D12GraphicsCommandList> list;
+   ComPtr<ID3D12GraphicsCommandList> command_list;
    ComPtr<ID3D12Fence> fence;
    if (FAILED(result = device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue))) ||
       FAILED(result = device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COPY, IID_PPV_ARGS(&allocator))) ||
-      FAILED(result = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_COPY, allocator.Get(), nullptr, IID_PPV_ARGS(&list))) ||
+      FAILED(result = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_COPY, allocator.Get(), nullptr, IID_PPV_ARGS(&command_list))) ||
       FAILED(result = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))))
       return result;
    for (UINT i = 0; i < count; i++)
@@ -288,12 +288,12 @@ HRESULT Upload(ID3D12Device* device, ID3D12Resource* texture, std::span<const D3
       destination.SubresourceIndex = i;
       D3D12_TEXTURE_COPY_LOCATION source = {buffer.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
       source.PlacedFootprint = footprints[i];
-      list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+      command_list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
    }
-   if (FAILED(result = list->Close()))
+   if (FAILED(result = command_list->Close()))
       return result;
-   ID3D12CommandList* lists[] = {list.Get()};
-   queue->ExecuteCommandLists(1, lists);
+   ID3D12CommandList* command_lists[] = {command_list.Get()};
+   queue->ExecuteCommandLists(1, command_lists);
    if (FAILED(result = queue->Signal(fence.Get(), 1)))
       return result;
    const HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -386,16 +386,16 @@ void WriteTable(ID3D12Device* device, const DeviceResources& device_resources, c
    }
 }
 
-void SetTable(ID3D12GraphicsCommandList* list, CommandListBindingState& bindings, bool compute, D3D12_GPU_DESCRIPTOR_HANDLE gpu)
+void SetTable(ID3D12GraphicsCommandList* command_list, CommandListBindingState& bindings, bool compute, D3D12_GPU_DESCRIPTOR_HANDLE gpu)
 {
    if (bindings.table_set[compute] == gpu.ptr)
       return;
    const UINT parameter = bindings.luma_parameter[compute] + Shaders::RootSignatures::D3D12::LUMA_TABLE_PARAMETER;
    Hooks::Scope::Guard scope;
    if (compute)
-      list->SetComputeRootDescriptorTable(parameter, gpu);
+      command_list->SetComputeRootDescriptorTable(parameter, gpu);
    else
-      list->SetGraphicsRootDescriptorTable(parameter, gpu);
+      command_list->SetGraphicsRootDescriptorTable(parameter, gpu);
    bindings.table_set[compute] = gpu.ptr;
 }
 
@@ -411,12 +411,12 @@ bool HasTextures(const DeviceResources& device_resources, const TextureEntriesBy
    return true;
 }
 
-ID3D12Resource* ReferenceRuntimeResource(ID3D12GraphicsCommandList* list, DeviceResources& device_resources, uint64_t name_hash);
+ID3D12Resource* ReferenceRuntimeResource(ID3D12GraphicsCommandList* command_list, DeviceResources& device_resources, uint64_t name_hash);
 
 // A layout with runtime textures ("fg_hudless") is written in the list's ring at each bind: they're recreated on resizes and change state
 // within the frame. Each is moved to a shader resource state first (managed ones: a tagged one is the game's, in its own state). Null
 // ones read zero.
-bool BindRuntimeTable(ID3D12GraphicsCommandList* list, CommandListBindingState& bindings, bool compute, const TextureEntriesBySlot& entries)
+bool BindRuntimeTable(ID3D12GraphicsCommandList* command_list, CommandListBindingState& bindings, bool compute, const TextureEntriesBySlot& entries)
 {
    auto* device = std::get<ID3D12Device*>(bindings.target.device);
    DeviceResources& device_resources = *bindings.device_resources;
@@ -428,27 +428,27 @@ bool BindRuntimeTable(ID3D12GraphicsCommandList* list, CommandListBindingState& 
          if (entries[i] == UINT32_MAX || Get(entries[i]).kind != Kind::RuntimeTexture || entries[i] >= device_resources.runtime.size())
             continue;
          RuntimeSlot& slot = device_resources.runtime[entries[i]];
-         runtime[i] = ReferenceRuntimeResource(list, device_resources, Get(entries[i]).name_hash);
+         runtime[i] = ReferenceRuntimeResource(command_list, device_resources, Get(entries[i]).name_hash);
          constexpr D3D12_RESOURCE_STATES READ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
          if (!runtime[i] || slot.tagged || (slot.managed_state & READ) == READ)
             continue;
          D3D12_RESOURCE_BARRIER barrier = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION};
          barrier.Transition = {runtime[i], D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, slot.managed_state, READ};
          Hooks::Scope::Guard scope;
-         list->ResourceBarrier(1, &barrier);
+         command_list->ResourceBarrier(1, &barrier);
          slot.managed_state = READ;
       }
    }
-   const std::optional<HeapTail::D3D12::RingRange> range = HeapTail::D3D12::AllocateRing(list, bindings.heap, Bindings::D3D12_TEXTURE_REGISTERS);
+   const std::optional<HeapTail::D3D12::RingRange> range = HeapTail::D3D12::AllocateRing(command_list, bindings.heap, Bindings::D3D12_TEXTURE_REGISTERS);
    if (!range)
       return false;
    WriteTable(device, device_resources, &entries, range->cpu, range->increment, nullptr, nullptr, &runtime);
    view_tables++;
-   SetTable(list, bindings, compute, range->gpu);
+   SetTable(command_list, bindings, compute, range->gpu);
    return true;
 }
 
-bool BindTable(ID3D12GraphicsCommandList* list, CommandListBindingState& bindings, bool compute, uint32_t table)
+bool BindTable(ID3D12GraphicsCommandList* command_list, CommandListBindingState& bindings, bool compute, uint32_t table)
 {
    if (table == NO_TABLE)
       return true;
@@ -458,13 +458,13 @@ bool BindTable(ID3D12GraphicsCommandList* list, CommandListBindingState& binding
    if (!HasTextures(*bindings.device_resources, entries))
       return false;
    if (std::ranges::any_of(entries, [](uint32_t entry) { return entry != UINT32_MAX && Get(entry).kind == Kind::RuntimeTexture; }))
-      return BindRuntimeTable(list, bindings, compute, entries);
+      return BindRuntimeTable(command_list, bindings, compute, entries);
    auto* device = std::get<ID3D12Device*>(bindings.target.device);
    const D3D12_GPU_DESCRIPTOR_HANDLE gpu = HeapTail::D3D12::GetRange(bindings.heap, table * Bindings::D3D12_TEXTURE_REGISTERS, Bindings::D3D12_TEXTURE_REGISTERS, table,
       [&](D3D12_CPU_DESCRIPTOR_HANDLE start, uint32_t increment) { WriteTable(device, *bindings.device_resources, &entries, start, increment); });
    if (!gpu.ptr)
       return false;
-   SetTable(list, bindings, compute, gpu);
+   SetTable(command_list, bindings, compute, gpu);
    return true;
 }
 } // namespace
@@ -555,9 +555,9 @@ void Invalidate(ID3D12Device* device, Invalidation reason)
 }
 
 // Command-list tracking and restore
-void D3D12::SetRootSignature(ID3D12GraphicsCommandList* list, bool compute, ID3D12RootSignature* root_signature)
+void D3D12::SetRootSignature(ID3D12GraphicsCommandList* command_list, bool compute, ID3D12RootSignature* root_signature)
 {
-   CommandListBindingState* bindings = GetCommandListBindings(list);
+   CommandListBindingState* bindings = GetCommandListBindings(command_list);
    if (!bindings)
       return;
    const Shaders::Database::D3D12::RootLayout* layout = Shaders::Database::D3D12::FindRootLayout(root_signature);
@@ -570,15 +570,15 @@ void D3D12::SetRootSignature(ID3D12GraphicsCommandList* list, bool compute, ID3D
    bindings->table_set[compute] = 0;
 }
 
-void D3D12::SetPipelineState(ID3D12GraphicsCommandList* list, ID3D12PipelineState* pipeline)
+void D3D12::SetPipelineState(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState* pipeline)
 {
-   if (CommandListBindingState* bindings = GetCommandListBindings(list))
+   if (CommandListBindingState* bindings = GetCommandListBindings(command_list))
       bindings->pipeline = pipeline;
 }
 
-void D3D12::SetRootTable(ID3D12GraphicsCommandList* list, bool compute, UINT index, D3D12_GPU_DESCRIPTOR_HANDLE table)
+void D3D12::SetRootTable(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_DESCRIPTOR_HANDLE table)
 {
-   CommandListBindingState* bindings = GetCommandListBindings(list);
+   CommandListBindingState* bindings = GetCommandListBindings(command_list);
    if (!bindings)
       return;
    auto& args = bindings->root_args[compute];
@@ -587,9 +587,9 @@ void D3D12::SetRootTable(ID3D12GraphicsCommandList* list, bool compute, UINT ind
    args[index] = {RootArg::Kind::Table, table.ptr};
 }
 
-void D3D12::SetRootDescriptor(ID3D12GraphicsCommandList* list, bool compute, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address)
+void D3D12::SetRootDescriptor(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address)
 {
-   CommandListBindingState* bindings = GetCommandListBindings(list);
+   CommandListBindingState* bindings = GetCommandListBindings(command_list);
    if (!bindings)
       return;
    auto& args = bindings->root_args[compute];
@@ -598,10 +598,10 @@ void D3D12::SetRootDescriptor(ID3D12GraphicsCommandList* list, bool compute, UIN
    args[index] = {RootArg::Kind::Descriptor, address};
 }
 
-void D3D12::SetRenderTargets(ID3D12GraphicsCommandList* list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* render_targets, BOOL single_range,
+void D3D12::SetRenderTargets(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* render_targets, BOOL single_range,
    const D3D12_CPU_DESCRIPTOR_HANDLE* depth_stencil)
 {
-   CommandListBindingState* bindings = GetCommandListBindings(list);
+   CommandListBindingState* bindings = GetCommandListBindings(command_list);
    if (!bindings)
       return;
    bindings->rtv_count = std::min<UINT>(count, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT);
@@ -626,9 +626,9 @@ void D3D12::SetRenderTargets(ID3D12GraphicsCommandList* list, UINT count, const 
    bindings->dsv = depth_stencil ? *depth_stencil : D3D12_CPU_DESCRIPTOR_HANDLE{};
 }
 
-void D3D12::ForgetList(ID3D12GraphicsCommandList* list)
+void D3D12::ForgetList(ID3D12GraphicsCommandList* command_list)
 {
-   if (CommandListBindingState* bindings = GetCommandListBindings(list))
+   if (CommandListBindingState* bindings = GetCommandListBindings(command_list))
    {
       // A list starts empty, as a D3D11 command list boundary
       for (Database::Upload& upload : bindings->uploads)
@@ -659,9 +659,9 @@ void D3D12::ForgetList(ID3D12GraphicsCommandList* list)
    }
 }
 
-void D3D12::SetDescriptorHeaps(ID3D12GraphicsCommandList* list, UINT count, ID3D12DescriptorHeap* const* heaps)
+void D3D12::SetDescriptorHeaps(ID3D12GraphicsCommandList* command_list, UINT count, ID3D12DescriptorHeap* const* heaps)
 {
-   CommandListBindingState* bindings = GetCommandListBindings(list);
+   CommandListBindingState* bindings = GetCommandListBindings(command_list);
    if (!bindings)
       return;
    // Tables set before point into the heaps unbound now
@@ -681,22 +681,22 @@ void D3D12::SetDescriptorHeaps(ID3D12GraphicsCommandList* list, UINT count, ID3D
    }
 }
 
-void D3D12::RestoreListState(ID3D12GraphicsCommandList* list)
+void D3D12::RestoreListState(ID3D12GraphicsCommandList* command_list)
 {
-   CommandListBindingState* bindings = GetCommandListBindings(list);
+   CommandListBindingState* bindings = GetCommandListBindings(command_list);
    if (!bindings)
       return;
    Hooks::Scope::Guard scope;
    if (bindings->bound_heap_count > 0)
-      list->SetDescriptorHeaps(bindings->bound_heap_count, bindings->bound_heaps.data());
+      command_list->SetDescriptorHeaps(bindings->bound_heap_count, bindings->bound_heaps.data());
    for (int compute = 0; compute < 2; compute++)
    {
       if (!bindings->root_signatures[compute])
          continue;
       if (compute)
-         list->SetComputeRootSignature(bindings->root_signatures[compute]);
+         command_list->SetComputeRootSignature(bindings->root_signatures[compute]);
       else
-         list->SetGraphicsRootSignature(bindings->root_signatures[compute]);
+         command_list->SetGraphicsRootSignature(bindings->root_signatures[compute]);
       const Shaders::Database::D3D12::RootLayout* layout = bindings->root_layouts[compute];
       const auto& args = bindings->root_args[compute];
       for (UINT i = 0; i < args.size(); i++)
@@ -704,28 +704,28 @@ void D3D12::RestoreListState(ID3D12GraphicsCommandList* list)
          if (args[i].kind == RootArg::Kind::Table && args[i].value != 0)
          {
             if (compute)
-               list->SetComputeRootDescriptorTable(i, {args[i].value});
+               command_list->SetComputeRootDescriptorTable(i, {args[i].value});
             else
-               list->SetGraphicsRootDescriptorTable(i, {args[i].value});
+               command_list->SetGraphicsRootDescriptorTable(i, {args[i].value});
          }
          else if (args[i].kind == RootArg::Kind::Descriptor && args[i].value != 0 && layout && i < layout->parameters.size())
          {
             const D3D12_ROOT_PARAMETER_TYPE type = layout->parameters[i].type;
             if (type == D3D12_ROOT_PARAMETER_TYPE_CBV)
-               compute ? list->SetComputeRootConstantBufferView(i, args[i].value) : list->SetGraphicsRootConstantBufferView(i, args[i].value);
+               compute ? command_list->SetComputeRootConstantBufferView(i, args[i].value) : command_list->SetGraphicsRootConstantBufferView(i, args[i].value);
             else if (type == D3D12_ROOT_PARAMETER_TYPE_SRV)
-               compute ? list->SetComputeRootShaderResourceView(i, args[i].value) : list->SetGraphicsRootShaderResourceView(i, args[i].value);
+               compute ? command_list->SetComputeRootShaderResourceView(i, args[i].value) : command_list->SetGraphicsRootShaderResourceView(i, args[i].value);
             else if (type == D3D12_ROOT_PARAMETER_TYPE_UAV)
-               compute ? list->SetComputeRootUnorderedAccessView(i, args[i].value) : list->SetGraphicsRootUnorderedAccessView(i, args[i].value);
+               compute ? command_list->SetComputeRootUnorderedAccessView(i, args[i].value) : command_list->SetGraphicsRootUnorderedAccessView(i, args[i].value);
          }
       }
    }
    bindings->set = {};
    bindings->table_set = {};
    if (bindings->pipeline)
-      list->SetPipelineState(bindings->pipeline);
+      command_list->SetPipelineState(bindings->pipeline);
    if (bindings->rtv_count > 0 || bindings->has_dsv)
-      list->OMSetRenderTargets(bindings->rtv_count, bindings->rtv_count > 0 ? bindings->rtvs.data() : nullptr, FALSE, bindings->has_dsv ? &bindings->dsv : nullptr);
+      command_list->OMSetRenderTargets(bindings->rtv_count, bindings->rtv_count > 0 ? bindings->rtvs.data() : nullptr, FALSE, bindings->has_dsv ? &bindings->dsv : nullptr);
 }
 
 namespace {
@@ -758,16 +758,16 @@ ID3D12Resource* ResolveActiveResource(ID3D12Resource* resource)
 }
 } // namespace
 
-ID3D12DescriptorHeap* D3D12::GetBoundHeap(ID3D12GraphicsCommandList* list)
+ID3D12DescriptorHeap* D3D12::GetBoundHeap(ID3D12GraphicsCommandList* command_list)
 {
-   const CommandListBindingState* bindings = GetCommandListBindings(list);
+   const CommandListBindingState* bindings = GetCommandListBindings(command_list);
    return bindings ? bindings->heap : nullptr;
 }
 
 namespace {
-ID3D12Resource* FindBoundSRV(ID3D12GraphicsCommandList* list, ShaderStage stage, UINT slot)
+ID3D12Resource* FindBoundSRV(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot)
 {
-   const CommandListBindingState* bindings = GetCommandListBindings(list);
+   const CommandListBindingState* bindings = GetCommandListBindings(command_list);
    const bool compute = stage == ShaderStage::Compute;
    if (!bindings || !bindings->root_layouts[compute])
       return nullptr;
@@ -802,9 +802,9 @@ ID3D12Resource* FindBoundSRV(ID3D12GraphicsCommandList* list, ShaderStage stage,
    return nullptr;
 }
 
-ID3D12Resource* FindBoundRTV(ID3D12GraphicsCommandList* list, UINT slot)
+ID3D12Resource* FindBoundRTV(ID3D12GraphicsCommandList* command_list, UINT slot)
 {
-   const CommandListBindingState* bindings = GetCommandListBindings(list);
+   const CommandListBindingState* bindings = GetCommandListBindings(command_list);
    if (!bindings || slot >= bindings->rtv_count)
       return nullptr;
    D3D12_CPU_DESCRIPTOR_HANDLE handle = bindings->rtvs[slot];
@@ -816,9 +816,9 @@ ID3D12Resource* FindBoundRTV(ID3D12GraphicsCommandList* list, UINT slot)
    return nullptr;
 }
 
-ID3D12Resource* FindBoundDSV(ID3D12GraphicsCommandList* list)
+ID3D12Resource* FindBoundDSV(ID3D12GraphicsCommandList* command_list)
 {
-   const CommandListBindingState* bindings = GetCommandListBindings(list);
+   const CommandListBindingState* bindings = GetCommandListBindings(command_list);
    if (!bindings || !bindings->has_dsv)
       return nullptr;
    D3D12_CPU_DESCRIPTOR_HANDLE handle = bindings->dsv;
@@ -836,9 +836,9 @@ struct BoundCBuffer
    uint32_t size = 0; // A root CBV only records its address.
 };
 
-std::optional<BoundCBuffer> FindBoundCBuffer(ID3D12GraphicsCommandList* list, ShaderStage stage, UINT slot)
+std::optional<BoundCBuffer> FindBoundCBuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot)
 {
-   const CommandListBindingState* bindings = GetCommandListBindings(list);
+   const CommandListBindingState* bindings = GetCommandListBindings(command_list);
    const bool compute = stage == ShaderStage::Compute;
    if (!bindings || !bindings->root_layouts[compute])
       return std::nullopt;
@@ -872,11 +872,11 @@ std::optional<BoundCBuffer> FindBoundCBuffer(ID3D12GraphicsCommandList* list, Sh
 }
 } // namespace
 
-bool D3D12::ReadBoundCBuffer(ID3D12GraphicsCommandList* list, ShaderStage stage, UINT slot, std::span<std::byte> destination)
+bool D3D12::ReadBoundCBuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot, std::span<std::byte> destination)
 {
-   if (!list || destination.empty())
+   if (!command_list || destination.empty())
       return false;
-   const std::optional<BoundCBuffer> bound = FindBoundCBuffer(list, stage, slot);
+   const std::optional<BoundCBuffer> bound = FindBoundCBuffer(command_list, stage, slot);
    if (!bound || bound->address == 0)
       return false;
    if (bound->size != 0 && bound->size < destination.size())
@@ -902,35 +902,35 @@ void TagResource(ID3D12Device* device, uint64_t name_hash, ID3D12Resource* resou
       device_resources->runtime[*index].tagged = ResolveActiveResource(resource);
 }
 
-ID3D12Resource* TagBoundSRV(ID3D12GraphicsCommandList* list, ShaderStage stage, UINT slot, uint64_t name_hash)
+ID3D12Resource* TagBoundSRV(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot, uint64_t name_hash)
 {
-   ID3D12Resource* resource = FindBoundSRV(list, stage, slot);
+   ID3D12Resource* resource = FindBoundSRV(command_list, stage, slot);
    if (!resource)
       return nullptr;
    ComPtr<ID3D12Device> device;
-   if (SUCCEEDED(list->GetDevice(IID_PPV_ARGS(&device))))
+   if (SUCCEEDED(command_list->GetDevice(IID_PPV_ARGS(&device))))
       TagResource(device.Get(), name_hash, resource);
    return resource;
 }
 
-ID3D12Resource* TagBoundRTV(ID3D12GraphicsCommandList* list, UINT slot, uint64_t name_hash)
+ID3D12Resource* TagBoundRTV(ID3D12GraphicsCommandList* command_list, UINT slot, uint64_t name_hash)
 {
-   ID3D12Resource* resource = FindBoundRTV(list, slot);
+   ID3D12Resource* resource = FindBoundRTV(command_list, slot);
    if (!resource)
       return nullptr;
    ComPtr<ID3D12Device> device;
-   if (SUCCEEDED(list->GetDevice(IID_PPV_ARGS(&device))))
+   if (SUCCEEDED(command_list->GetDevice(IID_PPV_ARGS(&device))))
       TagResource(device.Get(), name_hash, resource);
    return resource;
 }
 
-ID3D12Resource* TagBoundDSV(ID3D12GraphicsCommandList* list, uint64_t name_hash)
+ID3D12Resource* TagBoundDSV(ID3D12GraphicsCommandList* command_list, uint64_t name_hash)
 {
-   ID3D12Resource* resource = FindBoundDSV(list);
+   ID3D12Resource* resource = FindBoundDSV(command_list);
    if (!resource)
       return nullptr;
    ComPtr<ID3D12Device> device;
-   if (SUCCEEDED(list->GetDevice(IID_PPV_ARGS(&device))))
+   if (SUCCEEDED(command_list->GetDevice(IID_PPV_ARGS(&device))))
       TagResource(device.Get(), name_hash, resource);
    return resource;
 }
@@ -1001,7 +1001,7 @@ ID3D12Resource* GetResource(ID3D12Device* device, uint64_t name_hash)
 
 namespace {
 // Caller holds the device resources lock while looking up and retaining the resource.
-ID3D12Resource* ReferenceRuntimeResource(ID3D12GraphicsCommandList* list, DeviceResources& device_resources, uint64_t name_hash)
+ID3D12Resource* ReferenceRuntimeResource(ID3D12GraphicsCommandList* command_list, DeviceResources& device_resources, uint64_t name_hash)
 {
    const std::optional<uint32_t> index = Find(name_hash);
    if (!index || *index >= device_resources.runtime.size())
@@ -1009,34 +1009,34 @@ ID3D12Resource* ReferenceRuntimeResource(ID3D12GraphicsCommandList* list, Device
    RuntimeSlot& slot = device_resources.runtime[*index];
    if (slot.tagged)
       return slot.tagged.Get();
-   return static_cast<ID3D12Resource*>(Hooks::Lifetime::D3D12::Reference(list, slot.managed));
+   return static_cast<ID3D12Resource*>(Hooks::Lifetime::D3D12::Reference(command_list, slot.managed));
 }
 } // namespace
 
-ID3D12Resource* D3D12::ReferenceResource(ID3D12GraphicsCommandList* list, uint64_t name_hash)
+ID3D12Resource* D3D12::ReferenceResource(ID3D12GraphicsCommandList* command_list, uint64_t name_hash)
 {
-   if (!list)
+   if (!command_list)
       return nullptr;
    ComPtr<ID3D12Device> device;
-   if (FAILED(list->GetDevice(IID_PPV_ARGS(&device))))
+   if (FAILED(command_list->GetDevice(IID_PPV_ARGS(&device))))
       return nullptr;
    DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device.Get());
    if (!device_resources)
       return nullptr;
    std::scoped_lock lock(device_resources->mutex);
-   return ReferenceRuntimeResource(list, *device_resources, name_hash);
+   return ReferenceRuntimeResource(command_list, *device_resources, name_hash);
 }
 
-void D3D12::ReferenceResources(ID3D12GraphicsCommandList* list, ID3D12Device* device, std::span<const uint64_t> names, std::span<ID3D12Resource*> resources)
+void D3D12::ReferenceResources(ID3D12GraphicsCommandList* command_list, ID3D12Device* device, std::span<const uint64_t> names, std::span<ID3D12Resource*> resources)
 {
-   DeviceResources* device_resources = list && device ? Hooks::Lifetime::GetState<DeviceResources>(device) : nullptr;
+   DeviceResources* device_resources = command_list && device ? Hooks::Lifetime::GetState<DeviceResources>(device) : nullptr;
    if (!device_resources || names.size() != resources.size())
    {
       std::ranges::fill(resources, nullptr);
       return;
    }
    std::scoped_lock lock(device_resources->mutex);
-   std::ranges::transform(names, resources.begin(), [&](uint64_t name_hash) { return ReferenceRuntimeResource(list, *device_resources, name_hash); });
+   std::ranges::transform(names, resources.begin(), [&](uint64_t name_hash) { return ReferenceRuntimeResource(command_list, *device_resources, name_hash); });
 }
 
 D3D12_CPU_DESCRIPTOR_HANDLE GetRTV(ID3D12Device* device, uint64_t name_hash)
@@ -1113,11 +1113,11 @@ void ClearFrameTags(ID3D12Device* device)
 }
 
 // Luma bindings and table views
-bool D3D12::BindRequested(ID3D12GraphicsCommandList* list, bool compute, std::span<const uint32_t> entries, const CustomData& custom, uint32_t table)
+bool D3D12::BindRequested(ID3D12GraphicsCommandList* command_list, bool compute, std::span<const uint32_t> entries, const CustomData& custom, uint32_t table)
 {
    if (entries.empty() || !Settings::IsEnabled())
       return true;
-   CommandListBindingState* bindings = GetCommandListBindings(list);
+   CommandListBindingState* bindings = GetCommandListBindings(command_list);
    if (!bindings || !bindings->device_resources || bindings->bundle)
       return table == NO_TABLE;
    if (bindings->luma_parameter[compute] == UINT32_MAX)
@@ -1125,7 +1125,7 @@ bool D3D12::BindRequested(ID3D12GraphicsCommandList* list, bool compute, std::sp
       ASSERT_ONCE_MSG(false, "A variant runs with a root signature Luma didn't extend");
       return false;
    }
-   if (!BindTable(list, *bindings, compute, table))
+   if (!BindTable(command_list, *bindings, compute, table))
       return false;
    for (const uint32_t entry_index : entries)
    {
@@ -1136,16 +1136,16 @@ bool D3D12::BindRequested(ID3D12GraphicsCommandList* list, bool compute, std::sp
       const std::optional<uint32_t> index = LumaCBuffers::GetRootIndex(entry_index);
       if (!index)
          continue;
-      UploadEntry(list, *bindings, *index, Get(entry_index), custom);
-      Bind(list, *bindings, compute, *index);
+      UploadEntry(command_list, *bindings, *index, Get(entry_index), custom);
+      Bind(command_list, *bindings, compute, *index);
    }
    return true;
 }
 
 #if DEVELOPMENT
-std::span<const std::byte> D3D12::GetBoundCbuffer(ID3D12GraphicsCommandList* list, ShaderStage stage, uint32_t entry)
+std::span<const std::byte> D3D12::GetBoundCbuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage, uint32_t entry)
 {
-   const CommandListBindingState* bindings = Hooks::Lifetime::GetState<CommandListBindingState>(list);
+   const CommandListBindingState* bindings = Hooks::Lifetime::GetState<CommandListBindingState>(command_list);
    const std::optional<uint32_t> index = LumaCBuffers::GetRootIndex(entry);
    if (!bindings || !index || !bindings->uploads[*index].done || !bindings->addresses[*index] ||
       bindings->set[stage == ShaderStage::Compute][*index] != bindings->addresses[*index])
@@ -1154,27 +1154,27 @@ std::span<const std::byte> D3D12::GetBoundCbuffer(ID3D12GraphicsCommandList* lis
 }
 #endif
 
-void D3D12::BindForBundle(ID3D12GraphicsCommandList* list)
+void D3D12::BindForBundle(ID3D12GraphicsCommandList* command_list)
 {
    std::vector<uint32_t> entries;
    for (const Shaders::Request& request : LumaCBuffers::GetRequests())
       entries.push_back(request.entry);
-   CommandListBindingState* bindings = GetCommandListBindings(list);
+   CommandListBindingState* bindings = GetCommandListBindings(command_list);
    if (bindings && bindings->luma_parameter[0] != UINT32_MAX)
-      BindRequested(list, false, entries);
+      BindRequested(command_list, false, entries);
 }
 
-bool D3D12::BindCopySource(ID3D12GraphicsCommandList* list, ID3D12Resource* source, const D3D12_SHADER_RESOURCE_VIEW_DESC* desc)
+bool D3D12::BindCopySource(ID3D12GraphicsCommandList* command_list, ID3D12Resource* source, const D3D12_SHADER_RESOURCE_VIEW_DESC* desc)
 {
-   if (!list || !source)
+   if (!command_list || !source)
       return false;
-   CommandListBindingState* bindings = GetCommandListBindings(list);
+   CommandListBindingState* bindings = GetCommandListBindings(command_list);
    if (!bindings || !bindings->device_resources || bindings->bundle || bindings->luma_parameter[0] == UINT32_MAX || !bindings->luma_table[0] || !bindings->heap)
       return false;
    const bool same_desc = desc ? bindings->copy_source_desc && std::memcmp(&*bindings->copy_source_desc, desc, sizeof(*desc)) == 0 : !bindings->copy_source_desc;
    if (bindings->copy_table_heap != bindings->heap || bindings->copy_source != source || !same_desc)
    {
-      const std::optional<HeapTail::D3D12::RingRange> range = HeapTail::D3D12::AllocateRing(list, bindings->heap, Bindings::D3D12_TEXTURE_REGISTERS);
+      const std::optional<HeapTail::D3D12::RingRange> range = HeapTail::D3D12::AllocateRing(command_list, bindings->heap, Bindings::D3D12_TEXTURE_REGISTERS);
       if (!range)
          return false;
       WriteTable(std::get<ID3D12Device*>(bindings->target.device), *bindings->device_resources, nullptr, range->cpu, range->increment, source, desc);
@@ -1184,7 +1184,7 @@ bool D3D12::BindCopySource(ID3D12GraphicsCommandList* list, ID3D12Resource* sour
       bindings->copy_table = range->gpu;
       view_tables++;
    }
-   SetTable(list, *bindings, false, bindings->copy_table);
+   SetTable(command_list, *bindings, false, bindings->copy_table);
    return true;
 }
 

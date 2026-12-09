@@ -209,10 +209,10 @@ void Deinit([[maybe_unused]] State& state)
    state.settings = {};
 }
 
-bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsCommandList* list, [[maybe_unused]] const SettingsData& settings)
+bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] const SettingsData& settings)
 {
 #if defined(LUMA_USE_FSR4) && LUMA_USE_FSR4
-   if (!list || !state.capabilities.supported || !state.device)
+   if (!command_list || !state.capabilities.supported || !state.device)
       return false;
    if (state.context && state.settings == settings)
       return true;
@@ -301,14 +301,14 @@ bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D12Graphi
 #endif
 }
 
-bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsCommandList* list, [[maybe_unused]] const DrawInputs<ID3D12Resource>& inputs,
+bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] const DrawInputs<ID3D12Resource>& inputs,
    [[maybe_unused]] const DrawParams& params)
 {
 #if defined(LUMA_USE_FSR4) && LUMA_USE_FSR4
-   if (!state.capabilities.supported || !state.context || !list || !inputs.source_color || !inputs.output_color || !inputs.depth_buffer ||
+   if (!state.capabilities.supported || !state.context || !command_list || !inputs.source_color || !inputs.output_color || !inputs.depth_buffer ||
       !inputs.motion_vectors)
       return false;
-   Hooks::Lifetime::D3D12::Reference(list, state.context_lifetime);
+   Hooks::Lifetime::D3D12::Reference(command_list, state.context_lifetime);
    Hooks::Scope::Guard scope;
    if (!state.want_fsr4 && state.fn_configure)
    {
@@ -322,7 +322,7 @@ bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsComm
 
    ffxDispatchDescUpscale dispatch = {};
    dispatch.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
-   dispatch.commandList = list;
+   dispatch.commandList = command_list;
    dispatch.color = ffxApiGetResourceDX12(inputs.source_color, FFX_API_RESOURCE_STATE_COMPUTE_READ);
    dispatch.depth = ffxApiGetResourceDX12(inputs.depth_buffer, FFX_API_RESOURCE_STATE_COMPUTE_READ);
    dispatch.motionVectors = ffxApiGetResourceDX12(inputs.motion_vectors, FFX_API_RESOURCE_STATE_COMPUTE_READ);
@@ -345,12 +345,12 @@ bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsComm
             const D3D12_CPU_DESCRIPTOR_HANDLE rtv = state.default_exposure_rtv->GetCPUDescriptorHandleForHeapStart();
             state.device->CreateRenderTargetView(state.default_exposure.Get(), nullptr, rtv);
             const FLOAT one[4] = {1.f, 1.f, 1.f, 1.f};
-            list->ClearRenderTargetView(rtv, one, 0, nullptr);
+            command_list->ClearRenderTargetView(rtv, one, 0, nullptr);
             D3D12_RESOURCE_BARRIER barrier = {};
             barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
             barrier.Transition = {state.default_exposure.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_RENDER_TARGET,
                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
-            list->ResourceBarrier(1, &barrier);
+            command_list->ResourceBarrier(1, &barrier);
          }
          else
          {

@@ -22,279 +22,279 @@ using Detours::original;
 using Game::D3D12::DrawFunction;
 
 // Command list lifecycle and pipeline binds
-HRESULT STDMETHODCALLTYPE Reset(ID3D12GraphicsCommandList* list, ID3D12CommandAllocator* allocator, ID3D12PipelineState* pipeline)
+HRESULT STDMETHODCALLTYPE Reset(ID3D12GraphicsCommandList* command_list, ID3D12CommandAllocator* allocator, ID3D12PipelineState* pipeline)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreReset, list, std::ref(pipeline));
-   return original<&Reset>(list, allocator, pipeline);
+      Detours::Report(&Handlers::PreReset, command_list, std::ref(pipeline));
+   return original<&Reset>(command_list, allocator, pipeline);
 }
 
-void STDMETHODCALLTYPE ClearState(ID3D12GraphicsCommandList* list, ID3D12PipelineState* pipeline)
+void STDMETHODCALLTYPE ClearState(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState* pipeline)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreClearState, list, std::ref(pipeline));
-   original<&ClearState>(list, pipeline);
+      Detours::Report(&Handlers::PreClearState, command_list, std::ref(pipeline));
+   original<&ClearState>(command_list, pipeline);
 }
 
-void STDMETHODCALLTYPE SetPipelineState(ID3D12GraphicsCommandList* list, ID3D12PipelineState* pipeline)
+void STDMETHODCALLTYPE SetPipelineState(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState* pipeline)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreSetPipelineState, list, std::ref(pipeline));
-   original<&SetPipelineState>(list, pipeline);
+      Detours::Report(&Handlers::PreSetPipelineState, command_list, std::ref(pipeline));
+   original<&SetPipelineState>(command_list, pipeline);
 }
 
-void STDMETHODCALLTYPE SetPipelineState1(ID3D12GraphicsCommandList4* list, ID3D12StateObject* state_object)
+void STDMETHODCALLTYPE SetPipelineState1(ID3D12GraphicsCommandList4* command_list, ID3D12StateObject* state_object)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreSetStateObject, static_cast<ID3D12GraphicsCommandList*>(list));
-   original<&SetPipelineState1>(list, state_object);
+      Detours::Report(&Handlers::PreSetStateObject, static_cast<ID3D12GraphicsCommandList*>(command_list));
+   original<&SetPipelineState1>(command_list, state_object);
 }
 
-void STDMETHODCALLTYPE SetGraphicsRootSignature(ID3D12GraphicsCommandList* list, ID3D12RootSignature* root_signature)
+void STDMETHODCALLTYPE SetGraphicsRootSignature(ID3D12GraphicsCommandList* command_list, ID3D12RootSignature* root_signature)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreSetRootSignature, list, false, root_signature);
-   original<&SetGraphicsRootSignature>(list, root_signature);
+      Detours::Report(&Handlers::PreSetRootSignature, command_list, false, root_signature);
+   original<&SetGraphicsRootSignature>(command_list, root_signature);
 }
 
-void STDMETHODCALLTYPE SetComputeRootSignature(ID3D12GraphicsCommandList* list, ID3D12RootSignature* root_signature)
+void STDMETHODCALLTYPE SetComputeRootSignature(ID3D12GraphicsCommandList* command_list, ID3D12RootSignature* root_signature)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreSetRootSignature, list, true, root_signature);
-   original<&SetComputeRootSignature>(list, root_signature);
+      Detours::Report(&Handlers::PreSetRootSignature, command_list, true, root_signature);
+   original<&SetComputeRootSignature>(command_list, root_signature);
 }
 
-void STDMETHODCALLTYPE SetDescriptorHeaps(ID3D12GraphicsCommandList* list, UINT count, ID3D12DescriptorHeap* const* heaps)
+void STDMETHODCALLTYPE SetDescriptorHeaps(ID3D12GraphicsCommandList* command_list, UINT count, ID3D12DescriptorHeap* const* heaps)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreSetDescriptorHeaps, list, count, heaps);
-   original<&SetDescriptorHeaps>(list, count, heaps);
+      Detours::Report(&Handlers::PreSetDescriptorHeaps, command_list, count, heaps);
+   original<&SetDescriptorHeaps>(command_list, count, heaps);
 }
 
 // The root arguments, graphics and compute: one detour per function, the same handlers
 template <bool Compute>
-void STDMETHODCALLTYPE SetRootDescriptorTable(ID3D12GraphicsCommandList* list, UINT index, D3D12_GPU_DESCRIPTOR_HANDLE table)
+void STDMETHODCALLTYPE SetRootDescriptorTable(ID3D12GraphicsCommandList* command_list, UINT index, D3D12_GPU_DESCRIPTOR_HANDLE table)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreSetRootTable, list, Compute, index, table);
-   original<&SetRootDescriptorTable<Compute>>(list, index, table);
+      Detours::Report(&Handlers::PreSetRootTable, command_list, Compute, index, table);
+   original<&SetRootDescriptorTable<Compute>>(command_list, index, table);
 }
 
 template <bool Compute>
-void STDMETHODCALLTYPE SetRoot32BitConstant(ID3D12GraphicsCommandList* list, UINT index, UINT value, UINT offset)
+void STDMETHODCALLTYPE SetRoot32BitConstant(ID3D12GraphicsCommandList* command_list, UINT index, UINT value, UINT offset)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreSetRootConstants, list, Compute, index, 1u, static_cast<const void*>(&value), offset);
-   original<&SetRoot32BitConstant<Compute>>(list, index, value, offset);
+      Detours::Report(&Handlers::PreSetRootConstants, command_list, Compute, index, 1u, static_cast<const void*>(&value), offset);
+   original<&SetRoot32BitConstant<Compute>>(command_list, index, value, offset);
 }
 
 template <bool Compute>
-void STDMETHODCALLTYPE SetRoot32BitConstants(ID3D12GraphicsCommandList* list, UINT index, UINT count, const void* values, UINT offset)
+void STDMETHODCALLTYPE SetRoot32BitConstants(ID3D12GraphicsCommandList* command_list, UINT index, UINT count, const void* values, UINT offset)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreSetRootConstants, list, Compute, index, count, values, offset);
-   original<&SetRoot32BitConstants<Compute>>(list, index, count, values, offset);
+      Detours::Report(&Handlers::PreSetRootConstants, command_list, Compute, index, count, values, offset);
+   original<&SetRoot32BitConstants<Compute>>(command_list, index, count, values, offset);
 }
 
 // Root CBVs, SRVs and UAVs: the address alone (the parameter's type says which)
 template <bool Compute, int Kind>
-void STDMETHODCALLTYPE SetRootDescriptor(ID3D12GraphicsCommandList* list, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address)
+void STDMETHODCALLTYPE SetRootDescriptor(ID3D12GraphicsCommandList* command_list, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreSetRootDescriptor, list, Compute, index, address);
-   original<&SetRootDescriptor<Compute, Kind>>(list, index, address);
+      Detours::Report(&Handlers::PreSetRootDescriptor, command_list, Compute, index, address);
+   original<&SetRootDescriptor<Compute, Kind>>(command_list, index, address);
 }
 
 // Render targets and rasterizer/OM state
-void STDMETHODCALLTYPE OMSetRenderTargets(ID3D12GraphicsCommandList* list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* render_targets, BOOL single_range,
+void STDMETHODCALLTYPE OMSetRenderTargets(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* render_targets, BOOL single_range,
    const D3D12_CPU_DESCRIPTOR_HANDLE* depth_stencil)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreOMSetRenderTargets, list, count, std::ref(render_targets), std::ref(single_range), std::ref(depth_stencil));
-   original<&OMSetRenderTargets>(list, count, render_targets, single_range, depth_stencil);
+      Detours::Report(&Handlers::PreOMSetRenderTargets, command_list, count, std::ref(render_targets), std::ref(single_range), std::ref(depth_stencil));
+   original<&OMSetRenderTargets>(command_list, count, render_targets, single_range, depth_stencil);
 }
 
-void STDMETHODCALLTYPE RSSetViewports(ID3D12GraphicsCommandList* list, UINT count, const D3D12_VIEWPORT* viewports)
+void STDMETHODCALLTYPE RSSetViewports(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_VIEWPORT* viewports)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreSetViewports, list, std::ref(count), std::ref(viewports));
-   original<&RSSetViewports>(list, count, viewports);
+      Detours::Report(&Handlers::PreSetViewports, command_list, std::ref(count), std::ref(viewports));
+   original<&RSSetViewports>(command_list, count, viewports);
 }
 
-void STDMETHODCALLTYPE RSSetScissorRects(ID3D12GraphicsCommandList* list, UINT count, const D3D12_RECT* rects)
+void STDMETHODCALLTYPE RSSetScissorRects(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_RECT* rects)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreSetScissorRects, list, std::ref(count), std::ref(rects));
-   original<&RSSetScissorRects>(list, count, rects);
+      Detours::Report(&Handlers::PreSetScissorRects, command_list, std::ref(count), std::ref(rects));
+   original<&RSSetScissorRects>(command_list, count, rects);
 }
 
-void STDMETHODCALLTYPE IASetPrimitiveTopology(ID3D12GraphicsCommandList* list, D3D12_PRIMITIVE_TOPOLOGY topology)
+void STDMETHODCALLTYPE IASetPrimitiveTopology(ID3D12GraphicsCommandList* command_list, D3D12_PRIMITIVE_TOPOLOGY topology)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreSetTopology, list, topology);
-   original<&IASetPrimitiveTopology>(list, topology);
+      Detours::Report(&Handlers::PreSetTopology, command_list, topology);
+   original<&IASetPrimitiveTopology>(command_list, topology);
 }
 
-void STDMETHODCALLTYPE OMSetBlendFactor(ID3D12GraphicsCommandList* list, const FLOAT factor[4])
+void STDMETHODCALLTYPE OMSetBlendFactor(ID3D12GraphicsCommandList* command_list, const FLOAT factor[4])
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreSetBlendFactor, list, factor);
-   original<&OMSetBlendFactor>(list, factor);
+      Detours::Report(&Handlers::PreSetBlendFactor, command_list, factor);
+   original<&OMSetBlendFactor>(command_list, factor);
 }
 
-void STDMETHODCALLTYPE OMSetStencilRef(ID3D12GraphicsCommandList* list, UINT stencil_ref)
+void STDMETHODCALLTYPE OMSetStencilRef(ID3D12GraphicsCommandList* command_list, UINT stencil_ref)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreSetStencilRef, list, stencil_ref);
-   original<&OMSetStencilRef>(list, stencil_ref);
+      Detours::Report(&Handlers::PreSetStencilRef, command_list, stencil_ref);
+   original<&OMSetStencilRef>(command_list, stencil_ref);
 }
 
 // Barriers, copies and clears (handlers may change resources/handles for mirrors or skip the call)
-void STDMETHODCALLTYPE ResourceBarrier(ID3D12GraphicsCommandList* list, UINT count, const D3D12_RESOURCE_BARRIER* barriers)
+void STDMETHODCALLTYPE ResourceBarrier(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_RESOURCE_BARRIER* barriers)
 {
    std::span<const D3D12_RESOURCE_BARRIER> final_barriers(barriers, barriers ? count : 0);
    if (Detours::IsGameCall(_ReturnAddress()))
-      final_barriers = Detours::Report(&Handlers::PreResourceBarrier, list, final_barriers);
-   original<&ResourceBarrier>(list, UINT(final_barriers.size()), final_barriers.empty() ? barriers : final_barriers.data());
+      final_barriers = Detours::Report(&Handlers::PreResourceBarrier, command_list, final_barriers);
+   original<&ResourceBarrier>(command_list, UINT(final_barriers.size()), final_barriers.empty() ? barriers : final_barriers.data());
 }
 
-void STDMETHODCALLTYPE CopyResource(ID3D12GraphicsCommandList* list, ID3D12Resource* destination, ID3D12Resource* source)
+void STDMETHODCALLTYPE CopyResource(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source)
 {
-   if (Detours::IsGameCall(_ReturnAddress()) && Detours::Report(&Handlers::PreCopyResource, list, std::ref(destination), std::ref(source)))
+   if (Detours::IsGameCall(_ReturnAddress()) && Detours::Report(&Handlers::PreCopyResource, command_list, std::ref(destination), std::ref(source)))
       return;
-   original<&CopyResource>(list, destination, source);
+   original<&CopyResource>(command_list, destination, source);
 }
 
-void STDMETHODCALLTYPE CopyTextureRegion(ID3D12GraphicsCommandList* list, const D3D12_TEXTURE_COPY_LOCATION* destination, UINT x, UINT y, UINT z,
+void STDMETHODCALLTYPE CopyTextureRegion(ID3D12GraphicsCommandList* command_list, const D3D12_TEXTURE_COPY_LOCATION* destination, UINT x, UINT y, UINT z,
    const D3D12_TEXTURE_COPY_LOCATION* source, const D3D12_BOX* box)
 {
    if (!Detours::IsGameCall(_ReturnAddress()) || !destination || !source)
-      return original<&CopyTextureRegion>(list, destination, x, y, z, source, box);
+      return original<&CopyTextureRegion>(command_list, destination, x, y, z, source, box);
    D3D12_TEXTURE_COPY_LOCATION destination_copy = *destination;
    D3D12_TEXTURE_COPY_LOCATION source_copy = *source;
-   if (Detours::Report(&Handlers::PreCopyTextureRegion, list, std::ref(destination_copy), std::ref(x), std::ref(y), std::ref(z), std::ref(source_copy), std::ref(box)))
+   if (Detours::Report(&Handlers::PreCopyTextureRegion, command_list, std::ref(destination_copy), std::ref(x), std::ref(y), std::ref(z), std::ref(source_copy), std::ref(box)))
       return;
-   original<&CopyTextureRegion>(list, &destination_copy, x, y, z, &source_copy, box);
+   original<&CopyTextureRegion>(command_list, &destination_copy, x, y, z, &source_copy, box);
 }
 
-void STDMETHODCALLTYPE CopyBufferRegion(ID3D12GraphicsCommandList* list, ID3D12Resource* destination, UINT64 destination_offset, ID3D12Resource* source,
+void STDMETHODCALLTYPE CopyBufferRegion(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, UINT64 destination_offset, ID3D12Resource* source,
    UINT64 source_offset, UINT64 size)
 {
-   if (Detours::IsGameCall(_ReturnAddress()) && Detours::Report(&Handlers::PreCopyBufferRegion, list, destination, destination_offset, source, source_offset, size))
+   if (Detours::IsGameCall(_ReturnAddress()) && Detours::Report(&Handlers::PreCopyBufferRegion, command_list, destination, destination_offset, source, source_offset, size))
       return;
-   original<&CopyBufferRegion>(list, destination, destination_offset, source, source_offset, size);
+   original<&CopyBufferRegion>(command_list, destination, destination_offset, source, source_offset, size);
 }
 
-void STDMETHODCALLTYPE ResolveSubresource(ID3D12GraphicsCommandList* list, ID3D12Resource* destination, UINT destination_subresource, ID3D12Resource* source,
+void STDMETHODCALLTYPE ResolveSubresource(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, UINT destination_subresource, ID3D12Resource* source,
    UINT source_subresource, DXGI_FORMAT format)
 {
    if (Detours::IsGameCall(_ReturnAddress()) &&
-      Detours::Report(&Handlers::PreResolveSubresource, list, std::ref(destination), destination_subresource, std::ref(source), source_subresource, std::ref(format)))
+      Detours::Report(&Handlers::PreResolveSubresource, command_list, std::ref(destination), destination_subresource, std::ref(source), source_subresource, std::ref(format)))
       return;
-   original<&ResolveSubresource>(list, destination, destination_subresource, source, source_subresource, format);
+   original<&ResolveSubresource>(command_list, destination, destination_subresource, source, source_subresource, format);
 }
 
-void STDMETHODCALLTYPE ClearRenderTargetView(ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE view, const FLOAT color[4], UINT rect_count,
+void STDMETHODCALLTYPE ClearRenderTargetView(ID3D12GraphicsCommandList* command_list, D3D12_CPU_DESCRIPTOR_HANDLE view, const FLOAT color[4], UINT rect_count,
    const D3D12_RECT* rects)
 {
-   if (Detours::IsGameCall(_ReturnAddress()) && Detours::Report(&Handlers::PreClearRenderTargetView, list, std::ref(view), color, rect_count, std::ref(rects)))
+   if (Detours::IsGameCall(_ReturnAddress()) && Detours::Report(&Handlers::PreClearRenderTargetView, command_list, std::ref(view), color, rect_count, std::ref(rects)))
       return;
-   original<&ClearRenderTargetView>(list, view, color, rect_count, rects);
+   original<&ClearRenderTargetView>(command_list, view, color, rect_count, rects);
 }
 
-void STDMETHODCALLTYPE ClearDepthStencilView(ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE view, D3D12_CLEAR_FLAGS flags, FLOAT depth,
+void STDMETHODCALLTYPE ClearDepthStencilView(ID3D12GraphicsCommandList* command_list, D3D12_CPU_DESCRIPTOR_HANDLE view, D3D12_CLEAR_FLAGS flags, FLOAT depth,
    UINT8 stencil, UINT rect_count, const D3D12_RECT* rects)
 {
    if (Detours::IsGameCall(_ReturnAddress()) &&
-      Detours::Report(&Handlers::PreClearDepthStencilView, list, std::ref(view), flags, depth, stencil, rect_count, std::ref(rects)))
+      Detours::Report(&Handlers::PreClearDepthStencilView, command_list, std::ref(view), flags, depth, stencil, rect_count, std::ref(rects)))
       return;
-   original<&ClearDepthStencilView>(list, view, flags, depth, stencil, rect_count, rects);
+   original<&ClearDepthStencilView>(command_list, view, flags, depth, stencil, rect_count, rects);
 }
 
-void STDMETHODCALLTYPE ClearUnorderedAccessViewUint(ID3D12GraphicsCommandList* list, D3D12_GPU_DESCRIPTOR_HANDLE gpu, D3D12_CPU_DESCRIPTOR_HANDLE cpu,
+void STDMETHODCALLTYPE ClearUnorderedAccessViewUint(ID3D12GraphicsCommandList* command_list, D3D12_GPU_DESCRIPTOR_HANDLE gpu, D3D12_CPU_DESCRIPTOR_HANDLE cpu,
    ID3D12Resource* resource, const UINT values[4], UINT rect_count, const D3D12_RECT* rects)
 {
    if (Detours::IsGameCall(_ReturnAddress()) &&
-      Detours::Report(&Handlers::PreClearUnorderedAccessView, list, std::ref(gpu), std::ref(cpu), std::ref(resource), Handlers::ClearValues{values, nullptr}, rect_count,
+      Detours::Report(&Handlers::PreClearUnorderedAccessView, command_list, std::ref(gpu), std::ref(cpu), std::ref(resource), Handlers::ClearValues{values, nullptr}, rect_count,
          rects))
       return;
-   original<&ClearUnorderedAccessViewUint>(list, gpu, cpu, resource, values, rect_count, rects);
+   original<&ClearUnorderedAccessViewUint>(command_list, gpu, cpu, resource, values, rect_count, rects);
 }
 
-void STDMETHODCALLTYPE ClearUnorderedAccessViewFloat(ID3D12GraphicsCommandList* list, D3D12_GPU_DESCRIPTOR_HANDLE gpu, D3D12_CPU_DESCRIPTOR_HANDLE cpu,
+void STDMETHODCALLTYPE ClearUnorderedAccessViewFloat(ID3D12GraphicsCommandList* command_list, D3D12_GPU_DESCRIPTOR_HANDLE gpu, D3D12_CPU_DESCRIPTOR_HANDLE cpu,
    ID3D12Resource* resource, const FLOAT values[4], UINT rect_count, const D3D12_RECT* rects)
 {
    if (Detours::IsGameCall(_ReturnAddress()) &&
-      Detours::Report(&Handlers::PreClearUnorderedAccessView, list, std::ref(gpu), std::ref(cpu), std::ref(resource), Handlers::ClearValues{nullptr, values}, rect_count,
+      Detours::Report(&Handlers::PreClearUnorderedAccessView, command_list, std::ref(gpu), std::ref(cpu), std::ref(resource), Handlers::ClearValues{nullptr, values}, rect_count,
          rects))
       return;
-   original<&ClearUnorderedAccessViewFloat>(list, gpu, cpu, resource, values, rect_count, rects);
+   original<&ClearUnorderedAccessViewFloat>(command_list, gpu, cpu, resource, values, rect_count, rects);
 }
 
 // Draws, dispatches and bundles (the handler may skip the game's call)
-void STDMETHODCALLTYPE DrawInstanced(ID3D12GraphicsCommandList* list, UINT vertex_count, UINT instance_count, UINT start_vertex, UINT start_instance)
+void STDMETHODCALLTYPE DrawInstanced(ID3D12GraphicsCommandList* command_list, UINT vertex_count, UINT instance_count, UINT start_vertex, UINT start_instance)
 {
    const bool game_call = Detours::IsGameCall(_ReturnAddress());
    const bool handled = game_call &&
-      Detours::Report(&Handlers::PreDraw, list,
+      Detours::Report(&Handlers::PreDraw, command_list,
          Game::D3D12::DrawCall{.function = DrawFunction::DrawInstanced, .vertex_or_index_count = vertex_count, .instance_count = instance_count, .start_vertex_or_index = start_vertex, .start_instance = start_instance});
    if (!handled)
-      original<&DrawInstanced>(list, vertex_count, instance_count, start_vertex, start_instance);
+      original<&DrawInstanced>(command_list, vertex_count, instance_count, start_vertex, start_instance);
    if (game_call)
-      Detours::Report(&Handlers::PostDraw, list);
+      Detours::Report(&Handlers::PostDraw, command_list);
 }
 
-void STDMETHODCALLTYPE DrawIndexedInstanced(ID3D12GraphicsCommandList* list, UINT index_count, UINT instance_count, UINT start_index, INT base_vertex,
+void STDMETHODCALLTYPE DrawIndexedInstanced(ID3D12GraphicsCommandList* command_list, UINT index_count, UINT instance_count, UINT start_index, INT base_vertex,
    UINT start_instance)
 {
    const bool game_call = Detours::IsGameCall(_ReturnAddress());
    const bool handled = game_call &&
-      Detours::Report(&Handlers::PreDraw, list,
+      Detours::Report(&Handlers::PreDraw, command_list,
          Game::D3D12::DrawCall{.function = DrawFunction::DrawIndexedInstanced, .vertex_or_index_count = index_count, .instance_count = instance_count, .start_vertex_or_index = start_index, .base_vertex = base_vertex, .start_instance = start_instance});
    if (!handled)
-      original<&DrawIndexedInstanced>(list, index_count, instance_count, start_index, base_vertex, start_instance);
+      original<&DrawIndexedInstanced>(command_list, index_count, instance_count, start_index, base_vertex, start_instance);
    if (game_call)
-      Detours::Report(&Handlers::PostDraw, list);
+      Detours::Report(&Handlers::PostDraw, command_list);
 }
 
-void STDMETHODCALLTYPE DispatchMesh(ID3D12GraphicsCommandList6* list, UINT x, UINT y, UINT z)
+void STDMETHODCALLTYPE DispatchMesh(ID3D12GraphicsCommandList6* command_list, UINT x, UINT y, UINT z)
 {
    const bool game_call = Detours::IsGameCall(_ReturnAddress());
    const bool handled = game_call &&
-      Detours::Report(&Handlers::PreDraw, static_cast<ID3D12GraphicsCommandList*>(list), Game::D3D12::DrawCall{.function = DrawFunction::DispatchMesh, .mesh_groups = {x, y, z}});
+      Detours::Report(&Handlers::PreDraw, static_cast<ID3D12GraphicsCommandList*>(command_list), Game::D3D12::DrawCall{.function = DrawFunction::DispatchMesh, .mesh_groups = {x, y, z}});
    if (!handled)
-      original<&DispatchMesh>(list, x, y, z);
+      original<&DispatchMesh>(command_list, x, y, z);
    if (game_call)
-      Detours::Report(&Handlers::PostDraw, static_cast<ID3D12GraphicsCommandList*>(list));
+      Detours::Report(&Handlers::PostDraw, static_cast<ID3D12GraphicsCommandList*>(command_list));
 }
 
-void STDMETHODCALLTYPE Dispatch(ID3D12GraphicsCommandList* list, UINT x, UINT y, UINT z)
+void STDMETHODCALLTYPE Dispatch(ID3D12GraphicsCommandList* command_list, UINT x, UINT y, UINT z)
 {
    const bool game_call = Detours::IsGameCall(_ReturnAddress());
-   const bool handled = game_call && Detours::Report(&Handlers::PreDispatch, list, Game::D3D12::DispatchCall{.x = x, .y = y, .z = z});
+   const bool handled = game_call && Detours::Report(&Handlers::PreDispatch, command_list, Game::D3D12::DispatchCall{.x = x, .y = y, .z = z});
    if (!handled)
-      original<&Dispatch>(list, x, y, z);
+      original<&Dispatch>(command_list, x, y, z);
    if (game_call)
-      Detours::Report(&Handlers::PostDispatch, list);
+      Detours::Report(&Handlers::PostDispatch, command_list);
 }
 
-void STDMETHODCALLTYPE ExecuteIndirect(ID3D12GraphicsCommandList* list, ID3D12CommandSignature* signature, UINT max_count, ID3D12Resource* arguments,
+void STDMETHODCALLTYPE ExecuteIndirect(ID3D12GraphicsCommandList* command_list, ID3D12CommandSignature* signature, UINT max_count, ID3D12Resource* arguments,
    UINT64 arguments_offset, ID3D12Resource* count_buffer, UINT64 count_offset)
 {
    const bool game_call = Detours::IsGameCall(_ReturnAddress());
    const bool handled = game_call &&
-      Detours::Report(&Handlers::PreExecuteIndirect, list, Game::D3D12::IndirectArguments{signature, max_count, arguments, arguments_offset, count_buffer, count_offset});
+      Detours::Report(&Handlers::PreExecuteIndirect, command_list, Game::D3D12::IndirectArguments{signature, max_count, arguments, arguments_offset, count_buffer, count_offset});
    if (!handled)
-      original<&ExecuteIndirect>(list, signature, max_count, arguments, arguments_offset, count_buffer, count_offset);
+      original<&ExecuteIndirect>(command_list, signature, max_count, arguments, arguments_offset, count_buffer, count_offset);
    if (game_call)
-      Detours::Report(&Handlers::PostExecuteIndirect, list);
+      Detours::Report(&Handlers::PostExecuteIndirect, command_list);
 }
 
-void STDMETHODCALLTYPE ExecuteBundle(ID3D12GraphicsCommandList* list, ID3D12GraphicsCommandList* bundle)
+void STDMETHODCALLTYPE ExecuteBundle(ID3D12GraphicsCommandList* command_list, ID3D12GraphicsCommandList* bundle)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreExecuteBundle, list, bundle);
-   original<&ExecuteBundle>(list, bundle);
+      Detours::Report(&Handlers::PreExecuteBundle, command_list, bundle);
+   original<&ExecuteBundle>(command_list, bundle);
 }
 
 template <auto Detour>

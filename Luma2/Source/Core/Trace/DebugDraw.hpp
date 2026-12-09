@@ -150,8 +150,8 @@ D3D11DrawGuard BeginCallD3D11(ID3D11DeviceContext* context, Shaders::StageSet st
 // Snapshots the target view on a game draw/dispatch (pass-instance mode or resource-address fallback)
 bool CaptureCallD3D11(const Game::D3D11::Call& call, Shaders::StageSet stages, bool handled, const D3D11DrawGuard& guard = {});
 // Deferred command list tracking: transfers candidate snapshots on FinishCommandList and resolves them in submission order on ExecuteCommandList
-void FinishCommandListD3D11(ID3D11DeviceContext* context, ID3D11CommandList* list);
-void ExecuteCommandListD3D11(ID3D11DeviceContext* context, ID3D11CommandList* list);
+void FinishCommandListD3D11(ID3D11DeviceContext* context, ID3D11CommandList* command_list);
+void ExecuteCommandListD3D11(ID3D11DeviceContext* context, ID3D11CommandList* command_list);
 // Snapshots the target view on a Luma pass
 void CaptureLumaPassD3D11(ID3D11DeviceContext* context, std::string_view pass_name);
 // Snapshots an SR pass input or output texture
@@ -165,14 +165,14 @@ void ReleaseD3D11(const ID3D11Device* device);
 
 // D3D12 capture, command-list tracking, and bind
 // Snapshots `resource` (currently in `current_state`) if its address matches the target
-void CaptureD3D12(ID3D12GraphicsCommandList* list, ID3D12Resource* resource, D3D12_RESOURCE_STATES current_state);
+void CaptureD3D12(ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource, D3D12_RESOURCE_STATES current_state);
 // Snapshots the target view on a game draw/dispatch (pass-instance mode or resource-address fallback)
 bool CaptureCallD3D12(const Game::D3D12::Call& call, Shaders::StageSet stages, bool handled);
 // Command list tracking: clears candidate snapshots on Reset and resolves them in GPU submission order on ExecuteCommandLists
-void ResetCommandListD3D12(ID3D12GraphicsCommandList* list);
-void ExecuteCommandListsD3D12(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists);
+void ResetCommandListD3D12(ID3D12GraphicsCommandList* command_list);
+void ExecuteCommandListsD3D12(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* command_lists);
 // Snapshots an SR pass input or output texture
-void CaptureSrPassD3D12(ID3D12GraphicsCommandList* list, std::string_view pass_name, ID3D12Resource* color, ID3D12Resource* depth,
+void CaptureSrPassD3D12(ID3D12GraphicsCommandList* command_list, std::string_view pass_name, ID3D12Resource* color, ID3D12Resource* depth,
    ID3D12Resource* motion_vectors, ID3D12Resource* exposure, ID3D12Resource* reactive, ID3D12Resource* transparency, ID3D12Resource* output);
 // Writes the snapshot SRV into the composition descriptor table (t2..t8) and sets CustomData2/CustomData3
 bool BindD3D12(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE table_start, uint32_t view_increment, uint32_t& custom_data_2, float& custom_data_3);

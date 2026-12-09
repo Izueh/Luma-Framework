@@ -942,7 +942,7 @@ Game::DrawResult OnDrawSsr(const Game::D3D12::Call& call)
    ID3D12Resource* const velocity = Game::TagBoundSRV(call, ShaderStage::Pixel, 6, SSR_VELOCITY);
    ID3D12Resource* const reflection = velocity ? Game::TagBoundRTV(call, 0, SSR_RAW_TARGET) : nullptr;
    history.velocity_frame = reflection ? call.device_data->GetFrameInfo().timing.frame_index : UINT64_MAX;
-   history.velocity_context = call.list;
+   history.velocity_context = call.command_list;
    history.raw_reflection = reflection;
    return Game::DrawResult::None;
 }
@@ -964,7 +964,7 @@ ID3D12Resource* ResolveTemporalSsr(const Game::D3D12::Call& call, ID3D12Resource
       return nullptr;
    if (history.velocity_frame != frame)
       return fallback(SsrFallback::NoSsrDraw);
-   if (history.velocity_context != call.list)
+   if (history.velocity_context != call.command_list)
       return fallback(SsrFallback::OtherCommandList);
    if (history.raw_reflection != raw)
       return fallback(SsrFallback::OtherSsrTarget);
@@ -999,7 +999,7 @@ ID3D12Resource* ResolveTemporalSsr(const Game::D3D12::Call& call, ID3D12Resource
 
 Game::DrawResult OnDrawReflectionEnv(const Game::D3D12::Call& call)
 {
-   if (!call.device || !call.list)
+   if (!call.device || !call.command_list)
       return Game::DrawResult::None;
    ID3D12Resource* const ssr_res = Game::TagBoundSRV(call, ShaderStage::Pixel, 11, SSR_RAW_TARGET);
    if (!ssr_res)
@@ -1008,7 +1008,7 @@ Game::DrawResult OnDrawReflectionEnv(const Game::D3D12::Call& call)
    if (ssr_desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || ssr_desc.SampleDesc.Count != 1)
       return Game::DrawResult::None;
    const uint2 ssr_size = {uint32_t(ssr_desc.Width), ssr_desc.Height};
-   const std::optional<D3D12_VIEWPORT> viewport = Game::GetViewport(call.list);
+   const std::optional<D3D12_VIEWPORT> viewport = Game::GetViewport(call.command_list);
    const uint2 render_size = viewport && viewport->Width > 0.f && viewport->Height > 0.f
       ? uint2{std::min(uint32_t(viewport->Width + 0.5f), ssr_size.x), std::min(uint32_t(viewport->Height + 0.5f), ssr_size.y)}
       : ssr_size;
@@ -1028,18 +1028,18 @@ Game::DrawResult OnDrawReflectionEnv(const Game::D3D12::Call& call)
       {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
          .Transition = {ssr_res, 0, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST}},
    };
-   call.list->ResourceBarrier(UINT(std::size(copy_barriers)), copy_barriers);
+   call.command_list->ResourceBarrier(UINT(std::size(copy_barriers)), copy_barriers);
 
    D3D12_TEXTURE_COPY_LOCATION dst_loc = {ssr_res, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
    dst_loc.SubresourceIndex = 0;
    D3D12_TEXTURE_COPY_LOCATION src_loc = {filtered_res, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
    src_loc.SubresourceIndex = 0;
    const D3D12_BOX copy_box = {0, 0, 0, render_size.x, render_size.y, 1};
-   call.list->CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, &copy_box);
+   call.command_list->CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, &copy_box);
 
    for (D3D12_RESOURCE_BARRIER& barrier : copy_barriers)
       std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-   call.list->ResourceBarrier(UINT(std::size(copy_barriers)), copy_barriers);
+   call.command_list->ResourceBarrier(UINT(std::size(copy_barriers)), copy_barriers);
    return Game::DrawResult::None;
 }
 
@@ -1091,7 +1091,7 @@ Game::DrawResult OnDrawTaa(const Game::D3D12::Call& call)
    const D3D12_RESOURCE_DESC out_desc = output_res->GetDesc();
    const D3D12_RESOURCE_DESC color_desc = color_res->GetDesc();
    const uint2 upscaled_size = {uint32_t(out_desc.Width), out_desc.Height};
-   const std::optional<D3D12_VIEWPORT> viewport = Game::GetViewport(call.list);
+   const std::optional<D3D12_VIEWPORT> viewport = Game::GetViewport(call.command_list);
    const uint2 render_size = viewport && viewport->Width > 0.f && viewport->Height > 0.f
       ? uint2{uint32_t(viewport->Width + 0.5f), uint32_t(viewport->Height + 0.5f)}
       : call.device_data->GetResolutions().render;

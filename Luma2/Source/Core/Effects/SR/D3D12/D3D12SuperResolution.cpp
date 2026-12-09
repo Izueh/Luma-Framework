@@ -90,7 +90,7 @@ void EnsureInitialized(DeviceState& state, ID3D12Device* device)
    ChooseActiveType(state.record);
 }
 
-ID3D12Resource* EnsureUavOutput(DeviceState& state, ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3D12Resource* output_resource,
+ID3D12Resource* EnsureUavOutput(DeviceState& state, ID3D12Device* device, ID3D12GraphicsCommandList* command_list, ID3D12Resource* output_resource,
    bool& needs_copy_back)
 {
    needs_copy_back = false;
@@ -112,7 +112,7 @@ ID3D12Resource* EnsureUavOutput(DeviceState& state, ID3D12Device* device, ID3D12
       state.uav_output_desc = uav_desc;
       Hooks::Lifetime::D3D12::Replace(state.uav_output_temp, std::move(created));
    }
-   return static_cast<ID3D12Resource*>(Hooks::Lifetime::D3D12::Reference(list, state.uav_output_temp));
+   return static_cast<ID3D12Resource*>(Hooks::Lifetime::D3D12::Reference(command_list, state.uav_output_temp));
 }
 
 void TransitionIfNeeded(std::vector<D3D12_RESOURCE_BARRIER>& barriers, ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
@@ -177,12 +177,12 @@ void UpdateAtPresent(ID3D12Device* device)
    UpdateAtPresent(state->record, device);
 }
 
-bool Draw(ID3D12GraphicsCommandList* list, const DrawOverrides& overrides)
+bool Draw(ID3D12GraphicsCommandList* command_list, const DrawOverrides& overrides)
 {
-   if (!IsNeeded() || !Settings::IsEnabled() || !list)
+   if (!IsNeeded() || !Settings::IsEnabled() || !command_list)
       return false;
    ComPtr<ID3D12Device> device;
-   if (FAILED(list->GetDevice(IID_PPV_ARGS(&device))) || !device)
+   if (FAILED(command_list->GetDevice(IID_PPV_ARGS(&device))) || !device)
       return false;
    DeviceState* state = Hooks::Lifetime::GetState<DeviceState>(device.Get());
    if (!state)
@@ -197,7 +197,7 @@ bool Draw(ID3D12GraphicsCommandList* list, const DrawOverrides& overrides)
    if (record.active_type == Type::None)
       return false;
    DrawInputs<ID3D12Resource> inputs = GatherInputs<ID3D12Resource>([&](std::span<const uint64_t> keys, std::span<ID3D12Resource*> resources) {
-      Resources::Database::D3D12::ReferenceResources(list, device.Get(), keys, resources);
+      Resources::Database::D3D12::ReferenceResources(command_list, device.Get(), keys, resources);
    });
    if (!HasRequiredInputs(inputs))
       return false;
@@ -207,7 +207,7 @@ bool Draw(ID3D12GraphicsCommandList* list, const DrawOverrides& overrides)
 
    ID3D12Resource* const final_output = inputs.output_color;
    bool needs_copy_back = false;
-   inputs.output_color = EnsureUavOutput(*state, device.Get(), list, final_output, needs_copy_back);
+   inputs.output_color = EnsureUavOutput(*state, device.Get(), command_list, final_output, needs_copy_back);
    if (!inputs.output_color)
       return false;
 
@@ -226,13 +226,13 @@ bool Draw(ID3D12GraphicsCommandList* list, const DrawOverrides& overrides)
 
    Hooks::Scope::Guard scope;
    if (!pre_barriers.empty())
-      list->ResourceBarrier(UINT(pre_barriers.size()), pre_barriers.data());
+      command_list->ResourceBarrier(UINT(pre_barriers.size()), pre_barriers.data());
 
    const bool ok = VisitBackend(state->backends, record.active_type, [&](auto& backend) {
-      if (!UpdateSettings(backend, list, prepared->settings))
+      if (!UpdateSettings(backend, command_list, prepared->settings))
          return false;
       record.last_jitter_phases = GetJitterPhases(backend);
-      return Evaluate(backend, list, inputs, prepared->params);
+      return Evaluate(backend, command_list, inputs, prepared->params);
    });
 
    if (ok && needs_copy_back)
@@ -242,30 +242,30 @@ bool Draw(ID3D12GraphicsCommandList* list, const DrawOverrides& overrides)
       copy_pre[0].Transition = {inputs.output_color, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE};
       copy_pre[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
       copy_pre[1].Transition = {final_output, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST};
-      list->ResourceBarrier(2, copy_pre);
-      list->CopyResource(final_output, inputs.output_color);
+      command_list->ResourceBarrier(2, copy_pre);
+      command_list->CopyResource(final_output, inputs.output_color);
       for (auto& b : copy_pre)
          std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
-      list->ResourceBarrier(2, copy_pre);
+      command_list->ResourceBarrier(2, copy_pre);
    }
 
    for (auto& b : pre_barriers)
       std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
    if (!pre_barriers.empty())
-      list->ResourceBarrier(UINT(pre_barriers.size()), pre_barriers.data());
+      command_list->ResourceBarrier(UINT(pre_barriers.size()), pre_barriers.data());
 
-   Resources::Database::D3D12::RestoreListState(list);
+   Resources::Database::D3D12::RestoreListState(command_list);
 
    FinishDraw(record, device.Get(), *prepared, ok);
 #if DEVELOPMENT
    if (Trace::DebugDraw::IsActive())
    {
-      Trace::DebugDraw::CaptureSrPassD3D12(list, std::format("Super Resolution ({})", GetTypeName(record.active_type)), inputs.source_color,
+      Trace::DebugDraw::CaptureSrPassD3D12(command_list, std::format("Super Resolution ({})", GetTypeName(record.active_type)), inputs.source_color,
          inputs.depth_buffer, inputs.motion_vectors, inputs.exposure, inputs.bias_mask, inputs.transparency_alpha, final_output);
    }
    if (Trace::Capture::IsCapturing())
    {
-      Trace::Capture::D3D12::AddSrPass(list, DescribeDraw(record, *prepared, {.succeeded = ok, .copy_back = needs_copy_back}), inputs.source_color, inputs.depth_buffer,
+      Trace::Capture::D3D12::AddSrPass(command_list, DescribeDraw(record, *prepared, {.succeeded = ok, .copy_back = needs_copy_back}), inputs.source_color, inputs.depth_buffer,
          inputs.motion_vectors, inputs.exposure, inputs.bias_mask, inputs.transparency_alpha, final_output);
    }
 #endif

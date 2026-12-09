@@ -600,9 +600,9 @@ void Update(const std::shared_ptr<Core>& core)
       });
 }
 
-ListRecord* GetRecord(ID3D12GraphicsCommandList* list)
+ListRecord* GetRecord(ID3D12GraphicsCommandList* command_list)
 {
-   return Hooks::Lifetime::GetOrCreateStateCached<ListRecord>(list);
+   return Hooks::Lifetime::GetOrCreateStateCached<ListRecord>(command_list);
 }
 } // namespace
 
@@ -654,9 +654,9 @@ void AttachVariants(ID3D12PipelineState* pipeline, const Database::D3D12::Pipeli
 }
 
 // Command-list bind, restore and format variants
-void SwapInVariant(ID3D12GraphicsCommandList* list, ID3D12PipelineState*& pipeline)
+void SwapInVariant(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState*& pipeline)
 {
-   ListRecord* record = GetRecord(list);
+   ListRecord* record = GetRecord(command_list);
    if (!record)
       return;
    record->bound.reset();
@@ -671,7 +671,7 @@ void SwapInVariant(ID3D12GraphicsCommandList* list, ID3D12PipelineState*& pipeli
    std::shared_ptr<const Built> built = core.built.load(std::memory_order_acquire);
    if (!built)
       return;
-   IUnknown* held = Hooks::Lifetime::D3D12::Reference(list, core.object);
+   IUnknown* held = Hooks::Lifetime::D3D12::Reference(command_list, core.object);
    // Replaced between the two reads: the record that goes with the pipeline the list now holds
    if (held != built->object)
    {
@@ -683,56 +683,56 @@ void SwapInVariant(ID3D12GraphicsCommandList* list, ID3D12PipelineState*& pipeli
    record->bound = std::move(built);
 }
 
-void ForgetBound(ID3D12GraphicsCommandList* list)
+void ForgetBound(ID3D12GraphicsCommandList* command_list)
 {
-   if (ListRecord* record = GetRecord(list))
+   if (ListRecord* record = GetRecord(command_list))
       *record = {};
 }
 
-const Built* GetBound(ID3D12GraphicsCommandList* list)
+const Built* GetBound(ID3D12GraphicsCommandList* command_list)
 {
-   const ListRecord* record = GetRecord(list);
+   const ListRecord* record = GetRecord(command_list);
    return record ? record->bound.get() : nullptr;
 }
 
-BoundPipeline GetBoundPipeline(ID3D12GraphicsCommandList* list)
+BoundPipeline GetBoundPipeline(ID3D12GraphicsCommandList* command_list)
 {
-   const ListRecord* record = GetRecord(list);
+   const ListRecord* record = GetRecord(command_list);
    if (!record)
       return {};
    return {record->game, record->tracked, record->bound.get()};
 }
 
-void UseOriginal(ID3D12GraphicsCommandList* list)
+void UseOriginal(ID3D12GraphicsCommandList* command_list)
 {
-   ListRecord* record = GetRecord(list);
+   ListRecord* record = GetRecord(command_list);
    if (!record || !record->bound || !record->game)
       return;
    {
       Hooks::Scope::Guard scope;
-      list->SetPipelineState(record->game);
+      command_list->SetPipelineState(record->game);
    }
    record->bound.reset();
    record->formats_dirty = record->targets_mirrored;
    record->format_variant_bound = false;
 }
 
-void RestorePipeline(ID3D12GraphicsCommandList* list)
+void RestorePipeline(ID3D12GraphicsCommandList* command_list)
 {
-   ListRecord* record = GetRecord(list);
+   ListRecord* record = GetRecord(command_list);
    if (!record || !record->game)
       return;
    {
       Hooks::Scope::Guard scope;
-      list->SetPipelineState(record->bound ? static_cast<ID3D12PipelineState*>(record->bound->object) : record->game);
+      command_list->SetPipelineState(record->bound ? static_cast<ID3D12PipelineState*>(record->bound->object) : record->game);
    }
    record->format_variant_bound = false;
    record->formats_dirty = record->targets_mirrored;
 }
 
-void SetTargetFormats(ID3D12GraphicsCommandList* list, const TargetFormats& formats)
+void SetTargetFormats(ID3D12GraphicsCommandList* command_list, const TargetFormats& formats)
 {
-   ListRecord* record = GetRecord(list);
+   ListRecord* record = GetRecord(command_list);
    if (!record)
       return;
    const bool mirrored = formats.Any();
@@ -743,9 +743,9 @@ void SetTargetFormats(ID3D12GraphicsCommandList* list, const TargetFormats& form
    record->formats_dirty = true;
 }
 
-void BindFormatVariant(ID3D12GraphicsCommandList* list)
+void BindFormatVariant(ID3D12GraphicsCommandList* command_list)
 {
-   ListRecord* record = GetRecord(list);
+   ListRecord* record = GetRecord(command_list);
    if (!record || !record->formats_dirty)
       return;
    record->formats_dirty = false;
@@ -756,7 +756,7 @@ void BindFormatVariant(ID3D12GraphicsCommandList* list)
    if (formats)
    {
       if (FormatVariant* variant = GetFormatVariant(*core, record->bound, *formats))
-         pipeline = static_cast<ID3D12PipelineState*>(Hooks::Lifetime::D3D12::Reference(list, variant->object));
+         pipeline = static_cast<ID3D12PipelineState*>(Hooks::Lifetime::D3D12::Reference(command_list, variant->object));
    }
    else if (record->targets_mirrored && !holder && record->game)
    {
@@ -766,7 +766,7 @@ void BindFormatVariant(ID3D12GraphicsCommandList* list)
    if (pipeline)
    {
       Hooks::Scope::Guard scope;
-      list->SetPipelineState(pipeline);
+      command_list->SetPipelineState(pipeline);
       record->format_variant_bound = true;
       return;
    }
@@ -774,7 +774,7 @@ void BindFormatVariant(ID3D12GraphicsCommandList* list)
    if (std::exchange(record->format_variant_bound, false))
    {
       Hooks::Scope::Guard scope;
-      list->SetPipelineState(record->bound ? static_cast<ID3D12PipelineState*>(record->bound->object) : record->game);
+      command_list->SetPipelineState(record->bound ? static_cast<ID3D12PipelineState*>(record->bound->object) : record->game);
    }
 }
 

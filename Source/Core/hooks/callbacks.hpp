@@ -163,9 +163,9 @@ bool PreDispatchIndirect(ID3D11DeviceContext* context, ID3D11Buffer* arguments, 
 // Deferred contexts
 void PostCreateDeferredContext(ID3D11Device* device, ID3D11DeviceContext* context);
 void OnDeferredContextDestroyed(ID3D11Device* device, const ID3D11DeviceContext* context);
-void PostFinishCommandList(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList* list);
-void OnCommandListDestroyed(ID3D11Device* device, const ID3D11CommandList* list);
-bool PreExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* list, BOOL restore);
+void PostFinishCommandList(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList* command_list);
+void OnCommandListDestroyed(ID3D11Device* device, const ID3D11CommandList* command_list);
+bool PreExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* command_list, BOOL restore);
 bool PreFlush(ID3D11DeviceContext* context);
 } // namespace Callbacks
 } // namespace Luma

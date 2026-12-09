@@ -361,13 +361,13 @@ public:
       CommandListData* cmd_list_data = GetCommandListData(context);
       return cmd_list_data ? cmd_list_data->device_data->native_device : nullptr;
    }
-   bool PreExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* list, BOOL restore) override
+   bool PreExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* command_list, BOOL restore) override
    {
       if (ID3D11Device* device = GetContextDevice(context))
          FC5::UploadProbe::OnSecondary(device);
       return false;
    }
-   void PostFinishCommandList(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList* list) override
+   void PostFinishCommandList(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList* command_list) override
    {
       if (ID3D11Device* device = GetContextDevice(context))
          FC5::UploadProbe::OnSecondary(device);
