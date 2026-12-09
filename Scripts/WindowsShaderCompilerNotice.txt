@@ -1,0 +1,17 @@
+Microsoft Windows SDK shader compiler redistributables
+
+The Microsoft shader compiler binaries supplied with this package are
+copyright Microsoft Corporation. All rights reserved. The Windows SDK
+redistribution terms apply to these binaries.
+
+Windows SDK software license terms:
+https://github.com/microsoft/win32metadata/blob/main/licenses/sdk_license.txt
+
+Microsoft guidance for app-local D3DCompiler deployment:
+https://learn.microsoft.com/en-us/gaming/gdk/docs/features/common/packaging/packaging-framework-packages
+
+DirectX Shader Compiler source, license and third-party notices:
+https://github.com/microsoft/DirectXShaderCompiler
+
+Packages that include the Windows SDK DXC compiler carry the DXC license
+and third-party notice from Microsoft DirectX Shader Compiler commit 21d28f727.

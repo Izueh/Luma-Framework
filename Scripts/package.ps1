@@ -87,7 +87,8 @@ $vcxproj = $vcxproj.FullName
 $useLumaFastNoise = Test-PropEnabled $vcxproj "UseLumaFastNoise"
 $useLumaDXP = Test-PropEnabled $vcxproj "UseLumaDXP"
 $useLumaNGX = Test-PropEnabled $vcxproj "UseLumaNGX"
-$useLumaFSR4 = (Test-PropEnabled $vcxproj "UseLumaFSR") -and (Test-PropEnabled $vcxproj "UseLumaFSR4")
+$useLumaFSR = Test-PropEnabled $vcxproj "UseLumaFSR"
+$useLumaFSR4 = $useLumaFSR -and (Test-PropEnabled $vcxproj "UseLumaFSR4")
 $useLumaXeSS = Test-PropEnabled $vcxproj "UseLumaXeSS"
 $useLumaSRBridge = ($Platform -eq "Win32") -and (Test-PropEnabled $vcxproj "UseLumaSRBridge")
 Write-Host "Opt-ins: UseLumaFastNoise=$useLumaFastNoise UseLumaDXP=$useLumaDXP UseLumaNGX=$useLumaNGX UseLumaFSR4=$useLumaFSR4 UseLumaXeSS=$useLumaXeSS UseLumaSRBridge=$useLumaSRBridge"
@@ -124,6 +125,40 @@ $zipName += ".zip"
 # don't pollute the repo tree)
 $tempDir = Join-Path $env:TEMP ("Luma-Package-" + [guid]::NewGuid().ToString("N"))
 try {
+    $licenseDir = New-Item -ItemType Directory -Path (Join-Path $tempDir "Licenses") -Force
+    Copy-Item -LiteralPath (Join-Path $repoRoot "LICENSE.md") -Destination (Join-Path $licenseDir.FullName "Luma-LICENSE.md")
+    $commonNotices = @{
+        "Dear-ImGui.txt" = "Luma2/External/imgui/LICENSE.txt"
+        "Glaze.txt" = "Luma2/External/glaze/LICENSE"
+        "Font-Awesome.txt" = "Luma2/External/Fonts/FontAwesome/LICENSE.txt"
+        "IconFontCppHeaders.txt" = "Luma2/External/Fonts/FontAwesome/IconFontCppHeaders.LICENSE.txt"
+        "SafetyHook.txt" = "Source/External/safetyhook/LICENSE"
+        "Zydis.txt" = "Source/External/zydis/LICENSE"
+        "Zycore.txt" = "Source/External/zydis/dependencies/zycore/LICENSE"
+        "stb.txt" = "Source/External/stb/LICENSE"
+    }
+    foreach ($notice in $commonNotices.GetEnumerator()) {
+        Copy-Item -LiteralPath (Join-Path $repoRoot $notice.Value) -Destination (Join-Path $licenseDir.FullName $notice.Key)
+    }
+    if ((Get-Content -LiteralPath $vcxproj -Raw) -notmatch '<UseLumaNVAPI>\s*false\s*</UseLumaNVAPI>') {
+        Copy-Item -LiteralPath (Join-Path $repoRoot "Source/External/NVAPI/License.txt") -Destination (Join-Path $licenseDir.FullName "NVAPI.txt")
+    }
+    if ($useLumaFSR) {
+        Copy-Item -LiteralPath (Join-Path $repoRoot "Source/External/FidelityFX/FidelityFX/host/backends/dx12/license.txt") -Destination (Join-Path $licenseDir.FullName "FidelityFX-SDK.txt")
+    }
+    if ($useLumaDXP) {
+        $triplet = if ($Platform -eq "Win32") { "x86-windows" } else { "x64-windows" }
+        $dxp = Join-Path $projectDir "vcpkg_installed/$triplet/$triplet/share/dxp"
+        if (-not (Test-Path -LiteralPath $dxp -PathType Container)) {
+            $dxp = Join-Path $projectDir "vcpkg_installed/$triplet/share/dxp"
+        }
+        $dxpNotices = New-Item -ItemType Directory -Path (Join-Path $licenseDir.FullName "DXP") -Force
+        Copy-Item -LiteralPath (Join-Path $dxp "copyright"), (Join-Path $dxp "ThirdPartyNotices.txt") -Destination $dxpNotices.FullName
+    }
+    $gameNotice = Join-Path $projectDir "THIRD_PARTY_NOTICES.txt"
+    if (Test-Path -LiteralPath $gameNotice -PathType Leaf) {
+        Copy-Item -LiteralPath $gameNotice -Destination $licenseDir.FullName
+    }
     New-Item -ItemType Directory -Path "$tempDir\Luma" -Force | Out-Null
 
     # Copy only the three package mounts, filtering before copying any files.
@@ -140,7 +175,10 @@ try {
     #    SM5 recipe path, which is native — DXC/DXIL is only needed once SM6 is used)
     $d3dCompilerSrc = if ($Platform -eq "Win32") { Join-Path $repoRoot "Shaders\Decompiler\d3dcompiler_47_x32.dll" }
                       else { Join-Path $repoRoot "Shaders\Decompiler\d3dcompiler_47.dll" }
-    if (Test-Path $d3dCompilerSrc) { Copy-Item $d3dCompilerSrc -Destination "$tempDir\Luma" -Force }
+    if (Test-Path $d3dCompilerSrc) {
+        Copy-Item $d3dCompilerSrc -Destination "$tempDir\Luma" -Force
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot "WindowsShaderCompilerNotice.txt") -Destination $licenseDir.FullName
+    }
     # The SR bridge's x64 helper (a Luma.sln project, built next to the Win32 addons), which loads the dlls below
     if ($useLumaSRBridge) {
         $helperSrc = Join-Path $repoRoot "Binaries\Win32-$Config\Luma-Upscaler.exe"
@@ -151,9 +189,10 @@ try {
         Copy-Item $helperSrc -Destination $tempDir -Force
     }
     if ($useLumaNGX -or $useLumaSRBridge) {
-        $ngxSrc = Join-Path $repoRoot "Source\External\NGX\bin\dev\nvngx_dlss.dll"
-        if ($Config -notlike "Development*") { $ngxSrc = Join-Path $repoRoot "Source\External\NGX\bin\rel\nvngx_dlss.dll" }
-        if (Test-Path $ngxSrc) { Copy-Item $ngxSrc -Destination $tempDir -Force }
+        # ZIPs are distributable, including ZIPs of Development builds.
+        $ngxSrc = Join-Path $repoRoot "Source\External\NGX\bin\rel\nvngx_dlss.dll"
+        Copy-Item -LiteralPath $ngxSrc -Destination $tempDir -Force
+        Copy-Item -LiteralPath (Join-Path $repoRoot "Luma2\External\Streamline\NVIDIA-RTX-SDK-LICENSE.txt") -Destination $licenseDir.FullName
     }
     # FSR 4 loads them from next to the addon (x64 only), and so does the SR bridge's helper
     if (($useLumaFSR4 -and $Platform -ne "Win32") -or $useLumaSRBridge) {

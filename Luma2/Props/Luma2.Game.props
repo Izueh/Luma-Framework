@@ -111,57 +111,117 @@
     <LumaXeSSRuntime Include="$(LumaXeSSRoot)bin\libxess.dll;$(LumaXeSSRoot)bin\libxess_dx11.dll" Condition="'$(UseLumaXeSS)'=='true'" />
     <LumaXeSSRuntime Include="$(LumaXeSSRoot)bin\libxess_fg.dll;$(LumaXeSSRoot)bin\libxell.dll" Condition="'$(UseLumaXeSSFG)'=='true'" />
     <LumaXeSSNotices Include="$(LumaXeSSRoot)LICENSE.txt;$(LumaXeSSRoot)third-party-programs.txt" Condition="'@(LumaXeSSRuntime)'!=''" />
-    <LumaStreamlineRuntime Include="$(LumaStreamlineRoot)bin\x64\sl.interposer.dll;$(LumaStreamlineRoot)bin\x64\sl.common.dll;$(LumaStreamlineRoot)bin\x64\sl.dlss_g.dll;$(LumaStreamlineRoot)bin\x64\sl.reflex.dll;$(LumaStreamlineRoot)bin\x64\sl.pcl.dll;$(LumaStreamlineRoot)bin\x64\nvngx_dlssg.dll;$(LumaStreamlineRoot)bin\x64\nvngx_dlss.license.txt;$(LumaStreamlineRoot)bin\x64\reflex.license.txt;$(LumaStreamlineRoot)license.txt;$(LumaStreamlineRoot)3rd-party-licenses.md;$(LumaStreamlineRoot)NVIDIA-RTX-SDK-LICENSE.txt" Condition="'$(UseLumaStreamline)'=='true'" />
+    <LumaStreamlineRuntime Include="$(LumaStreamlineRoot)bin\x64\sl.interposer.dll;$(LumaStreamlineRoot)bin\x64\sl.common.dll;$(LumaStreamlineRoot)bin\x64\sl.dlss_g.dll;$(LumaStreamlineRoot)bin\x64\sl.reflex.dll;$(LumaStreamlineRoot)bin\x64\sl.pcl.dll;$(LumaStreamlineRoot)bin\x64\nvngx_dlssg.dll;$(LumaStreamlineRoot)bin\x64\reflex.license.txt;$(LumaStreamlineRoot)license.txt;$(LumaStreamlineRoot)3rd-party-licenses.md" Condition="'$(UseLumaStreamline)'=='true'" />
     <LumaFSRFGRuntime Include="$(LumaFSRFGRoot)Kits\FidelityFX\signedbin\amd_fidelityfx_loader_dx12.dll;$(LumaFSRFGRoot)Kits\FidelityFX\signedbin\amd_fidelityfx_framegeneration_dx12.dll;$(LumaFSRFGRoot)LICENSE.md;$(LumaFSRFGRoot)3rdpartynotice.md" Condition="'$(UseLumaFSRFG)'=='true'" />
   </ItemGroup>
 
-  <Target Name="LumaCopySrRuntimes" AfterTargets="Build" Condition="Exists('$(TargetDir)')">
+  <PropertyGroup>
+    <LumaCopyGameResources Condition="'$(LumaCopyGameResources)'=='' and ('$(Configuration)'=='Development-Debug' or '$(Configuration)'=='Development-Release')">false</LumaCopyGameResources>
+    <LumaCopyGameResources Condition="'$(LumaCopyGameResources)'==''">true</LumaCopyGameResources>
+    <_LumaPackageSuffix Condition="'$(Configuration)'=='Development-Debug'">-Dev-Dbg</_LumaPackageSuffix>
+    <_LumaPackageSuffix Condition="'$(Configuration)'=='Development-Release'">-Dev</_LumaPackageSuffix>
+    <_LumaPackageSuffix Condition="'$(Configuration)'=='Test-Release'">-Test</_LumaPackageSuffix>
+    <LumaPackagePath Condition="'$(LumaPackagePath)'==''">$(OutDir)Luma-$(ProjectName.Replace(' ', '_'))$(_LumaPackageSuffix).zip</LumaPackagePath>
+  </PropertyGroup>
+
+  <Target Name="LumaCollectRuntimeFiles">
     <PropertyGroup>
-      <!-- Resolved inside the target so WindowsSdkDir / TargetPlatformVersion from Microsoft.Cpp.targets are populated -->
-      <_LumaDxcDir Condition="'$(LumaDxcDir)'!=''">$(LumaDxcDir)</_LumaDxcDir>
+      <_LumaSdkDxcDir>$(WindowsSdkDir)Redist\D3D\$(PlatformTarget)\</_LumaSdkDxcDir>
+      <_LumaDxcDir Condition="'$(LumaDxcDir)'!=''">$([MSBuild]::EnsureTrailingSlash('$(LumaDxcDir)'))</_LumaDxcDir>
       <_LumaDxcDir Condition="'$(_LumaDxcDir)'=='' and Exists('$(Luma2ExternalDir)DXC\dxcompiler.dll')">$(Luma2ExternalDir)DXC\</_LumaDxcDir>
-      <_LumaDxcDir Condition="'$(_LumaDxcDir)'=='' and Exists('$(WindowsSdkDir)bin\$(TargetPlatformVersion)\$(PlatformTarget)\dxcompiler.dll')">$(WindowsSdkDir)bin\$(TargetPlatformVersion)\$(PlatformTarget)\</_LumaDxcDir>
+      <_LumaDxcDir Condition="'$(_LumaDxcDir)'=='' and Exists('$(_LumaSdkDxcDir)dxcompiler.dll') and Exists('$(_LumaSdkDxcDir)dxil.dll')">$(_LumaSdkDxcDir)</_LumaDxcDir>
+      <_LumaDxcDir Condition="'$(_LumaDxcDir)'==''">$(WindowsSdkDir)bin\$(TargetPlatformVersion)\$(PlatformTarget)\</_LumaDxcDir>
+      <_LumaHasDxc Condition="'$(Platform)'=='x64' and Exists('$(_LumaDxcDir)dxcompiler.dll') and Exists('$(_LumaDxcDir)dxil.dll')">true</_LumaHasDxc>
+      <_LumaHasNgx Condition="'$(UseLumaNGX)'=='true' and Exists('$(LumaNGXRuntimePath)')">true</_LumaHasNgx>
     </PropertyGroup>
-    <Copy Condition="'$(UseLumaNGX)'=='true' and Exists('$(LumaNGXRuntimePath)')" SourceFiles="$(LumaNGXRuntimePath)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
-    <ItemGroup Condition="'$(UseLumaFSR4)'=='true'">
-      <_LumaFfxRuntimeFiles Include="$(LumaFSRRoot)bin\*.dll" />
+    <ItemGroup>
+      <_LumaRuntime Include="$(LumaNGXRuntimePath)" Condition="'$(_LumaHasNgx)'=='true'" />
+      <_LumaRuntime Include="$(LumaFSRRoot)bin\*.dll" Condition="'$(UseLumaFSR4)'=='true'" />
+      <_LumaRuntime Include="@(LumaXeSSRuntime)" />
+      <_LumaRuntime Include="@(LumaStreamlineRuntime)"><DirectoryInInstall>Luma\Streamline\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="@(LumaFSRFGRuntime)"><DirectoryInInstall>Luma\FidelityFXFG\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="$(_LumaDxcDir)dxcompiler.dll;$(_LumaDxcDir)dxil.dll" Condition="'$(_LumaHasDxc)'=='true'"><DirectoryInInstall>Luma\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="@(LumaXeSSNotices)"><DirectoryInInstall>Luma\Licenses\XeSS\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="$(LumaFSRRoot)bin\FidelityFX_LICENSE.md" Condition="'$(UseLumaFSR4)'=='true'"><DirectoryInInstall>Luma\Licenses\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="$(Luma2ExternalDir)Streamline\NVIDIA-RTX-SDK-LICENSE.txt" Condition="'$(_LumaHasNgx)'=='true' or '$(UseLumaStreamline)'=='true'"><DirectoryInInstall>Luma\Licenses\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="$(Luma2Root)..\Scripts\WindowsShaderCompilerNotice.txt" Condition="'$(_LumaHasDxc)'=='true' and '$(_LumaDxcDir)'=='$(_LumaSdkDxcDir)'"><DirectoryInInstall>Luma\Licenses\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="$(Luma2ExternalDir)DXC-Notices\LICENSE.TXT;$(Luma2ExternalDir)DXC-Notices\ThirdPartyNotices.txt" Condition="'$(_LumaHasDxc)'=='true' and '$(_LumaDxcDir)'=='$(_LumaSdkDxcDir)'"><DirectoryInInstall>Luma\Licenses\DXC\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="$(LumaDxcNotices)" Condition="'$(_LumaHasDxc)'=='true' and '$(_LumaDxcDir)'!='$(_LumaSdkDxcDir)'"><DirectoryInInstall>Luma\Licenses\DXC\</DirectoryInInstall></_LumaRuntime>
     </ItemGroup>
-    <Copy Condition="'$(UseLumaFSR4)'=='true'" SourceFiles="@(_LumaFfxRuntimeFiles)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
-    <Copy Condition="'@(LumaXeSSRuntime)'!=''" SourceFiles="@(LumaXeSSRuntime)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
-    <Copy Condition="'@(LumaXeSSNotices)'!=''" SourceFiles="@(LumaXeSSNotices)" DestinationFolder="$(TargetDir)Luma\Licenses\XeSS\" SkipUnchangedFiles="true" />
-    <Copy Condition="'$(UseLumaStreamline)'=='true'" SourceFiles="@(LumaStreamlineRuntime)" DestinationFolder="$(TargetDir)Luma\Streamline\" SkipUnchangedFiles="true" />
-    <Copy Condition="'$(UseLumaFSRFG)'=='true'" SourceFiles="@(LumaFSRFGRuntime)" DestinationFolder="$(TargetDir)Luma\FidelityFXFG\" SkipUnchangedFiles="true" />
-    <MakeDir Condition="'$(Platform)'=='x64' and '$(_LumaDxcDir)'!='' and Exists('$(_LumaDxcDir)dxcompiler.dll')" Directories="$(TargetDir)Luma" />
-    <Copy Condition="'$(Platform)'=='x64' and '$(_LumaDxcDir)'!='' and Exists('$(_LumaDxcDir)dxcompiler.dll')" SourceFiles="$(_LumaDxcDir)dxcompiler.dll;$(_LumaDxcDir)dxil.dll" DestinationFolder="$(TargetDir)Luma\" SkipUnchangedFiles="true" />
   </Target>
 
-  <!-- Copies the dll and its pdb into the game when "LumaGameDir" is set (e.g. in the project's .vcxproj.user file), next to the "Luma" folder the mod reads and writes -->
-  <Target Name="LumaDeploy" AfterTargets="LumaCopySrRuntimes" Condition="'$(LumaGameDir)'!=''">
+  <Target Name="LumaCopySrRuntimes" AfterTargets="Build" DependsOnTargets="LumaCollectRuntimeFiles" Condition="Exists('$(TargetDir)')">
+    <Copy SourceFiles="@(_LumaRuntime)" DestinationFiles="@(_LumaRuntime->'$(TargetDir)%(DirectoryInInstall)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="LumaPrepareDeploy" Condition="'$(LumaGameDir)'!=''">
     <PropertyGroup>
-      <_LumaDeployDir>$([MSBuild]::EnsureTrailingSlash('$(LumaGameDir)'))</_LumaDeployDir>
-      <_LumaDxcDir Condition="'$(LumaDxcDir)'!=''">$(LumaDxcDir)</_LumaDxcDir>
-      <_LumaDxcDir Condition="'$(_LumaDxcDir)'=='' and Exists('$(Luma2ExternalDir)DXC\dxcompiler.dll')">$(Luma2ExternalDir)DXC\</_LumaDxcDir>
-      <_LumaDxcDir Condition="'$(_LumaDxcDir)'=='' and Exists('$(WindowsSdkDir)bin\$(TargetPlatformVersion)\$(PlatformTarget)\dxcompiler.dll')">$(WindowsSdkDir)bin\$(TargetPlatformVersion)\$(PlatformTarget)\</_LumaDxcDir>
+      <_LumaInstallDir>$([MSBuild]::EnsureTrailingSlash('$(LumaGameDir)'))</_LumaInstallDir>
+      <_LumaIncludeResources>$(LumaCopyGameResources)</_LumaIncludeResources>
     </PropertyGroup>
-    <Copy SourceFiles="$(TargetPath);$(OutDir)$(TargetName).pdb" DestinationFolder="$(_LumaDeployDir)" SkipUnchangedFiles="true" />
-    <Copy Condition="'$(UseLumaNGX)'=='true' and Exists('$(LumaNGXRuntimePath)')" SourceFiles="$(LumaNGXRuntimePath)" DestinationFolder="$(_LumaDeployDir)" SkipUnchangedFiles="true" />
-    <ItemGroup Condition="'$(UseLumaFSR4)'=='true'">
-      <_LumaFfxDeployFiles Include="$(LumaFSRRoot)bin\*.dll" />
+  </Target>
+
+  <Target Name="LumaCopyInstallFiles" DependsOnTargets="LumaCollectRuntimeFiles">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(_LumaInstallDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_LumaRuntime)" DestinationFiles="@(_LumaRuntime->'$(_LumaInstallDir)%(DirectoryInInstall)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <ItemGroup Condition="'$(_LumaIncludeResources)'=='true'">
+      <_LumaGlobalResource Include="$(Luma2Root)Resources\Global\**\*" Exclude="$(Luma2Root)Resources\Global\**\.gitkeep" />
+      <_LumaGameResource Include="$(Luma2Root)Resources\$(ProjectName)\**\*" Exclude="$(Luma2Root)Resources\$(ProjectName)\**\.gitkeep" />
     </ItemGroup>
-    <Copy Condition="'$(UseLumaFSR4)'=='true'" SourceFiles="@(_LumaFfxDeployFiles)" DestinationFolder="$(_LumaDeployDir)" SkipUnchangedFiles="true" />
-    <Copy Condition="'@(LumaXeSSRuntime)'!=''" SourceFiles="@(LumaXeSSRuntime)" DestinationFolder="$(_LumaDeployDir)" SkipUnchangedFiles="true" />
-    <Copy Condition="'@(LumaXeSSNotices)'!=''" SourceFiles="@(LumaXeSSNotices)" DestinationFolder="$(_LumaDeployDir)Luma\Licenses\XeSS\" SkipUnchangedFiles="true" />
-    <Copy Condition="'$(UseLumaStreamline)'=='true'" SourceFiles="@(LumaStreamlineRuntime)" DestinationFolder="$(_LumaDeployDir)Luma\Streamline\" SkipUnchangedFiles="true" />
-    <Copy Condition="'$(UseLumaFSRFG)'=='true'" SourceFiles="@(LumaFSRFGRuntime)" DestinationFolder="$(_LumaDeployDir)Luma\FidelityFXFG\" SkipUnchangedFiles="true" />
-    <MakeDir Directories="$(_LumaDeployDir)Luma" />
-    <Copy Condition="'$(Platform)'=='x64' and '$(_LumaDxcDir)'!='' and Exists('$(_LumaDxcDir)dxcompiler.dll')" SourceFiles="$(_LumaDxcDir)dxcompiler.dll;$(_LumaDxcDir)dxil.dll" DestinationFolder="$(_LumaDeployDir)Luma\" SkipUnchangedFiles="true" />
-    <!-- The Luma folder is Global's files with the game's on top (a game's file wins a name clash) -->
-    <ItemGroup>
-      <LumaGlobalResource Include="$(Luma2Root)Resources\Global\**\*" Exclude="$(Luma2Root)Resources\Global\**\.gitkeep" />
-      <LumaGameResource Include="$(Luma2Root)Resources\$(ProjectName)\**\*" Exclude="$(Luma2Root)Resources\$(ProjectName)\**\.gitkeep" />
-    </ItemGroup>
-    <Copy SourceFiles="@(LumaGlobalResource)" DestinationFiles="@(LumaGlobalResource->'$(_LumaDeployDir)Luma\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(LumaGameResource)" DestinationFiles="@(LumaGameResource->'$(_LumaDeployDir)Luma\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <!-- Copy game resources second so they override global resources at the same relative path. -->
+    <Copy SourceFiles="@(_LumaGlobalResource)" DestinationFiles="@(_LumaGlobalResource->'$(_LumaInstallDir)Luma\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_LumaGameResource)" DestinationFiles="@(_LumaGameResource->'$(_LumaInstallDir)Luma\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="LumaDeploy" AfterTargets="LumaCopySrRuntimes" DependsOnTargets="LumaPrepareDeploy;LumaCopyInstallFiles" Condition="'$(LumaGameDir)'!=''">
+    <Copy SourceFiles="$(TargetDir)$(TargetName).pdb" DestinationFolder="$(_LumaInstallDir)" SkipUnchangedFiles="true" Condition="Exists('$(TargetDir)$(TargetName).pdb')" />
     <Message Importance="high" Text="Deployed $(TargetFileName) to $(LumaGameDir)" />
+  </Target>
+
+  <Target Name="LumaPreparePackage" DependsOnTargets="LumaCollectRuntimeFiles">
+    <Error Condition="!Exists('$(TargetPath)')" Text="Build $(ProjectName) before packaging it." />
+    <Error Condition="'$(UseLumaNGX)'=='true' and !Exists('$(LumaNGXRoot)bin\rel\nvngx_dlss.dll')" Text="The release DLSS runtime is missing." />
+    <Error Condition="'$(_LumaHasDxc)'=='true' and '$(_LumaDxcDir)'!='$(_LumaSdkDxcDir)' and '$(LumaDxcNotices)'==''" Text="Use the Windows SDK DXC redistributables or supply the license and notices for your DXC distribution through LumaDxcNotices." />
+    <PropertyGroup>
+      <_LumaInstallDir>$(IntDir)Package-$([System.Guid]::NewGuid())\</_LumaInstallDir>
+      <_LumaIncludeResources>true</_LumaIncludeResources>
+    </PropertyGroup>
+    <ItemGroup>
+      <_LumaRuntime Remove="$(LumaNGXRuntimePath)" Condition="'$(_LumaHasNgx)'=='true'" />
+      <_LumaRuntime Include="$(LumaNGXRoot)bin\rel\nvngx_dlss.dll" Condition="'$(UseLumaNGX)'=='true'" />
+      <_LumaRuntime Include="$(Luma2ExternalDir)Streamline\NVIDIA-RTX-SDK-LICENSE.txt" Condition="'$(UseLumaNGX)'=='true' and '$(_LumaHasNgx)'!='true' and '$(UseLumaStreamline)'!='true'"><DirectoryInInstall>Luma\Licenses\</DirectoryInInstall></_LumaRuntime>
+    </ItemGroup>
+  </Target>
+
+  <Target Name="LumaPackage">
+    <!-- Use a separate project instance so a live deploy cannot consume the package's copy target. -->
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="LumaStagePackage" Properties="LumaPackagePath=$(LumaPackagePath);LumaGameDir=" />
+  </Target>
+
+  <Target Name="LumaStagePackage" DependsOnTargets="LumaPreparePackage;LumaCopyInstallFiles">
+    <ItemGroup>
+      <_LumaPackageNotice Include="$(Luma2Root)LICENSE.md"><InstalledName>Luma-LICENSE.md</InstalledName></_LumaPackageNotice>
+      <_LumaPackageNotice Include="$(Luma2ExternalDir)imgui\LICENSE.txt"><InstalledName>Dear-ImGui.txt</InstalledName></_LumaPackageNotice>
+      <_LumaPackageNotice Include="$(Luma2ExternalDir)glaze\LICENSE"><InstalledName>Glaze.txt</InstalledName></_LumaPackageNotice>
+      <_LumaPackageNotice Include="$(Luma2ExternalDir)concurrentqueue\LICENSE.md"><InstalledName>ConcurrentQueue.md</InstalledName></_LumaPackageNotice>
+      <_LumaPackageNotice Include="$(Luma2ExternalDir)DirectXTex\LICENSE"><InstalledName>DirectXTex.txt</InstalledName></_LumaPackageNotice>
+      <_LumaPackageNotice Include="$(Luma2ExternalDir)Fonts\FontAwesome\LICENSE.txt"><InstalledName>Font-Awesome.txt</InstalledName></_LumaPackageNotice>
+      <_LumaPackageNotice Include="$(Luma2ExternalDir)Fonts\FontAwesome\IconFontCppHeaders.LICENSE.txt"><InstalledName>IconFontCppHeaders.txt</InstalledName></_LumaPackageNotice>
+      <_LumaPackageNotice Include="$(LumaExternalDir)safetyhook\LICENSE"><InstalledName>SafetyHook.txt</InstalledName></_LumaPackageNotice>
+      <_LumaPackageNotice Include="$(LumaExternalDir)zydis\LICENSE"><InstalledName>Zydis.txt</InstalledName></_LumaPackageNotice>
+      <_LumaPackageNotice Include="$(LumaExternalDir)zydis\dependencies\zycore\LICENSE"><InstalledName>Zycore.txt</InstalledName></_LumaPackageNotice>
+      <_LumaPackageNotice Include="$(LumaExternalDir)NVAPI\License.txt" Condition="'$(UseLumaNVAPI)'=='true'"><InstalledName>NVAPI.txt</InstalledName></_LumaPackageNotice>
+      <_LumaPackageNotice Include="$(LumaFSRRoot)FidelityFX\host\backends\dx12\license.txt" Condition="'$(UseLumaFSR)'=='true'"><InstalledName>FidelityFX-SDK.txt</InstalledName></_LumaPackageNotice>
+    </ItemGroup>
+    <Copy SourceFiles="@(_LumaPackageNotice)" DestinationFiles="@(_LumaPackageNotice->'$(_LumaInstallDir)Luma\Licenses\%(InstalledName)')" />
+    <ItemGroup Condition="'$(UseLumaDXP)'=='true'">
+      <_LumaDxpNotice Include="$(VcpkgCurrentInstalledDir)share\dxp\copyright;$(VcpkgCurrentInstalledDir)share\dxp\ThirdPartyNotices.txt" Condition="Exists('$(VcpkgCurrentInstalledDir)share\dxp\copyright')" />
+      <_LumaDxpNotice Include="$(MSBuildProjectDirectory)\vcpkg_installed\$(VcpkgTriplet)\$(VcpkgTriplet)\share\dxp\copyright;$(MSBuildProjectDirectory)\vcpkg_installed\$(VcpkgTriplet)\$(VcpkgTriplet)\share\dxp\ThirdPartyNotices.txt" Condition="'@(_LumaDxpNotice)'=='' and '$(VcpkgTriplet)'!=''" />
+      <_LumaDxpNotice Include="$(MSBuildProjectDirectory)\vcpkg_installed\x64-windows\x64-windows\share\dxp\copyright;$(MSBuildProjectDirectory)\vcpkg_installed\x64-windows\x64-windows\share\dxp\ThirdPartyNotices.txt" Condition="'@(_LumaDxpNotice)'==''" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_LumaDxpNotice)" DestinationFolder="$(_LumaInstallDir)Luma\Licenses\DXP" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\THIRD_PARTY_NOTICES.txt" DestinationFolder="$(_LumaInstallDir)Luma\Licenses" Condition="Exists('$(MSBuildProjectDirectory)\THIRD_PARTY_NOTICES.txt')" />
+    <ZipDirectory SourceDirectory="$(_LumaInstallDir)" DestinationFile="$(LumaPackagePath)" Overwrite="true" />
+    <RemoveDir Directories="$(_LumaInstallDir)" />
   </Target>
 </Project>
