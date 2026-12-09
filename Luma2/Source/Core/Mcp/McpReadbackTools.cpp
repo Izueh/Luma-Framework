@@ -31,6 +31,7 @@ struct ReadResource
 {
    bool ok = true;
    std::optional<std::string> hash;
+   std::optional<std::string> luma_pass;
    std::optional<std::string> stage;
    std::optional<uint32_t> instance;
    std::string view;
@@ -62,6 +63,7 @@ struct ReadCbuffer
 {
    bool ok = true;
    std::string hash;
+   std::optional<std::string> luma_pass;
    std::string stage;
    uint32_t instance = 0;
    uint32_t slot = 0;
@@ -72,13 +74,14 @@ struct ReadCbuffer
    std::optional<uint32_t> num_constants;
    std::optional<std::string> hex_dwords;
    std::optional<std::vector<std::string>> series;
+   std::optional<std::string> note;
    std::vector<std::string> ignored_args;
 };
 } // namespace Replies
 
 namespace {
 // The call a readback targets: by "index" from the last capture (its primary shader, and that shader's instance in the frame), or by
-// "hash" and "instance" (the n-th call of that shader in a frame)
+// "hash" and "instance" (the n-th call of that shader in a frame). A Luma pass by index: its name and its run in the frame.
 struct CallTarget
 {
    uint32_t hash = 0;
@@ -86,7 +89,20 @@ struct CallTarget
    uint32_t instance = 0;
    std::shared_ptr<const Trace::Capture::Frame> frame;
    uint32_t index = 0;
+   std::string luma_pass;
 };
+
+// How many runs of the Luma pass `name` came before `index` in the frame
+uint32_t GetLumaPassInstance(const Trace::Capture::Frame& frame, size_t index, std::string_view name)
+{
+   uint32_t instance = 0;
+   for (size_t i = 0; i < index && i < frame.events.size(); i++)
+   {
+      const Trace::Capture::Shader* primary = Trace::Capture::GetPrimaryShader(frame.events[i]);
+      instance += frame.events[i].type == Trace::Capture::EventType::LumaPass && primary && primary->luma_shader == name;
+   }
+   return instance;
+}
 
 std::expected<CallTarget, std::string> ResolveCall(const Request& request)
 {
@@ -96,9 +112,14 @@ std::expected<CallTarget, std::string> ResolveCall(const Request& request)
       const uint32_t index = GetNumber(request, "index", UINT32_MAX, 0, UINT32_MAX);
       if (!frame || index >= frame->events.size())
          return std::unexpected(std::format("trace index {} is out of range (captured {}), run luma_trace_capture first", index, frame ? frame->events.size() : 0));
-      const Trace::Capture::Shader* primary = Trace::Capture::GetPrimaryShader(frame->events[index]);
+      const Trace::Capture::Event& event = frame->events[index];
+      const Trace::Capture::Shader* primary = Trace::Capture::GetPrimaryShader(event);
+      if (event.type == Trace::Capture::EventType::LumaPass && primary && !primary->luma_shader.empty())
+         return CallTarget{.stage = primary->stage, .instance = GetLumaPassInstance(*frame, index, primary->luma_shader), .frame = frame, .index = index, .luma_pass = primary->luma_shader};
       if (!primary || !primary->luma_shader.empty() || !primary->hash)
-         return std::unexpected(std::format("trace index {} is not a call of a game shader Luma knows (Luma's passes aren't read back by index yet)", index));
+         return std::unexpected(std::format("trace index {} is not a call of a game shader Luma knows, nor a Luma fullscreen pass (super resolution "
+                                            "isn't read back by index)",
+            index));
       return CallTarget{primary->hash, primary->stage, Trace::Capture::GetInstance(*frame, index, primary->stage, primary->hash), frame, index};
    }
    if (const std::optional<uint32_t> hash = GetHash(request))
@@ -176,10 +197,15 @@ std::string ReadResource(const Request& request)
       target.hash = call->hash;
       target.stage = call->stage;
       target.instance = call->instance;
-      reply.hash = FormatHash(call->hash);
+      target.luma_pass = call->luma_pass;
+      if (call->luma_pass.empty())
+         reply.hash = FormatHash(call->hash);
+      else
+         reply.luma_pass = call->luma_pass;
       reply.stage = std::string(GetStageName(call->stage));
       reply.instance = call->instance;
-      stem = std::format("{:08X}_{}_{}{}", call->hash, call->instance, view_name, target.slot);
+      stem = call->luma_pass.empty() ? std::format("{:08X}_{}_{}{}", call->hash, call->instance, view_name, target.slot)
+                                     : std::format("{}_{}_{}{}", call->luma_pass, call->instance, view_name, target.slot);
    }
    Trace::Readback::Result result = Trace::Readback::Read(target, std::chrono::steady_clock::now() + std::chrono::milliseconds(GetTimeout(request)));
    if (!result.texture)
@@ -233,12 +259,32 @@ std::string ReadCbuffer(const Request& request)
       return Error("'slot' is the constant buffer register, 0 to 13");
    const uint32_t space = GetNumber(request, "space", 0, 0, UINT32_MAX);
    const uint32_t frames = GetNumber(request, "frames", 1, 1, 600);
-   reply.hash = FormatHash(call->hash);
    reply.stage = std::string(GetStageName(call->stage));
    reply.instance = call->instance;
    reply.slot = slot;
    if (space != 0)
       reply.space = space;
+   // A Luma pass's cbuffers aren't tracked live: the capture holds what its Luma cbuffers (LumaData's custom values) held at its draw
+   if (!call->luma_pass.empty())
+   {
+      reply.luma_pass = call->luma_pass;
+      if (frames > 1)
+         return Error("a Luma pass's cbuffers are read from the capture, one frame: capture again for another");
+      const auto& buffers = call->frame->events[call->index].constant_buffers;
+      const auto buffer = std::ranges::find_if(buffers, [&](const Trace::Capture::ConstantBuffer& value) {
+         return value.slot == slot && value.space == space && !value.contents.empty();
+      });
+      if (buffer == buffers.end())
+         return Error(std::format("the Luma pass {} has no captured cbuffer at b{} space{} (its Luma cbuffers are captured, see luma_trace_get)",
+            call->luma_pass, slot, space));
+      reply.stage = std::string(GetStageName(buffer->stage));
+      reply.resource = buffer->luma_name.empty() ? buffer->id : buffer->luma_name;
+      reply.bytes = buffer->contents.size();
+      reply.hex_dwords = HexDwords(buffer->contents);
+      reply.note = "From the capture, as bound for the pass's draw";
+      return Utils::Json::Write(reply);
+   }
+   reply.hash = FormatHash(call->hash);
    Trace::Track::Target target = {.hash = call->hash, .stage = call->stage, .slot = slot, .instance = call->instance, .space = space};
    if (call->frame)
    {

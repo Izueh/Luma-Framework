@@ -286,7 +286,7 @@ Found FindView(ID3D11DeviceContext* context, const Target& target, bool compute)
 bool ReadAfterCall(const Game::D3D11::Call& call, Shaders::StageSet stages, bool handled)
 {
    const std::optional<Target> target = GetTarget();
-   if (!target || target->view == ViewKind::Swapchain || !stages.Has(target->stage))
+   if (!target || target->view == ViewKind::Swapchain || !target->luma_pass.empty() || !stages.Has(target->stage))
       return handled;
    const Shaders::Variants::D3D11::BoundShaders* bound = Shaders::Variants::D3D11::GetBoundShaders(call.context);
    const Shaders::Database::Shader* shader = bound ? bound->shaders[size_t(target->stage)] : nullptr;

@@ -34,6 +34,9 @@ struct Target
    uint32_t hash = 0;
    ShaderStage stage = ShaderStage::Pixel;
    uint32_t instance = 0;
+   // Instead of a game shader's call: the n-th (`instance`) run in the frame of Luma's pass of this name (its pixel shader's, as the
+   // trace lists it). D3D12 fullscreen passes: their render targets and their pixel shader's resources, Luma textures included.
+   std::string luma_pass;
    uint32_t slot = 0;
    uint32_t mip = 0;
    // A mirrored view: read the game's resource instead of Luma's mirror of it

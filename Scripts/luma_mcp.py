@@ -199,7 +199,8 @@ TOOLS = [
     ),
     tool(
         "luma_read_cbuffer",
-        "Read a constant buffer bound to a pass at draw time (VS, PS or CS, Luma passes included by index). Returns float4 rows with float and uint views. "
+        "Read a constant buffer bound to a pass at draw time (VS, PS or CS). Luma fullscreen passes by index: their Luma cbuffers (LumaData's custom "
+        "values, LumaSettings) as the capture recorded them, one frame. Returns float4 rows with float and uint views. "
         "With 'frames' it reads it on N consecutive frames (jitter sequences, camera latches, half rate updates) and reports which rows change.",
         {**TARGET, "slot": {"type": "integer", "description": "Constant buffer register b<slot>"},
          "space": {"type": "integer", "description": "D3D12 register space (default 0). Use the capture index and the shown space for LumaData or LumaSettings."},
@@ -266,7 +267,7 @@ TOOLS = [
          "reset": {"type": "boolean", "description": "Drop the user value of env, back to the recipe's default"}},
         ["identity"], annotations=ONE_SHOT,
     ),
-    tool("luma_reload_patches", "Reload the recipes from disk and rebuild the patch clones (lazily, on each pipeline's next bind), like the dev UI's "
+    tool("luma_reload_patches", "Scan for new and edited recipes, then rebuild the patch clones (lazily, on each pipeline's next bind), like the dev UI's "
          "Reload Patches. unload=true unloads the patch clones instead (files are untouched).",
          {"unload": {"type": "boolean", "description": "Unload the patch clones instead"}}, annotations=LIVE_WRITE),
     tool(

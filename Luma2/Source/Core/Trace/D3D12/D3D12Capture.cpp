@@ -615,23 +615,18 @@ void AddOutputState(Event& event, ID3D12GraphicsCommandList* list, ListState& st
 // A game call: its shaders from the pipeline bound, its main stage's views
 // What Luma binds for a variant at the call, after the trace recorded the game's state: its cbuffers at its root parameters and its
 // textures in its table, in its space, described from the variant's requests
-void AddLumaBindings(Event& event, const Shaders::Variants::D3D12::Built* built)
+void AddLumaBindings(Event& event, ShaderStage stage, const Shaders::CompiledShader& shader)
 {
-   if (!built)
-      return;
    const uint32_t space = Resources::Bindings::GetOptions().d3d12_space;
-   for (size_t stage = 0; stage < built->compiled.size(); stage++)
+   for (const Shaders::Request& request : shader.requests)
    {
-      if (!built->compiled[stage])
-         continue;
-      for (const Shaders::Request& request : built->compiled[stage]->requests)
-      {
-         const Resources::Database::Entry& entry = Resources::Database::Get(request.entry);
-         if (entry.kind == Resources::Database::Kind::ConstantBuffer)
-            event.constant_buffers.push_back({.stage = ShaderStage(stage), .slot = request.slot, .id = entry.name, .size = entry.size, .space = space, .luma_name = entry.name});
-         else if (Resources::Database::IsTexture(entry.kind))
-            event.shader_resources.push_back({.slot = request.slot, .resource = {.id = entry.name, .type = entry.kind == Resources::Database::Kind::Texture ? "Luma texture" : "Luma runtime texture", .debug_name = entry.name}, .space = space});
-      }
+      const Resources::Database::Entry& entry = Resources::Database::Get(request.entry);
+      if (entry.kind == Resources::Database::Kind::ConstantBuffer)
+         event.constant_buffers.push_back({.stage = stage, .slot = request.slot, .id = entry.name, .size = entry.size, .space = space, .luma_name = entry.name});
+      else if (Resources::Database::IsTexture(entry.kind))
+         event.shader_resources.push_back({.slot = request.slot,
+            .resource = {.id = entry.name, .type = entry.kind == Resources::Database::Kind::Texture ? "Luma texture" : "Luma runtime texture", .debug_name = entry.name},
+            .space = space});
    }
 }
 
@@ -674,7 +669,14 @@ Recording BeginGameCall(ID3D12GraphicsCommandList* list, EventType type, Shaders
    AddViews(event, *state, compute, main_stage, main_shader);
    if (!compute)
       AddOutputState(event, list, *state, bound.tracked);
-   AddLumaBindings(event, bound.built);
+   if (bound.built)
+   {
+      for (size_t stage = 0; stage < bound.built->compiled.size(); stage++)
+      {
+         if (bound.built->compiled[stage])
+            AddLumaBindings(event, ShaderStage(stage), *bound.built->compiled[stage]);
+      }
+   }
    return recording;
 }
 
@@ -864,6 +866,62 @@ void End(Recording recording, Outcome outcome)
       state->events.push_back(std::move(recording.event));
 }
 
+void AddFullscreenPass(ID3D12GraphicsCommandList* list, uint32_t vertex_entry, const Shaders::CompiledShader& vertex_shader, uint32_t pixel_entry,
+   const Shaders::CompiledShader& pixel_shader, ID3D12Resource* target, DXGI_FORMAT format, const D3D12_VIEWPORT& viewport, const D3D12_RECT& scissor,
+   ID3D12Resource* second_target, DXGI_FORMAT second_format)
+{
+   ListState* state = GetState(list);
+   if (!state)
+      return;
+   Event event = {.type = EventType::LumaPass,
+      .thread = GetCurrentThreadId(),
+      .name = Resources::Database::Get(pixel_entry).name,
+      .vertex_or_index_count = 4,
+      .instance_count = 1,
+      .topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP};
+   event.viewports.push_back({viewport.TopLeftX, viewport.TopLeftY, viewport.Width, viewport.Height, viewport.MinDepth, viewport.MaxDepth});
+   event.scissor_rects.push_back({scissor.left, scissor.top, scissor.right, scissor.bottom});
+
+   const auto add_target = [&](uint32_t slot, ID3D12Resource* resource, DXGI_FORMAT view_format) {
+      const D3D12_RESOURCE_DESC desc = resource->GetDesc();
+      Resource output = DescribeResource(resource, 0);
+      if (output.type == "Unknown")
+      {
+         output.type = "Texture2D";
+         output.format = desc.Format;
+         output.size = {uint32_t(desc.Width), desc.Height, desc.DepthOrArraySize, desc.MipLevels};
+      }
+      event.render_targets.push_back({.slot = slot, .resource = std::move(output), .format = uint32_t(view_format), .size = {uint32_t(desc.Width), desc.Height, desc.DepthOrArraySize}, .write_mask = 0xF});
+   };
+   add_target(0, target, format);
+   if (second_target)
+      add_target(1, second_target, second_format);
+
+   const auto add_shader = [&](ShaderStage stage, uint32_t entry, const Shaders::CompiledShader& compiled) {
+      event.shaders.push_back({.stage = stage, .luma_shader = Resources::Database::Get(entry).name});
+      Shaders::Database::Shader shader;
+      shader.bindings = Shaders::Container::GetBindings(compiled.bytecode);
+      AddConstantBuffers(event.constant_buffers, *state, false, stage, &shader);
+      if (stage == ShaderStage::Pixel)
+         AddViews(event, *state, false, stage, &shader);
+      AddLumaBindings(event, stage, compiled);
+      // What the pass's Luma cbuffers hold (its LumaData custom values): bound just before its draw
+      for (ConstantBuffer& buffer : event.constant_buffers)
+      {
+         if (buffer.stage != stage || buffer.luma_name.empty() || !buffer.contents.empty())
+            continue;
+         if (const std::optional<uint32_t> buffer_entry = Resources::Database::Find(Utils::Hash::Name(buffer.luma_name)))
+         {
+            const std::span<const std::byte> bytes = Resources::Database::D3D12::GetBoundCbuffer(list, stage, *buffer_entry);
+            buffer.contents.assign(bytes.begin(), bytes.end());
+         }
+      }
+   };
+   add_shader(ShaderStage::Vertex, vertex_entry, vertex_shader);
+   add_shader(ShaderStage::Pixel, pixel_entry, pixel_shader);
+   state->events.push_back(std::move(event));
+}
+
 void AddCopy(ID3D12GraphicsCommandList* list, std::string_view name, ID3D12Resource* destination, ID3D12Resource* source, const Copy& copy)
 {
    Event event = {.type = EventType::Copy, .name = std::string(name)};
@@ -992,6 +1050,15 @@ void RecordExecute(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* con
 }
 
 // Readback view queries
+std::optional<D3D12_RESOURCE_STATES> FindListState(ID3D12GraphicsCommandList* list, ID3D12Resource* resource)
+{
+   const ListState* state = GetState(list);
+   if (!state)
+      return std::nullopt;
+   const auto it = std::ranges::find(state->resource_states, resource, &std::pair<ID3D12Resource*, D3D12_RESOURCE_STATES>::first);
+   return it != state->resource_states.end() ? std::optional(it->second) : std::nullopt;
+}
+
 std::optional<BoundView> FindBoundView(ID3D12GraphicsCommandList* list, Readback::ViewKind view, ShaderStage stage, uint32_t slot)
 {
    const ListState* state = GetState(list);

@@ -309,9 +309,16 @@ ID3D12Resource* GetResource(ID3D12Device* device, uint64_t name_hash);
 D3D12_CPU_DESCRIPTOR_HANDLE GetRTV(ID3D12Device* device, uint64_t name_hash);
 // Reads a constant buffer bound at `slot` (space 0) of `stage` directly from its mapped upload heap
 bool ReadBoundCBuffer(const D3D12::Call& call, ShaderStage stage, UINT slot, std::span<std::byte> destination);
-// Draws a fullscreen quad using Luma's compiled VS/PS into a RuntimeTexture entry (using the game's bound extended root signature and bindings)
+
+struct FullscreenTarget
+{
+   uint64_t entry = 0;
+   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+};
+
+// Draws a fullscreen quad into the managed render targets using the game's extended root signature and bindings.
 bool DrawFullscreenToEntry(const D3D12::Call& call, uint64_t vertex_shader_hash, uint64_t pixel_shader_hash, uint64_t target_entry_hash, DXGI_FORMAT target_format,
-   Math::uint2 viewport_size);
+   Math::uint2 viewport_size, const Luma::Resources::Database::CustomData& custom = {}, FullscreenTarget second_target = {});
 // Mirror/original and descriptor/resource helpers (null / {0} if the object has no mirror or is not tracked)
 ID3D12Resource* FindMirror(ID3D12Resource* resource);
 ID3D12Resource* FindOriginal(ID3D12Resource* mirror);

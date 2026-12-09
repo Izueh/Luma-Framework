@@ -50,6 +50,10 @@ Recording BeginDraw(ID3D12GraphicsCommandList* list, const Game::D3D12::DrawCall
 Recording BeginDispatch(ID3D12GraphicsCommandList* list, const Game::D3D12::DispatchCall& dispatch);
 // Kept by the list until a queue executes it
 void End(Recording recording, Outcome outcome = Outcome::Ran);
+// A fullscreen shader pair drawn with the game's existing graphics root bindings and a Luma render target.
+void AddFullscreenPass(ID3D12GraphicsCommandList* list, uint32_t vertex_entry, const Shaders::CompiledShader& vertex_shader, uint32_t pixel_entry,
+   const Shaders::CompiledShader& pixel_shader, ID3D12Resource* target, DXGI_FORMAT format, const D3D12_VIEWPORT& viewport, const D3D12_RECT& scissor,
+   ID3D12Resource* second_target = nullptr, DXGI_FORMAT second_format = DXGI_FORMAT_UNKNOWN);
 // While capturing, as the game made the call (before Luma redirects it to mirrors): a copy or a resolve, a view or resource cleared.
 // Kept by the list until a queue executes it, like its draws.
 void AddCopy(ID3D12GraphicsCommandList* list, std::string_view name, ID3D12Resource* destination, ID3D12Resource* source, const Copy& copy);
@@ -73,6 +77,8 @@ struct BoundView
 
 // The view of the call about to run on `list` at `slot` (space 0) of `stage`, from the list's record
 std::optional<BoundView> FindBoundView(ID3D12GraphicsCommandList* list, Readback::ViewKind view, ShaderStage stage, uint32_t slot);
+// The state `list` last moved `resource` to with a barrier, if it did
+std::optional<D3D12_RESOURCE_STATES> FindListState(ID3D12GraphicsCommandList* list, ID3D12Resource* resource);
 
 // Cbuffer tracking and shader skipping
 // The trace's action on a shader of the call's pipeline (at one of `stages`) skips the call
