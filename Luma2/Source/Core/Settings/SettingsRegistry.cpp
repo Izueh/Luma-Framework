@@ -6,6 +6,7 @@
 #include <charconv>
 #include <deque>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -35,9 +36,14 @@ struct StringHash
    size_t operator()(std::string_view text) const { return std::hash<std::string_view>{}(text); }
 };
 
-// A deque: entries never move, readers keep using them while settings are registered
+// The startup index is immutable once launch values are recorded. Keep later registrations in a separate index so reads of
+// startup settings still take no lock. Entries stay at fixed addresses in the deque.
+using EntryIndex = std::unordered_map<std::string, Entry*, StringHash, std::equal_to<>>;
 std::deque<Entry> entries;
-std::unordered_map<std::string, size_t, StringHash, std::equal_to<>> entry_indices_by_key;
+EntryIndex startup_entries;
+EntryIndex late_entries;
+std::shared_mutex entries_mutex; // Late index and enumeration against registrations
+bool launch_values_recorded = false; // Presenting thread only
 std::vector<ChangeListener> change_listeners;
 // Lock order: queue_mutex is never held with strings_mutex
 std::mutex strings_mutex;
@@ -48,8 +54,11 @@ std::atomic<bool> luma_enabled = false;
 
 Entry* FindEntry(std::string_view key)
 {
-   const auto it = entry_indices_by_key.find(key);
-   return it != entry_indices_by_key.end() ? &entries[it->second] : nullptr;
+   if (const auto it = startup_entries.find(key); it != startup_entries.end())
+      return it->second;
+   std::shared_lock lock(entries_mutex);
+   const auto it = late_entries.find(key);
+   return it != late_entries.end() ? it->second : nullptr;
 }
 
 uint32_t ToBits(const Value& value)
@@ -164,7 +173,7 @@ bool Register(std::span<const Setting> settings, Kind kind)
    bool all_registered = true;
    for (const Setting& setting : settings)
    {
-      if (setting.key.empty() || entry_indices_by_key.contains(setting.key))
+      if (setting.key.empty() || FindEntry(setting.key))
       {
          Log::Error("Settings: skipping setting with empty or duplicate key \"{}\"", setting.key);
          all_registered = false;
@@ -183,13 +192,17 @@ bool Register(std::span<const Setting> settings, Kind kind)
          all_registered = false;
          continue;
       }
-      Entry& entry = entries.emplace_back(setting);
-      entry.setting.kind = kind;
-      Store(entry, Clamp(setting, setting.default_value));
-      entry.launch_value = Load(entry);
-      entry_indices_by_key.emplace(std::string(setting.key), entries.size() - 1);
+      Entry* entry;
+      {
+         std::unique_lock lock(entries_mutex);
+         entry = &entries.emplace_back(setting);
+         entry->setting.kind = kind;
+         Store(*entry, Clamp(setting, setting.default_value));
+         entry->launch_value = Load(*entry);
+         (launch_values_recorded ? late_entries : startup_entries).emplace(setting.key, entry);
+      }
       if (std::holds_alternative<Sources::Binding>(setting.source))
-         ApplySource(setting, Load(entry));
+         ApplySource(setting, Load(*entry));
    }
    return all_registered;
 }
@@ -214,7 +227,7 @@ bool SetRange(std::string_view key, const Range& range)
 {
    Entry* entry = FindEntry(key);
    if (!entry || !entry->setting.range || range.min.index() != entry->setting.default_value.index() ||
-       range.max.index() != entry->setting.default_value.index())
+      range.max.index() != entry->setting.default_value.index())
       return false;
    entry->setting.range = range;
    entry->setting.default_value = Clamp(entry->setting, entry->setting.default_value);
@@ -231,6 +244,7 @@ void RecordLaunchValues()
 {
    for (Entry& entry : entries)
       entry.launch_value = Load(entry);
+   launch_values_recorded = true;
 }
 
 std::optional<Value> GetLaunchValue(std::string_view key)
@@ -258,7 +272,9 @@ void AddChangeListener(ChangeListener listener)
 void Clear()
 {
    entries.clear();
-   entry_indices_by_key.clear();
+   startup_entries.clear();
+   late_entries.clear();
+   launch_values_recorded = false;
    change_listeners.clear();
    luma_enabled.store(false, std::memory_order_relaxed);
    std::scoped_lock lock(queue_mutex);
@@ -325,8 +341,15 @@ bool Reset(std::string_view key)
 
 void ForEach(const std::function<void(const Setting& setting, const Value& value)>& function)
 {
-   for (const Entry& entry : entries)
-      function(entry.setting, Load(entry));
+   std::vector<const Entry*> snapshot;
+   {
+      std::shared_lock lock(entries_mutex);
+      snapshot.reserve(entries.size());
+      for (const Entry& entry : entries)
+         snapshot.push_back(&entry);
+   }
+   for (const Entry* entry : snapshot)
+      function(entry->setting, Load(*entry));
 }
 
 std::string_view GetCategory(const Setting& setting)

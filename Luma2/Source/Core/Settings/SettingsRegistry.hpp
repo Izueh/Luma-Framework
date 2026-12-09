@@ -126,8 +126,8 @@ using ChangeListener = void (*)(const Setting& setting, const Value& value);
 inline constexpr std::string_view DEFAULT_CATEGORY = "General";
 
 // One writer: Set, Reset, Register and the listeners run on the presenting thread, at the present boundary (the overlay draws
-// there, MCP jobs run there). Other threads Queue their changes. Reads are lock-free from any thread for every type but
-// strings, which take a lock: never read a string setting per draw.
+// there, MCP jobs run there). Other threads Queue their changes. Reads of scalar settings registered at startup are lock-free.
+// Strings and lookups outside the startup index take a lock.
 
 // Plain settings (`Value` and `Binding` sources), the game's by default. Skips, and returns false for, settings with a duplicate
 // or empty key, a define name already registered, or a range that doesn't suit their type.

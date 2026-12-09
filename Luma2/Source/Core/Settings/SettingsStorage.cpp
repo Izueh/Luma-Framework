@@ -237,16 +237,19 @@ bool Load(const std::filesystem::path& path)
       return false;
    document = std::move(loaded);
 
-   ForEach([](const Setting& setting, const Value&) {
-      const TomlValue* node = FindNode(setting);
-      if (!node)
-         return;
-      if (const std::optional<Value> value = ReadValue(setting, *node))
-         Set(setting.key, *value);
-      else
-         Log::Warning("Settings: ignoring \"{}\", it has the wrong type", setting.key);
-   });
+   ForEach([](const Setting& setting, const Value&) { ApplySaved(setting); });
    return true;
+}
+
+void ApplySaved(const Setting& setting)
+{
+   const TomlValue* node = FindNode(setting);
+   if (!node)
+      return;
+   if (const std::optional<Value> value = ReadValue(setting, *node))
+      Set(setting.key, *value);
+   else
+      Log::Warning("Settings: ignoring \"{}\", it has the wrong type", setting.key);
 }
 
 bool Save(const std::filesystem::path& path)

@@ -118,8 +118,9 @@ std::optional<std::string> WaitForPatches(uint64_t previous_generation, uint32_t
    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout);
    while (true)
    {
-      const Shaders::Patching::Status status = Shaders::Patching::GetStatus(Shaders::GetShownStore().get());
-      if (status.generation != previous_generation && !status.running)
+      const std::shared_ptr<Shaders::Store> store = Shaders::GetShownStore();
+      const Shaders::Patching::Status status = Shaders::Patching::GetStatus(store.get());
+      if (!store || !status.needed || (status.generation != previous_generation && !status.running))
          return std::nullopt;
       if (std::chrono::steady_clock::now() > deadline)
          return Error(std::format("the shaders weren't patched in {} ms (see luma_status)", timeout));
@@ -199,6 +200,8 @@ std::string SetRecipe(const Request& request)
          const auto recipe = std::ranges::find(recipes, identity, &Shaders::Patching::RecipeInfo::identity);
          if (recipe == recipes.end())
             return Error(std::format("no recipe '{}' (see luma_patch_state)", identity));
+         if (recipe->key.empty())
+            return Error(std::format("recipe '{}' has no settings until it parses (see luma_patch_state)", identity));
          bool changed = false;
          if (const auto enabled = request.args.find("enabled"); enabled != request.args.end())
          {

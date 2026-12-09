@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -27,6 +28,7 @@
 #include "Resources/ResourceDatabase.hpp"
 #include "Settings/SettingKeys.hpp"
 #include "Settings/SettingsRegistry.hpp"
+#include "Settings/SettingsStorage.hpp"
 #include "Shaders/ShaderCache.hpp"
 #include "Shaders/ShaderCompiler.hpp"
 #include "Shaders/ShaderContainer.hpp"
@@ -119,7 +121,7 @@ enum class ShaderModel : uint8_t
 
 using ParsedRecipe = std::variant<std::shared_ptr<const dxp::sm5::Recipe>, std::shared_ptr<const dxp::sm6::Recipe>>;
 
-// One recipe file, read at boot. Its strings are what its settings point at: a deque, they never move.
+// Recipe settings point at these strings. Keep each recipe in the deque, including when its file is removed.
 struct Recipe
 {
    struct Env
@@ -146,7 +148,7 @@ struct Recipe
    std::vector<Env> env;
    // The recipe's LUMA_SPACE, typed by its default: the host's value, not a setting (Luma's space on D3D12, 0 on D3D11)
    std::optional<dxp::PrimitiveValue> luma_space;
-   // Replaced by a reload. Lock order: `recipes_mutex` guards these three.
+   // Replaced by a reload under recipes_mutex.
    std::optional<ParsedRecipe> parsed;
    uint64_t content = 0; // FNV-1a of the file: a changed recipe misses the cache
    std::string error;
@@ -154,7 +156,6 @@ struct Recipe
 
 std::mutex recipes_mutex;
 std::deque<Recipe> recipes;
-std::deque<Settings::Setting> recipe_settings;
 
 // The index of what recipe chains did to shaders, by patch key. Lock order: never held with another lock.
 std::mutex index_mutex;
@@ -243,11 +244,10 @@ dxp::PrimitiveValue FromSetting(const Settings::Value& value, const dxp::Primiti
    return std::visit([number](const auto& typed) -> dxp::PrimitiveValue { return std::decay_t<decltype(typed)>(number); }, type_of);
 }
 
-// Parses the file into `recipe`. Presenting thread or Register.
+// Parses the file into `recipe`, under recipes_mutex.
 void Parse(Recipe& recipe)
 {
    const std::optional<std::string> text = ReadFile(recipe.path);
-   std::scoped_lock lock(recipes_mutex);
    if (!text)
    {
       recipe.error = "The file is gone";
@@ -359,32 +359,29 @@ void ReadMeta(Recipe& recipe)
    recipe.visibility = ParseVisibility(meta->Find("visibility"), recipe.visibility);
 }
 
-void RegisterSettings(Recipe& recipe)
+void RegisterSettings(Recipe& recipe, std::vector<const Settings::Setting*>& added_settings)
 {
+   const auto add = [&](const Settings::Setting& setting) {
+      if (Settings::Register(std::span(&setting, 1), Settings::Kind::Recipe))
+         added_settings.push_back(Settings::Find(setting.key));
+   };
    recipe.key = "Recipes." + recipe.identity;
-   recipe_settings.push_back({.key = recipe.key,
+   add({.key = recipe.key,
       .label = recipe.name,
       .tooltip = recipe.description,
       .category = "Recipes",
       .visibility = recipe.visibility,
       .default_value = recipe.default_enabled,
       .source = Settings::Sources::Recipe{recipe.identity, {}}});
-   Settings::Register(std::span(&recipe_settings.back(), 1), Settings::Kind::Recipe);
-   if (!recipe.parsed)
-      return;
    const std::optional<dxp::MetaValue> meta = std::visit([](const auto& r) { return r->GetMeta(); }, *recipe.parsed);
    const dxp::MetaValue* env_meta = meta ? meta->Find("env") : nullptr;
    const auto& env_map = std::visit([](const auto& r) -> const std::unordered_map<std::string, dxp::PrimitiveValue>& { return r->GetEnv(); }, *recipe.parsed);
    std::vector<std::pair<std::string, dxp::PrimitiveValue>> env(env_map.begin(), env_map.end());
    std::ranges::sort(env, {}, &std::pair<std::string, dxp::PrimitiveValue>::first);
-   recipe.luma_space.reset();
    for (auto& [name, value] : env)
    {
       if (name == LUMA_SPACE)
-      {
-         recipe.luma_space = value;
          continue;
-      }
       Recipe::Env& variable = recipe.env.emplace_back();
       variable.name = name;
       variable.label = name;
@@ -402,15 +399,40 @@ void RegisterSettings(Recipe& recipe)
    }
    for (const Recipe::Env& variable : recipe.env)
    {
-      recipe_settings.push_back({.key = variable.key,
+      add({.key = variable.key,
          .label = variable.label,
          .tooltip = variable.tooltip,
          .category = "Recipes",
          .visibility = variable.visibility,
          .default_value = ToSetting(variable.default_value),
          .source = Settings::Sources::Recipe{recipe.identity, variable.name}});
-      Settings::Register(std::span(&recipe_settings.back(), 1), Settings::Kind::Recipe);
    }
+}
+
+std::vector<const Settings::Setting*> ReadRecipes()
+{
+   std::deque<Recipe> scanned;
+   Scan(scanned);
+   std::vector<const Settings::Setting*> added_settings;
+   std::scoped_lock lock(recipes_mutex);
+   for (Recipe& recipe : recipes)
+   {
+      recipe.parsed.reset();
+      recipe.error = "The file is gone";
+   }
+   for (Recipe& file : scanned)
+   {
+      const auto known = std::ranges::find(recipes, file.identity, &Recipe::identity);
+      Recipe& recipe = known == recipes.end() ? recipes.emplace_back(std::move(file)) : *known;
+      Parse(recipe);
+      if (recipe.key.empty())
+      {
+         ReadMeta(recipe);
+         if (recipe.parsed)
+            RegisterSettings(recipe, added_settings);
+      }
+   }
+   return added_settings;
 }
 
 // Presenting thread: the enabled recipes and their environment as set now, for a device of `api`
@@ -444,6 +466,8 @@ Chain MakeChain(Api api)
          link.key += std::format(";{}={}", LUMA_SPACE, ToText(value));
       }
    }
+   // Match the startup scan's order for any one shader: model-wide recipes first, then stage recipes, by file name.
+   std::ranges::sort(chain, {}, [](const Link& link) { return std::tuple(link.stage.has_value(), std::string_view(link.identity)); });
    return chain;
 }
 
@@ -822,9 +846,12 @@ void QueueJob(const std::shared_ptr<Store>& store)
    auto job = std::make_shared<Job>();
    job->store = store;
    job->api = store->api;
-   job->all = state.patch_all.exchange(false, std::memory_order_acq_rel);
    {
       std::scoped_lock lock(state.shaders_mutex);
+      if (!state.patch_all && state.pending.empty())
+         return;
+      state.running = true;
+      job->all = state.patch_all.exchange(false, std::memory_order_acq_rel);
       if (job->all)
       {
          state.pending.clear();
@@ -834,11 +861,14 @@ void QueueJob(const std::shared_ptr<Store>& store)
          job->shaders.swap(state.pending);
    }
    if (job->shaders.empty())
+   {
+      state.generation.fetch_add(1, std::memory_order_release);
+      state.running = false;
       return;
+   }
 #if LUMA_USE_DXP
    job->chain = MakeChain(store->api);
 #endif
-   state.running = true;
    System::Jobs::Queue(
       "Patching shaders",
       [job] {
@@ -879,16 +909,11 @@ const Options& GetOptions()
 void Register()
 {
 #if LUMA_USE_DXP
-   Scan(recipes);
-   for (Recipe& recipe : recipes)
-   {
-      Parse(recipe);
-      ReadMeta(recipe);
-      RegisterSettings(recipe);
-   }
+   ReadRecipes();
    if (!recipes.empty())
       Log::Info("Shaders: {} recipe{} in {}", recipes.size(), recipes.size() == 1 ? "" : "s", Utils::Strings::ToUtf8(System::Paths::GetRecipes()));
-   needed = !recipes.empty();
+   // A recipe can be added after startup. Keep original bytecode and pipeline descriptions even with an empty Recipes folder.
+   needed = true;
 #else
    std::error_code error;
    if (std::filesystem::exists(System::Paths::GetRecipes(), error) && !std::filesystem::is_empty(System::Paths::GetRecipes(), error))
@@ -968,20 +993,8 @@ void PublishCompleted()
 void Reload()
 {
 #if LUMA_USE_DXP
-   std::vector<std::filesystem::path> known;
-   for (Recipe& recipe : recipes)
-   {
-      Parse(recipe);
-      known.push_back(recipe.path);
-   }
-   // A recipe added since boot has no settings yet: found by a scan, reported, not loaded
-   std::deque<Recipe> scanned;
-   Scan(scanned);
-   for (const Recipe& recipe : scanned)
-   {
-      if (!std::ranges::contains(known, recipe.path))
-         Log::Warning("Shaders: recipe {} is new, restart the game to load it", recipe.identity);
-   }
+   for (const Settings::Setting* setting : ReadRecipes())
+      Settings::Storage::ApplySaved(*setting);
 #endif
    PatchAllAgain();
    Log::Info("Shaders: reloading the patches");
@@ -1034,7 +1047,7 @@ Status GetStatus(const Store* store)
    if (!store)
       return status;
    const State& state = store->patching;
-   status.running = state.running;
+   status.running = (status.loaded && state.patch_all) || state.running;
    status.generation = state.generation.load(std::memory_order_acquire);
    {
       std::scoped_lock lock(state.shaders_mutex);
