@@ -27,6 +27,7 @@ namespace CB
 #ifdef LUMA_FF7R_LEGACY_GAME_DATA
 		uint DrewUpscaling;
 #endif
+		uint LightExcessDrawn; // The light energy above SR's input cap this frame (Luma_FF7R_LightExcess.hlsl), for bloom: 1 "ff7r_light_excess_a", 2 "_b", 0 none
 	};
 }
 
