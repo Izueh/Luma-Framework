@@ -11,7 +11,7 @@
 #include <imgui_internal.h>
 #include <backends/imgui_impl_win32.h>
 
-#include "ReShade/ReShade.hpp"
+#include "Compatibility/ReShade/ReShade.hpp"
 #include "Hooks/InputHooks.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Settings/Compatibility.hpp"

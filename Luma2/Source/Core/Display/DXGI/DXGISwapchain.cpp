@@ -18,9 +18,9 @@
 #include "Display/D3D11/D3D11Swapchain.hpp"
 #include "Display/D3D11/D3D12SwapchainProxy.hpp"
 #include "Display/D3D12/D3D12Swapchain.hpp"
-#include "Effects/FG/FrameGeneration.hpp"
-#include "Effects/FG/D3D11/D3D11FrameGeneration.hpp"
-#include "Effects/FG/D3D12/D3D12FrameGeneration.hpp"
+#include "Effects/FrameGeneration/FrameGeneration.hpp"
+#include "Effects/FrameGeneration/D3D11/D3D11FrameGeneration.hpp"
+#include "Effects/FrameGeneration/D3D12/D3D12FrameGeneration.hpp"
 #include "System/MonitorDisplay.hpp"
 #include "System/WindowPolicy.hpp"
 #if DEVELOPMENT

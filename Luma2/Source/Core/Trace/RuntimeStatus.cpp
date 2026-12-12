@@ -10,8 +10,8 @@
 #include <set>
 
 #include "Common/Api.hpp"
-#include "ReShade/ReShade.hpp"
-#include "Effects/SR/SuperResolution.hpp"
+#include "Compatibility/ReShade/ReShade.hpp"
+#include "Effects/SuperResolution/SuperResolution.hpp"
 #include "Game/GameRegistry.hpp"
 #include "Resources/D3D11/D3D11Mirrors.hpp"
 #include "Resources/D3D12/D3D12Descriptors.hpp"
@@ -41,9 +41,9 @@
 #include "Shaders/ShaderStore.hpp"
 #include "System/JobQueue.hpp"
 #include "Shaders/Shaders.hpp"
-#include "Compat/Middleware/Middleware.hpp"
+#include "Compatibility/Middleware.hpp"
 #include "Display/DXGI/DXGISwapchain.hpp"
-#include "Effects/FG/FrameGeneration.hpp"
+#include "Effects/FrameGeneration/FrameGeneration.hpp"
 #include "Shaders/ShaderVariants.hpp"
 #include "System/Paths.hpp"
 #include "UI/Overlay.hpp"

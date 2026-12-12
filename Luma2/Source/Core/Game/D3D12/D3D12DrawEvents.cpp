@@ -8,8 +8,8 @@
 
 #include "DeviceData/DeviceData.hpp"
 #include "Draw/D3D12/D3D12Draw.hpp"
-#include "Effects/FG/D3D12/D3D12FrameGeneration.hpp"
-#include "Effects/SR/D3D12/D3D12SuperResolution.hpp"
+#include "Effects/FrameGeneration/D3D12/D3D12FrameGeneration.hpp"
+#include "Effects/SuperResolution/D3D12/D3D12SuperResolution.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "Game/GameRegistry.hpp"
 #include "Hooks/HookScope.hpp"

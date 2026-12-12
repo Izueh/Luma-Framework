@@ -15,8 +15,8 @@
 #include <imgui_internal.h>
 
 #include "Display/DisplayMode.hpp"
-#include "Effects/FG/FrameGeneration.hpp"
-#include "Effects/SR/SuperResolution.hpp"
+#include "Effects/FrameGeneration/FrameGeneration.hpp"
+#include "Effects/SuperResolution/SuperResolution.hpp"
 #include "Game/GameRegistry.hpp"
 #include "Hooks/HookManager.hpp"
 #include "Resources/ResourceMirrors.hpp"

@@ -6,11 +6,11 @@
 #include <optional>
 #include <thread>
 
-#include "Compat/Middleware/Middleware.hpp"
-#include "ReShade/ReShade.hpp"
+#include "Compatibility/Middleware.hpp"
+#include "Compatibility/ReShade/ReShade.hpp"
 #include "Draw/Draw.hpp"
-#include "Effects/FG/FrameGeneration.hpp"
-#include "Effects/SR/SuperResolution.hpp"
+#include "Effects/FrameGeneration/FrameGeneration.hpp"
+#include "Effects/SuperResolution/SuperResolution.hpp"
 #include "Game/GameRegistry.hpp"
 #include "Hooks/ThirdPartyModules.hpp"
 #include "Hooks/HookManager.hpp"

@@ -6,9 +6,9 @@
 #include <winternl.h>
 
 #include "Startup.hpp"
-#include "Compat/Middleware/Middleware.hpp"
-#include "ReShade/AddonEvents.hpp"
-#include "ReShade/ReShade.hpp"
+#include "Compatibility/Middleware.hpp"
+#include "Compatibility/ReShade/AddonEvents.hpp"
+#include "Compatibility/ReShade/ReShade.hpp"
 #include "Hooks/ThirdPartyModules.hpp"
 #include "Hooks/HookManager.hpp"
 #include "Log/Log.hpp"

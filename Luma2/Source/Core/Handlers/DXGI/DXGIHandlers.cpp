@@ -17,11 +17,11 @@
 #include <wrl/client.h>
 
 #include "Common/Api.hpp"
-#include "Effects/FG/D3D12/D3D12FrameGeneration.hpp"
-#include "Effects/FG/FrameGeneration.hpp"
-#include "Effects/SR/D3D11/D3D11SuperResolution.hpp"
-#include "Effects/SR/SuperResolution.hpp"
-#include "ReShade/ReShade.hpp"
+#include "Effects/FrameGeneration/D3D12/D3D12FrameGeneration.hpp"
+#include "Effects/FrameGeneration/FrameGeneration.hpp"
+#include "Effects/SuperResolution/D3D11/D3D11SuperResolution.hpp"
+#include "Effects/SuperResolution/SuperResolution.hpp"
+#include "Compatibility/ReShade/ReShade.hpp"
 #include "Game/GameRegistry.hpp"
 #include "Hooks/HookManager.hpp"
 #include "Hooks/HookScope.hpp"

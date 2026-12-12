@@ -7,8 +7,8 @@
 
 #include "Settings/SettingsRegistry.hpp"
 #include "DeviceData/DeviceData.hpp"
-#include "Effects/FG/D3D11/D3D11FrameGeneration.hpp"
-#include "Effects/SR/D3D11/D3D11SuperResolution.hpp"
+#include "Effects/FrameGeneration/D3D11/D3D11FrameGeneration.hpp"
+#include "Effects/SuperResolution/D3D11/D3D11SuperResolution.hpp"
 #include "Game/GameRegistry.hpp"
 #include "Hooks/HookFunctions.hpp"
 #include "Hooks/ObjectLifetime.hpp"

@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-#include "Effects/SR/SuperResolution.hpp"
+#include "Effects/SuperResolution/SuperResolution.hpp"
 #include "Trace/RuntimeStatus.hpp"
 #include "Utils/Json.hpp"
 

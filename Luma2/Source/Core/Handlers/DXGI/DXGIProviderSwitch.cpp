@@ -8,8 +8,8 @@
 #include <wrl/client.h>
 
 #include "Display/DXGI/DXGISwapchain.hpp"
-#include "Effects/FG/D3D12/D3D12FrameGeneration.hpp"
-#include "Effects/FG/FrameGeneration.hpp"
+#include "Effects/FrameGeneration/D3D12/D3D12FrameGeneration.hpp"
+#include "Effects/FrameGeneration/FrameGeneration.hpp"
 #include "Hooks/DXGI/DXGIHooks.hpp"
 #include "Hooks/DXGI/DXGISwapchainProxy.hpp"
 #include "Hooks/HookScope.hpp"
