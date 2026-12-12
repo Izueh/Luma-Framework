@@ -18,6 +18,9 @@
 #define ENCODE_SDR        (ENCODE_INDEX == 1 || ENCODE_INDEX == 3)
 #define ENCODE_HDR        (ENCODE_INDEX == 2 || ENCODE_INDEX == 4)
 
+#define LUT_3D 1
+#include "Includes/Color/ColorGradingLUT.hlsl"
+
 // Resources for FPostProcessDevicemapPS.
 //
 // Layout recovered from the parameter map serialized with each shader in GlobalShaderCache-PCD3D_SM5.bin.
@@ -158,84 +161,23 @@ float3 SDRToBT2020Nits(float3 LinearSDR, float PaperWhiteNits)
 }
 
 // 32^3 LUT lookup; any other size samples the centre texel.
-float3 SampleLUT(Texture3D<float4> LUT, float3 Coord)
+float3 SampleFF7RLUT(Texture3D<float4> LUT, float3 Coord, bool TetrahedralInterpolation = false)
 {
 	uint Width, Height, Depth, Levels;
 	LUT.GetDimensions(0, Width, Height, Depth, Levels);
 	bool bIs32 = Width == 32 && Height == 32 && Depth == 32;
-	float Scale = bIs32 ? 31.0f : 0.0f;
-	float2 Remap = bIs32 ? float2(1.0f / 32.0f, 1.0f / 64.0f) : float2(1.0f, 0.5f);
-	return LUT.SampleLevel(CommonLUTSampler, (Coord * (Remap.x * Scale)) + Remap.y, 0.0f).rgb;
-}
-
-// Smooth tetrahedral interpolation for 32^3 PQ LUTs (avoids trilinear cross-diagonal hue/step artifacts).
-float3 SampleLUT3DTetrahedral(Texture3D<float4> LUT, float3 Coord)
-{
-	uint Width, Height, Depth, Levels;
-	LUT.GetDimensions(0, Width, Height, Depth, Levels);
-
-	float3 p = saturate(Coord) * 31.0f;
-	uint3 b = min(uint3(p), 30u);
-	uint3 n = b + 1u;
-	float3 f = p - float3(b);
-
-	float3 c000 = LUT.Load(int4(b, 0)).rgb;
-	float3 c111 = LUT.Load(int4(n, 0)).rgb;
-
-	uint3 v1 = b;
-	uint3 v2 = n;
-	float4 w = 0.0f;
-	[flatten]
-	if (f.r >= f.g)
+	float3 Color;
+	if (bIs32 && TetrahedralInterpolation)
 	{
-		[flatten]
-		if (f.g >= f.b)
-		{
-			v1 = uint3(n.x, b.y, b.z);
-			v2 = uint3(n.x, n.y, b.z);
-			w = float4(1.0f - f.r, f.r - f.g, f.g - f.b, f.b);
-		}
-		else if (f.r >= f.b)
-		{
-			v1 = uint3(n.x, b.y, b.z);
-			v2 = uint3(n.x, b.y, n.z);
-			w = float4(1.0f - f.r, f.r - f.b, f.b - f.g, f.g);
-		}
-		else
-		{
-			v1 = uint3(b.x, b.y, n.z);
-			v2 = uint3(n.x, b.y, n.z);
-			w = float4(1.0f - f.b, f.b - f.r, f.r - f.g, f.g);
-		}
+		Color = SampleLUT(LUT, CommonLUTSampler, Coord, 32u, true, false, false, LUT_EXTRAPOLATION_TRANSFER_FUNCTION_PQ);
 	}
 	else
 	{
-		[flatten]
-		if (f.b >= f.g)
-		{
-			v1 = uint3(b.x, b.y, n.z);
-			v2 = uint3(b.x, n.y, n.z);
-			w = float4(1.0f - f.b, f.b - f.g, f.g - f.r, f.r);
-		}
-		else if (f.b >= f.r)
-		{
-			v1 = uint3(b.x, n.y, b.z);
-			v2 = uint3(b.x, n.y, n.z);
-			w = float4(1.0f - f.g, f.g - f.b, f.b - f.r, f.r);
-		}
-		else
-		{
-			v1 = uint3(b.x, n.y, b.z);
-			v2 = uint3(n.x, n.y, b.z);
-			w = float4(1.0f - f.g, f.g - f.r, f.r - f.b, f.b);
-		}
+		float Scale = bIs32 ? 31.0f : 0.0f;
+		float2 Remap = bIs32 ? float2(1.0f / 32.0f, 1.0f / 64.0f) : float2(1.0f, 0.5f);
+		Color = LUT.SampleLevel(CommonLUTSampler, (Coord * (Remap.x * Scale)) + Remap.y, 0.0f).rgb;
 	}
-
-	float3 c1 = LUT.Load(int4(v1, 0)).rgb;
-	float3 c2 = LUT.Load(int4(v2, 0)).rgb;
-	float3 tet = c000 * w.x + c1 * w.y + c2 * w.z + c111 * w.w;
-	bool bIs32 = (Width == 32 && Height == 32 && Depth == 32);
-	return bIs32 ? tet : SampleLUT(LUT, Coord);
+	return Color;
 }
 
 // Built-in fallback grade used when DevelopmentColorCorrection.x > 0.
@@ -422,13 +364,11 @@ float3 ComputeSceneColor(float4 SvPosition)
 #if CONFIGURATION_LUT
 	const bool bLumaTonemap = (LumaSettings.GameSettings.tonemap_type != 0.f);
 	float3 LutCoord = LinearToPQ(Scene * (100.0f / HDR10_MaxWhiteNits));
-	float3 Graded = bLumaTonemap
-		? SampleLUT3DTetrahedral(ColorCorrectionLUTHDR, LutCoord)
-		: SampleLUT(ColorCorrectionLUTHDR, LutCoord);
+	float3 Graded = SampleFF7RLUT(ColorCorrectionLUTHDR, LutCoord, bLumaTonemap);
 #if ENCODE_SDR
 	if (!bLumaTonemap)
 	{
-		Graded = SampleLUT(ACESBT2020PQToACESsRGBLUT, Graded);
+		Graded = SampleFF7RLUT(ACESBT2020PQToACESsRGBLUT, Graded);
 	}
 #endif
 #else
@@ -462,7 +402,7 @@ float3 ComputeSceneColor(float4 SvPosition)
 	// custom tonemappers require pure ColorCorrectionLUTHDR (Stage 1->3) output.
 	if (LumaSettings.GameSettings.tonemap_type == 0.f)
 	{
-		float3 Nits250 = PQToNits(SampleLUT(ACESBT2020PQ1000ToACESBT2020PQ250LUT, Color));
+		float3 Nits250 = PQToNits(SampleFF7RLUT(ACESBT2020PQ1000ToACESBT2020PQ250LUT, Color));
 		Color = lerp(Nits250, PQToNits(Color), DeviceCorrectContext.z);
 	}
 	else
@@ -481,9 +421,9 @@ float3 ComputeSceneColor(float4 SvPosition)
 		if (CompositeHDRContext.y != 0.0f)
 		{
 #if ENCODE_SDR
-			Layer = exp2(log2(saturate(SRGBToLinear(SampleLUT(ACESBT2020PQToACESsRGBLUT, LinearToPQ(Layer * (100.0f / HDR10_MaxWhiteNits)))))) * DeviceSDRContext.x);
+			Layer = exp2(log2(saturate(SRGBToLinear(SampleFF7RLUT(ACESBT2020PQToACESsRGBLUT, LinearToPQ(Layer * (100.0f / HDR10_MaxWhiteNits)))))) * DeviceSDRContext.x);
 #else
-			float3 Layer250 = PQToNits(SampleLUT(ACESBT2020PQ1000ToACESBT2020PQ250LUT, LinearToPQ(Layer * (100.0f / HDR10_MaxWhiteNits))));
+			float3 Layer250 = PQToNits(SampleFF7RLUT(ACESBT2020PQ1000ToACESBT2020PQ250LUT, LinearToPQ(Layer * (100.0f / HDR10_MaxWhiteNits))));
 			Layer = lerp(Layer250, Layer * 100.0f, DeviceCorrectContext.z);
 #endif
 		}
@@ -540,7 +480,7 @@ float3 ComputeSceneColor(float4 SvPosition)
 		Layer.rgb *= (1.0f - Layer.a) * dot(Color, LUMA_BT709);
 		Color = saturate((Color * Layer.a) + Layer.rgb);
 #else
-		float3 SceneSDR = SRGBToLinear(SampleLUT(ACESBT2020PQToACESsRGBLUT, LinearToPQ(Color / HDR10_MaxWhiteNits)));
+		float3 SceneSDR = SRGBToLinear(SampleFF7RLUT(ACESBT2020PQToACESsRGBLUT, LinearToPQ(Color / HDR10_MaxWhiteNits)));
 		Layer.rgb *= (1.0f - Layer.a) * dot(SceneSDR, LUMA_BT709);
 		Color = (RollOffUnderOverlay(Color, rcp(LumaSettings.UIPaperWhiteNits), Layer.a) * Layer.a) + SDRToBT2020Nits(Layer.rgb, LumaSettings.UIPaperWhiteNits);
 #endif

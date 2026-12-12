@@ -35,13 +35,15 @@
 #define LUT_TEXTURE_TYPE Texture2D
 #endif
 
-// NOTE: it's possible to add more of these, like PQ or Log3.
+// NOTE: it's possible to add more of these, like Log3.
 // Note that these match "GAMMA_CORRECTION_TYPE" and "VANILLA_ENCODING_TYPE" for now.
 #define LUT_EXTRAPOLATION_TRANSFER_FUNCTION_SRGB 0
 #define LUT_EXTRAPOLATION_TRANSFER_FUNCTION_GAMMA_2_2 1
 #define LUT_EXTRAPOLATION_TRANSFER_FUNCTION_SRGB_WITH_GAMMA_2_2_BY_CHANNEL_CORRECTION_LUMINANCE 2
 #define LUT_EXTRAPOLATION_TRANSFER_FUNCTION_SRGB_WITH_GAMMA_2_2_BY_LUMINANCE_CORRECTION_LUMINANCE 3
 #define LUT_EXTRAPOLATION_TRANSFER_FUNCTION_SRGB_WITH_GAMMA_2_2_BY_LUMINANCE_CORRECTION_LUMINANCE_AND_GAMMA_2_2_BY_CHANNEL_CORRECTION_CHROMA 4
+// PQ linear values are normalized to 10000 nits (1.0 = HDR10_MaxWhiteNits).
+#define LUT_EXTRAPOLATION_TRANSFER_FUNCTION_PQ 5
 #define DEFAULT_LUT_EXTRAPOLATION_TRANSFER_FUNCTION LUT_EXTRAPOLATION_TRANSFER_FUNCTION_GAMMA_2_2
 
 // TODO: pick one
@@ -368,6 +370,10 @@ float3 ColorGradingLUTTransferFunctionIn(float3 col, uint transferFunction, bool
   {
     return linear_to_gamma(col, mirrored ? GCT_MIRROR : GCT_NONE);
   }
+  else if (transferFunction == LUT_EXTRAPOLATION_TRANSFER_FUNCTION_PQ)
+  {
+    return Linear_to_PQ(col, mirrored ? GCT_MIRROR : GCT_NONE);
+  }
   // Note that this isn't completely mirrored with "ColorGradingLUTTransferFunctionOut" and thus is "lossy"
   else if (transferFunction == LUT_EXTRAPOLATION_TRANSFER_FUNCTION_SRGB_WITH_GAMMA_2_2_BY_CHANNEL_CORRECTION_LUMINANCE)
   {
@@ -386,6 +392,10 @@ float3 ColorGradingLUTTransferFunctionIn(float3 col, uint transferFunction, bool
 // Decode.
 float3 ColorGradingLUTTransferFunctionOut(float3 col, uint transferFunction, bool mirrored = true)
 {
+  if (transferFunction == LUT_EXTRAPOLATION_TRANSFER_FUNCTION_PQ)
+  {
+    return PQ_to_Linear(col, mirrored ? GCT_MIRROR : GCT_NONE);
+  }
 	float3 rawColor = gamma_sRGB_to_linear(col, mirrored ? GCT_MIRROR : GCT_NONE); // sRGB color (not necessarily "raw")
 	float3 colorGammaCorrectedByChannel = gamma_to_linear(col, mirrored ? GCT_MIRROR : GCT_NONE); // 2.2 color (not necessarily "gamma corrected")
 	float luminanceGammaCorrected = gamma_to_linear(linear_to_sRGB_gamma(GetLuminance(rawColor), GCT_POSITIVE).x, GCT_POSITIVE).x;
@@ -539,6 +549,9 @@ float3 AdjustLUTCoordinatesForLinearLUT(const float3 clampedLUTCoordinatesGammaS
 }
 
 // Color grading/charts tex lookup. Called "TexColorChart2D()" in vanilla CryEngine code.
+// Interpolates in the LUT's stored encoding, including PQ; no decode/re-encode is needed.
+// The debug transfer function only applies when forcing a neutral LUT. For encoded input
+// and linear output, use AdjustLUTCoordinatesForLinearLUT with the LUT's transfer function first.
 float3 SampleLUT(LUT_TEXTURE_TYPE lut, SamplerState samplerState, float3 color, uint3 lutSize = LUT_SIZE, bool tetrahedralInterpolation = false, bool debugLutInputLinear = false, bool debugLutOutputLinear = false, uint debugLutTransferFunctionIn = DEFAULT_LUT_EXTRAPOLATION_TRANSFER_FUNCTION)
 {
 #if FORCE_NEUTRAL_COLOR_GRADING_LUT_TYPE > 0
@@ -587,7 +600,7 @@ float3 SampleLUT(LUT_TEXTURE_TYPE lut, SamplerState samplerState, float3 color, 
     return lerp(col0, col1, sliceFrac); // LUMA FT: changed to be a lerp (easier to read)
 #endif // LUT_3D
   }
-  else // LUMA FT: added tetrahedral LUT interpolation (from Lilium) (note that this ignores the texture sampler) // TODO: fix, it doesn't work in 3D LUTs
+  else // LUMA FT: added tetrahedral LUT interpolation (from Lilium) (note that this ignores the texture sampler)
   {
     // We need to clip the input coordinates as LUT texture samples below are not clamped.
     const float3 coords = saturate(color) * chartMax; // Pixel coords 
