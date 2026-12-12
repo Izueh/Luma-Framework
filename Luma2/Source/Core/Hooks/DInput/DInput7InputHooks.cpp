@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-// Set version to DirectInput 7
 #define DIRECTINPUT_VERSION 0x0700
 
 #include "Hooks/DInput/DInput7InputHooks.hpp"

@@ -17,8 +17,7 @@
 namespace Luma {
 namespace UI {
 namespace Vulkan {
-// Attaches ImGui Vulkan renderer to the first eligible Vulkan swapchain and draws the overlay before vkQueuePresentKHR.
-// Returns the semaphore that the present should wait on (either the newly signaled overlay semaphore, or VK_NULL_HANDLE if nothing was drawn).
+// Attaches the ImGui renderer to the first eligible Vulkan swapchain and draws the overlay before vkQueuePresentKHR. Returns the semaphore the present waits on, or VK_NULL_HANDLE if nothing was drawn.
 VkSemaphore DrawOverlay(const Hooks::Vulkan::DeviceDispatch& dispatch, const Display::Swapchain::Vulkan::SwapchainInfo& swapchain, VkQueue queue,
    uint32_t image_index, uint32_t wait_semaphore_count, const VkSemaphore* wait_semaphores);
 

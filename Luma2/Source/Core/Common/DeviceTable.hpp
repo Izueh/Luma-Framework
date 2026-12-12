@@ -8,8 +8,7 @@
 #include <vector>
 
 namespace Luma {
-// Small thread-safe per-device state table keyed by normalized device pointer.
-// Pointer stability: each T is heap-allocated so returned T* stays valid until Erase or replacement for that key.
+// Thread-safe table keyed by normalized device pointer. Each T is heap-allocated, so T* stays valid until Erase or replacement.
 // Never held with another lock.
 template <typename T>
 struct DeviceTable

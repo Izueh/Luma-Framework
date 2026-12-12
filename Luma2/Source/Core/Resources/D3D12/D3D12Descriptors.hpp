@@ -6,15 +6,11 @@
 
 #include <d3d12.h>
 
-// What D3D12 descriptors point to. Because descriptors are not COM objects, a side table per descriptor heap keeps, per
-// descriptor, the resource (not held) and the view desc, written by Create*View and CopyDescriptors*, read by CPU or GPU handle.
-// The game's resources are known from their creation: their desc, a buffer's GPU address range (root CBVs and SRVs name buffers
-// by address), and the CPU copy of an upload heap buffer. Trace reads them in Development builds; the mirrors add their
-// need. Any thread.
 namespace Luma {
 namespace Resources {
 namespace Descriptors {
 namespace D3D12 {
+// Any thread; resource pointers in returned records are borrowed.
 enum class Kind : uint8_t
 {
    None, // Never written, or copied from a descriptor Luma didn't see

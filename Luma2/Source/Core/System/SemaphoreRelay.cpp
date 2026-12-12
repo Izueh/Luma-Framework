@@ -15,7 +15,6 @@ void CALLBACK OnSignaled(PTP_CALLBACK_INSTANCE, void* context, PTP_WAIT wait, TP
    if (result != WAIT_OBJECT_0)
       return;
    Relay& relay = *static_cast<Relay*>(context);
-   // The wait took one of the source's counts
    ReleaseSemaphore(relay.relayed, 1, nullptr);
    std::scoped_lock lock(relay.mutex);
    if (relay.source)

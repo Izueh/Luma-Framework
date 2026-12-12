@@ -68,7 +68,8 @@ bool NotifyDxgiSwapchainCreated(const void* dxgi_swapchain);
 bool IsVulkanDxgiSwapchain(const void* dxgi_swapchain);
 void NotifyDxgiSwapchainDestroyed(const void* dxgi_swapchain);
 
-// Swapchain registry
+// ---- Swapchain registry ----
+
 void TrackCreated(const SwapchainInfo& info);
 void TrackDestroyed(VkSwapchainKHR swapchain);
 void ForgetDevice(VkDevice device);

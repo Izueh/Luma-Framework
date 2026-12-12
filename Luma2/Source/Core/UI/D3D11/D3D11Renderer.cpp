@@ -24,7 +24,6 @@ bool initialized = false;
 ComPtr<ID3D11Device> bound_device;
 ComPtr<ID3D11DeviceContext> bound_context;
 ComPtr<IDXGIFactory> dxgi_factory;
-// The encoding pixel shader, compiled once, and its constants
 ComPtr<ID3D11PixelShader> encoding_shader;
 ComPtr<ID3D11Buffer> encoding_constants;
 std::optional<Encoding::Constants> uploaded_constants;
@@ -117,7 +116,6 @@ void BindEncodingShader(const ImDrawList*, const ImDrawCmd*)
    context->PSSetConstantBuffers(Encoding::CONSTANTS_REGISTER, 1, buffers);
 }
 
-// False if the shader isn't available. Uploads the constants when they change.
 bool PrepareEncoding(ID3D11Device* device, ID3D11DeviceContext* context, const Encoding::Output& output)
 {
    if (!encoding_shader && !encoding_failed)

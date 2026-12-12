@@ -48,7 +48,6 @@ struct TraceCapture
    std::vector<std::string> ignored_args;
 };
 
-// The luma_trace_list fields of an entry
 struct TraceEntry
 {
    size_t index = 0;
@@ -272,7 +271,6 @@ struct TraceSrInfo
    float velocity_factor = 1.f;
 };
 
-// The entry's luma_trace_list fields, then its state
 struct TraceGet
 {
    bool ok = true;
@@ -378,7 +376,6 @@ std::string_view GetTypeName(EventType type)
    }
 }
 
-// Fills a luma_trace_list entry from an event
 template <typename Reply>
 void WriteSummary(Reply& reply, const Event& event, size_t index)
 {
@@ -628,7 +625,6 @@ std::string TraceList(const Request& request)
    const uint32_t offset = GetNumber(request, "offset", 0, 0, UINT32_MAX);
    const uint32_t limit = GetNumber(request, "limit", 300, 1, 5000);
    Replies::TraceList reply;
-   // 2.0 records no binding entries yet: include_bindings has nothing to include
    reply.ignored_args = GetIgnoredArgs(request,
       {"type", "stage", "resource", "variant", "hash", "filter", "include_vs", "include_bindings", "include_buffer_writes", "include_third_party", "replaced_only", "cancelled_only",
          "upgraded_only", "scaled_only", "offset", "limit"});

@@ -7,7 +7,6 @@
 #include <string>
 #include <vector>
 
-// A constant buffer's contents as typed fields, for the trace detail pane and luma_read_cbuffer
 namespace Luma {
 namespace Trace {
 namespace Cbuffers {
@@ -29,8 +28,7 @@ struct Description
    std::vector<Field> fields;
 };
 
-// `data` bound at `slot` of the shader `hash`. When `full_raw` is true, returns raw float4 rows across all of `data` regardless of reflection.
-// Luma's cbuffers use the replacement or Core shader layout by name. Game reflection is indexed by its space 0 slots.
+// `data` bound at `slot` of shader `hash`; `full_raw` gives raw float4 rows. Luma's cbuffers use the replacement or Core shader layout by name; game reflection is indexed by space 0 slots.
 Description Describe(uint32_t hash, uint32_t slot, std::span<const std::byte> data, bool full_raw = false, std::string_view luma_name = {}, uint32_t space = 0);
 } // namespace Cbuffers
 } // namespace Trace

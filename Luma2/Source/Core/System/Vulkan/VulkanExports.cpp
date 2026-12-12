@@ -10,8 +10,7 @@
 
 #include "System/Modules.hpp"
 
-// Most exports are forwarders to System32\vulkan-1.dll; the 4 entrypoints below load System32\vulkan-1.dll on demand so
-// HookManager installs the Vulkan export hooks before forwarding into the system loader.
+// Most exports forward to System32\vulkan-1.dll; four entrypoints load it on demand.
 #ifdef _WIN64
 #define LUMA_VULKAN_PATH "\\\\.\\GLOBALROOT\\SystemRoot\\System32\\vulkan-1.dll."
 #else

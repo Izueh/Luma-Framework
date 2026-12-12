@@ -12,9 +12,6 @@
 #include "Shaders/ShaderDatabase.hpp"
 #include "Shaders/ShaderStages.hpp"
 
-// Constant buffer tracking: one cbuffer slot of one shader, read again every frame after a capture, so its live values and
-// what changes in them can be watched. Development builds; the draw path asks IsActive() (a relaxed load) and does nothing else
-// while nothing is tracked.
 namespace Luma {
 namespace Trace {
 namespace Track {
@@ -51,11 +48,11 @@ struct Reading
 // Presenting thread (the overlay): tracks `target` from the next frame, or nothing
 void SetTarget(std::optional<Target> target);
 std::optional<Target> GetTarget();
-// Any thread, on the draw path
+// Any thread; relaxed load on the draw path.
 bool IsActive();
 
 uint32_t CountCall();
-// Advances the submission-order call counter by `count` and returns the starting index
+// Returns the starting index before advancing by count in submission order.
 uint32_t AdvanceCalls(uint32_t count);
 // Incremented whenever SetTarget changes the active target, so stale command-list candidates are ignored
 uint64_t GetGeneration();
@@ -71,9 +68,9 @@ std::optional<MatchedCall> MatchPass(std::span<const Shaders::Database::Shader* 
 std::optional<MatchedCall> MatchCall(std::span<const Shaders::Database::Shader* const> shaders, Shaders::StageSet stages, uint64_t pipeline_hash = 0);
 // Presenting thread, before the overlay draws: the contents read back for this frame, or none if the call didn't happen
 void SetReading(std::optional<Reading> reading, const Target* recorded_target = nullptr);
-// The last reading, empty before the first
+// Empty before the first reading.
 std::optional<Reading> GetReading();
-// Presents since the tracking started, whether they read the slot or not
+// Presents since tracking began, including frames that did not read the slot.
 uint64_t GetFrame();
 } // namespace Track
 } // namespace Trace

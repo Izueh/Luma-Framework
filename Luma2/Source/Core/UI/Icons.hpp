@@ -5,8 +5,7 @@
 
 struct ImFont;
 
-// Font Awesome Free glyphs (UTF-8, merged into the overlay's font from the dll's resources, UI/Fonts.rc). Any codepoint of the
-// Solid and Brands fonts works: name it here from IconFontCppHeaders' headers. An icon-only button always has a tooltip.
+// Font Awesome Free glyphs (UTF-8) merged into the overlay's font from the dll's resources (UI/Fonts.rc). Any Solid or Brands codepoint works. An icon-only button always has a tooltip.
 namespace Luma {
 namespace UI {
 namespace Icons {
@@ -46,7 +45,8 @@ inline constexpr const char* STOP = ICON_FA_STOP;
 inline constexpr const char* VARIANT = ICON_FA_CODE_BRANCH;
 inline constexpr const char* PATCH = ICON_FA_BANDAGE;
 
-// Category headers
+// ---- Category headers ----
+
 inline constexpr const char* OVERLAY = ICON_FA_WINDOW_MAXIMIZE;
 inline constexpr const char* UPSCALING = ICON_FA_EXPAND;
 inline constexpr const char* POST_PROCESSING = ICON_FA_WAND_MAGIC_SPARKLES;
@@ -67,9 +67,9 @@ inline constexpr const char* GITHUB = ICON_FA_GITHUB;
 } // namespace Icons
 
 namespace Fonts {
-// The text font (Segoe UI, or ImGui's own without it) with Font Awesome's Solid and Brands merged in, and the monospace font
-// (Consolas, else the text font). After the context is created.
+// After the ImGui context exists; merges Solid/Brands into Segoe UI (fallback: ImGui's font).
 void Load();
+// Consolas when available, otherwise the text font.
 ImFont* GetMonospace();
 } // namespace Fonts
 } // namespace UI

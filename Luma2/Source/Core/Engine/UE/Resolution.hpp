@@ -2,9 +2,6 @@
 
 #include <cstdint>
 
-// Generic Unreal Engine dynamic resolution scaling (DRS) controls via Engine::UE::Console.
-// Registers user-facing settings under the "Resolution" category and automatically applies modern UE
-// anti-oscillation DRS heuristics derived from the game's own frame-time budget whenever DRS is active.
 namespace Luma {
 namespace Engine {
 namespace UE {
@@ -37,16 +34,13 @@ struct ResolutionResult
    DynamicResTuning tuning;
 };
 
-// Pure helper: computes modern UE anti-oscillation DRS heuristics scaled to `target_fps`
-// (keeping wall-clock hysteresis consistent across 30/60/90/120+ FPS targets).
+// Scale the heuristics to keep wall-clock hysteresis consistent across frame rates.
 DynamicResTuning ComputeDynamicResTuning(float target_fps);
 
-// Registers the UE dynamic resolution settings under the "Resolution" category and subscribes
-// a change listener to push edits live through Engine::UE::Console. Call during Game::Init() so Luma.toml loads them.
+// Init only, before Luma.toml loads; subscribes a listener to apply edits live.
 void EnableResolutionControls(const ResolutionConfig& config = {});
 
-// Applies the current Resolution settings and automatic DRS improvements to UE's console variables via Engine::UE::Console.
-// Call once console variables are initialized (e.g. OnInitSwapchain). Safe from any thread.
+// Presenting thread, after console variables initialize (e.g. the on_init_swapchain event).
 ResolutionResult ApplyResolutionControls();
 } // namespace UE
 } // namespace Engine

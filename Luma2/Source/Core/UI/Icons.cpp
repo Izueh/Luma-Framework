@@ -37,7 +37,6 @@ std::filesystem::path GetWindowsFont(const wchar_t* name)
    return std::filesystem::path(windows) / L"Fonts" / name;
 }
 
-// Of the current context's atlas
 ImFont* monospace = nullptr;
 } // namespace
 
@@ -74,7 +73,6 @@ void Load()
       io.Fonts->AddFontFromMemoryTTF(const_cast<std::byte*>(data.data()), int(data.size()), Style::Sizes::DEFAULT_FONT, &icon_config);
    }
 
-   // Hashes and compiler messages
    const std::filesystem::path monospace_font = GetWindowsFont(L"consola.ttf");
    monospace = std::filesystem::exists(monospace_font, error) ? io.Fonts->AddFontFromFileTTF(Utils::Strings::ToUtf8(monospace_font).c_str(), Style::Sizes::DEFAULT_FONT)
                                                               : nullptr;

@@ -10,9 +10,6 @@
 
 struct ID3D12Device;
 
-// Every root signature the game creates gets Luma's parameters appended, and the game gets that signature: its pipelines and Luma's
-// variants then share it, so a variant is swapped in at SetPipelineState with nothing to do at the draw. The game's parameter
-// indices don't move, and it can't read a signature back.
 namespace Luma {
 namespace Shaders {
 namespace RootSignatures {
@@ -32,8 +29,8 @@ struct Extended
    bool static_samplers = false;
 };
 
-// Any thread: the game's serialized root signature with Luma's parameters, at its version. Empty when it can't be extended (over
-// 64 DWORDs, Luma's registers already used, an unreadable blob), which is asserted once and logged.
+// Any thread: appends parameters without changing existing indices or the signature version.
+// Empty, asserted once and logged, for >64 DWORDs, occupied Luma registers or an unreadable blob.
 Extended Extend(std::span<const uint8_t> blob);
 
 // Any thread: a pipeline desc whose root signature comes with it rewritten to name the extended one: no root signature with one

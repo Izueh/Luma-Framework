@@ -14,7 +14,6 @@ using Value = glz::generic_i64;
 // Keys in insertion order. A document is its root table.
 using Table = Value::object_t;
 
-// Returns an error string on malformed TOML
 std::expected<Table, std::string> Read(std::string_view text);
 std::string Write(const Table& document);
 

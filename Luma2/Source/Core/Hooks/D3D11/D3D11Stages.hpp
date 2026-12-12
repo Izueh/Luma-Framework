@@ -7,8 +7,6 @@
 #include "Common/ShaderStage.hpp"
 #include "Hooks/VtableSlots.h"
 
-// What differs between the six shader stages of a D3D11 context: the shader interface and the per-stage methods, their names
-// and vtable slots. One template per method kind then covers every stage.
 namespace Luma {
 namespace Hooks {
 namespace D3D11 {
@@ -177,7 +175,6 @@ struct StageTraits<ShaderStage::Compute>
    static const uint32_t& SetSamplersSlot() { return LumaSlot_ID3D11DeviceContext_CSSetSamplers; }
 };
 
-// Calls `function` with the stage as a template argument: the bridge from a runtime stage to the traits
 template <typename Function>
 decltype(auto) WithStage(ShaderStage stage, Function&& function)
 {

@@ -82,12 +82,10 @@ struct BarrierTransition
    D3D12_RESOURCE_STATES after = D3D12_RESOURCE_STATE_COMMON;
 };
 
-// What Luma's scaling, chains, and barriers track on a list
 struct ListState
 {
    std::array<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT> game_render_targets = {};
    UINT game_render_target_count = 0;
-   // Scaling state for bound targets on this list
    Math::float2 target_scale = {1.f, 1.f};
    bool target_is_scaled = false;
    Math::uint2 rtv0_size = {};
@@ -102,13 +100,11 @@ struct ListState
    std::array<D3D12_RECT, D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE> in_place_scissors = {};
 };
 
-// D3D12Mirrors.cpp
 Upgrade::TextureInfo Describe(const D3D12_RESOURCE_DESC& desc, bool gpu_only);
 Upgrade::FrameState GetFrameState(ID3D12Device* device);
 void QueueChainMirror(ID3D12Device* device, ID3D12Resource* resource, const Upgrade::TextureInfo& original_info, const Upgrade::TextureInfo& mirror_info,
    Chains::Origin origin);
 
-// D3D12MirrorsDescriptors.cpp
 uint32_t GetIncrement(ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE type);
 uint32_t GetCachedIncrement(D3D12_DESCRIPTOR_HEAP_TYPE type);
 std::shared_ptr<Slot> FindSlot(uint64_t handle);
@@ -119,7 +115,6 @@ ID3D12Resource* FindUnmirroredViewResource(uint64_t handle);
 std::optional<InPlaceTarget> FindInPlaceTarget(SIZE_T handle);
 bool HasInPlaceTargets();
 
-// D3D12MirrorsScaling.cpp
 void TryQueueDirectChain(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source);
 } // namespace Internal
 } // namespace D3D12

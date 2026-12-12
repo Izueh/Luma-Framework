@@ -19,7 +19,6 @@ using SlotMethod = std::pair<uint32_t, void*>;
 
 struct Entry
 {
-   // A copy, the vtable itself can be freed with its object
    std::vector<void*> methods;
    std::vector<IID> supported_versions;
    // Methods already classified, so a vtable is classified once: patches tolerated, and real variants

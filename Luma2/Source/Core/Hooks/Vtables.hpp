@@ -47,19 +47,16 @@ struct InterfaceVersion
    uint32_t method_count;
 };
 
-// `method_count` is the interface's LumaMethodCount_ (it needs to be in LUMA_VTABLE_INTERFACES, slots.h)
+// `method_count` is the interface's LumaMethodCount_ (it needs to be in LUMA_VTABLE_INTERFACES, VtableSlots.h)
 template <typename T>
 InterfaceVersion GetVersion(std::string_view name, uint32_t method_count)
 {
    return {__uuidof(T), name, method_count};
 }
 
-// Records the object's methods the first time, with the `versions` (oldest first, the first one names it in the log) the object supports.
-// The methods are copied: a vtable can be heap memory owned by its object (D3D11 contexts), freed with it.
-// False if its methods differ from the recorded ones (the hooks may not cover them). A third-party patch isn't a difference.
+// Records the object's methods the first time, with the `versions` (oldest first, the first names it in the log) the object supports. The methods are copied: a vtable can be heap memory freed with its object (D3D11 contexts). False if its methods differ from the recorded ones (the hooks may not cover them); a third-party patch isn't a difference.
 bool Set(Interface interface_type, IUnknown* object, std::span<const InterfaceVersion> versions);
 
-// False if nothing is recorded
 bool Matches(Interface interface_type, IUnknown* object);
 
 enum class Method : uint8_t

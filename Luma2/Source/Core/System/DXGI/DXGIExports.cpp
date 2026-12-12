@@ -4,11 +4,9 @@
 
 #include "System/Modules.hpp"
 
-// Most exports are forwarders the loader resolves to the system dxgi.dll, so Luma doesn't need its own stubs.
-// "dxgi.X" would resolve to Luma itself, hence the full path. 32 bit processes get SysWOW64, the loader doesn't redirect NT paths.
-// Wine can't open that path: the exports Wine's or DXVK's dxgi.dll have are Luma's own functions, calling the system dxgi.dll.
-// The others only exist on Windows.
-// On 32 bit, a pragma's export doesn't find a decorated symbol ("_Name@ArgumentsSize") by itself.
+// Forwarders resolve to the system dxgi.dll by full path ("dxgi.X" would resolve to Luma itself; 32 bit processes get SysWOW64, the loader doesn't redirect NT paths).
+// Wine can't open that path: the exports Wine's or DXVK's dxgi.dll have are Luma's own functions calling the system dxgi.dll; the others only exist on Windows.
+// On 32 bit a pragma's export doesn't find a decorated symbol ("_Name@ArgumentsSize") by itself.
 #ifdef _WIN64
 #define LUMA_DXGI_PATH "\\\\.\\GLOBALROOT\\SystemRoot\\System32\\dxgi.dll."
 #define LUMA_DXGI_FUNCTION(name, ordinal, arguments_size) __pragma(comment(linker, "/EXPORT:" #name ",@" #ordinal))

@@ -163,7 +163,6 @@ struct InPlaceDrawScaling
    std::array<D3D11_RECT, MAX> scaled_scissors = {};
 };
 
-// The first bound render target (else the depth target) that is an in-place texture of another size: its scale
 Math::float2 GetBoundInPlaceScale(ID3D11DeviceContext* context)
 {
    ComPtr<ID3D11RenderTargetView> targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
@@ -257,7 +256,6 @@ void OnGameScissors(ID3D11DeviceContext* context, UINT count, const D3D11_RECT* 
 
 namespace D3D11 {
 namespace Internal {
-// Propagates a mirror from `source` to `destination` during a Direct copy/resolve when eligible
 void TryPropagateDirectChain(ID3D11DeviceContext* context, ID3D11Resource* destination, ID3D11Resource* source)
 {
    if (Chains::GetMode() < Chains::Mode::Direct || !destination || !source)
@@ -375,7 +373,6 @@ void PrepareDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch)
    if (!device)
       return;
 
-   // Identify active primary shader hash for seeds and declarative scaling activation
    uint32_t shader_hash = 0;
    if (const Shaders::Variants::D3D11::BoundShaders* bound = Shaders::Variants::D3D11::GetBoundShaders(context))
    {
@@ -398,7 +395,6 @@ void PrepareDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch)
    const Upgrade::FrameState frame_state = Internal::GetFrameState(device.Get());
    const Upgrade::Rules& rules = Upgrade::GetRules();
 
-   // Chain / seed mirror creation on output slots
    if (seed || indirect)
    {
       const ResourceMirrorState* source_mirror = nullptr;
@@ -560,7 +556,7 @@ void PrepareDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch)
       return;
    }
 
-   // ResourcesAndViewports / custom_dimensions: rescale viewports/scissors if any bound RTV or DSV is a scaled mirror
+   // Rescale each viewport/scissor binding once for a scaled mirror; the next game bind resets its scaled flag.
    if (!HasAnyMirrors() || (state->scaling.viewports_scaled && state->scaling.scissors_scaled))
       return;
    ComPtr<ID3D11RenderTargetView> rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];

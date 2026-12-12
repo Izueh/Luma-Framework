@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <optional>
 
-// Local video memory budget of the primary GPU adapter (DXGI), for engine subsystems that size their streaming pools from VRAM.
 namespace Luma {
 namespace System {
 namespace DXGI {
@@ -14,7 +13,7 @@ struct VideoMemoryInfo
    uint64_t current_usage_mb = 0;
 };
 
-// Queries the first hardware DXGI adapter (or the one matching `luid` when non-zero). Any thread outside the loader lock.
+// The first hardware adapter, or the one matching `luid` when non-zero. Any thread outside the loader lock.
 std::optional<VideoMemoryInfo> QueryVideoMemory(uint64_t adapter_luid = 0);
 } // namespace DXGI
 } // namespace System

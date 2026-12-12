@@ -53,7 +53,6 @@ struct StageSet
       return a;
    }
 
-   // The stages of `a` that aren't in `b`
    friend constexpr StageSet operator-(StageSet a, const StageSet& b)
    {
       a.bits &= ~b.bits;
@@ -69,7 +68,6 @@ struct StageSet
    friend constexpr bool operator==(const StageSet&, const StageSet&) = default;
 };
 
-// What a draw and a dispatch use
 inline constexpr StageSet GRAPHICS_STAGES = {ShaderStage::Vertex, ShaderStage::Hull, ShaderStage::Domain, ShaderStage::Geometry, ShaderStage::Pixel,
    ShaderStage::Amplification, ShaderStage::Mesh};
 inline constexpr StageSet COMPUTE_STAGES = {ShaderStage::Compute};

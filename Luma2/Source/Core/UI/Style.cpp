@@ -107,7 +107,6 @@ void DrawRaised(ImDrawList* draw_list, ImVec2 min, ImVec2 max, float rounding)
 
 void DrawShadow(ImDrawList* draw_list, ImVec2 min, ImVec2 max, float rounding)
 {
-   // Rings outside the window, fading out and falling slightly: nothing is drawn over the window itself
    const float size = Scale(Sizes::SHADOW);
    const int rings = std::max(int(size), 1);
    draw_list->PushClipRectFullScreen();
@@ -202,7 +201,7 @@ void Apply(float font_size, float dpi_scale, float opacity)
    colors[ImGuiCol_Tab] = Colors::PANEL;
    colors[ImGuiCol_TabHovered] = Colors::CONTROL_HOVERED;
    colors[ImGuiCol_TabSelected] = Colors::CONTROL;
-   // The active tab's accent is an underline, drawn by Widgets::Tab
+   // No overline on the selected tab
    colors[ImGuiCol_TabSelectedOverline] = WithAlpha(Colors::ACCENT, 0.f);
    colors[ImGuiCol_TabDimmed] = Colors::PANEL;
    colors[ImGuiCol_TabDimmedSelected] = Colors::CONTROL;

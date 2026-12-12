@@ -18,7 +18,6 @@ namespace {
 using Shaders::Compiler::Variable;
 
 constexpr uint32_t REGISTER = 16;
-// Long arrays are cut, the rest is in the raw rows
 constexpr uint32_t MAX_ELEMENTS = 64;
 
 std::string FormatWord(std::span<const std::byte> data, uint32_t offset, Variable::Kind kind)
@@ -42,7 +41,6 @@ std::string FormatWord(std::span<const std::byte> data, uint32_t offset, Variabl
    }
 }
 
-// `count` words from `offset`, "a, b, c"
 std::string FormatWords(std::span<const std::byte> data, uint32_t offset, uint32_t count, Variable::Kind kind)
 {
    std::string text;
@@ -51,7 +49,6 @@ std::string FormatWords(std::span<const std::byte> data, uint32_t offset, uint32
    return text;
 }
 
-// One element: a scalar or vector in a register, a matrix in one register per row (or per column)
 std::string FormatElement(std::span<const std::byte> data, uint32_t offset, const Variable& variable)
 {
    const bool matrix = variable.rows > 1 || variable.column_major;

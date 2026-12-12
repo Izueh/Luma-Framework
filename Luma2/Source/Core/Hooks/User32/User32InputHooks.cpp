@@ -63,7 +63,6 @@ void FilterMessage(MSG* message, bool removed)
    {
       // We still want "WM_CHAR" messages, so translate the message
       TranslateMessage(message);
-      // Change the message so it's ignored by the recipient window
       message->message = WM_NULL;
    }
 }
@@ -87,7 +86,6 @@ BOOL WINAPI PeekMessageW(LPMSG message, HWND hwnd, UINT filter_min, UINT filter_
 BOOL WINAPI GetMessageA(LPMSG message, HWND hwnd, UINT filter_min, UINT filter_max)
 {
    const BOOL result = original_get_message_a(message, hwnd, filter_min, filter_max);
-   // Negative on error
    if (result > 0)
       FilterMessage(message, true);
    return result;
@@ -248,17 +246,15 @@ UINT WINAPI GetRawInputBuffer(PRAWINPUT data, PUINT size, UINT header_size)
       case RIM_TYPEMOUSE:
          data->header.hDevice = nullptr;
          data->header.wParam = RIM_INPUTSINK;
-         // Zero the mouse data, so it's ignored even if "RIM_INPUTSINK" isn't respected
+         // Clear mouse data even when the recipient ignores RIM_INPUTSINK.
          std::memset(&data->data.mouse, 0, data->header.dwSize - sizeof(RAWINPUTHEADER));
          break;
       case RIM_TYPEKEYBOARD:
          // An invalid device makes SDL return early, before it asks HID APIs for a report we don't want it to see
          data->header.hDevice = nullptr;
-         // Most engines honor the input sink state
          data->header.wParam = RIM_INPUTSINK;
          if ((data->data.keyboard.Flags & RI_KEY_BREAK) == 0)
          {
-            // Fake a key up
             data->data.keyboard.Flags |= RI_KEY_BREAK;
             data->data.keyboard.VKey = 0;
          }
@@ -279,7 +275,6 @@ LRESULT CALLBACK HandleWindowsHook(int code, WPARAM wparam, LPARAM lparam)
       const UINT64 global_lookup_key = (static_cast<UINT64>(hook_id) << 32);
       const UINT64 thread_lookup_key = GetCurrentThreadId() | global_lookup_key;
 
-      // Look up original hook function for the current thread and hook type
       if (const auto it = windows_hooks.find(thread_lookup_key); it != windows_hooks.end() && it->second.second)
       {
          const HOOKPROC original_hook_proc = it->second.second;
@@ -289,7 +284,6 @@ LRESULT CALLBACK HandleWindowsHook(int code, WPARAM wparam, LPARAM lparam)
             return 0;
       }
 
-      // Alternatively look up global hook function for this hook type (registered for thread ID zero)
       if (const auto it = windows_hooks.find(global_lookup_key); it != windows_hooks.end() && it->second.second)
       {
          const HOOKPROC original_hook_proc = it->second.second;
@@ -298,11 +292,9 @@ LRESULT CALLBACK HandleWindowsHook(int code, WPARAM wparam, LPARAM lparam)
       }
    }
 
-   // Bypass the original hook function and continue with the hook chain
    return CallNextHookEx(nullptr, code, wparam, lparam);
 }
 
-// The same for "SetWindowsHookExA" and "SetWindowsHookExW"
 template <auto& Original>
 HHOOK SetWindowsHook(int hook_type, HOOKPROC proc, HINSTANCE module, DWORD thread_id)
 {
@@ -405,7 +397,6 @@ void OnOpenChanged(bool open)
       std::scoped_lock lock(cursor_mutex);
       clip = last_clip_cursor;
    }
-   // Restore the game's clip
    if ((clip.right - clip.left) != 0 && (clip.bottom - clip.top) != 0)
       ::ClipCursor(&clip);
 }

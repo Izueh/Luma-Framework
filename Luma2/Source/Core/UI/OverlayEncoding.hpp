@@ -9,9 +9,7 @@
 
 #include <imgui.h>
 
-// How the overlay's colors are written to the swapchain. ImGui's colors are sRGB-encoded (gamma 2.2) values for an SDR buffer: on an
-// HDR one they are linearized and scaled to the overlay's paper white, then encoded for its color space, in the pixel shader ImGui's
-// backends draw with.
+// ImGui's colors are sRGB-encoded (gamma 2.2) for an SDR buffer. On an HDR one they are linearized, scaled to the overlay's paper white and encoded for its color space in the pixel shader.
 namespace Luma {
 namespace UI {
 namespace Encoding {
@@ -28,7 +26,7 @@ struct Output
    float paper_white = 203.f; // Nits
 };
 
-// The encoding shader's constants, at b1 (a cbuffer on D3D11, root constants on D3D12)
+// Bound at b1 on D3D11; root constants on D3D12.
 struct Constants
 {
    uint32_t kind = 0; // Kind
@@ -44,12 +42,10 @@ Kind GetKind(DXGI_FORMAT format, std::optional<DXGI_COLOR_SPACE_TYPE> color_spac
 
 Constants GetConstants(const Output& output);
 
-// ImGui's pixel shader encoding for the kind and paper white in its constants, compiled for `target` ("ps_4_0", "ps_5_0") once: a
-// change of either is data. Null if it didn't compile.
+// Null on compilation failure; output kind and paper white are runtime constants.
 Microsoft::WRL::ComPtr<ID3DBlob> CompilePixelShader(const char* target);
 
-// Puts `callback` first in every draw list of a rendered frame, so the backend calls it after it set its state up: it binds the
-// encoding shader
+// Puts `callback` first in every draw list so the backend calls it after setting its state up
 void InsertCallback(ImDrawData* data, ImDrawCallback callback);
 } // namespace Encoding
 } // namespace UI

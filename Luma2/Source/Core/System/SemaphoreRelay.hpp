@@ -4,12 +4,10 @@
 
 #include <Windows.h>
 
-// A semaphore Luma owns, released each time a source semaphore is (a swapchain's frame-latency handle): its waiter keeps its
-// handle while the source is replaced. A thread pool wait takes the source's counts and hands them over.
 namespace Luma {
 namespace System {
 namespace Semaphores {
-// Creates the semaphore and its wait, and closes them (and the source) when destroyed
+// The relayed semaphore stays valid while its source is replaced.
 struct Relay
 {
    Relay();
@@ -24,7 +22,6 @@ struct Relay
    HANDLE source = nullptr; // Owned
 };
 
-// Whether the semaphore and its wait were created
 bool IsValid(const Relay& relay);
 // A new handle to the relayed semaphore, closed by the caller. Null if the relay isn't valid.
 HANDLE Duplicate(const Relay& relay);

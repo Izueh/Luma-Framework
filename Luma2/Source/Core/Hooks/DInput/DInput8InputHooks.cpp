@@ -51,7 +51,7 @@ HRESULT STDMETHODCALLTYPE GetDeviceState(Device* device, DWORD data_size, LPVOID
          {
             // Only clear the button state, to prevent the camera resetting when the overlay is opened in RoadCraft
             std::memset(static_cast<LPBYTE>(data) + offsetof(DIMOUSESTATE, rgbButtons), 0, data_size - offsetof(DIMOUSESTATE, rgbButtons));
-            // Luma change: that's for absolute axes. Relative ones (most games, e.g. FFXV) are deltas, zeroing them stops the camera.
+            // Absolute axes keep their position. Relative ones (most games, e.g. FFXV) are deltas, and zeroing them stops the camera.
             DIPROPDWORD axis_mode = {{sizeof(DIPROPDWORD), sizeof(DIPROPHEADER), 0, DIPH_DEVICE}};
             if (SUCCEEDED(device->GetProperty(DIPROP_AXISMODE, &axis_mode.diph)) && axis_mode.dwData == DIPROPAXISMODE_REL)
             {

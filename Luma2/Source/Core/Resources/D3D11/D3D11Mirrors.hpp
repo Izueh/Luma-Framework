@@ -13,14 +13,9 @@
 #include "Resources/ResourceMirrors.hpp"
 #include "Resources/ResourceUpgrades.hpp"
 
-// Resources::Mirrors on D3D11. A texture the rules match gets a mirror at its creation, held in the texture's
-// private data and released with it; each view the game creates of it gets the same view of the mirror, held in the view's.
-// Chain and seed mirrors are created immediately on the immediate context, or queued for the next present on deferred contexts.
-// Everything here runs inside Luma's scope (the handlers').
 namespace Luma {
 namespace Resources {
 namespace Mirrors {
-// Core, texture creation and lifecycle (D3D11Mirrors.cpp)
 // GetDesc: the game's desc of a texture upgraded in place, when the rules spoof it
 void SpoofDesc(ID3D11Resource* texture, D3D11_TEXTURE1D_DESC& desc);
 void SpoofDesc(ID3D11Resource* texture, D3D11_TEXTURE2D_DESC& desc);
@@ -29,15 +24,16 @@ void SpoofDesc(ID3D11Resource* texture, D3D11_TEXTURE3D_DESC& desc);
 void SpoofDesc(ID3D11Resource* texture, D3D11_TEXTURE3D_DESC1& desc);
 // What the game asked for and what the texture became, none if it isn't upgraded
 std::optional<Upgrade::UpgradeInfo> FindUpgrade(ID3D11Resource* resource);
+// Borrowed pointers; mirrors live with their original resources.
 ID3D11Resource* FindMirror(ID3D11Resource* resource);
 ID3D11Resource* FindOriginal(ID3D11Resource* mirror);
 ID3D11Resource* GetEffectiveResource(ID3D11Resource* resource);
 std::optional<MirrorSummary> FindMirrorSummary(ID3D11Resource* resource);
+// Presenting thread, inside a Luma scope: creates mirrors queued by deferred contexts.
 void FlushFrame(ID3D11Device* device);
 void InvalidateScaledMirrors(ID3D11Device* device);
 void ReleaseDeviceObjects(ID3D11Device* device);
 
-// Scaling and draw hooks (D3D11MirrorsScaling.cpp)
 void BindViewports(ID3D11DeviceContext* context, UINT count, const D3D11_VIEWPORT* viewports);
 void BindScissorRects(ID3D11DeviceContext* context, UINT count, const D3D11_RECT* rects);
 void PrepareDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch);
@@ -57,7 +53,6 @@ struct ContextScalingSnapshot
    bool cross_thread_overlap = false;
 };
 
-// Core, texture creation and lifecycle (D3D11Mirrors.cpp)
 // Before the game's texture creation: a texture the rules upgrade in place gets its desc upgraded and its initial data converted (a
 // resized one then gets its draws' viewports and scissors, copies, clears and uploads rescaled). True: upgraded in place.
 bool PrepareTexture(ID3D11Device* device, D3D11_TEXTURE1D_DESC& desc, const D3D11_SUBRESOURCE_DATA*& initial_data);
@@ -70,7 +65,6 @@ void UpgradeTexture(ID3D11Device* device, const D3D11_TEXTURE3D_DESC1& desc, con
 // The desc the game's events see: what it asked for
 void WriteGameDesc(ID3D11Resource* texture, D3D11_TEXTURE2D_DESC1& desc);
 
-// Views and binds (D3D11MirrorsViews.cpp)
 // Before the game's view creation: a view of a texture upgraded in place gets the texture's format
 void PrepareView(ID3D11Resource* resource, std::optional<D3D11_SHADER_RESOURCE_VIEW_DESC1>& desc);
 void PrepareView(ID3D11Resource* resource, std::optional<D3D11_RENDER_TARGET_VIEW_DESC1>& desc);
@@ -116,7 +110,6 @@ void TrackView(ID3D11Resource* resource, ID3D11View* view);
 ID3D11Resource* GetViewResource(ID3D11View* view);
 std::vector<ID3D11View*> GetResourceViews(ID3D11Resource* resource);
 
-// Copies, resolves, clears and CPU writes (D3D11MirrorsCopies.cpp)
 // Propagates direct chains when swapping and resolves copy/resolve targets to their effective resources
 void PrepareCopyTargets(ID3D11DeviceContext* context, ID3D11Resource*& destination, ID3D11Resource*& source);
 // True: Luma issued the call, the game's doesn't run.
@@ -140,7 +133,6 @@ void DiscardMappedMirror(ID3D11DeviceContext* context, ID3D11Resource* resource,
 // Resolves between a mirror and a texture of another family, which run on the game's textures
 uint32_t GetUnhandledResolves();
 
-// Scaling and draw hooks (D3D11MirrorsScaling.cpp)
 void ForgetContextState(ID3D11DeviceContext* context);
 std::optional<ContextScalingSnapshot> GetContextScalingSnapshot(ID3D11DeviceContext* context);
 } // namespace D3D11

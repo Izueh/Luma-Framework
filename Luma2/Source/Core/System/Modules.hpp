@@ -15,7 +15,6 @@ std::filesystem::path GetSelfDirectory();
 // Luma's dll, null (the executable) before SetSelf
 HMODULE GetSelf();
 
-// Full path of a System32 dll
 std::filesystem::path GetSystemPath(std::wstring_view name);
 // If it's loaded. Never a dll of the same name elsewhere, like Luma's own proxy.
 HMODULE FindSystemModule(std::wstring_view name);
@@ -26,10 +25,8 @@ struct ExportLookup
    bool waits_for_dll = false;
 };
 
-// An export's address from the module's export table, forwarders followed. Not GetProcAddress: tools that hook it
-// (RenderDoc) would hand back their hook, which forwards to the first "dxgi.dll", Luma's proxy, in a loop.
-// `name` is an export name or an ordinal (MAKEINTRESOURCEA). Never loads a dll (runs under the loader lock): a forwarder to one not
-// loaded yet gives null with `waits_for_dll` set.
+// Reads the export table to avoid GetProcAddress hooks looping through Luma's proxy (RenderDoc).
+// Loader-lock safe; name may be a MAKEINTRESOURCEA ordinal. Unloaded forwarders return null with waits_for_dll; no DLL is loaded.
 ExportLookup LookupExport(HMODULE module, const char* name);
 void* FindExport(HMODULE module, const char* name);
 
@@ -41,7 +38,7 @@ bool IsSystemModule(HMODULE module);
 bool IsInSystemModule(const void* address);
 bool IsLoaderLockHeld();
 
-// Keeps Luma's dll loaded until the process exits
+// Keeps Luma's DLL loaded until process exit.
 void Pin();
 } // namespace Modules
 } // namespace System

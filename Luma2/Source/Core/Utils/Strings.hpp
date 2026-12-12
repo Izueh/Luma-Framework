@@ -7,11 +7,11 @@
 namespace Luma {
 namespace Utils {
 namespace Strings {
-// Unlike "path::string()", doesn't throw on characters the ANSI code page can't represent
+// Doesn't throw on characters the ANSI code page can't represent, unlike path::string().
 std::string ToUtf8(const std::filesystem::path& path);
 std::string ToUtf8(std::wstring_view text);
 
-// Literals and C strings convert to both of the above
+// Disambiguates literals and C strings from the path and wstring_view overloads.
 inline std::string ToUtf8(const wchar_t* text) { return ToUtf8(std::wstring_view(text)); }
 
 bool EqualsIgnoreCase(std::wstring_view a, std::wstring_view b);

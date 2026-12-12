@@ -73,7 +73,6 @@ ComPtr<IDXGIOutput> FindOutput(HMONITOR monitor)
    return nullptr;
 }
 
-// The active path whose source is on the window's monitor
 std::optional<DISPLAYCONFIG_PATH_INFO> FindPath(HMONITOR monitor)
 {
    UINT32 path_count = 0;
@@ -173,8 +172,7 @@ bool GetNvapiHdrCapabilities(NvU32 display_id, NV_HDR_CAPABILITIES& capabilities
    return false;
 }
 
-// Cached NVAPI display capabilities and HDR10+ Gaming engagement state per monitor. Looking up display IDs enumerates displays
-// and opens device contexts (milliseconds), and re-engaging on every Query caused present-thread stalls when DXGI's factory went stale.
+// Cached NVAPI display capabilities and HDR10+ Gaming state per monitor: looking up display IDs enumerates displays and opens device contexts (milliseconds), and re-engaging on every Query stalled the present thread when DXGI's factory went stale.
 struct NvapiDisplay
 {
    HMONITOR monitor = nullptr;
@@ -278,7 +276,7 @@ Info Query(HWND window, IDXGIOutput* output)
       info.max_full_frame_nits = desc.MaxFullFrameLuminance > 0.f ? desc.MaxFullFrameLuminance : info.peak_nits;
    }
 #if LUMA_USE_NVAPI
-   // Engage HDR10+ Gaming when HDR is on, and use its VSVDB peak brightness unless the user calibrated a custom HDR ICC profile in Windows
+   // Engage HDR10+ Gaming when HDR is on and use its VSVDB peak brightness, unless the user calibrated a custom HDR ICC profile in Windows.
    if (info.hdr_enabled)
    {
       std::optional<float> hdr10_plus_peak_nits;

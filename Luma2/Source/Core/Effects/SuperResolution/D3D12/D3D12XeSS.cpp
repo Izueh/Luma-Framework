@@ -144,7 +144,7 @@ bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D12Graphi
    Hooks::Scope::Guard scope;
    if (state.context_initialized && state.fn_create_context && state.device)
    {
-      // Re-initializing XeSS in place while in-flight on the GPU is unsafe; create a fresh context and retire the old one by fence
+      // Re-initializing XeSS in place while the GPU uses it is unsafe: a fresh context is created and the old one retired by fence
       void* next_ctx = nullptr;
       auto create_ctx = reinterpret_cast<decltype(&xessD3D12CreateContext)>(state.fn_create_context);
       if (Failed(create_ctx(state.device.Get(), reinterpret_cast<xess_context_handle_t*>(&next_ctx))))

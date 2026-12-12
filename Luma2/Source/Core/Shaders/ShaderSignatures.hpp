@@ -9,12 +9,11 @@
 #include "Common/ShaderStage.hpp"
 #include "Shaders/ShaderContainer.hpp"
 
-// Whether a replacement links with the stages built for its original. The compiler sees one shader at a time, so one that
-// moves an element to another register compiles fine: D3D12 refuses the pipelines with it, D3D11 reads the wrong data.
 namespace Luma {
 namespace Shaders {
 namespace Signatures {
-// What the stages around the original would see differently in the replacement, one line each. Empty if it fits.
+// Compilation misses cross-stage register mismatches: D3D12 refuses the PSO; D3D11 can read wrong data.
+// One difference per line; empty if compatible.
 std::vector<std::string> Compare(ShaderStage stage, const Container::Signature& original, const Container::Signature& replacement);
 #if DEVELOPMENT
 // Any thread: logs the differences as an error and asserts, once per replacement bytecode. Development builds only: the

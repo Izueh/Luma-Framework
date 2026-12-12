@@ -23,7 +23,7 @@ void OnDeviceDestroyed(VkDevice device);
 void PostCreateSwapchain(const Hooks::Vulkan::DeviceDispatch& dispatch, const Display::Swapchain::Vulkan::SwapchainInfo& info, bool resize);
 void OnDestroySwapchain(VkSwapchainKHR swapchain);
 
-// Runs per-frame Core work, Game::Vulkan::Events::on_present, and minimal Vulkan overlay.
+// Runs per-frame Core work, Game::Events::on_present, and minimal Vulkan overlay.
 // Returns a replacement wait semaphore if the overlay submitted work to `queue`, else VK_NULL_HANDLE.
 VkSemaphore PrePresent(const Hooks::Vulkan::DeviceDispatch& dispatch, VkQueue queue, VkSwapchainKHR swapchain, uint32_t image_index,
    uint32_t wait_semaphore_count, const VkSemaphore* wait_semaphores);

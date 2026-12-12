@@ -5,11 +5,10 @@
 #include <format>
 #include <string>
 
-// The names trace gives pipeline state values. D3D11's and D3D12's enums share the same numeric values (blend, comparison,
-// stencil op, cull, fill, address, filter), so both APIs' captures format identically.
 namespace Luma {
 namespace Trace {
 namespace StateNames {
+// These D3D11/D3D12 state enums share numeric values, so both captures use the same formatters.
 std::string GetBlendName(uint32_t value);
 std::string GetBlendOpName(uint32_t value);
 std::string GetComparisonName(uint32_t value);

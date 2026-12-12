@@ -11,13 +11,12 @@ namespace Input {
 constexpr uint32_t RAW_INPUT_NO_LEGACY_KEYBOARD = 0x1;
 constexpr uint32_t RAW_INPUT_NO_LEGACY_MOUSE = 0x2;
 
-// Declares the hooks that keep the game from seeing input while the overlay is open: the message loop, the cursor, key
-// states, raw input, Windows hooks and DirectInput (1 to 8). DirectInput's are installed once the game loads its dll.
+// Declares the hooks that keep the game from seeing input while the overlay is open: the message loop, the cursor, key states, raw input, Windows hooks and DirectInput (installed once the game loads its dll).
 void Install();
 
-// Tells the hooks the overlay opened or closed. Also releases the game's cursor clip while it's open (when attached), and restores it afterwards.
+// Also releases the game's cursor clip while it's open (when attached), and restores it afterwards.
 void OnOpenChanged(bool open);
-// Tells the hooks whether the overlay is in detached OS-window mode (gameplay input is unblocked unless the detached window is foreground).
+// Detached overlays block gameplay input only while their window is foreground.
 void SetDetached(bool detached);
 void SetDetachedWindow(HWND window);
 // The overlay is open, for any caller: inside a Luma scope too, where IsBlocking is false
@@ -31,7 +30,6 @@ using MessageHandler = bool (*)(HWND hwnd, UINT message, WPARAM wparam, LPARAM l
 void SetMessageHandler(MessageHandler handler);
 bool HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
 
-// If the game registered `window` as the target of raw input (its "WM_INPUT" messages go to it)
 bool IsRawInputWindow(HWND window);
 // The "RAW_INPUT_*" flags of what the game registered for `window`, and for no window in particular (it follows the focus)
 uint32_t GetRawInputFlags(HWND window);

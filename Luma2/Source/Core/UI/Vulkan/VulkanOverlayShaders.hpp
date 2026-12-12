@@ -3,11 +3,11 @@
 #include <array>
 #include <cstdint>
 
-// Precompiled SPIR-V fragment shaders matching imgui_impl_vulkan inputs (loc0=Color, loc1=UV, set0/binding0=sTexture).
-// Encodes ImGui sRGB output for sRGB views (avoids double-gamma), scRGB (203 nits), and HDR10 PQ BT.2020 (203 nits).
 namespace Luma {
 namespace UI {
 namespace Vulkan {
+// Matches ImGui's loc0 color, loc1 UV and set0/binding0 texture ABI.
+// Encodings avoid double gamma for sRGB views and use 203-nit paper white for scRGB/HDR10.
 inline constexpr std::array<uint32_t, 484> FRAG_SRGB_TO_LINEAR_SPV = {
    0x07230203u,
    0x00010000u,

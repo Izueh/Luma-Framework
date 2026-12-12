@@ -12,9 +12,7 @@
 #include "Common/ShaderStage.hpp"
 #include "Mcp/McpServer.hpp"
 
-// What the MCP tools share. Each family of tools is a file of its own (Mcp<Family>Tools.cpp) with its reply structs, so a change to
-// one doesn't rebuild the others (their replies are serialized by glaze, the slowest thing to compile in Core). McpServer.cpp
-// serves the pipe and dispatches to them.
+// Keep reply structs in their tool's .cpp to avoid rebuilding unrelated glaze serializers.
 namespace Luma {
 namespace Mcp {
 // Request arguments. The bridge adds a "timeout_ms" to every call: it is never reported as ignored.
@@ -32,41 +30,55 @@ inline std::string_view GetStageName(ShaderStage stage)
    return NAMES[size_t(stage)];
 }
 
-// The reply of a failed call
 std::string Error(std::string message);
 // Runs the function at the next present (the settings registry and the render thread's state), and waits for it
 std::string RunOnRenderThread(std::function<std::string()> function, uint32_t timeout_ms);
 
-// One function per tool, each answering with its JSON reply
 namespace Tools {
-// McpSettingsTools.cpp
+
+// ---- Settings ----
+
 std::string GetSettings(const Request& request);
 std::string SetSetting(const Request& request);
-// McpShaderTools.cpp
+
+// ---- Shaders ----
+
 std::string ShaderList(const Request& request);
 std::string ShaderState(const Request& request);
 std::string DumpShader(const Request& request);
 std::string DumpStats(const Request& request);
 std::string ReloadShaders(const Request& request);
-// McpPatchTools.cpp
+
+// ---- Patches ----
+
 std::string PatchState(const Request& request);
 std::string SetRecipe(const Request& request);
 std::string ReloadPatches(const Request& request);
-// McpTraceTools.cpp
+
+// ---- Frame capture ----
+
 std::string TraceCapture(const Request& request);
 std::string TraceList(const Request& request);
 std::string TraceGet(const Request& request);
-// McpReadbackTools.cpp
+
+// ---- Readback ----
+
 std::string ReadResource(const Request& request);
 std::string ReadCbuffer(const Request& request);
-// McpSrTools.cpp
+
+// ---- Super resolution and frame generation ----
+
 std::string SrState(const Request& request);
 std::string SrCapture(const Request& request);
 std::string FgState(const Request& request);
-// McpDevTools.cpp
+
+// ---- Development values ----
+
 std::string DevValues(const Request& request);
 std::string SetDevValue(const Request& request);
-// McpProfileTools.cpp
+
+// ---- Profiling ----
+
 std::string Profile(const Request& request);
 std::string HitchList(const Request& request);
 std::string HitchGet(const Request& request);

@@ -17,7 +17,6 @@ bool Save(const std::filesystem::path& path);
 // Persisted ImGui layout string stored under [Luma.Overlay.Layout] in Luma.toml
 std::string GetOverlayLayout();
 void SetOverlayLayout(std::string_view ini);
-// Forgets the last loaded document (tests)
 void Reset();
 } // namespace Storage
 } // namespace Settings

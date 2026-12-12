@@ -9,8 +9,6 @@
 
 #include "Shaders/D3D12/D3D12Database.hpp"
 
-// Luma's ID3D12PipelineLibrary in Luma/Cache/Pipelines: the variant pipelines made on earlier boots, loaded instead of compiled
-// again. Opened at the first use on a device; a file the driver rejects (another driver or adapter) is replaced by an empty one.
 namespace Luma {
 namespace Shaders {
 namespace PipelineLibrary {
@@ -23,9 +21,8 @@ void Store(ID3D12Device* device, const std::wstring& name, ID3D12PipelineState* 
 void RecordFormats(uint64_t pipeline, const Database::D3D12::TargetFormats& formats);
 // Any thread
 std::vector<Database::D3D12::TargetFormats> GetFormats(ID3D12Device* device, uint64_t pipeline);
-// Presenting thread, at every present: written to disk a few seconds after the last store, on a job
+// Presenting thread: saves to Luma/Cache/Pipelines on a job a few seconds after the last store.
 void Save();
-// The game released the device
 void ReleaseDeviceObjects(ID3D12Device* device);
 
 struct Stats

@@ -49,7 +49,6 @@ std::array<GetDeviceFunction, GET_DEVICE_TARGETS.size()> original_get_device = {
 thread_local uint32_t get_device_depth = 0;
 
 // Luma may raise the feature level (11.1 for FSR 3): the game keeps seeing the highest one it asked for, as other levels change its rendering paths
-// {6B1F4E52-3C2D-4B8E-9A47-1E5C8D2F7A61}
 constexpr GUID GAME_FEATURE_LEVEL_GUID = {0x6b1f4e52, 0x3c2d, 0x4b8e, {0x9a, 0x47, 0x1e, 0x5c, 0x8d, 0x2f, 0x7a, 0x61}};
 using GetFeatureLevelFunction = D3D_FEATURE_LEVEL(STDMETHODCALLTYPE*)(ID3D11Device* device);
 GetFeatureLevelFunction original_get_feature_level = nullptr;
@@ -60,9 +59,7 @@ bool IsDebugLayerAdded(UINT game_flags, UINT flags)
    return (flags & D3D11_CREATE_DEVICE_DEBUG) && !(game_flags & D3D11_CREATE_DEVICE_DEBUG);
 }
 
-// A null or empty feature-level list defaults to 11.0 (not 11.1) in D3D11, so SR negotiation must supply an
-// explicit list to request 11.1. HideRaisedFeatureLevel then preserves the highest level the game asked for
-// (11.0 when null) so raising to 11.1 does not alter the game's own feature-level branches.
+// A null or empty feature-level list defaults to 11.0 (not 11.1) in D3D11, so SR negotiation supplies an explicit list to request 11.1. The highest level the game asked for (11.0 when null) is then hidden from it again, so raising to 11.1 doesn't alter its feature-level branches.
 D3D_FEATURE_LEVEL GetGameFeatureLevel(const D3D_FEATURE_LEVEL* feature_levels, UINT feature_level_count)
 {
    return (feature_levels && feature_level_count > 0) ? feature_levels[0] : D3D_FEATURE_LEVEL_11_0;
@@ -216,7 +213,6 @@ ID3D11Device* OnDeviceCreated(HRESULT result, ID3D11Device** device_pointer, ID3
 {
    if (FAILED(result) || Scope::IsActive())
       return nullptr;
-   // Callers that only check support pass no device
    if (!device_pointer || !*device_pointer)
    {
       if (context_pointer && *context_pointer)
@@ -283,7 +279,6 @@ HRESULT WINAPI CreateDeviceAndSwapChain(IDXGIAdapter* adapter, D3D_DRIVER_TYPE d
    ID3D11Device** device, D3D_FEATURE_LEVEL* feature_level, ID3D11DeviceContext** immediate_context)
 {
    DXGI_SWAP_CHAIN_DESC game_swapchain_desc;
-   // What the game asked for, before Luma's changes
    DXGI_SWAP_CHAIN_DESC requested_swapchain_desc = {};
    bool has_requested_swapchain_desc = false;
    const bool game_call = !Scope::IsActive();
@@ -305,8 +300,7 @@ HRESULT WINAPI CreateDeviceAndSwapChain(IDXGIAdapter* adapter, D3D_DRIVER_TYPE d
    }
    HRESULT result;
    {
-      // Suppress nested IDXGIFactory::CreateSwapChain handling: the runtime creates the swapchain internally
-      // before Luma has seen or initialized the device. We report the device first below, then the swapchain.
+      // Suppress nested IDXGIFactory::CreateSwapChain handling: the runtime creates the swapchain internally before Luma has seen the device, so the device is reported first, then the swapchain.
       Scope::Guard scope;
       result = original_create_device_and_swapchain(adapter, driver_type, software, flags, feature_levels, feature_level_count, sdk_version,
          swapchain_desc, swapchain, device, feature_level, immediate_context);

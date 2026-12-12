@@ -11,9 +11,6 @@ struct ID3D12CommandList;
 struct ID3D12CommandQueue;
 struct ID3D12GraphicsCommandList;
 
-// A Luma object is released only after the work that used it has finished. D3D11 keeps bound objects alive itself; on
-// D3D12 each command list that binds a Luma object references it, the references move to the queue when the list is
-// executed, tagged with a fence value of Luma's, and are dropped when the GPU passes it.
 namespace Luma {
 namespace Hooks {
 namespace Lifetime {

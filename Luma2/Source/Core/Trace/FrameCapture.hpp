@@ -22,9 +22,6 @@
 #include "Shaders/ShaderVariants.hpp"
 #include "Utils/Strings.hpp"
 
-// One frame's calls, recorded while a capture runs: the data behind the Trace tab. Development builds only; the
-// draw path asks IsCapturing() (a relaxed load) and does nothing else for trace outside a capture. Each API fills events with
-// what its context has bound, as plain values.
 namespace Luma {
 namespace Trace {
 namespace Capture {
@@ -355,10 +352,9 @@ Hooks::D3D12::Functions GetD3D12Functions();
 bool IsCapturing();
 // Any thread: captures the frame starting at the next present
 void Request();
-// Presenting thread: ends the frame being captured, starts a requested one
-// Ends any active capture (appending Present and publishing `last`)
+// Presenting thread: ends any active capture, appending Present and publishing `last`.
 void FinishFrame();
-// Starts capturing if a capture was requested (called after Present/overlay work so the next frame starts cleanly)
+// Presenting thread, after Present/overlay work so the requested frame starts cleanly.
 void StartRequestedFrame();
 
 struct Added
