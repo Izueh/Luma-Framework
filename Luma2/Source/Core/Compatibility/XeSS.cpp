@@ -2,296 +2,127 @@
 
 #include <atomic>
 #include <cstdint>
-#include <vector>
 
-#include <Windows.h>
+#include "../../../../Source/External/XeSS/inc/xess/xess_d3d11.h"
+#include "../../../../Source/External/XeSS/inc/xess/xess_d3d12.h"
+#include "../../../../Source/External/XeSS/inc/xess_fg/xefg_swapchain_d3d12.h"
 
-#include "Hooks/HookManager.hpp"
+#include "Compatibility/ModuleHooks.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
-#include "System/Modules.hpp"
 #include "Utils/Strings.hpp"
 
 namespace Luma {
 namespace Compatibility {
 namespace XeSS {
 namespace {
-// Init flags from xess.h.
-constexpr uint32_t XESS_FLAG_LDR_INPUT_COLOR = 1u << 6;
-constexpr uint32_t XESS_FLAG_ENABLE_AUTOEXPOSURE = 1u << 8;
-
-uint32_t ApplyXeSSInitFlags(uint32_t flags, const SrOptions& opts)
-{
-   if (opts.force_hdr.has_value())
-   {
-      if (*opts.force_hdr)
-         flags &= ~XESS_FLAG_LDR_INPUT_COLOR;
-      else
-         flags |= XESS_FLAG_LDR_INPUT_COLOR;
-   }
-   if (opts.force_auto_exposure.has_value())
-   {
-      if (*opts.force_auto_exposure)
-         flags |= XESS_FLAG_ENABLE_AUTOEXPOSURE;
-      else
-         flags &= ~XESS_FLAG_ENABLE_AUTOEXPOSURE;
-   }
-   return flags;
-}
-
-using XeSSResult = int32_t;
-
-#pragma pack(push, 8)
-
-struct XeSS2D
-{
-   uint32_t x;
-   uint32_t y;
-};
-
-struct XeSSD3D11InitParams
-{
-   XeSS2D output_resolution;
-   int32_t quality_setting;
-   uint32_t init_flags;
-};
-
-struct XeSSD3D12InitParams
-{
-   XeSS2D output_resolution;
-   int32_t quality_setting;
-   uint32_t init_flags;
-   uint32_t creation_node_mask;
-   uint32_t visible_node_mask;
-   void* temp_buffer_heap;
-   uint64_t buffer_heap_offset;
-   void* temp_texture_heap;
-   uint64_t texture_heap_offset;
-   void* pipeline_library;
-};
-
-struct XeSSD3D11ExecuteParams
-{
-   void* color;
-   void* velocity;
-   void* depth;
-   void* exposure_scale_texture;
-   void* responsive_pixel_mask;
-   void* output;
-   float jitter_x;
-   float jitter_y;
-   float exposure_scale;
-   uint32_t reset_history;
-   uint32_t input_width;
-   uint32_t input_height;
-   XeSS2D input_color_base;
-   XeSS2D input_mv_base;
-   XeSS2D input_depth_base;
-   XeSS2D input_responsive_base;
-   XeSS2D reserved0;
-   XeSS2D output_color_base;
-};
-
-struct XeSSD3D12ExecuteParams
-{
-   void* color;
-   void* velocity;
-   void* depth;
-   void* exposure_scale_texture;
-   void* responsive_pixel_mask;
-   void* output;
-   float jitter_x;
-   float jitter_y;
-   float exposure_scale;
-   uint32_t reset_history;
-   uint32_t input_width;
-   uint32_t input_height;
-   XeSS2D input_color_base;
-   XeSS2D input_mv_base;
-   XeSS2D input_depth_base;
-   XeSS2D input_responsive_base;
-   XeSS2D reserved0;
-   XeSS2D output_color_base;
-   void* descriptor_heap;
-   uint32_t descriptor_heap_offset;
-};
-
-struct XeFgResourceData
-{
-   uint32_t type;
-   uint32_t validity;
-   XeSS2D resource_base;
-   XeSS2D resource_size;
-   void* resource;
-   uint32_t incoming_state;
-};
-
-#pragma pack(pop)
-
-using XeSSD3D11InitFn = XeSSResult(__cdecl*)(void* ctx, const XeSSD3D11InitParams* params);
-using XeSSD3D11ExecuteFn = XeSSResult(__cdecl*)(void* ctx, const XeSSD3D11ExecuteParams* params);
-using XeSSD3D12InitFn = XeSSResult(__cdecl*)(void* ctx, const XeSSD3D12InitParams* params);
-using XeSSD3D12ExecuteFn = XeSSResult(__cdecl*)(void* ctx, void* cmd_list, const XeSSD3D12ExecuteParams* params);
-using XeFgSetEnabledFn = XeSSResult(__cdecl*)(void* handle, uint32_t enable);
-using XeFgTagResourceFn = XeSSResult(__cdecl*)(void* handle, void* cmd_list, uint32_t frame_id, const XeFgResourceData* data);
-
-XeSSD3D11InitFn original_d3d11_init = nullptr;
-XeSSD3D11ExecuteFn original_d3d11_execute = nullptr;
-XeSSD3D12InitFn original_d3d12_init = nullptr;
-XeSSD3D12ExecuteFn original_d3d12_execute = nullptr;
-XeFgSetEnabledFn original_fg_set_enabled = nullptr;
-XeFgTagResourceFn original_fg_tag_resource = nullptr;
+decltype(&xessD3D11Init) original_d3d11_init = nullptr;
+decltype(&xessD3D11Execute) original_d3d11_execute = nullptr;
+decltype(&xessD3D12Init) original_d3d12_init = nullptr;
+decltype(&xessD3D12Execute) original_d3d12_execute = nullptr;
+decltype(&xefgSwapChainSetEnabled) original_fg_set_enabled = nullptr;
+decltype(&xefgSwapChainD3D12TagFrameResource) original_fg_tag_resource = nullptr;
 
 std::atomic<bool> d3d11_hooked = false;
 std::atomic<bool> d3d12_hooked = false;
 std::atomic<bool> fg_hooked = false;
-std::atomic<bool> logged_hdr_override = false;
 
-template <bool IsD3D12, typename ExecParams>
-uint64_t SwapMirrorsInExec(ExecParams& params)
-{
-   uint64_t swapped = 0;
-   auto swap = [&](void*& slot) {
-      if (!slot)
-         return;
-      void* mirror = IsD3D12 ? D3D12::FindMirrorResource(slot) : D3D11::FindMirrorResource(slot);
-      if (mirror && mirror != slot)
-      {
-         slot = mirror;
-         ++swapped;
-      }
-   };
-   swap(params.color);
-   swap(params.velocity);
-   swap(params.depth);
-   swap(params.exposure_scale_texture);
-   swap(params.responsive_pixel_mask);
-   swap(params.output);
-   return swapped;
-}
-
-XeSSResult __cdecl DetourD3D11Init(void* ctx, const XeSSD3D11InitParams* params)
+template <typename Params>
+xess_result_t Init(xess_context_handle_t context, const Params* params, auto original)
 {
    if (Hooks::Scope::IsActive() || !params)
-      return original_d3d11_init(ctx, params);
+      return original(context, params);
 
-   XeSSD3D11InitParams copy = *params;
-   {
-      Hooks::Scope::Guard scope;
-      SrOptions effective;
-      effective.force_hdr = GetForceHdr();
-      effective.force_auto_exposure = GetForceAutoExposure();
-      const uint32_t updated = ApplyXeSSInitFlags(copy.init_flags, effective);
-      if (updated != copy.init_flags)
-      {
-         if (effective.force_hdr.has_value())
-         {
-            RecordHdrOverride();
-            if (!logged_hdr_override.exchange(true, std::memory_order_relaxed))
-               Log::Info("Compatibility XeSS: overrode init flags 0x{:X} -> 0x{:X} (force_hdr={})", copy.init_flags, updated, *effective.force_hdr);
-         }
-         copy.init_flags = updated;
-      }
-   }
-   return original_d3d11_init(ctx, &copy);
+   auto local = *params;
+   auto& flags = local.initFlags;
+   if (const auto hdr = GetForceHdr())
+      flags = *hdr ? flags & ~XESS_INIT_FLAG_LDR_INPUT_COLOR : flags | XESS_INIT_FLAG_LDR_INPUT_COLOR;
+   if (const auto exposure = GetForceAutoExposure())
+      flags = *exposure ? flags | XESS_INIT_FLAG_ENABLE_AUTOEXPOSURE : flags & ~XESS_INIT_FLAG_ENABLE_AUTOEXPOSURE;
+   const auto changed = flags ^ params->initFlags;
+   const auto result = original(context, changed ? &local : params);
+   if (result == XESS_RESULT_SUCCESS && (changed & XESS_INIT_FLAG_LDR_INPUT_COLOR))
+      RecordHdrOverride();
+   return result;
 }
 
-XeSSResult __cdecl DetourD3D11Execute(void* ctx, const XeSSD3D11ExecuteParams* params)
+template <typename Resource>
+bool UseMirror(Resource*& resource, auto find_mirror)
+{
+   if (!resource)
+      return false;
+   auto* mirror = static_cast<Resource*>(find_mirror(resource));
+   if (!mirror || mirror == resource)
+      return false;
+   resource = mirror;
+   return true;
+}
+
+template <typename Params>
+xess_result_t Execute(const Params* params, auto find_mirror, auto forward)
 {
    if (Hooks::Scope::IsActive() || !params)
-      return original_d3d11_execute(ctx, params);
-
+      return forward(params);
    RecordSrCall();
-   XeSSD3D11ExecuteParams copy = *params;
+   auto local = *params;
+   uint32_t changed = 0;
+   if (ShouldMirrorResources())
    {
-      Hooks::Scope::Guard scope;
-      if (ShouldMirrorResources())
-      {
-         if (const uint64_t count = SwapMirrorsInExec<false>(copy); count > 0)
-            RecordMirroredResource(count);
-      }
-      if (const std::optional<float> pre_exp = GetForcePreExposure())
-         copy.exposure_scale = *pre_exp;
+      for (auto* field : {&local.pColorTexture, &local.pVelocityTexture, &local.pDepthTexture, &local.pExposureScaleTexture, &local.pResponsivePixelMaskTexture, &local.pOutputTexture})
+         changed += UseMirror(*field, find_mirror);
+      if (changed)
+         RecordMirroredResource(changed);
    }
-   return original_d3d11_execute(ctx, &copy);
+   const auto exposure = GetForcePreExposure();
+   if (exposure)
+      local.exposureScale = *exposure;
+   return forward(changed || exposure ? &local : params);
 }
 
-XeSSResult __cdecl DetourD3D12Init(void* ctx, const XeSSD3D12InitParams* params)
+xess_result_t DetourD3D11Init(xess_context_handle_t context, const xess_d3d11_init_params_t* params)
 {
-   if (Hooks::Scope::IsActive() || !params)
-      return original_d3d12_init(ctx, params);
-
-   XeSSD3D12InitParams copy = *params;
-   {
-      Hooks::Scope::Guard scope;
-      SrOptions effective;
-      effective.force_hdr = GetForceHdr();
-      effective.force_auto_exposure = GetForceAutoExposure();
-      const uint32_t updated = ApplyXeSSInitFlags(copy.init_flags, effective);
-      if (updated != copy.init_flags)
-      {
-         if (effective.force_hdr.has_value())
-         {
-            RecordHdrOverride();
-            if (!logged_hdr_override.exchange(true, std::memory_order_relaxed))
-               Log::Info("Compatibility XeSS: overrode init flags 0x{:X} -> 0x{:X} (force_hdr={})", copy.init_flags, updated, *effective.force_hdr);
-         }
-         copy.init_flags = updated;
-      }
-   }
-   return original_d3d12_init(ctx, &copy);
+   return Init(context, params, original_d3d11_init);
 }
 
-XeSSResult __cdecl DetourD3D12Execute(void* ctx, void* cmd_list, const XeSSD3D12ExecuteParams* params)
+xess_result_t DetourD3D12Init(xess_context_handle_t context, const xess_d3d12_init_params_t* params)
 {
-   if (Hooks::Scope::IsActive() || !params)
-      return original_d3d12_execute(ctx, cmd_list, params);
-
-   RecordSrCall();
-   XeSSD3D12ExecuteParams copy = *params;
-   {
-      Hooks::Scope::Guard scope;
-      if (ShouldMirrorResources())
-      {
-         if (const uint64_t count = SwapMirrorsInExec<true>(copy); count > 0)
-            RecordMirroredResource(count);
-      }
-      if (const std::optional<float> pre_exp = GetForcePreExposure())
-         copy.exposure_scale = *pre_exp;
-   }
-   return original_d3d12_execute(ctx, cmd_list, &copy);
+   return Init(context, params, original_d3d12_init);
 }
 
-XeSSResult __cdecl DetourFgSetEnabled(void* handle, uint32_t enable)
+xess_result_t DetourD3D11Execute(xess_context_handle_t context, const xess_d3d11_execute_params_t* params)
 {
+   return Execute(params, D3D11::FindMirrorResource, [&](const auto* input) { return original_d3d11_execute(context, input); });
+}
+
+xess_result_t DetourD3D12Execute(xess_context_handle_t context, ID3D12GraphicsCommandList* list, const xess_d3d12_execute_params_t* params)
+{
+   return Execute(params, D3D12::FindMirrorResource, [&](const auto* input) { return original_d3d12_execute(context, list, input); });
+}
+
+xefg_swapchain_result_t DetourFgSetEnabled(xefg_swapchain_handle_t handle, uint32_t enable)
+{
+   const auto result = original_fg_set_enabled(handle, enable);
    if (!Hooks::Scope::IsActive())
    {
       RecordFgCall();
-      if (enable != 0)
+      if (result == XEFG_SWAPCHAIN_RESULT_SUCCESS && enable)
          RecordNativeFgActive("XeSS-FG");
    }
-   return original_fg_set_enabled(handle, enable);
+   return result;
 }
 
-XeSSResult __cdecl DetourFgTagResource(void* handle, void* cmd_list, uint32_t frame_id, const XeFgResourceData* data)
+xefg_swapchain_result_t DetourFgTagResource(xefg_swapchain_handle_t handle, ID3D12CommandList* list, uint32_t frame, const xefg_swapchain_d3d12_resource_data_t* data)
 {
    if (Hooks::Scope::IsActive() || !data)
-      return original_fg_tag_resource(handle, cmd_list, frame_id, data);
-
+      return original_fg_tag_resource(handle, list, frame, data);
    RecordFgCall();
-   XeFgResourceData copy = *data;
+   auto local = *data;
+   if (ShouldMirrorResources() && UseMirror(local.pResource, D3D12::FindMirrorResource))
    {
-      Hooks::Scope::Guard scope;
-      if (ShouldMirrorResources() && copy.resource)
-      {
-         if (void* mirror = D3D12::FindMirrorResource(copy.resource); mirror && mirror != copy.resource)
-         {
-            copy.resource = mirror;
-            RecordMirroredResource(1);
-         }
-      }
+      RecordMirroredResource();
+      data = &local;
    }
-   return original_fg_tag_resource(handle, cmd_list, frame_id, &copy);
+   return original_fg_tag_resource(handle, list, frame, data);
 }
 } // namespace
 
@@ -299,55 +130,32 @@ void OnModuleLoaded(std::wstring_view name, void* base)
 {
    if (!base || Hooks::Scope::IsActive())
       return;
-   HMODULE module = static_cast<HMODULE>(base);
-
-   if (Utils::Strings::EqualsIgnoreCase(name, L"libxess_dx11.dll") && !d3d11_hooked.exchange(true, std::memory_order_acq_rel))
+   ModuleHooks hooks(base);
+   if (Utils::Strings::EqualsIgnoreCase(name, L"libxess_dx11.dll") && !d3d11_hooked.exchange(true))
    {
-      std::vector<Hooks::Hook> hooks;
-      if (void* addr = System::Modules::FindExport(module, "xessD3D11Init"))
-         hooks.push_back(Hooks::Hook{Hooks::AddressTarget{addr, "libxess_dx11.dll!xessD3D11Init"}, reinterpret_cast<void*>(&DetourD3D11Init),
-            reinterpret_cast<void**>(&original_d3d11_init)});
-      if (void* addr = System::Modules::FindExport(module, "xessD3D11Execute"))
-         hooks.push_back(Hooks::Hook{Hooks::AddressTarget{addr, "libxess_dx11.dll!xessD3D11Execute"}, reinterpret_cast<void*>(&DetourD3D11Execute),
-            reinterpret_cast<void**>(&original_d3d11_execute)});
-      if (!hooks.empty())
-      {
-         Hooks::Declare(hooks);
-         MarkXeSSHooked();
-         Log::Info("Compatibility: hooked {} XeSS D3D11 exports in libxess_dx11.dll", hooks.size());
-      }
+      hooks.Add("xessD3D11Init", &DetourD3D11Init, original_d3d11_init);
+      hooks.Add("xessD3D11Execute", &DetourD3D11Execute, original_d3d11_execute);
    }
-   else if (Utils::Strings::EqualsIgnoreCase(name, L"libxess.dll") && !d3d12_hooked.exchange(true, std::memory_order_acq_rel))
+   else if (Utils::Strings::EqualsIgnoreCase(name, L"libxess.dll") && !d3d12_hooked.exchange(true))
    {
-      std::vector<Hooks::Hook> hooks;
-      if (void* addr = System::Modules::FindExport(module, "xessD3D12Init"))
-         hooks.push_back(Hooks::Hook{Hooks::AddressTarget{addr, "libxess.dll!xessD3D12Init"}, reinterpret_cast<void*>(&DetourD3D12Init),
-            reinterpret_cast<void**>(&original_d3d12_init)});
-      if (void* addr = System::Modules::FindExport(module, "xessD3D12Execute"))
-         hooks.push_back(Hooks::Hook{Hooks::AddressTarget{addr, "libxess.dll!xessD3D12Execute"}, reinterpret_cast<void*>(&DetourD3D12Execute),
-            reinterpret_cast<void**>(&original_d3d12_execute)});
-      if (!hooks.empty())
-      {
-         Hooks::Declare(hooks);
-         MarkXeSSHooked();
-         Log::Info("Compatibility: hooked {} XeSS D3D12 exports in libxess.dll", hooks.size());
-      }
+      hooks.Add("xessD3D12Init", &DetourD3D12Init, original_d3d12_init);
+      hooks.Add("xessD3D12Execute", &DetourD3D12Execute, original_d3d12_execute);
    }
-   else if (Utils::Strings::EqualsIgnoreCase(name, L"libxess_fg.dll") && !fg_hooked.exchange(true, std::memory_order_acq_rel))
+   else if (Utils::Strings::EqualsIgnoreCase(name, L"libxess_fg.dll") && !fg_hooked.exchange(true))
    {
-      std::vector<Hooks::Hook> hooks;
-      if (void* addr = System::Modules::FindExport(module, "xefgSwapChainSetEnabled"))
-         hooks.push_back(Hooks::Hook{Hooks::AddressTarget{addr, "libxess_fg.dll!xefgSwapChainSetEnabled"},
-            reinterpret_cast<void*>(&DetourFgSetEnabled), reinterpret_cast<void**>(&original_fg_set_enabled)});
-      if (void* addr = System::Modules::FindExport(module, "xefgSwapChainD3D12TagFrameResource"))
-         hooks.push_back(Hooks::Hook{Hooks::AddressTarget{addr, "libxess_fg.dll!xefgSwapChainD3D12TagFrameResource"},
-            reinterpret_cast<void*>(&DetourFgTagResource), reinterpret_cast<void**>(&original_fg_tag_resource)});
-      if (!hooks.empty())
+      hooks.Add("xefgSwapChainSetEnabled", &DetourFgSetEnabled, original_fg_set_enabled);
+      hooks.Add("xefgSwapChainD3D12TagFrameResource", &DetourFgTagResource, original_fg_tag_resource);
+      if (const size_t declared = hooks.Declare())
       {
-         Hooks::Declare(hooks);
          MarkXeSSFgHooked();
-         Log::Info("Compatibility: hooked {} XeSS-FG exports in libxess_fg.dll", hooks.size());
+         Log::Info("Compatibility: declared {} XeSS-FG exports", declared);
       }
+      return;
+   }
+   if (const size_t declared = hooks.Declare())
+   {
+      MarkXeSSHooked();
+      Log::Info("Compatibility: declared {} XeSS exports", declared);
    }
 }
 } // namespace XeSS
