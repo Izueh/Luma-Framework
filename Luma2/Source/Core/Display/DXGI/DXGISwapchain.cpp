@@ -160,7 +160,7 @@ UINT GetFlags(UINT game_flags, bool flip, bool tearing)
    return flags;
 }
 
-// The real buffers' size for the game's: the same, but scaled by Luma.Development.SwapchainScale in Mirror (the game's zero size then
+// The real buffers' size for the game's: the same, but scaled by Development.Swapchain.Scale in Mirror (the game's zero size then
 // resolved to the window's, which a scaled one isn't)
 void ScaleSize(Mode mode, bool flip, HWND window, BufferDesc& game, UINT& width, UINT& height)
 {

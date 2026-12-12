@@ -1,4 +1,5 @@
 #include "Resources/ResourceChains.hpp"
+#include "Resources/ResourceKeys.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,7 +25,7 @@ constexpr std::array<std::string_view, 3> MODE_LABELS = {"Off", "Direct", "Direc
 
 constexpr std::array SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::CHAINS.key,
+      .key = Resources::Keys::CHAINS.key,
       .label = "Upgrade Chains",
       .tooltip = "Propagates texture mirrors across copies (Direct) or also across draws and dispatches reading a mirror (Direct & Indirect).",
       .category = "Resources",
@@ -40,7 +41,7 @@ void Register()
 {
    Settings::Register(SETTINGS, Settings::Kind::Luma);
    Settings::AddChangeListener([](const Settings::Setting& setting, const Settings::Value& value) {
-      if (setting.key == Settings::Core::CHAINS.key)
+      if (setting.key == Resources::Keys::CHAINS.key)
          active_mode.store(uint8_t(std::clamp(std::get<Settings::EnumIndex>(value).value, 0, 2)), std::memory_order_relaxed);
    });
 }
@@ -49,7 +50,7 @@ void SetOptions(const Options& value)
 {
    options = value;
    active_mode.store(uint8_t(options.mode), std::memory_order_relaxed);
-   Settings::SetDefault(Settings::Core::CHAINS, Settings::EnumIndex{int32_t(options.mode)});
+   Settings::SetDefault(Resources::Keys::CHAINS, Settings::EnumIndex{int32_t(options.mode)});
 }
 
 const Options& GetOptions()

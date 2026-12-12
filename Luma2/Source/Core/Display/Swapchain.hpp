@@ -25,7 +25,7 @@ bool IsBorderless();
 // Focus-loss window messages hidden from the game's window so Alt-Tab doesn't pause it
 bool SuppressesFocusLoss();
 bool SetsHdrMetadata();
-// The real buffers' size over the game's: 1 but in Development (Luma.Development.SwapchainScale)
+// The real buffers' size over the game's: 1 but in Development (Development.Swapchain.Scale)
 float GetScale();
 AutoSource GetAutoSource();
 

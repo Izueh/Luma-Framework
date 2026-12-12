@@ -99,7 +99,8 @@ ProviderAdapters::SwapchainResult StartSession(Session& session, Type type, ID3D
       auto swapchain = ProviderAdapters::CreateSwapchain(provider, request);
       session.info.capabilities = ProviderAdapters::GetCapabilities(provider);
       return swapchain;
-   }, session.provider);
+   },
+      session.provider);
 }
 
 uint32_t GetVendorId(IDXGIFactory2* factory, ID3D12Device* device)
@@ -219,7 +220,8 @@ void BeginPresent(Session& session, const FrameInputs& inputs)
       .frame_id = session.frame_id,
       .low_latency = mode,
       .idle_reason = !enabled ? "frame generation is off" : !has_inputs ? "no depth or motion vectors captured"
-         : !session.output_supported ? "the output format isn't supported" : nullptr,
+         : !session.output_supported                                    ? "the output format isn't supported"
+                                                                        : nullptr,
    };
    const bool generate = std::visit([&](auto& provider) { return ProviderAdapters::BeginFrame(provider, frame); }, session.provider);
 
@@ -230,8 +232,9 @@ void BeginPresent(Session& session, const FrameInputs& inputs)
    std::visit([&](const auto& provider) {
       info.capabilities = ProviderAdapters::GetCapabilities(provider);
       info.active_low_latency = provider.low_latency;
-   }, session.provider);
-   info.active_type = session.type;
+   },
+      session.provider);
+   info.active_provider = session.type;
    info.using_d3d12_proxy = session.via_d3d11_proxy;
    info.generating = generate;
    info.requested_multiplier = config.generated_frames + 1;
@@ -354,7 +357,7 @@ std::expected<ComPtr<IDXGISwapChain1>, HRESULT> D3D12::CreateSwapchain(const Swa
          failure = E_FAIL;
          continue;
       }
-      session.info = {.active_type = type, .capabilities = session.info.capabilities};
+      session.info = {.active_provider = type, .capabilities = session.info.capabilities};
       Log::Info("FG: {} started ({}, up to {}x)", GetTypeName(type), session.info.capabilities.version, session.info.capabilities.max_generated_frames + 1);
       state->session = std::move(session);
       return swapchain;

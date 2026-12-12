@@ -1,4 +1,5 @@
 #include "Shaders/ShaderPatching.hpp"
+#include "Shaders/ShaderKeys.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -80,7 +81,7 @@ std::string GetDumpName(const Database::Shader& shader)
 // The patched shader next to the game's dumps
 void Dump(const Database::Shader& shader, std::span<const uint8_t> bytecode)
 {
-   if (!Settings::Get(Settings::Core::DUMP_SHADERS))
+   if (!Settings::Get(Shaders::Keys::DUMP_SHADERS))
       return;
    const std::filesystem::path directory = System::Paths::GetShaderDump();
    std::error_code error;

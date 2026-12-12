@@ -1,4 +1,5 @@
 #include "Resources/LumaCBuffers.hpp"
+#include "Resources/ResourceKeys.hpp"
 
 #include "Resources/ResourceBindings.hpp"
 
@@ -55,7 +56,7 @@ CB::LumaGlobalSettings published = cb_luma_global_settings;
 std::atomic<uint64_t> settings_generation = 0;
 
 #if DEVELOPMENT
-static_assert(Settings::Core::DEV_SETTINGS.size() == DEV_SETTING_COUNT);
+static_assert(Resources::Keys::DEV_SETTINGS.size() == DEV_SETTING_COUNT);
 constexpr std::array<float CB::LumaGlobalSettings::*, DEV_SETTING_COUNT> DEV_SETTING_FIELDS = {&CB::LumaGlobalSettings::DevSetting01,
    &CB::LumaGlobalSettings::DevSetting02, &CB::LumaGlobalSettings::DevSetting03, &CB::LumaGlobalSettings::DevSetting04, &CB::LumaGlobalSettings::DevSetting05,
    &CB::LumaGlobalSettings::DevSetting06, &CB::LumaGlobalSettings::DevSetting07, &CB::LumaGlobalSettings::DevSetting08, &CB::LumaGlobalSettings::DevSetting09,
@@ -127,7 +128,7 @@ void Register()
       const DevSetting dev_setting = i < parsed.size() ? parsed[i] : DevSetting{};
       dev_setting_labels[i] = dev_setting.name.empty() ? std::format("Dev Setting {:02}", i + 1) : dev_setting.name;
       dev_settings[i] = {
-         .key = Settings::Core::DEV_SETTINGS[i].key,
+         .key = Resources::Keys::DEV_SETTINGS[i].key,
          .label = dev_setting_labels[i],
          .tooltip = std::string_view("DevSetting01 to 10 of the LumaSettings cbuffer (DVS1 to DVS10). Named in Includes/Core/CBuffers.hlsl."),
          .category = "Dev Sliders",

@@ -1,4 +1,5 @@
 #include "Resources/ResourceScaling.hpp"
+#include "Resources/ResourceKeys.hpp"
 
 #include <algorithm>
 #include <array>
@@ -37,7 +38,7 @@ std::atomic<uint32_t> last_active_thread = 0;
 
 constexpr std::array SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::SCALING.key,
+      .key = Resources::Keys::SCALING.key,
       .label = "Resolution Scaling",
       .tooltip = "Scales eligible mirrors, viewports, scissors and copies when early upscaling or custom dimensions are active.",
       .category = "Resources",
@@ -74,7 +75,7 @@ void Register()
 {
    Settings::Register(SETTINGS, Settings::Kind::Luma);
    Settings::AddChangeListener([](const Settings::Setting& setting, const Settings::Value& value) {
-      if (setting.key == Settings::Core::SCALING.key)
+      if (setting.key == Resources::Keys::SCALING.key)
          enabled.store(std::get<bool>(value), std::memory_order_relaxed);
    });
 }

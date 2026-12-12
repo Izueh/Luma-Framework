@@ -1,4 +1,5 @@
 #include "Shaders/ShaderDefines.hpp"
+#include "Shaders/ShaderKeys.hpp"
 
 #include <algorithm>
 #include <array>
@@ -30,7 +31,7 @@ constexpr std::string_view CATEGORY = "Shader Defines";
 
 const std::array SETTINGS = {
    Setting{
-      .key = Settings::Core::AUTO_COMPILE.key,
+      .key = Shaders::Keys::AUTO_COMPILE.key,
       .label = "Auto Compile",
       .tooltip = "Compiles the shaders as soon as a define changes. Off, the Compile Shaders button does.",
       .category = "Shaders",

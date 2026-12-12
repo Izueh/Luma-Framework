@@ -1,4 +1,5 @@
 #include "Resources/ResourceMirrors.hpp"
+#include "Resources/ResourceKeys.hpp"
 
 #include <array>
 #include <atomic>
@@ -26,7 +27,7 @@ std::atomic<uint32_t> in_place_resized = 0;
 
 constexpr std::array SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::UPGRADES.key,
+      .key = Resources::Keys::UPGRADES.key,
       .label = "Texture Upgrades",
       .tooltip = "Luma's higher precision copies of the game's textures (mirrors) in place of the game's. Off shows the game's own formats; the mirrors are "
                  "kept, so switching back is immediate. Textures upgraded in place (a game's rules may ask for it) stay upgraded.",
@@ -55,7 +56,7 @@ void Register()
 {
    Settings::Register(SETTINGS, Settings::Kind::Luma);
    Settings::AddChangeListener([](const Settings::Setting& setting, const Settings::Value& value) {
-      if (setting.key == Settings::Core::UPGRADES.key)
+      if (setting.key == Resources::Keys::UPGRADES.key)
          upgrades = std::get<bool>(value);
    });
 }

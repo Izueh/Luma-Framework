@@ -1,4 +1,5 @@
 #include "Shaders/ShaderDatabase.hpp"
+#include "Shaders/ShaderKeys.hpp"
 
 #include <array>
 #include <cstring>
@@ -73,7 +74,7 @@ std::unordered_map<uint32_t, std::string> custom_names;
 #if DEVELOPMENT || TEST
 const std::array SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::DUMP_SHADERS.key,
+      .key = Shaders::Keys::DUMP_SHADERS.key,
       .label = "Dump Shaders",
       .tooltip = "Writes every shader the game creates to Luma/Shaders/Dump, once (\"0x<hash>.<target>.cso\")",
       .category = "Development",
@@ -495,7 +496,7 @@ void QueueDumps()
       ScanDumped();
    }
    // Switched off, what's created meanwhile waits to be dumped once it's on again
-   if (dumping || !Settings::Get(Settings::Core::DUMP_SHADERS))
+   if (dumping || !Settings::Get(Shaders::Keys::DUMP_SHADERS))
       return;
    std::vector<const Shader*> to_dump;
    {

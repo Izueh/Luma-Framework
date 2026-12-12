@@ -117,6 +117,7 @@ const std::array SETTINGS = {
       .label = "Example Slider",
       .tooltip = "A float slider bound to a field of the game's LumaSettings cbuffer. Default is 50.",
       .category = "Example",
+      .game_table = "Example",
       .default_value = 50.f,
       .range = Range{0.f, 100.f},
       .format = "%.0f",
@@ -129,6 +130,7 @@ const std::array SETTINGS = {
       .label = "Example Toggle",
       .tooltip = "A bool, 0 or 1 in the shader.",
       .category = "Example",
+      .game_table = "Example",
       .default_value = true,
       .source = Binding{&cb_luma_global_settings.GameSettings.dummy},
    },
@@ -138,6 +140,7 @@ const std::array SETTINGS = {
       .label = "Example Mode",
       .tooltip = "An enum, shown as a combo or as segments. The shader gets the index.",
       .category = "Example",
+      .game_table = "Example",
       .default_value = EnumIndex{1},
       .enum_labels = EXAMPLE_MODES,
       .source = Binding{&cb_luma_global_settings.GameSettings.dummy},
@@ -147,6 +150,7 @@ const std::array SETTINGS = {
       .key = "ExampleCount",
       .label = "Example Count",
       .category = "Example",
+      .game_table = "Example",
       .default_value = 3,
       .range = Range{0, 10},
    },
@@ -156,6 +160,7 @@ const std::array SETTINGS = {
       .label = "Example Key",
       .tooltip = "A keyboard key, as a Windows virtual key code.",
       .category = "Example",
+      .game_table = "Example",
       .default_value = Key{VK_F8},
    },
    // String
@@ -163,6 +168,7 @@ const std::array SETTINGS = {
       .key = "ExampleText",
       .label = "Example Text",
       .category = "Example",
+      .game_table = "Example",
       .default_value = std::string("text"),
       .is_visible = &IsExampleToggleOn,
    },
@@ -171,6 +177,7 @@ const std::array SETTINGS = {
       .key = "ExampleTest",
       .label = "Example Test Setting",
       .category = "Example",
+      .game_table = "Example",
       .visibility = Visibility::Test,
       .default_value = false,
    },
@@ -179,6 +186,7 @@ const std::array SETTINGS = {
       .key = "ExampleDevelopment",
       .label = "Example Development Setting",
       .category = "Example",
+      .game_table = "Example",
       .visibility = Visibility::Development,
       .default_value = false,
    },
@@ -228,7 +236,13 @@ Game::DrawResult OnExampleDrawD3D11(const Game::D3D11::Call& call)
    if (pixel_hash == EXAMPLE_HASHES[0])
    {
       // Custom textures loaded from Resources/<Game>/Textures/ are looked up by filename hash:
-      // ID3D11ShaderResourceView* noise = Resources::Database::GetTexture(call.device, "fast_noise"_h);
+      if (call.device)
+      {
+         if (const auto noise = Resources::Database::FindTexture(call.device, "fast_noise"_h))
+         {
+            [[maybe_unused]] ID3D11ShaderResourceView* noise_srv = noise->srv; // Borrowed from the database.
+         }
+      }
       if (call.device && call.device_data && !Resources::Scaling::IsActive(call.device))
       {
          Resources::Scaling::SetTargetResolution(call.device, call.device_data->GetResolutions().output);
@@ -483,14 +497,14 @@ void Luma::Game::Init()
    // Settings::AddChangeListener(&Examples::OnSettingChanged);
 
    // Override Core defaults when the game needs non-default behavior:
-   // Settings::SetDefault(Settings::Core::PAPER_WHITE, 250.f);
-   // Settings::SetDefault(Settings::Core::UI_PAPER_WHITE, 250.f);
-   // Settings::SetDefault(Settings::Core::HDR_METADATA, true);
-   // Settings::SetDefault(Settings::Core::OUTPUT_MODE, Settings::EnumIndex{1}); // 0 Auto, 1 HDR10, 2 scRGB, 3 SDR
-   // Settings::SetDefault(Settings::Core::SWAPCHAIN_FLIP_MODEL, true);
-   // Settings::SetDefault(Settings::Core::SWAPCHAIN_TEARING, true);
-   // Settings::SetDefault(Settings::Core::SUPPRESS_FOCUS_LOSS, false);
-   // Settings::SetDefault(Settings::Core::LOAD_RESHADE, true);
+   // Settings::SetDefault(Display::Keys::PAPER_WHITE, 250.f);
+   // Settings::SetDefault(Display::Keys::UI_PAPER_WHITE, 250.f);
+   // Settings::SetDefault(Display::Keys::HDR_METADATA, true);
+   // Settings::SetDefault(Display::Keys::OUTPUT_MODE, Settings::EnumIndex{1}); // 0 Auto, 1 HDR10, 2 scRGB, 3 SDR
+   // Settings::SetDefault(Display::Keys::SWAPCHAIN_FLIP_MODEL, true);
+   // Settings::SetDefault(Display::Keys::SWAPCHAIN_TEARING, true);
+   // Settings::SetDefault(Display::Keys::SUPPRESS_FOCUS_LOSS, false);
+   // Settings::SetDefault(Compatibility::ReShade::Keys::LOAD_RESHADE, true);
 
    Options options = {
       .cbuffers = {

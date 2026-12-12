@@ -1,4 +1,6 @@
 #include "Effects/FrameGeneration/FrameGenerationModule.hpp"
+#include "Display/DisplayKeys.hpp"
+#include "Effects/FrameGeneration/FrameGenerationKeys.hpp"
 
 #include <algorithm>
 #include <array>
@@ -51,9 +53,9 @@ constexpr std::optional<DebugViews> GetDebugViews(Type type)
 {
    switch (type)
    {
-   case Type::XeSSFG: return DebugViews{Settings::Core::FG_XESS_FG_DEBUG_VIEW, XESS_FG_DEBUG_VIEW_LABELS, XESS_FG_DEBUG_VIEWS};
-   case Type::DlssG: return DebugViews{Settings::Core::FG_DLSS_G_DEBUG_VIEW, DLSS_G_DEBUG_VIEW_LABELS, DLSS_G_DEBUG_VIEWS};
-   case Type::FsrFg: return DebugViews{Settings::Core::FG_FSR_FG_DEBUG_VIEW, FSR_FG_DEBUG_VIEW_LABELS, FSR_FG_DEBUG_VIEWS};
+   case Type::XeSSFG: return DebugViews{Effects::FG::Keys::FG_XESS_FG_DEBUG_VIEW, XESS_FG_DEBUG_VIEW_LABELS, XESS_FG_DEBUG_VIEWS};
+   case Type::DlssG: return DebugViews{Effects::FG::Keys::FG_DLSS_G_DEBUG_VIEW, DLSS_G_DEBUG_VIEW_LABELS, DLSS_G_DEBUG_VIEWS};
+   case Type::FsrFg: return DebugViews{Effects::FG::Keys::FG_FSR_FG_DEBUG_VIEW, FSR_FG_DEBUG_VIEW_LABELS, FSR_FG_DEBUG_VIEWS};
    case Type::Count: break;
    }
    return std::nullopt;
@@ -71,7 +73,7 @@ std::optional<int32_t> switch_error;
 std::optional<Capabilities> GetActiveCapabilities()
 {
    const RuntimeInfo info = GetRuntimeInfo();
-   return info.active_type ? std::optional(info.capabilities) : std::nullopt;
+   return info.active_provider ? std::optional(info.capabilities) : std::nullopt;
 }
 
 // The backends in this build
@@ -108,8 +110,8 @@ constexpr bool IsBuilt(Type type)
 std::optional<Type> GetScRgbBlocker()
 {
    // A running backend keeps the swapchain until the next start, whatever the user picks meanwhile
-   if (const RuntimeInfo info = GetRuntimeInfo(); info.active_type)
-      return info.capabilities.supports_scrgb ? std::nullopt : info.active_type;
+   if (const RuntimeInfo info = GetRuntimeInfo(); info.active_provider)
+      return info.capabilities.supports_scrgb ? std::nullopt : info.active_provider;
    if (!IsSelected())
       return std::nullopt;
    for (const Type type : GetCandidates(GetProvider(), 0))
@@ -130,9 +132,9 @@ std::optional<std::string> GetOffReason()
 std::optional<std::string> GetMultiplierReason(uint32_t generated_frames)
 {
    const RuntimeInfo info = GetRuntimeInfo();
-   if (!info.active_type || info.capabilities.max_generated_frames >= generated_frames)
+   if (!info.active_provider || info.capabilities.max_generated_frames >= generated_frames)
       return std::nullopt;
-   return std::format("{} does up to {}x on this GPU", GetTypeName(*info.active_type), info.capabilities.max_generated_frames + 1);
+   return std::format("{} does up to {}x on this GPU", GetTypeName(*info.active_provider), info.capabilities.max_generated_frames + 1);
 }
 
 std::optional<std::string> GetLowLatencyOffReason()
@@ -140,7 +142,7 @@ std::optional<std::string> GetLowLatencyOffReason()
    if (auto reason = GetOffReason())
       return reason;
    const RuntimeInfo info = GetRuntimeInfo();
-   if (info.active_type == Type::FsrFg || (!info.active_type && GetProvider() == Provider::FsrFg))
+   if (info.active_provider == Type::FsrFg || (!info.active_provider && GetProvider() == Provider::FsrFg))
       return "FSR FG has no low latency mode";
    return std::nullopt;
 }
@@ -159,7 +161,7 @@ std::optional<std::string> GetScRgbOutputReason()
 // A provider whose backends can't present the scRGB output picked (frame generation wins when both come from the file)
 std::optional<std::string> GetScRgbProviderReason(Provider provider)
 {
-   if (Settings::Get(Settings::Core::OUTPUT_MODE).value != 2 || GetScRgbBlocker())
+   if (Settings::Get(Display::Keys::OUTPUT_MODE).value != 2 || GetScRgbBlocker())
       return std::nullopt;
    for (const Type type : GetCandidates(provider, 0))
       if (IsBuilt(type))
@@ -168,27 +170,27 @@ std::optional<std::string> GetScRgbProviderReason(Provider provider)
 }
 
 constexpr std::array RULES = {
-   Settings::Compatibility::Rule{.id = "fg.multiplier-off", .setting = Settings::Core::FG_MULTIPLIER.key, .check = &GetOffReason},
-   Settings::Compatibility::Rule{.id = "fg.low-latency-off", .setting = Settings::Core::FG_LOW_LATENCY.key, .check = &GetLowLatencyOffReason},
+   Settings::Compatibility::Rule{.id = "fg.multiplier-off", .setting = Effects::FG::Keys::FG_MULTIPLIER.key, .check = &GetOffReason},
+   Settings::Compatibility::Rule{.id = "fg.low-latency-off", .setting = Effects::FG::Keys::FG_LOW_LATENCY.key, .check = &GetLowLatencyOffReason},
    Settings::Compatibility::Rule{
-      .id = "fg.multiplier-3x", .setting = Settings::Core::FG_MULTIPLIER.key, .option = 1, .check = [] { return GetMultiplierReason(2); }},
+      .id = "fg.multiplier-3x", .setting = Effects::FG::Keys::FG_MULTIPLIER.key, .option = 1, .check = [] { return GetMultiplierReason(2); }},
    Settings::Compatibility::Rule{
-      .id = "fg.multiplier-4x", .setting = Settings::Core::FG_MULTIPLIER.key, .option = 2, .check = [] { return GetMultiplierReason(3); }},
-   Settings::Compatibility::Rule{.id = "fg.scrgb-output", .setting = Settings::Core::OUTPUT_MODE.key, .option = 2, .check = &GetScRgbOutputReason, .fallback = 1},
+      .id = "fg.multiplier-4x", .setting = Effects::FG::Keys::FG_MULTIPLIER.key, .option = 2, .check = [] { return GetMultiplierReason(3); }},
+   Settings::Compatibility::Rule{.id = "fg.scrgb-output", .setting = Display::Keys::OUTPUT_MODE.key, .option = 2, .check = &GetScRgbOutputReason, .fallback = 1},
    Settings::Compatibility::Rule{.id = "fg.xess-fg-scrgb",
-      .setting = Settings::Core::FG_TYPE.key,
+      .setting = Effects::FG::Keys::FG_PROVIDER.key,
       .option = int32_t(Provider::XeSSFG),
       .check = [] { return GetScRgbProviderReason(Provider::XeSSFG); }},
    Settings::Compatibility::Rule{.id = "fg.dlss-g-scrgb",
-      .setting = Settings::Core::FG_TYPE.key,
+      .setting = Effects::FG::Keys::FG_PROVIDER.key,
       .option = int32_t(Provider::DlssG),
       .check = [] { return GetScRgbProviderReason(Provider::DlssG); }},
    Settings::Compatibility::Rule{.id = "fg.fsr-fg-scrgb",
-      .setting = Settings::Core::FG_TYPE.key,
+      .setting = Effects::FG::Keys::FG_PROVIDER.key,
       .option = int32_t(Provider::FsrFg),
       .check = [] { return GetScRgbProviderReason(Provider::FsrFg); }},
    Settings::Compatibility::Rule{.id = "fg.auto-scrgb",
-      .setting = Settings::Core::FG_TYPE.key,
+      .setting = Effects::FG::Keys::FG_PROVIDER.key,
       .option = int32_t(Provider::Auto),
       .check = [] { return GetScRgbProviderReason(Provider::Auto); }},
 };
@@ -202,13 +204,13 @@ bool ProviderNeedsRestart(const Settings::Setting& setting)
    // Off stops generation at once
    if (info.live_switch_supported || info.deferred_to_native_fg || info.provider == Provider::Off)
       return false;
-   return !info.active_type || !std::ranges::contains(GetCandidates(info.provider, 0), *info.active_type);
+   return !info.active_provider || !std::ranges::contains(GetCandidates(info.provider, 0), *info.active_provider);
 }
 
 constexpr std::array SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::FG_TYPE.key,
-      .label = "Frame Generation",
+      .key = Effects::FG::Keys::FG_PROVIDER.key,
+      .label = "Frame Generation Provider",
       .tooltip = "Luma's frame generation. Off stops it at once. Mirror swapchains in a window or borderless can turn it on and switch providers during play (DX11 games present through a DX12 swapchain only while it's on).",
       .category = "Frame Generation",
       .default_value = Settings::EnumIndex{0},
@@ -217,7 +219,7 @@ constexpr std::array SETTINGS = {
       .is_visible = &IsNeeded,
    },
    Settings::Setting{
-      .key = Settings::Core::FG_MULTIPLIER.key,
+      .key = Effects::FG::Keys::FG_MULTIPLIER.key,
       .label = "Frame Multiplier",
       .tooltip = "Frames on screen per rendered frame.",
       .category = "Frame Generation",
@@ -230,7 +232,7 @@ constexpr std::array SETTINGS = {
       },
    },
    Settings::Setting{
-      .key = Settings::Core::FG_LOW_LATENCY.key,
+      .key = Effects::FG::Keys::FG_LOW_LATENCY.key,
       .label = "Low Latency",
       .tooltip = "NVIDIA Reflex or Intel XeLL, whichever the provider uses. On while generating, whatever this says.",
       .category = "Frame Generation",
@@ -239,27 +241,27 @@ constexpr std::array SETTINGS = {
       .is_visible = &IsNeeded,
    },
    Settings::Setting{
-      .key = Settings::Core::FG_XESS_FG_DEBUG_VIEW.key,
+      .key = Effects::FG::Keys::FG_XESS_FG_DEBUG_VIEW.key,
       .label = "XeSS-FG Debug View",
       .tooltip = "XeSS-FG's debug features: only its interpolated frames, a mark on them, or the frames whose interpolation failed.",
       .category = "Frame Generation",
       .visibility = Settings::Visibility::Development,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = XESS_FG_DEBUG_VIEW_LABELS,
-      .is_visible = []() { return IsNeeded() && GetRuntimeInfo().active_type == Type::XeSSFG; },
+      .is_visible = []() { return IsNeeded() && GetRuntimeInfo().active_provider == Type::XeSSFG; },
    },
    Settings::Setting{
-      .key = Settings::Core::FG_DLSS_G_DEBUG_VIEW.key,
+      .key = Effects::FG::Keys::FG_DLSS_G_DEBUG_VIEW.key,
       .label = "DLSS-G Debug View",
       .tooltip = "DLSS-G's debug feature: only its interpolated frames are presented.",
       .category = "Frame Generation",
       .visibility = Settings::Visibility::Development,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = DLSS_G_DEBUG_VIEW_LABELS,
-      .is_visible = []() { return IsNeeded() && GetRuntimeInfo().active_type == Type::DlssG; },
+      .is_visible = []() { return IsNeeded() && GetRuntimeInfo().active_provider == Type::DlssG; },
    },
    Settings::Setting{
-      .key = Settings::Core::FG_FSR_FG_DEBUG_VIEW.key,
+      .key = Effects::FG::Keys::FG_FSR_FG_DEBUG_VIEW.key,
       .label = "FSR FG Debug View",
       .tooltip = "FSR FG's debug features: only its interpolated frames, its debug view (motion, disocclusion and inputs), or lines "
                  "drawn on the generated frames for tearing, resets and frame pacing.",
@@ -267,7 +269,7 @@ constexpr std::array SETTINGS = {
       .visibility = Settings::Visibility::Development,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = FSR_FG_DEBUG_VIEW_LABELS,
-      .is_visible = []() { return IsNeeded() && GetRuntimeInfo().active_type == Type::FsrFg; },
+      .is_visible = []() { return IsNeeded() && GetRuntimeInfo().active_provider == Type::FsrFg; },
    },
 };
 
@@ -343,20 +345,20 @@ bool ShouldGenerate()
 
 Provider GetProvider()
 {
-   const uint32_t value = Settings::Get(Settings::Core::FG_TYPE).value;
+   const uint32_t value = Settings::Get(Effects::FG::Keys::FG_PROVIDER).value;
    return value < uint32_t(Provider::Count) ? Provider(value) : Provider::Off;
 }
 
 uint32_t GetRequestedGeneratedFrames()
 {
-   const uint32_t requested = std::clamp(Settings::Get(Settings::Core::FG_MULTIPLIER).value + 1u, 1u, 3u);
+   const uint32_t requested = std::clamp(Settings::Get(Effects::FG::Keys::FG_MULTIPLIER).value + 1u, 1u, 3u);
    const std::optional<Capabilities> capabilities = GetActiveCapabilities();
    return capabilities ? ClampGeneratedFrames(requested, *capabilities) : requested;
 }
 
 LowLatencyMode GetLowLatencyMode()
 {
-   const uint32_t value = Settings::Get(Settings::Core::FG_LOW_LATENCY).value;
+   const uint32_t value = Settings::Get(Effects::FG::Keys::FG_LOW_LATENCY).value;
    return value < uint32_t(LowLatencyMode::Count) ? LowLatencyMode(value) : LowLatencyMode::Off;
 }
 

@@ -1,4 +1,5 @@
 #include "Compatibility/CompatibilityModule.hpp"
+#include "Compatibility/CompatibilityKeys.hpp"
 
 #include <array>
 #include <atomic>
@@ -21,7 +22,7 @@ constexpr std::array<std::string_view, 3> FORCE_HDR_LABELS = {"Game Default", "F
 
 constexpr std::array SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::COMPATIBILITY_MIRROR_RESOURCES.key,
+      .key = Compatibility::Keys::COMPATIBILITY_MIRROR_RESOURCES.key,
       .label = "Mirror Resources for Game SR and FG",
       .tooltip = "Substitute Luma's upgraded mirrors for resources passed to game-shipped DLSS, FSR, XeSS, and Streamline.",
       .category = "Compatibility",
@@ -29,7 +30,7 @@ constexpr std::array SETTINGS = {
       .default_value = true,
    },
    Settings::Setting{
-      .key = Settings::Core::COMPATIBILITY_FORCE_HDR.key,
+      .key = Compatibility::Keys::COMPATIBILITY_FORCE_HDR.key,
       .label = "Force Native SR HDR Flag",
       .tooltip = "Override the HDR input flag passed to game-shipped SR (DLSS, FSR, XeSS). Game Default uses the mod's option.",
       .category = "Compatibility",
@@ -115,14 +116,14 @@ bool ShouldMirrorResources()
 {
    if (!Settings::IsEnabled() || !options.mirror_resources)
       return false;
-   return Settings::Get(Settings::Core::COMPATIBILITY_MIRROR_RESOURCES);
+   return Settings::Get(Compatibility::Keys::COMPATIBILITY_MIRROR_RESOURCES);
 }
 
 std::optional<bool> GetForceHdr()
 {
    if (!Settings::IsEnabled())
       return std::nullopt;
-   const uint32_t setting = Settings::Get(Settings::Core::COMPATIBILITY_FORCE_HDR).value;
+   const uint32_t setting = Settings::Get(Compatibility::Keys::COMPATIBILITY_FORCE_HDR).value;
    if (setting == 1)
       return false;
    if (setting == 2)

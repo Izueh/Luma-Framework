@@ -168,7 +168,7 @@ struct PatchesInfo
 
 struct JobsInfo
 {
-   uint32_t threads = 0; // The most that run at once (Luma.Advanced.WorkerThreads)
+   uint32_t threads = 0; // The most that run at once (Luma.System.WorkerThreads)
    uint32_t running = 0;
    uint32_t queued = 0;
 };

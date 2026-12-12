@@ -5,6 +5,7 @@
  */
 
 #include "UI/OverlayInput.hpp"
+#include "UI/UIKeys.hpp"
 
 #include <array>
 #include <atomic>
@@ -28,7 +29,7 @@ namespace Input {
 namespace {
 constexpr std::array SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::OVERLAY_KEY.key,
+      .key = UI::Keys::OVERLAY_KEY.key,
       .label = "Overlay key",
       .tooltip = "Opens and closes this overlay",
       .category = "Overlay",
@@ -59,7 +60,7 @@ bool IsInputMessage(UINT message)
 
 void OnSettingChanged(const Settings::Setting& setting, const Settings::Value& value)
 {
-   if (setting.key != Settings::Core::OVERLAY_KEY.key)
+   if (setting.key != UI::Keys::OVERLAY_KEY.key)
       return;
    if (const Settings::Key* key = std::get_if<Settings::Key>(&value); key && key->code > 0 && key->code < 255)
       toggle_key = key->code;
@@ -212,7 +213,7 @@ void Initialize()
    Settings::Register(SETTINGS, Settings::Kind::Luma);
    Settings::AddChangeListener(&OnSettingChanged);
    Hooks::Input::SetMessageHandler(&HandleMessage);
-   toggle_key = Settings::Get(Settings::Core::OVERLAY_KEY).code;
+   toggle_key = Settings::Get(UI::Keys::OVERLAY_KEY).code;
 }
 
 void Attach(HWND window)
@@ -236,7 +237,6 @@ void CaptureKey()
    capturing = true;
 }
 
-
 bool IsCapturingKey()
 {
    return capturing;
@@ -246,7 +246,6 @@ uint32_t TakeCapturedKey()
 {
    return capturing ? 0 : captured_key.exchange(0);
 }
-
 
 std::string GetKeyName(uint32_t virtual_key)
 {

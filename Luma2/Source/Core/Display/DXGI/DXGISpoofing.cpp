@@ -1,4 +1,5 @@
 #include "Display/DXGI/DXGISpoofing.hpp"
+#include "Display/DisplayKeys.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,7 +16,7 @@ namespace DXGI {
 namespace {
 constexpr std::array SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::SPOOF_SDR_DISPLAY.key,
+      .key = Display::Keys::SPOOF_SDR_DISPLAY.key,
       .label = "Spoof SDR Display",
       .tooltip = "Tells the game the display is SDR and does not support HDR color spaces, so games that force HDR on without an in-game toggle take their SDR path.",
       .category = "Swapchain",
@@ -51,7 +52,7 @@ void Register()
 
 void SpoofOutputDesc(DXGI_OUTPUT_DESC1& desc)
 {
-   if (!Settings::Get(Settings::Core::SPOOF_SDR_DISPLAY) || !IsHdrColorSpace(desc.ColorSpace))
+   if (!Settings::Get(Display::Keys::SPOOF_SDR_DISPLAY) || !IsHdrColorSpace(desc.ColorSpace))
       return;
    desc.ColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
    desc.BitsPerColor = std::min(desc.BitsPerColor, 8u);
@@ -61,7 +62,7 @@ void SpoofOutputDesc(DXGI_OUTPUT_DESC1& desc)
 
 void SpoofColorSpaceSupport(DXGI_COLOR_SPACE_TYPE color_space, UINT& support)
 {
-   if (Settings::Get(Settings::Core::SPOOF_SDR_DISPLAY) && IsHdrColorSpace(color_space))
+   if (Settings::Get(Display::Keys::SPOOF_SDR_DISPLAY) && IsHdrColorSpace(color_space))
       support = 0;
 }
 } // namespace DXGI

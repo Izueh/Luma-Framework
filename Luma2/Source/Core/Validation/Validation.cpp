@@ -1,4 +1,5 @@
 #include "Validation/Validation.hpp"
+#include "Validation/ValidationKeys.hpp"
 
 #include <array>
 #include <atomic>
@@ -17,7 +18,7 @@ namespace {
 #if DEVELOPMENT
 const std::array SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::DEBUG_LAYER.key,
+      .key = Validation::Keys::DEBUG_LAYER.key,
       .label = "Debug Layer",
       .tooltip = "D3D11/D3D12: enables the API debug layer and logs validation messages to Luma.log (requires Windows Graphics Tools).",
       .category = "Validation",
@@ -27,7 +28,7 @@ const std::array SETTINGS = {
       .is_visible = [] { return Game::Registry::HasSupportedApi({Api::D3D11, Api::D3D12}); },
    },
    Settings::Setting{
-      .key = Settings::Core::GPU_VALIDATION.key,
+      .key = Validation::Keys::GPU_VALIDATION.key,
       .label = "GPU Validation",
       .tooltip = "D3D12: enables the debug layer with GPU-based validation (slow; for finding GPU errors with Luma's changes).",
       .category = "Validation",
@@ -37,7 +38,7 @@ const std::array SETTINGS = {
       .is_visible = [] { return Game::Registry::HasSupportedApi({Api::D3D12}); },
    },
    Settings::Setting{
-      .key = Settings::Core::DRED.key,
+      .key = Validation::Keys::DRED.key,
       .label = "Device Removed Data",
       .tooltip = "D3D12: records what the GPU was running (DRED breadcrumbs and page faults) and logs it when the device is lost. Cheap, and "
                  "without the debug layer, which can hide a hang that depends on timing.",
@@ -63,7 +64,7 @@ void Register()
 bool WantsDebugLayer()
 {
 #if DEVELOPMENT
-   return DEBUG_LAYER || (Settings::Find(Settings::Core::DEBUG_LAYER.key) && Settings::Get(Settings::Core::DEBUG_LAYER));
+   return DEBUG_LAYER || (Settings::Find(Validation::Keys::DEBUG_LAYER.key) && Settings::Get(Validation::Keys::DEBUG_LAYER));
 #else
    return DEBUG_LAYER;
 #endif
@@ -72,7 +73,7 @@ bool WantsDebugLayer()
 bool WantsGpuValidation()
 {
 #if DEVELOPMENT
-   return GPU_VALIDATION || (Settings::Find(Settings::Core::GPU_VALIDATION.key) && Settings::Get(Settings::Core::GPU_VALIDATION));
+   return GPU_VALIDATION || (Settings::Find(Validation::Keys::GPU_VALIDATION.key) && Settings::Get(Validation::Keys::GPU_VALIDATION));
 #else
    return GPU_VALIDATION;
 #endif
@@ -81,7 +82,7 @@ bool WantsGpuValidation()
 bool WantsDred()
 {
 #if DEVELOPMENT
-   return Settings::Find(Settings::Core::DRED.key) && Settings::Get(Settings::Core::DRED);
+   return Settings::Find(Validation::Keys::DRED.key) && Settings::Get(Validation::Keys::DRED);
 #else
    return false;
 #endif

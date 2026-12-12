@@ -1,4 +1,5 @@
 #include "Shaders/ShadersModule.hpp"
+#include "Shaders/ShaderKeys.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -582,8 +583,8 @@ void OnSettingChanged(const Settings::Setting& setting, const Settings::Value& v
    if (!started)
       return;
    const bool is_define = std::holds_alternative<Settings::Sources::Define>(setting.source);
-   const bool compile_on = setting.key == Settings::Core::AUTO_COMPILE.key && std::get<bool>(value);
-   if ((is_define && Settings::Get(Settings::Core::AUTO_COMPILE)) || (compile_on && Defines::NeedsCompile()))
+   const bool compile_on = setting.key == Shaders::Keys::AUTO_COMPILE.key && std::get<bool>(value);
+   if ((is_define && Settings::Get(Shaders::Keys::AUTO_COMPILE)) || (compile_on && Defines::NeedsCompile()))
       Reload();
 }
 } // namespace

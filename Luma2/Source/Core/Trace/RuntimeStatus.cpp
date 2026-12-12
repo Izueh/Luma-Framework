@@ -145,7 +145,7 @@ FgInfo GetFrameGenerationInfo()
       .enabled = info.enabled,
       .deferred_to_native_fg = info.deferred_to_native_fg,
       .using_d3d12_proxy = info.using_d3d12_proxy,
-      .active_type = info.active_type ? std::string(Effects::FG::GetTypeName(*info.active_type)) : "None",
+      .active_type = info.active_provider ? std::string(Effects::FG::GetTypeName(*info.active_provider)) : "None",
       .version = info.capabilities.version,
       .active_low_latency = info.active_low_latency ? std::string(Effects::FG::GetLowLatencyName(*info.active_low_latency)) : "None",
       .generating = info.generating,
@@ -208,7 +208,7 @@ Status GetStatus(bool overlay_open)
       .present_overlay = present.overlay};
    status.reshade = {Compatibility::ReShade::DescribeLoadState(), Compatibility::ReShade::DescribeBridge(), Compatibility::ReShade::DescribeMirrorSwapchainView()};
 
-   for (const Api api : {Api::D3D11, Api::D3D12, Api::Vulkan})
+   for (const Api api : ALL_APIS)
    {
       if (Game::Registry::GetSupportedApis().Has(api))
          status.supported_apis.emplace_back(GetName(api));
@@ -281,7 +281,7 @@ Status GetStatus(bool overlay_open)
    const Effects::SR::RuntimeInfo sr_info = Effects::SR::GetRuntimeInfo();
    status.sr = {
       .enabled = sr_info.enabled,
-      .active_type = std::string(Effects::SR::GetTypeName(sr_info.active_type)),
+      .active_type = std::string(Effects::SR::GetTypeName(sr_info.active_provider)),
       .drew_this_frame = sr_info.drew_this_frame,
       .render_width = sr_info.last_draw.render_width ? sr_info.last_draw.render_width : sr_info.settings.render_width,
       .render_height = sr_info.last_draw.render_height ? sr_info.last_draw.render_height : sr_info.settings.render_height,

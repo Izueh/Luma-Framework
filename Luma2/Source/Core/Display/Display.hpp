@@ -42,7 +42,7 @@ struct Options
    Mode mode = Mode::Mirror;
    // What HDR presents as unless the user picks
    OutputMode hdr_output = OutputMode::Hdr10;
-   // What Auto follows (Luma.Development.Swapchain.AutoSource overrides it in Development builds)
+   // What Auto follows (Development.Swapchain.AutoSource overrides it in Development builds)
    AutoSource auto_source = AutoSource::Display;
    // The game's exclusive fullscreen becomes a borderless window
    bool borderless = true;

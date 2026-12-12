@@ -1,4 +1,6 @@
 #include "UI/Overlay.hpp"
+#include "Display/DisplayKeys.hpp"
+#include "UI/UIKeys.hpp"
 
 #include <array>
 #include <atomic>
@@ -32,6 +34,9 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd, UINT mes
 namespace Luma {
 namespace UI {
 namespace {
+constexpr std::string_view LAYOUT_TABLE[] = {"Luma", "Overlay", "Layout"};
+constexpr Settings::Placement LAYOUT{LAYOUT_TABLE, "ImGui"};
+
 struct Window
 {
    HWND hwnd = nullptr;
@@ -41,7 +46,7 @@ struct Window
 
 constexpr std::array SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::OVERLAY_FONT_SIZE.key,
+      .key = UI::Keys::OVERLAY_FONT_SIZE.key,
       .label = "Font size",
       .tooltip = "Of this overlay, before the display's scaling",
       .category = "Overlay",
@@ -50,7 +55,7 @@ constexpr std::array SETTINGS = {
       .format = "%.0f px",
    },
    Settings::Setting{
-      .key = Settings::Core::OVERLAY_OPACITY.key,
+      .key = UI::Keys::OVERLAY_OPACITY.key,
       .label = "Background opacity",
       .tooltip = "Of this overlay's window: lower lets the game show through",
       .category = "Overlay",
@@ -60,7 +65,7 @@ constexpr std::array SETTINGS = {
       .live = true,
    },
    Settings::Setting{
-      .key = Settings::Core::OVERLAY_HDR_PAPER_WHITE.key,
+      .key = UI::Keys::OVERLAY_HDR_PAPER_WHITE.key,
       .label = "HDR brightness",
       .tooltip = "This overlay's white on an HDR swapchain, in nits. 203 is BT.2408's reference white.",
       .category = "Overlay",
@@ -70,7 +75,7 @@ constexpr std::array SETTINGS = {
       .live = true,
    },
    Settings::Setting{
-      .key = Settings::Core::OVERLAY_DETACHED.key,
+      .key = UI::Keys::OVERLAY_DETACHED.key,
       .label = "Detached window",
       .tooltip = "Runs the overlay in its own standalone OS window (e.g. on a second monitor) without blocking gameplay input.",
       .category = "Overlay",
@@ -84,9 +89,9 @@ constexpr std::array SETTINGS = {
 
 constexpr std::array RULES = {
    Settings::Compatibility::Rule{.id = "overlay.detached-exclusive",
-      .setting = Settings::Core::OVERLAY_DETACHED.key,
+      .setting = UI::Keys::OVERLAY_DETACHED.key,
       .check = []() -> std::optional<std::string> {
-         if (Settings::Get(Settings::Core::SWAPCHAIN_FULLSCREEN).value != 1)
+         if (Settings::Get(Display::Keys::SWAPCHAIN_FULLSCREEN).value != 1)
             return std::nullopt;
          return "Needs a window or borderless fullscreen (Swapchain > Fullscreen)";
       }},
@@ -170,7 +175,7 @@ void SaveLayout()
 {
    size_t size = 0;
    const char* ini = ImGui::SaveIniSettingsToMemory(&size);
-   Settings::Storage::SetOverlayLayout(ini && size ? std::string_view(ini, size) : std::string_view());
+   Settings::Storage::WriteString(LAYOUT, ini && size ? std::string_view(ini, size) : std::string_view());
    ImGui::GetIO().WantSaveIniSettings = false;
    settings_changed = true;
 }
@@ -211,7 +216,7 @@ bool AttachWindow(HWND hwnd, bool detached)
       // Avoid coupling detached windows to the game window's thread through an owner HWND.
       io.ConfigViewportsNoDefaultParent = true;
    }
-   if (const std::string layout = Settings::Storage::GetOverlayLayout(); !layout.empty())
+   if (const std::string layout = Settings::Storage::ReadString(LAYOUT); !layout.empty())
       ImGui::LoadIniSettingsFromMemory(layout.data(), layout.size());
    Fonts::Load();
    ImGui_ImplWin32_Init(hwnd);
@@ -262,7 +267,7 @@ void BuildFrame(Extent extent, Api api, DeviceData* device_data)
    const float dpi_scale = (window->detached && last_detached_hwnd && IsWindow(last_detached_hwnd))
       ? ImGui_ImplWin32_GetDpiScaleForHwnd(last_detached_hwnd)
       : window->dpi_scale;
-   Style::Apply(Settings::Get(Settings::Core::OVERLAY_FONT_SIZE), dpi_scale, Settings::Get(Settings::Core::OVERLAY_OPACITY) / 100.f);
+   Style::Apply(Settings::Get(UI::Keys::OVERLAY_FONT_SIZE), dpi_scale, Settings::Get(UI::Keys::OVERLAY_OPACITY) / 100.f);
    ImGui::NewFrame();
    if (open)
       DrawWindow(api, device_data);
@@ -392,7 +397,7 @@ void SetOpen(bool value)
 void ResetLayout()
 {
    std::scoped_lock lock(mutex);
-   Settings::Storage::SetOverlayLayout({});
+   Settings::Storage::WriteString(LAYOUT, {});
    if (window && ImGui::GetCurrentContext())
    {
       ImGui::ClearIniSettings();

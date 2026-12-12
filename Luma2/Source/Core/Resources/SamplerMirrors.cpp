@@ -1,4 +1,5 @@
 #include "Resources/SamplerMirrors.hpp"
+#include "Resources/ResourceKeys.hpp"
 
 #include <algorithm>
 #include <array>
@@ -37,7 +38,7 @@ DeviceBias* FindBias(Device device)
 
 constexpr std::array SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::SAMPLERS.key,
+      .key = Resources::Keys::SAMPLERS.key,
       .label = "Sampler Upgrades",
       .tooltip = "Luma's 16x anisotropic copies of the game's anisotropic samplers, with the LOD bias super resolution needs, in place of the game's.",
       .category = "Resources",
@@ -49,7 +50,7 @@ constexpr std::array SETTINGS = {
 
 constexpr std::array DEVELOPMENT_SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::SAMPLERS_CUSTOM_BIAS.key,
+      .key = Resources::Keys::SAMPLERS_CUSTOM_BIAS.key,
       .label = "Custom Sampler LOD Bias",
       .tooltip = "Replaces the LOD bias offset set by super resolution.",
       .category = "Resources",
@@ -58,7 +59,7 @@ constexpr std::array DEVELOPMENT_SETTINGS = {
       .is_visible = [] { return Game::Registry::HasSupportedApi({Api::D3D11, Api::D3D12}) && IsNeeded(); },
    },
    Settings::Setting{
-      .key = Settings::Core::SAMPLERS_BIAS.key,
+      .key = Resources::Keys::SAMPLERS_BIAS.key,
       .label = "Sampler LOD Bias Offset",
       .tooltip = "Added to the upgraded samplers' LOD bias while Custom Sampler LOD Bias is on. Negative sharpens.",
       .category = "Resources",
@@ -93,14 +94,14 @@ void Register()
    Settings::Register(DEVELOPMENT_SETTINGS, Settings::Kind::Development);
 #endif
    Settings::AddChangeListener([](const Settings::Setting& setting, const Settings::Value& value) {
-      if (setting.key == Settings::Core::SAMPLERS.key)
+      if (setting.key == Resources::Keys::SAMPLERS.key)
          swapping = std::get<bool>(value);
-      else if (setting.key == Settings::Core::SAMPLERS_CUSTOM_BIAS.key)
+      else if (setting.key == Resources::Keys::SAMPLERS_CUSTOM_BIAS.key)
       {
          custom_bias = std::get<bool>(value);
          Bump();
       }
-      else if (setting.key == Settings::Core::SAMPLERS_BIAS.key)
+      else if (setting.key == Resources::Keys::SAMPLERS_BIAS.key)
       {
          custom_offset = std::get<float>(value);
          Bump();

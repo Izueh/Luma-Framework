@@ -1,4 +1,9 @@
 #include "UI/OverlayWindow.hpp"
+#include "Display/DisplayKeys.hpp"
+#include "Effects/FrameGeneration/FrameGenerationKeys.hpp"
+#include "Effects/SuperResolution/SuperResolutionKeys.hpp"
+#include "Shaders/ShaderKeys.hpp"
+#include "UI/UIKeys.hpp"
 
 #include <algorithm>
 #include <array>
@@ -141,7 +146,7 @@ void DrawHeader(const Trace::OverlaySummary& summary)
 #if DEVELOPMENT
    ImGui::PushStyleColor(ImGuiCol_Text, detached ? Style::Colors::ACCENT : Style::Colors::TEXT_DIM);
    if (ImGui::Button(std::format("{}###HeaderDetach", detach_icon).c_str()))
-      Settings::Set(Settings::Core::OVERLAY_DETACHED, !detached);
+      Settings::Set(UI::Keys::OVERLAY_DETACHED, !detached);
    ImGui::PopStyleColor();
    Widgets::Tooltip(detached ? "Reattach overlay to the game window" : "Detach overlay into a separate OS window");
    ImGui::SameLine();
@@ -201,7 +206,7 @@ std::string GetIdleFgReason(const Effects::FG::RuntimeInfo& fg)
    if (!fg.enabled)
       return "Luma is off";
    if (!fg.output_supported)
-      return std::format("{} can't present this output mode's format (scRGB): pick HDR10", Effects::FG::GetTypeName(*fg.active_type));
+      return std::format("{} can't present this output mode's format (scRGB): pick HDR10", Effects::FG::GetTypeName(*fg.active_provider));
    if (!fg.has_depth || !fg.has_motion_vectors)
       return "This frame had no depth or motion vectors (menus, loading screens)";
    return "The provider skipped this frame";
@@ -237,21 +242,21 @@ std::vector<Widgets::StatusItem> GetRenderingItems()
 {
    std::vector<Widgets::StatusItem> items;
    const Effects::SR::RuntimeInfo sr = Effects::SR::GetRuntimeInfo();
-   if (sr.user_type != Effects::SR::UserType::None && sr.active_type != Effects::SR::Type::None)
+   if (sr.provider != Effects::SR::Provider::None && sr.active_provider != Effects::SR::Type::None)
    {
       const bool running = sr.drew_this_frame;
-      items.push_back({.text = std::string(Effects::SR::GetTypeName(sr.active_type)),
+      items.push_back({.text = std::string(Effects::SR::GetTypeName(sr.active_provider)),
          .tooltip = running ? "Super resolution ran on the last frame" : "Super resolution didn't run on the last frame (menus, loading screens)",
-         .chip = running ? GetChip(sr.active_type) : Widgets::Chip::Idle});
+         .chip = running ? GetChip(sr.active_provider) : Widgets::Chip::Idle});
    }
    const Effects::FG::RuntimeInfo fg = Effects::FG::GetRuntimeInfo();
    // Off hides it at once, though the backend's swapchain stays until the next start
-   if (fg.active_type && !fg.deferred_to_native_fg && fg.provider != Effects::FG::Provider::Off)
+   if (fg.active_provider && !fg.deferred_to_native_fg && fg.provider != Effects::FG::Provider::Off)
    {
-      const std::string name(Effects::FG::GetTypeName(*fg.active_type));
+      const std::string name(Effects::FG::GetTypeName(*fg.active_provider));
       items.push_back({.text = fg.generating ? std::format("{} {}x", name, fg.requested_multiplier) : name,
          .tooltip = fg.generating ? std::format("Generating at up to {}x", fg.requested_multiplier) : GetIdleFgReason(fg),
-         .chip = fg.generating ? GetChip(*fg.active_type) : Widgets::Chip::Idle});
+         .chip = fg.generating ? GetChip(*fg.active_provider) : Widgets::Chip::Idle});
    }
    const Trace::Performance::FramePacing pacing = Trace::Performance::GetFramePacing();
    if (pacing.native_fps <= 0.f)
@@ -294,9 +299,9 @@ void DrawFgState(const Effects::FG::RuntimeInfo& fg)
       return;
    }
    // The provider row's own Restart tag decides: only a change since launch that this swapchain can't apply live
-   const Settings::Setting* provider_setting = Settings::Find(Settings::Core::FG_TYPE.key);
+   const Settings::Setting* provider_setting = Settings::Find(Effects::FG::Keys::FG_PROVIDER.key);
    const bool restart_pending = provider_setting && Settings::IsRestartPending(*provider_setting);
-   if (!fg.active_type)
+   if (!fg.active_provider)
    {
       if (restart_pending)
          Widgets::Tag(std::format("{} Restart to start it", Icons::WARNING), Tone::Warning,
@@ -305,7 +310,7 @@ void DrawFgState(const Effects::FG::RuntimeInfo& fg)
          Widgets::Tag(std::format("{} Provider unavailable", Icons::WARNING), Tone::Warning, "See Luma.log for provider initialization results");
       return;
    }
-   const std::string name(Effects::FG::GetTypeName(*fg.active_type));
+   const std::string name(Effects::FG::GetTypeName(*fg.active_provider));
    if (restart_pending)
    {
       const std::optional<Effects::FG::Type> picked = GetPickedType(fg.provider);
@@ -323,24 +328,24 @@ void DrawFgState(const Effects::FG::RuntimeInfo& fg)
 
 void DrawD3D11SettingsRow(const Settings::Setting& setting)
 {
-   if (setting.key == Settings::Core::SR_TYPE.key)
+   if (setting.key == Effects::SR::Keys::SR_PROVIDER.key)
    {
+      using Effects::SR::Provider;
       using Effects::SR::Type;
-      using Effects::SR::UserType;
       const auto sr = Effects::SR::GetRuntimeInfo();
       const auto needs_interop = [&](Type type) { return type == Type::Fsr4 || (type == Type::XeSS && sr.backends[size_t(type)].requires_dx12_interop); };
-      std::array<std::string_view, size_t(UserType::Count)> labels;
+      std::array<std::string_view, size_t(Provider::Count)> labels;
       std::ranges::copy(setting.enum_labels, labels.begin());
-      labels[size_t(UserType::Fsr4)] = "FSR 4 (DX12 Interop)";
+      labels[size_t(Provider::Fsr4)] = "FSR 4 (DX12 Interop)";
       if (needs_interop(Type::XeSS))
-         labels[size_t(UserType::XeSS)] = "XeSS (DX12 Interop)";
-      if (needs_interop(Effects::SR::GetAutoType(sr.backends)))
-         labels[size_t(UserType::Auto)] = "Auto (DX12 Interop)";
+         labels[size_t(Provider::XeSS)] = "XeSS (DX12 Interop)";
+      if (needs_interop(Effects::SR::GetAutoProvider(sr.backends)))
+         labels[size_t(Provider::Auto)] = "Auto (DX12 Interop)";
       Settings::Setting display = setting;
       display.enum_labels = labels;
       Widgets::SettingRow(display);
    }
-   else if (setting.key == Settings::Core::FG_TYPE.key)
+   else if (setting.key == Effects::FG::Keys::FG_PROVIDER.key)
    {
       constexpr std::array<std::string_view, size_t(Effects::FG::Provider::Count)> labels = {
          "Off", "Auto (DX12 Interop)", "DLSS-G (DX12 Interop)", "XeSS-FG (DX12 Interop)", "FSR FG (DX12 Interop)"};
@@ -363,33 +368,33 @@ void DrawSection(const SettingsSection& section, std::optional<bool> force_open,
    if (section.role == SettingsSection::Role::Defines)
       DrawPendingCompile(section);
    if (section.title == "Display" && Display::DisplayMode::IsHdr() &&
-      Settings::Get(Settings::Core::PAPER_WHITE) > Settings::Get(Settings::Core::PEAK_WHITE))
+      Settings::Get(Display::Keys::PAPER_WHITE) > Settings::Get(Display::Keys::PEAK_WHITE))
    {
       if (Widgets::Banner(Tone::Warning, "Your Paper White setting is greater than your Peak White setting, the image will either look bad or broken.",
              "Reset Paper White", "Resets Paper White to its default value"))
-         Settings::Reset(Settings::Core::PAPER_WHITE.key);
+         Settings::Reset(Display::Keys::PAPER_WHITE.key);
    }
-   if (section.title == "Upscaling")
+   if (section.title == "Super Resolution")
    {
       const Effects::SR::RuntimeInfo sr = Effects::SR::GetRuntimeInfo();
-      if (sr.user_type != Effects::SR::UserType::None)
+      if (sr.provider != Effects::SR::Provider::None)
       {
-         if (sr.drew_this_frame && sr.active_type != Effects::SR::Type::None)
+         if (sr.drew_this_frame && sr.active_provider != Effects::SR::Type::None)
          {
             const std::string res = (sr.last_draw.render_width == sr.settings.output_width && sr.last_draw.render_height == sr.settings.output_height)
                ? std::format("{}x{}", sr.settings.output_width, sr.settings.output_height)
                : std::format("{}x{} -> {}x{}", sr.last_draw.render_width, sr.last_draw.render_height, sr.settings.output_width, sr.settings.output_height);
-            Widgets::Tag(std::format("{} {} Active ({})", Icons::SUCCESS, Effects::SR::GetTypeName(sr.active_type), res), Tone::Success,
+            Widgets::Tag(std::format("{} {} Active ({})", Icons::SUCCESS, Effects::SR::GetTypeName(sr.active_provider), res), Tone::Success,
                "Super Resolution ran on the last frame");
          }
-         else if (sr.active_type == Effects::SR::Type::None)
+         else if (sr.active_provider == Effects::SR::Type::None)
          {
             Widgets::Tag(std::format("{} Selected backend unavailable on this GPU", Icons::WARNING), Tone::Warning,
                "The selected upscaler is not supported on this hardware or its runtime DLL failed to initialize");
          }
          else
          {
-            Widgets::Tag(std::format("{} {} Ready (inactive in current scene)", Icons::WARNING, Effects::SR::GetTypeName(sr.active_type)), Tone::Warning,
+            Widgets::Tag(std::format("{} {} Ready (inactive in current scene)", Icons::WARNING, Effects::SR::GetTypeName(sr.active_provider)), Tone::Warning,
                "Super Resolution is initialized but did not draw on the last frame (e.g. menu or unsupported pass)");
          }
       }
@@ -869,9 +874,9 @@ std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab)
             defines.settings.push_back(&setting);
          else if (setting.kind == Settings::Kind::Luma)
          {
-            if (setting.key == Settings::Core::AUTO_COMPILE.key)
+            if (setting.key == Shaders::Keys::AUTO_COMPILE.key)
                defines.settings.insert(defines.settings.begin(), &setting);
-            else if (category != "Luma" && category != "Display" && category != "Overlay" && category != "Upscaling" && category != "Frame Generation" && category != "Resolution")
+            else if (category != "Luma" && category != "Display" && category != "Overlay" && category != "Super Resolution" && category != "Frame Generation" && category != "Unreal Engine")
                add(framework, category, Role::Settings, false, &setting);
          }
          else if (setting.kind == Settings::Kind::Development && is_framework_dev_category(category))
@@ -891,10 +896,10 @@ std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab)
    }
 
    // Luma.Enabled and Luma.EnabledKey live in the header bar, so there is no General category
-   SettingsSection upscaling = {"Upscaling", {}, Role::Settings, true};
+   SettingsSection super_resolution = {"Super Resolution", {}, Role::Settings, true};
    SettingsSection frame_generation = {"Frame Generation", {}, Role::Settings, true};
    SettingsSection display = {"Display", {}, Role::Settings, true};
-   SettingsSection resolution = {"Resolution", {}, Role::Settings, true};
+   SettingsSection resolution = {"Unreal Engine", {}, Role::Settings, true};
    std::vector<SettingsSection> game;
    SettingsSection recipes = {"Recipes", {}, Role::Game, true};
    Settings::ForEach([&](const Settings::Setting& setting, const Settings::Value&) {
@@ -912,17 +917,17 @@ std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab)
       }
       else if (setting.kind == Settings::Kind::Luma)
       {
-         if (category == "Upscaling")
-            upscaling.settings.push_back(&setting);
+         if (category == "Super Resolution")
+            super_resolution.settings.push_back(&setting);
          else if (category == "Frame Generation")
             frame_generation.settings.push_back(&setting);
          else if (category == "Display")
             display.settings.push_back(&setting);
-         else if (category == "Resolution")
+         else if (category == "Unreal Engine")
             resolution.settings.push_back(&setting);
       }
    });
-   append(upscaling);
+   append(super_resolution);
    append(frame_generation);
    append(display);
    append(resolution);

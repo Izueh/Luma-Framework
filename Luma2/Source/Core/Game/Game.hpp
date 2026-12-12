@@ -429,7 +429,7 @@ struct Options
    // Compatibility with SR and FG that ship with the game (Direct NGX, Streamline, native FSR, native XeSS / XeSS-FG)
    Compatibility::Options compatibility;
    GameDeviceDataType device_data;
-   // The default of the Luma.Advanced.SilentAsserts setting
+   // The default of the Luma.System.SilentAsserts setting
    Notifications::Options notifications;
    // Only these APIs are hooked: a device or swapchain of another is left to the game
    ApiSet supported_apis = {Api::D3D11, Api::D3D12};

@@ -1,4 +1,5 @@
 #include "Resources/ResourcePool.hpp"
+#include "Resources/ResourceKeys.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,16 +18,17 @@ Options g_options;
 std::atomic<bool> g_options_enabled{false};
 std::atomic<bool> g_active{true};
 
+constexpr std::array<std::string_view, 2> RESOURCE_TABLE = {"Luma", "Resources"};
+constexpr Settings::Setting RESOURCE_POOL_DESCRIPTOR = {
+   .label = "Resource Pool",
+   .tooltip = "Pools staging/dynamic buffers and streaming textures and defers resource destruction off the hot path to reduce streaming hitches.",
+   .category = "Resources",
+   .visibility = Settings::Visibility::Test,
+   .is_visible = [] { return IsSupported() && IsNeeded(); },
+};
+
 constexpr std::array SETTINGS = {
-   Settings::Setting{
-      .key = Settings::Core::RESOURCE_POOL.key,
-      .label = "Resource Pool",
-      .tooltip = "Pools staging/dynamic buffers and streaming textures and defers resource destruction off the hot path to reduce streaming hitches.",
-      .category = "Resources",
-      .visibility = Settings::Visibility::Test,
-      .default_value = true,
-      .is_visible = [] { return IsSupported() && IsNeeded(); },
-   },
+   Settings::WithSchema(Keys::RESOURCE_POOL, {RESOURCE_TABLE, "Pool"}, true, RESOURCE_POOL_DESCRIPTOR),
 };
 
 void AccumulateStats(Stats& dst, const Stats& src)
@@ -52,7 +54,7 @@ void Register()
 {
    Settings::Register(SETTINGS, Settings::Kind::Luma);
    Settings::AddChangeListener([](const Settings::Setting& setting, const Settings::Value& value) {
-      if (setting.key == Settings::Core::RESOURCE_POOL.key)
+      if (setting.key == Keys::RESOURCE_POOL.key)
          g_active.store(std::get<bool>(value), std::memory_order_relaxed);
    });
 }

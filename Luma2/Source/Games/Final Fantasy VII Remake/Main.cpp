@@ -1,4 +1,5 @@
 #include "Luma.hpp"
+#include "Display/DisplayKeys.hpp"
 #include "Engine/UE/ConsoleManager.hpp"
 #include "Engine/UE/Resolution.hpp"
 #include "EngineStalls.hpp"
@@ -1240,6 +1241,7 @@ const std::array SETTINGS = {
       .tooltip = "Spatially filters and reprojects screen-space reflections with scene motion before compositing. Always on in published "
                  "builds; off here, they're only filtered spatially.",
       .category = "Graphics",
+      .game_table = "Graphics",
       .visibility = Settings::Visibility::Test,
       .default_value = true,
       .source = Settings::Sources::Value{},
@@ -1250,6 +1252,7 @@ const std::array SETTINGS = {
       .label = "Bloom",
       .tooltip = "Bloom strength multiplier. Default is 50.",
       .category = "Post Processing",
+      .game_table = "PostProcessing",
       .default_value = 50.f,
       .range = Range{0.f, 100.f},
       .format = "%.0f",
@@ -1261,6 +1264,7 @@ const std::array SETTINGS = {
       .label = "Vignette",
       .tooltip = "Vignette strength multiplier. Default is 50.",
       .category = "Post Processing",
+      .game_table = "PostProcessing",
       .default_value = 50.f,
       .range = Range{0.f, 100.f},
       .format = "%.0f",
@@ -1272,6 +1276,7 @@ const std::array SETTINGS = {
       .label = "Film Grain",
       .tooltip = "Film grain strength multiplier. 0 is the vanilla look.",
       .category = "Post Processing",
+      .game_table = "PostProcessing",
       .default_value = 0.f,
       .range = Range{0.f, 100.f},
       .format = "%.0f",
@@ -1283,6 +1288,7 @@ const std::array SETTINGS = {
       .label = "Sharpness",
       .tooltip = "RCAS sharpening strength multiplier. 0 is the vanilla look.",
       .category = "Post Processing",
+      .game_table = "PostProcessing",
       .default_value = 33.f,
       .range = Range{0.f, 100.f},
       .format = "%.0f",
@@ -1295,6 +1301,7 @@ const std::array SETTINGS = {
       .label = "HDR Videos",
       .tooltip = "Enable or disable HDR video playback. Default is On.",
       .category = "Post Processing",
+      .game_table = "PostProcessing",
       .default_value = true,
       .source = Binding{&cb_luma_global_settings.GameSettings.custom_hdr_videos},
       .is_visible = &IsHdrMode,
@@ -1304,6 +1311,7 @@ const std::array SETTINGS = {
       .label = "Tone Map Type",
       .tooltip = "Tone mapping algorithm to use",
       .category = "Post Processing",
+      .game_table = "PostProcessing",
       .default_value = EnumIndex{1},
       .enum_labels = TONEMAP_TYPES,
       .source = Binding{&cb_luma_global_settings.GameSettings.tonemap_type},
@@ -1314,6 +1322,7 @@ const std::array SETTINGS = {
       .label = "Neighbour Zone Preloading",
       .tooltip = "Loads the zones beyond the ones the game already keeps around you, their State levels, and the NPCs the current story step can spawn, in the background and hidden, using the game's own zone adjacency. How far it reaches is decided once per area from the RAM available: the whole area when it fits, fewer zones otherwise, nothing when RAM is short. Removes traversal hitches.",
       .category = "Performance",
+      .game_table = "Performance",
       .visibility = Settings::Visibility::Test,
       .default_value = false,
       .source = Settings::Sources::Value{},
@@ -1323,6 +1332,7 @@ const std::array SETTINGS = {
       .label = "Preload Reach",
       .tooltip = "Diagnostic: cap neighbour preloading to Ring 1 or Rings 1-2 instead of the whole area, to compare RAM usage and traversal hitches.",
       .category = "Performance",
+      .game_table = "Performance",
       .visibility = Settings::Visibility::Test,
       .default_value = EnumIndex{3},
       .enum_labels = PRELOAD_REACH_MODES,
@@ -1333,6 +1343,7 @@ const std::array SETTINGS = {
       .label = "Pace Level Visibility",
       .tooltip = "Shows and hides streamed levels within one shared time budget per frame (the game's own streaming time limits) instead of letting each level take the whole limit. Spreads the work of a zone change over several frames.",
       .category = "Performance",
+      .game_table = "Performance",
       .visibility = Settings::Visibility::Test,
       .default_value = true,
       .source = Settings::Sources::Value{},
@@ -1342,6 +1353,7 @@ const std::array SETTINGS = {
       .label = "Skip Contended Upload Page Release",
       .tooltip = "Experimental: at the end of a frame the DX12 renderer releases one spare upload page, waiting on a lock that streaming threads hold while creating new pages (tens of ms). Skip the release for that frame instead of waiting.",
       .category = "Performance",
+      .game_table = "Performance",
       .visibility = Settings::Visibility::Test,
       .default_value = false,
       .source = Settings::Sources::Value{},
@@ -1352,6 +1364,7 @@ const std::array SETTINGS = {
       .label = "Preload Area",
       .tooltip = "Preloads the current area during loading screens to eliminate traversal stutter. Uses more system RAM (automatically RAM-guarded). Off uses resource pooling and visibility pacing only.",
       .category = "Performance",
+      .game_table = "Performance",
       .default_value = false,
       .source = Settings::Sources::Value{},
    },
@@ -1439,9 +1452,9 @@ void Luma::Game::Init()
    Settings::Register(SETTINGS);
    Settings::AddChangeListener(&OnGameSettingChanged);
    Settings::Compatibility::Register(RULES);
-   Settings::SetDefault(Settings::Core::PAPER_WHITE, 250.f);
-   Settings::SetDefault(Settings::Core::UI_PAPER_WHITE, 250.f);
-   Settings::SetDefault(Settings::Core::LINK_OS_WHITE_LEVEL, false);
+   Settings::SetDefault(Display::Keys::PAPER_WHITE, 250.f);
+   Settings::SetDefault(Display::Keys::UI_PAPER_WHITE, 250.f);
+   Settings::SetDefault(Display::Keys::LINK_OS_WHITE_LEVEL, false);
 
    SetOptions({
       .cbuffers = {

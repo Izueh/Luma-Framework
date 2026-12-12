@@ -12,7 +12,7 @@
 namespace Luma {
 namespace Effects {
 namespace FG {
-// The user's choice (Luma.FG.Type), in the order of its labels
+// The user's choice (Luma.FrameGeneration.Provider), in the order of its labels
 enum class Provider : uint8_t
 {
    Off,
@@ -136,7 +136,7 @@ struct FrameConstants
 struct RuntimeInfo
 {
    Provider provider = Provider::Off;
-   std::optional<Type> active_type;
+   std::optional<Type> active_provider;
    std::optional<LowLatencyType> active_low_latency;
    bool deferred_to_native_fg = false;
    bool using_d3d12_proxy = false;

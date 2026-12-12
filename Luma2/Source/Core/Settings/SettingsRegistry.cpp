@@ -19,6 +19,75 @@
 namespace Luma {
 namespace Settings {
 namespace {
+std::string_view WithoutPrefix(std::string_view key, std::string_view prefix)
+{
+   if (key.size() > prefix.size() + 1 && key.starts_with(prefix) && key[prefix.size()] == '.')
+      key.remove_prefix(prefix.size() + 1);
+   return key;
+}
+
+std::vector<std::string_view> SplitKey(std::string_view dotted)
+{
+   std::vector<std::string_view> parts;
+   while (!dotted.empty())
+   {
+      const size_t dot = dotted.find('.');
+      if (dot == std::string_view::npos)
+      {
+         parts.push_back(dotted);
+         break;
+      }
+      if (dot > 0)
+         parts.push_back(dotted.substr(0, dot));
+      dotted.remove_prefix(dot + 1);
+   }
+   return parts;
+}
+
+// Preserve literal recipe identities and define names, including embedded dots.
+std::vector<std::string> ResolvePath(const Setting& setting, Kind kind)
+{
+   std::vector<std::string> path;
+   if (setting.placement)
+   {
+      for (auto segment : setting.placement->tables)
+         path.emplace_back(segment);
+      path.emplace_back(setting.placement->leaf);
+      return path;
+   }
+
+   std::string_view key = setting.key;
+   switch (kind)
+   {
+   case Kind::Define:
+      if (const auto* define = std::get_if<Sources::Define>(&setting.source))
+         return {"Defines", std::string(define->name)};
+      return {"Defines", std::string(WithoutPrefix(key, "Defines"))};
+   case Kind::Recipe:
+      if (const auto* recipe = std::get_if<Sources::Recipe>(&setting.source))
+         return {"Recipes", std::string(recipe->identity), recipe->env.empty() ? "Enabled" : std::string(recipe->env)};
+      return {"Recipes", std::string(WithoutPrefix(key, "Recipes"))};
+   case Kind::Development:
+   case Kind::Luma:
+      // Some development controls appear alongside their provider in the normal settings tab.
+      if (key.starts_with("Development.") || key.starts_with("Luma."))
+         break;
+      path.emplace_back(kind == Kind::Development ? "Development" : "Luma");
+      break;
+   case Kind::Game:
+   {
+      const auto table = setting.game_table.empty() ? GetCategory(setting) : setting.game_table;
+      path.emplace_back("Game");
+      path.emplace_back(table);
+      key = WithoutPrefix(key, table);
+      break;
+   }
+   }
+   for (auto segment : SplitKey(key))
+      path.emplace_back(segment);
+   return path;
+}
+
 // Scalars (every type but strings fits in 32 bits) are atomics, readable from any thread. Strings are read under a lock.
 struct Entry
 {
@@ -27,7 +96,15 @@ struct Entry
    std::string text; // Under strings_mutex
    Value launch_value; // Presenting thread (written before any other reads it)
 
-   explicit Entry(const Setting& setting_) : setting(setting_) {}
+   // Views in the registered descriptor point into this fixed-address entry.
+   std::vector<std::string> path;
+   std::vector<std::string_view> tables;
+
+   Entry(const Setting& descriptor, std::vector<std::string> resolved) : setting(descriptor), path(std::move(resolved))
+   {
+      tables.assign(path.begin(), path.end() - 1);
+      setting.placement = Placement{tables, path.back()};
+   }
 };
 
 struct StringHash
@@ -172,29 +249,43 @@ bool Register(std::span<const Setting> settings, Kind kind)
    bool all_registered = true;
    for (const Setting& setting : settings)
    {
-      if (setting.key.empty() || FindEntry(setting.key))
-      {
-         Log::Error("Settings: skipping setting with empty or duplicate key \"{}\"", setting.key);
-         all_registered = false;
-         continue;
-      }
-      // Define names are global to the compiler
-      if (const Sources::Define* define = std::get_if<Sources::Define>(&setting.source); define && IsDefineRegistered(define->name))
-      {
-         Log::Error("Settings: skipping \"{}\", define {} is already registered", setting.key, define->name);
-         all_registered = false;
-         continue;
-      }
       if (!IsRangeValid(setting))
       {
          Log::Error("Settings: skipping setting \"{}\", its range doesn't suit its type", setting.key);
          all_registered = false;
          continue;
       }
+      auto path = ResolvePath(setting, kind);
       Entry* entry;
       {
          std::unique_lock lock(entries_mutex);
-         entry = &entries.emplace_back(setting);
+         if (setting.key.empty() || startup_entries.contains(setting.key) || late_entries.contains(setting.key))
+         {
+            lock.unlock();
+            Log::Error("Settings: skipping setting with empty or duplicate key \"{}\"", setting.key);
+            all_registered = false;
+            continue;
+         }
+         if (const auto* define = std::get_if<Sources::Define>(&setting.source); define && IsDefineRegistered(define->name))
+         {
+            lock.unlock();
+            Log::Error("Settings: skipping \"{}\", define {} is already registered", setting.key, define->name);
+            all_registered = false;
+            continue;
+         }
+         // A TOML scalar cannot also be a table. Compare whole segments, never dotted strings.
+         const auto conflict = std::ranges::find_if(entries, [&](const Entry& existing) {
+            const auto common = std::min(path.size(), existing.path.size());
+            return std::equal(path.begin(), path.begin() + common, existing.path.begin());
+         });
+         if (conflict != entries.end() || std::ranges::any_of(path, [](const auto& part) { return part.empty(); }))
+         {
+            lock.unlock();
+            Log::Error("Settings: invalid or conflicting TOML path for {}", setting.key);
+            all_registered = false;
+            continue;
+         }
+         entry = &entries.emplace_back(setting, std::move(path));
          entry->setting.kind = kind;
          Store(*entry, Clamp(setting, setting.default_value));
          entry->launch_value = Load(*entry);
@@ -302,9 +393,7 @@ bool Set(std::string_view key, const Value& value)
    Entry* entry = FindEntry(key);
    if (!entry || entry->setting.default_value.index() != value.index())
       return false;
-   // 0 for PeakWhite is the config sentinel for the display's default peak luminance
-   const float* float_value = std::get_if<float>(&value);
-   const Value effective_value = (key == Core::PEAK_WHITE.key && float_value && *float_value <= 0.f) ? entry->setting.default_value : value;
+   const Value effective_value = entry->setting.normalize ? entry->setting.normalize(entry->setting, value) : value;
    const Value clamped_value = Clamp(entry->setting, effective_value);
    if (clamped_value == Load(*entry))
       return true;

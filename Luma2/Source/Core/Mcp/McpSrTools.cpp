@@ -67,16 +67,16 @@ struct SrCaptureReply
 };
 
 namespace {
-std::string UserTypeName(Effects::SR::UserType type)
+std::string ProviderName(Effects::SR::Provider type)
 {
    switch (type)
    {
-   case Effects::SR::UserType::None: return "Off";
-   case Effects::SR::UserType::Auto: return "Auto";
-   case Effects::SR::UserType::Dlss: return "DLSS";
-   case Effects::SR::UserType::Fsr3: return "FSR 3";
-   case Effects::SR::UserType::Fsr4: return "FSR 4";
-   case Effects::SR::UserType::XeSS: return "XeSS";
+   case Effects::SR::Provider::None: return "Off";
+   case Effects::SR::Provider::Auto: return "Auto";
+   case Effects::SR::Provider::Dlss: return "DLSS";
+   case Effects::SR::Provider::Fsr3: return "FSR 3";
+   case Effects::SR::Provider::Fsr4: return "FSR 4";
+   case Effects::SR::Provider::XeSS: return "XeSS";
    default: return "Unknown";
    }
 }
@@ -87,8 +87,8 @@ std::string SrState(const Request& request)
    const Effects::SR::RuntimeInfo info = Effects::SR::GetRuntimeInfo();
    SrStateReply reply;
    reply.enabled = info.enabled;
-   reply.user_type = UserTypeName(info.user_type);
-   reply.active_type = std::string(Effects::SR::GetTypeName(info.active_type));
+   reply.user_type = ProviderName(info.provider);
+   reply.active_type = std::string(Effects::SR::GetTypeName(info.active_provider));
    reply.drew_this_frame = info.drew_this_frame;
    reply.output_width = info.settings.output_width;
    reply.output_height = info.settings.output_height;
@@ -117,10 +117,10 @@ std::string SrState(const Request& request)
 std::string SrCapture(const Request& request)
 {
    const Effects::SR::RuntimeInfo info = Effects::SR::GetRuntimeInfo();
-   if (info.active_type == Effects::SR::Type::None)
+   if (info.active_provider == Effects::SR::Type::None)
       return Error("SR is not active");
    SrCaptureReply reply;
-   reply.active_type = std::string(Effects::SR::GetTypeName(info.active_type));
+   reply.active_type = std::string(Effects::SR::GetTypeName(info.active_provider));
    reply.render_width = info.last_draw.render_width ? info.last_draw.render_width : info.settings.render_width;
    reply.render_height = info.last_draw.render_height ? info.last_draw.render_height : info.settings.render_height;
    reply.output_width = info.settings.output_width;

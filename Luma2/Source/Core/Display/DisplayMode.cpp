@@ -1,4 +1,5 @@
 #include "Display/DisplayMode.hpp"
+#include "Display/DisplayKeys.hpp"
 
 #include <algorithm>
 #include <array>
@@ -36,7 +37,7 @@ bool HasSeparateUiPaperWhite()
 
 bool IsShaderSdr()
 {
-   return HasHdrOutput() && (forced_shader_sdr || Settings::Get(Settings::Core::DISPLAY_MODE).value != 0);
+   return HasHdrOutput() && (forced_shader_sdr || Settings::Get(Display::Keys::DISPLAY_MODE).value != 0);
 }
 
 // ---- Compatibility rules ----
@@ -49,13 +50,38 @@ std::optional<std::string> GetNotComposingReason()
 }
 
 constexpr std::array RULES = {
-   Settings::Compatibility::Rule{.id = "display.peak-white-mod", .setting = Settings::Core::PEAK_WHITE.key, .check = &GetNotComposingReason},
-   Settings::Compatibility::Rule{.id = "display.ui-paper-white-mod", .setting = Settings::Core::UI_PAPER_WHITE.key, .check = &GetNotComposingReason},
+   Settings::Compatibility::Rule{.id = "display.peak-white-mod", .setting = Keys::PEAK_WHITE.key, .check = &GetNotComposingReason},
+   Settings::Compatibility::Rule{.id = "display.ui-paper-white-mod", .setting = Display::Keys::UI_PAPER_WHITE.key, .check = &GetNotComposingReason},
+};
+
+constexpr std::array<std::string_view, 2> DISPLAY_TABLE = {"Luma", "Display"};
+
+Settings::Value NormalizePeakWhite(const Settings::Setting& setting, const Settings::Value& value)
+{
+   return std::get<float>(value) <= 0.f ? setting.default_value : value;
+}
+
+Settings::Value SavePeakWhite(const Settings::Setting& setting, const Settings::Value& value)
+{
+   return value == Settings::Clamp(setting, setting.default_value) ? Settings::Value(0.f) : value;
+}
+
+constexpr Settings::Setting PEAK_WHITE_DESCRIPTOR = {
+   .label = "Peak White",
+   .tooltip = "The brightest your display (TV or monitor) can show, in nits. Defaults to what Windows has for the display (its HDR "
+              "calibration, HDR10+ Gaming or EDID): calibrating in Windows is suggested.",
+   .category = "Display",
+   .range = Settings::Range{System::Display::MIN_PEAK_NITS, System::Display::MAX_PEAK_NITS},
+   .format = "%.0f nits",
+   .live = true,
+   .is_visible = [] { return Swapchain::IsSupported() && IsHdr(); },
+   .normalize = &NormalizePeakWhite,
+   .save_value = &SavePeakWhite,
 };
 
 const std::array SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::DISPLAY_MODE.key,
+      .key = Display::Keys::DISPLAY_MODE.key,
       .label = "Display Mode",
       .tooltip = "Switches Luma between HDR and SDR in shaders without resizing the swapchain.\n"
                  "HDR - full HDR output\n"
@@ -66,20 +92,9 @@ const std::array SETTINGS = {
       .live = true,
       .is_visible = [] { return Swapchain::IsSupported() && HasHdrOutput() && !forced_shader_sdr; },
    },
+   Settings::WithSchema(Keys::PEAK_WHITE, {DISPLAY_TABLE, "PeakWhite"}, System::Display::DEFAULT_PEAK_NITS, PEAK_WHITE_DESCRIPTOR),
    Settings::Setting{
-      .key = Settings::Core::PEAK_WHITE.key,
-      .label = "Peak White",
-      .tooltip = "The brightest your display (TV or monitor) can show, in nits. Defaults to what Windows has for the display (its HDR "
-                 "calibration, HDR10+ Gaming or EDID): calibrating in Windows is suggested.",
-      .category = "Display",
-      .default_value = System::Display::DEFAULT_PEAK_NITS,
-      .range = Settings::Range{System::Display::MIN_PEAK_NITS, System::Display::MAX_PEAK_NITS},
-      .format = "%.0f nits",
-      .live = true,
-      .is_visible = [] { return Swapchain::IsSupported() && IsHdr(); },
-   },
-   Settings::Setting{
-      .key = Settings::Core::LINK_OS_WHITE_LEVEL.key,
+      .key = Display::Keys::LINK_OS_WHITE_LEVEL.key,
       .label = "Link to OS Reference White Level",
       .tooltip = "Links Luma's HDR Paper White value to the Windows SDR content brightness slider (Reference/Diffuse White Level). "
                  "This makes the game cursor brightness match the one of the game.",
@@ -88,7 +103,7 @@ const std::array SETTINGS = {
       .is_visible = [] { return Swapchain::IsSupported() && (IsHdr() || (IsShaderSdr() && display.hdr_enabled)); },
    },
    Settings::Setting{
-      .key = Settings::Core::PAPER_WHITE.key,
+      .key = Display::Keys::PAPER_WHITE.key,
       .label = "Paper White",
       .tooltip = "The brightness of the game's white (and of the UI unless it has its own), in nits. 203 is BT.2408's reference white.",
       .category = "Display",
@@ -99,7 +114,7 @@ const std::array SETTINGS = {
       .is_visible = [] { return Swapchain::IsSupported() && (IsHdr() || (IsShaderSdr() && display.hdr_enabled)); },
    },
    Settings::Setting{
-      .key = Settings::Core::UI_PAPER_WHITE.key,
+      .key = Display::Keys::UI_PAPER_WHITE.key,
       .label = "UI Paper White",
       .tooltip = "The brightness of the game's UI (except the 2D hardware cursor, which is driven by Windows' SDR White Level), in nits.",
       .category = "Display",
@@ -107,7 +122,7 @@ const std::array SETTINGS = {
       .range = Settings::Range{System::Display::SRGB_WHITE_NITS, 500.f},
       .format = "%.0f nits",
       .live = true,
-      .is_visible = [] { return Swapchain::IsSupported() && IsHdr() && HasSeparateUiPaperWhite() && !Settings::Get(Settings::Core::LINK_OS_WHITE_LEVEL); },
+      .is_visible = [] { return Swapchain::IsSupported() && IsHdr() && HasSeparateUiPaperWhite() && !Settings::Get(Display::Keys::LINK_OS_WHITE_LEVEL); },
    },
 };
 
@@ -128,7 +143,7 @@ void Write()
       if (display.hdr_enabled)
       {
          // SDR on an HDR swapchain while Windows HDR is on: align peak and UI to paper white
-         const float paper = Settings::Get(Settings::Core::PAPER_WHITE);
+         const float paper = Settings::Get(Display::Keys::PAPER_WHITE);
          settings.DisplayMode = 2;
          settings.GamePaperWhiteNits = paper;
          settings.UIPaperWhiteNits = paper;
@@ -145,11 +160,11 @@ void Write()
    }
    else
    {
-      const float peak = Settings::Get(Settings::Core::PEAK_WHITE);
-      const float paper = Settings::Get(Settings::Core::PAPER_WHITE);
-      const bool link_os_white = Settings::Get(Settings::Core::LINK_OS_WHITE_LEVEL);
+      const float peak = Settings::Get(Keys::PEAK_WHITE);
+      const float paper = Settings::Get(Display::Keys::PAPER_WHITE);
+      const bool link_os_white = Settings::Get(Display::Keys::LINK_OS_WHITE_LEVEL);
       settings.GamePaperWhiteNits = paper;
-      settings.UIPaperWhiteNits = (HasSeparateUiPaperWhite() && !link_os_white) ? Settings::Get(Settings::Core::UI_PAPER_WHITE) : paper;
+      settings.UIPaperWhiteNits = (HasSeparateUiPaperWhite() && !link_os_white) ? Settings::Get(Display::Keys::UI_PAPER_WHITE) : paper;
       settings.PeakWhiteNits = peak > 0.f ? peak : display.peak_nits;
       settings.DisplayMode = 1;
    }
@@ -164,22 +179,22 @@ void OnSettingChanged(const Settings::Setting& setting, const Settings::Value& v
    if (!syncing_os_white)
    {
       syncing_os_white = true;
-      if (setting.key == Settings::Core::LINK_OS_WHITE_LEVEL.key)
+      if (setting.key == Display::Keys::LINK_OS_WHITE_LEVEL.key)
       {
          if (const bool* linked = std::get_if<bool>(&value); linked && *linked && has_output_mode)
          {
-            const float clamped = std::clamp(Settings::Get(Settings::Core::PAPER_WHITE), System::Display::SRGB_WHITE_NITS, System::Display::MAX_OS_SDR_WHITE_NITS);
+            const float clamped = std::clamp(Settings::Get(Display::Keys::PAPER_WHITE), System::Display::SRGB_WHITE_NITS, System::Display::MAX_OS_SDR_WHITE_NITS);
             if (output_window && !System::Display::SetSdrWhiteLevel(output_window, clamped))
-               Settings::Set(Settings::Core::LINK_OS_WHITE_LEVEL, false);
-            else if (clamped != Settings::Get(Settings::Core::PAPER_WHITE))
-               Settings::Set(Settings::Core::PAPER_WHITE, clamped);
+               Settings::Set(Display::Keys::LINK_OS_WHITE_LEVEL, false);
+            else if (clamped != Settings::Get(Display::Keys::PAPER_WHITE))
+               Settings::Set(Display::Keys::PAPER_WHITE, clamped);
          }
       }
-      else if (setting.key == Settings::Core::PAPER_WHITE.key && Settings::Get(Settings::Core::LINK_OS_WHITE_LEVEL))
+      else if (setting.key == Display::Keys::PAPER_WHITE.key && Settings::Get(Display::Keys::LINK_OS_WHITE_LEVEL))
       {
-         const float clamped = std::clamp(Settings::Get(Settings::Core::PAPER_WHITE), System::Display::SRGB_WHITE_NITS, System::Display::MAX_OS_SDR_WHITE_NITS);
-         if (clamped != Settings::Get(Settings::Core::PAPER_WHITE))
-            Settings::Set(Settings::Core::PAPER_WHITE, clamped);
+         const float clamped = std::clamp(Settings::Get(Display::Keys::PAPER_WHITE), System::Display::SRGB_WHITE_NITS, System::Display::MAX_OS_SDR_WHITE_NITS);
+         if (clamped != Settings::Get(Display::Keys::PAPER_WHITE))
+            Settings::Set(Display::Keys::PAPER_WHITE, clamped);
          if (has_output_mode && output_window)
             System::Display::SetSdrWhiteLevel(output_window, clamped);
       }
@@ -198,7 +213,7 @@ void Register()
    Settings::Compatibility::Register(RULES);
    display = System::Display::Query(nullptr);
    if (display.peak_nits >= System::Display::MIN_PEAK_NITS)
-      Settings::SetDefault(Settings::Core::PEAK_WHITE, display.peak_nits);
+      Settings::SetDefault(Keys::PEAK_WHITE, display.peak_nits);
    Settings::AddChangeListener(&OnSettingChanged);
 }
 
@@ -213,11 +228,11 @@ void ApplyOutputMode(bool hdr, const System::Display::Info& info, HWND window, b
    output_window = window;
    display = info;
    if (info.peak_nits >= System::Display::MIN_PEAK_NITS)
-      Settings::SetDefault(Settings::Core::PEAK_WHITE, info.peak_nits);
-   if ((first_apply || sdr_white_changed) && Settings::Get(Settings::Core::LINK_OS_WHITE_LEVEL) && hdr && info.hdr_enabled && info.sdr_white_nits >= System::Display::SRGB_WHITE_NITS)
+      Settings::SetDefault(Keys::PEAK_WHITE, info.peak_nits);
+   if ((first_apply || sdr_white_changed) && Settings::Get(Display::Keys::LINK_OS_WHITE_LEVEL) && hdr && info.hdr_enabled && info.sdr_white_nits >= System::Display::SRGB_WHITE_NITS)
    {
       syncing_os_white = true;
-      Settings::Set(Settings::Core::PAPER_WHITE, std::clamp(info.sdr_white_nits, System::Display::SRGB_WHITE_NITS, System::Display::MAX_OS_SDR_WHITE_NITS));
+      Settings::Set(Display::Keys::PAPER_WHITE, std::clamp(info.sdr_white_nits, System::Display::SRGB_WHITE_NITS, System::Display::MAX_OS_SDR_WHITE_NITS));
       syncing_os_white = false;
    }
    Write();
@@ -234,7 +249,7 @@ void SetUnmanaged()
 
 void Refresh()
 {
-   if (Settings::Find(Settings::Core::PEAK_WHITE.key))
+   if (Settings::Find(Keys::PEAK_WHITE.key))
       Write();
 }
 

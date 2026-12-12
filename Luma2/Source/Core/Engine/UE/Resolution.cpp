@@ -1,4 +1,5 @@
 #include "Engine/UE/Resolution.hpp"
+#include "Engine/UE/ResolutionKeys.hpp"
 
 #include <algorithm>
 #include <array>
@@ -41,52 +42,52 @@ constexpr float MAX_FPS_LIMIT = 1000.f;
 bool IsDynamicResBoundsVisible()
 {
    // Force On (2) only: Game Default keeps the game's own scales, Force Off has none
-   return Settings::Get(Settings::Core::UE_DYNAMIC_RESOLUTION).value == 2;
+   return Settings::Get(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION).value == 2;
 }
 
 bool IsResolutionSetting(std::string_view key)
 {
-   return key == Settings::Core::UE_DYNAMIC_RESOLUTION.key || key == Settings::Core::UE_DRS_MIN_SCALE.key ||
-      key == Settings::Core::UE_DRS_MAX_SCALE.key || key == Settings::Core::UE_MAX_FPS.key;
+   return key == Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION.key || key == Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE.key ||
+      key == Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE.key || key == Engine::UE::Resolution::Keys::UE_MAX_FPS.key;
 }
 
 constexpr std::array SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::UE_DYNAMIC_RESOLUTION.key,
+      .key = Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION.key,
       .label = "Dynamic Resolution",
       .tooltip = "Controls Unreal Engine dynamic resolution scaling (r.DynamicRes.OperationMode).\n"
                  "Game Default: keeps the game's own setting and resolution scales, with improved DRS heuristics when active.\n"
                  "Force Off: disables dynamic resolution (the game keeps control of its own resolution).\n"
                  "Force On: enables dynamic resolution with improved heuristics.",
-      .category = "Resolution",
+      .category = "Unreal Engine",
       .default_value = Settings::EnumIndex{0},
       .enum_labels = DYNAMIC_RES_MODE_LABELS,
    },
    Settings::Setting{
-      .key = Settings::Core::UE_DRS_MIN_SCALE.key,
+      .key = Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE.key,
       .label = "Min Resolution Scale",
       .tooltip = "Lowest internal resolution percentage dynamic resolution is allowed to drop to (r.DynamicRes.MinScreenPercentage).",
-      .category = "Resolution",
+      .category = "Unreal Engine",
       .default_value = 50.f,
       .range = Settings::Range{50.f, 100.f},
       .format = "%.0f%%",
       .is_visible = &IsDynamicResBoundsVisible,
    },
    Settings::Setting{
-      .key = Settings::Core::UE_DRS_MAX_SCALE.key,
+      .key = Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE.key,
       .label = "Max Resolution Scale",
       .tooltip = "Highest internal resolution percentage dynamic resolution is allowed to reach (r.DynamicRes.MaxScreenPercentage).",
-      .category = "Resolution",
+      .category = "Unreal Engine",
       .default_value = 100.f,
       .range = Settings::Range{50.f, 100.f},
       .format = "%.0f%%",
       .is_visible = &IsDynamicResBoundsVisible,
    },
    Settings::Setting{
-      .key = Settings::Core::UE_MAX_FPS.key,
+      .key = Engine::UE::Resolution::Keys::UE_MAX_FPS.key,
       .label = "Max FPS",
       .tooltip = "Frame rate limit (t.MaxFPS), up to the display's refresh rate. 0 leaves it to the game's own frame rate option.",
-      .category = "Resolution",
+      .category = "Unreal Engine",
       .default_value = 0.f,
       .range = Settings::Range{0.f, MAX_FPS_LIMIT},
       .format = "%.0f fps",
@@ -98,14 +99,14 @@ void OnSettingChanged(const Settings::Setting& setting, const Settings::Value&)
    if (!IsResolutionSetting(setting.key))
       return;
    // Min above max moves max up, max below min moves min down: the nested change applies them both
-   const float min_scale = Settings::Get(Settings::Core::UE_DRS_MIN_SCALE);
-   const float max_scale = Settings::Get(Settings::Core::UE_DRS_MAX_SCALE);
+   const float min_scale = Settings::Get(Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE);
+   const float max_scale = Settings::Get(Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE);
    if (min_scale > max_scale)
    {
-      if (setting.key == Settings::Core::UE_DRS_MIN_SCALE.key)
-         Settings::Set(Settings::Core::UE_DRS_MAX_SCALE, min_scale);
+      if (setting.key == Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE.key)
+         Settings::Set(Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE, min_scale);
       else
-         Settings::Set(Settings::Core::UE_DRS_MIN_SCALE, max_scale);
+         Settings::Set(Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE, max_scale);
       return;
    }
    ApplyResolutionControls();
@@ -128,9 +129,9 @@ uint32_t ApplyMaxFps()
       max_fps_range_set = true;
       const uint32_t refresh_hz = System::Display::GetMaxRefreshRate(FindGameWindow());
       if (refresh_hz > 0)
-         Settings::SetRange(Settings::Core::UE_MAX_FPS.key, Settings::Range{0.f, float(refresh_hz)});
+         Settings::SetRange(Engine::UE::Resolution::Keys::UE_MAX_FPS.key, Settings::Range{0.f, float(refresh_hz)});
    }
-   const float wanted = std::max(Settings::Get(Settings::Core::UE_MAX_FPS), 0.f);
+   const float wanted = std::max(Settings::Get(Engine::UE::Resolution::Keys::UE_MAX_FPS), 0.f);
    std::scoped_lock lock(state_mutex);
    if (wanted <= 0.f)
    {
@@ -153,7 +154,7 @@ uint32_t ApplyMaxFps()
 // Luma's Max FPS, else the game's frame time budget (as it was before Luma wrote it), else its t.MaxFPS
 float DetectTargetFps()
 {
-   if (const float max_fps = Settings::Get(Settings::Core::UE_MAX_FPS); max_fps > 0.f)
+   if (const float max_fps = Settings::Get(Engine::UE::Resolution::Keys::UE_MAX_FPS); max_fps > 0.f)
       return max_fps;
    std::optional<float> budget_ms;
    {
@@ -190,25 +191,25 @@ DynamicResTuning ComputeDynamicResTuning(float target_fps)
 
 void EnableResolutionControls(const ResolutionConfig& config)
 {
-   if (!Settings::Find(Settings::Core::UE_DYNAMIC_RESOLUTION.key))
+   if (!Settings::Find(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION.key))
    {
       Settings::Register(SETTINGS, Settings::Kind::Luma);
       Settings::AddChangeListener(&OnSettingChanged);
    }
-   Settings::SetDefault(Settings::Core::UE_DYNAMIC_RESOLUTION, Settings::EnumIndex{std::clamp(config.default_dynamic_resolution_mode, 0, 2)});
-   Settings::SetDefault(Settings::Core::UE_DRS_MIN_SCALE, std::clamp(config.default_min_screen_percentage, 50.f, 100.f));
-   Settings::SetDefault(Settings::Core::UE_DRS_MAX_SCALE, std::clamp(config.default_max_screen_percentage, 50.f, 100.f));
+   Settings::SetDefault(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION, Settings::EnumIndex{std::clamp(config.default_dynamic_resolution_mode, 0, 2)});
+   Settings::SetDefault(Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE, std::clamp(config.default_min_screen_percentage, 50.f, 100.f));
+   Settings::SetDefault(Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE, std::clamp(config.default_max_screen_percentage, 50.f, 100.f));
 }
 
 ResolutionResult ApplyResolutionControls()
 {
    ResolutionResult result;
-   if (!Settings::Find(Settings::Core::UE_DYNAMIC_RESOLUTION.key))
+   if (!Settings::Find(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION.key))
       return result;
 
-   const int32_t setting_mode = std::clamp(Settings::Get(Settings::Core::UE_DYNAMIC_RESOLUTION).value, 0, 2);
-   const float raw_min = std::clamp(Settings::Get(Settings::Core::UE_DRS_MIN_SCALE), 50.f, 100.f);
-   const float raw_max = std::clamp(Settings::Get(Settings::Core::UE_DRS_MAX_SCALE), 50.f, 100.f);
+   const int32_t setting_mode = std::clamp(Settings::Get(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION).value, 0, 2);
+   const float raw_min = std::clamp(Settings::Get(Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE), 50.f, 100.f);
+   const float raw_max = std::clamp(Settings::Get(Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE), 50.f, 100.f);
    const float min_scale = std::min(raw_min, raw_max);
    const float max_scale = std::max(raw_min, raw_max);
    // Game Default leaves the scales to the game
@@ -290,7 +291,7 @@ ResolutionResult ApplyResolutionControls()
       // The heuristic aims at Luma's frame rate limit when there's one, the game's budget otherwise
       {
          std::scoped_lock lock(state_mutex);
-         if (Settings::Get(Settings::Core::UE_MAX_FPS) > 0.f)
+         if (Settings::Get(Engine::UE::Resolution::Keys::UE_MAX_FPS) > 0.f)
          {
             set(L"r.DynamicRes.FrameTimeBudget", 1000.f / result.tuning.effective_fps);
             overrode_frame_time_budget = true;

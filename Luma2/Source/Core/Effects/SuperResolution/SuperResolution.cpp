@@ -1,4 +1,5 @@
 #include "Effects/SuperResolution/SuperResolutionModule.hpp"
+#include "Effects/SuperResolution/SuperResolutionKeys.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,7 +25,7 @@ Options options;
 std::mutex runtime_info_mutex; // Never held with another
 RuntimeInfo runtime_info;
 
-constexpr std::array<std::string_view, 6> USER_TYPE_LABELS = {"Off", "Auto", "DLSS", "FSR 3", "FSR 4", "XeSS"};
+constexpr std::array<std::string_view, 6> PROVIDER_LABELS = {"Off", "Auto", "DLSS", "FSR 3", "FSR 4", "XeSS"};
 // NGX's render presets in order: Default, E, F, J, K, L, M (NVSDK_NGX_DLSS_Hint_Render_Preset_*)
 constexpr std::array<std::string_view, 7> DLSS_PRESET_LABELS = {"Default", "E (CNN)", "F (CNN)", "J", "K", "L", "M"};
 constexpr std::array<uint32_t, 7> DLSS_PRESET_VALUES = {0u, 5u, 6u, 10u, 11u, 12u, 13u};
@@ -53,7 +54,7 @@ float GetMipLODBias(Type type, float render_height, float output_height)
    return type == Type::XeSS ? (bias + 1.f) : bias;
 }
 
-Type GetAutoType(const std::array<Capabilities, TYPE_COUNT>& backends)
+Type GetAutoProvider(const std::array<Capabilities, TYPE_COUNT>& backends)
 {
    // Auto prefers DLSS, then FSR 4 (AMD), XeSS (Intel), FSR 3
    constexpr std::array<Type, 4> ORDER = {Type::Dlss, Type::Fsr4, Type::XeSS, Type::Fsr3};
@@ -66,18 +67,18 @@ Type GetAutoType(const std::array<Capabilities, TYPE_COUNT>& backends)
    return Type::None;
 }
 
-Type ResolveActiveType(UserType user_type, const std::array<Capabilities, TYPE_COUNT>& backends)
+Type ResolveActiveProvider(Provider provider, const std::array<Capabilities, TYPE_COUNT>& backends)
 {
-   if (user_type == UserType::None)
+   if (provider == Provider::None)
       return Type::None;
    // A selection that isn't supported, or a backend that failed and was disabled, falls back to Auto
    for (size_t i = 0; i < TYPE_COUNT; i++)
    {
       const Type type = Type(i);
-      if (AreTypesEqual(user_type, type) && backends[i].supported)
+      if (MatchesProvider(provider, type) && backends[i].supported)
          return type;
    }
-   return GetAutoType(backends);
+   return GetAutoProvider(backends);
 }
 
 SettingsData BuildSettingsData(const Options& opts, const Resolutions& resolutions, const DrawOverrides& overrides)
@@ -97,7 +98,7 @@ SettingsData BuildSettingsData(const Options& opts, const Resolutions& resolutio
    data.mvs_y_scale = opts.mvs_y_scale;
    data.auto_exposure = opts.auto_exposure;
 #if DEVELOPMENT
-   const int32_t ae_override = Settings::Get(Settings::Core::SR_AUTO_EXPOSURE).value;
+   const int32_t ae_override = Settings::Get(Effects::SR::Keys::SR_AUTO_EXPOSURE).value;
    if (ae_override == 1)
       data.auto_exposure = false;
    else if (ae_override == 2)
@@ -168,38 +169,38 @@ std::optional<std::string> GetFsr4ModelUnavailableReason()
 
 constexpr std::array RULES = {
    Settings::Compatibility::Rule{.id = "sr.auto-unavailable",
-      .setting = Settings::Core::SR_TYPE.key,
-      .option = int32_t(UserType::Auto),
+      .setting = Effects::SR::Keys::SR_PROVIDER.key,
+      .option = int32_t(Provider::Auto),
       .check = []() -> std::optional<std::string> {
-         if (GetAutoType(GetRuntimeInfo().backends) != Type::None)
+         if (GetAutoProvider(GetRuntimeInfo().backends) != Type::None)
             return std::nullopt;
          return "No super resolution backend loaded here (see Luma.log)";
       }},
    Settings::Compatibility::Rule{
-      .id = "sr.dlss-unavailable", .setting = Settings::Core::SR_TYPE.key, .option = int32_t(UserType::Dlss), .check = [] { return GetUnavailableReason(Type::Dlss); }},
+      .id = "sr.dlss-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Dlss), .check = [] { return GetUnavailableReason(Type::Dlss); }},
    Settings::Compatibility::Rule{
-      .id = "sr.fsr3-unavailable", .setting = Settings::Core::SR_TYPE.key, .option = int32_t(UserType::Fsr3), .check = [] { return GetUnavailableReason(Type::Fsr3); }},
+      .id = "sr.fsr3-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Fsr3), .check = [] { return GetUnavailableReason(Type::Fsr3); }},
    Settings::Compatibility::Rule{
-      .id = "sr.fsr4-unavailable", .setting = Settings::Core::SR_TYPE.key, .option = int32_t(UserType::Fsr4), .check = [] { return GetUnavailableReason(Type::Fsr4); }},
+      .id = "sr.fsr4-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Fsr4), .check = [] { return GetUnavailableReason(Type::Fsr4); }},
    Settings::Compatibility::Rule{
-      .id = "sr.xess-unavailable", .setting = Settings::Core::SR_TYPE.key, .option = int32_t(UserType::XeSS), .check = [] { return GetUnavailableReason(Type::XeSS); }},
+      .id = "sr.xess-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::XeSS), .check = [] { return GetUnavailableReason(Type::XeSS); }},
    Settings::Compatibility::Rule{.id = "sr.fsr4-fp8-unavailable",
-      .setting = Settings::Core::SR_FSR4_MODEL.key,
+      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
       .option = int32_t(::FidelityFX::Fsr4Model::FP8),
       .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::FP8>,
       .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
    Settings::Compatibility::Rule{.id = "sr.fsr4-int8-unavailable",
-      .setting = Settings::Core::SR_FSR4_MODEL.key,
+      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
       .option = int32_t(::FidelityFX::Fsr4Model::Int8),
       .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8>,
       .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
    Settings::Compatibility::Rule{.id = "sr.fsr4-int8-rdna2-unavailable",
-      .setting = Settings::Core::SR_FSR4_MODEL.key,
+      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
       .option = int32_t(::FidelityFX::Fsr4Model::Int8Rdna2),
       .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8Rdna2>,
       .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
    Settings::Compatibility::Rule{.id = "sr.fsr4-int8-lite-unavailable",
-      .setting = Settings::Core::SR_FSR4_MODEL.key,
+      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
       .option = int32_t(::FidelityFX::Fsr4Model::Int8Lite),
       .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8Lite>,
       .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
@@ -210,75 +211,75 @@ void Register()
 {
    const std::array settings = {
       Settings::Setting{
-         .key = Settings::Core::SR_TYPE.key,
-         .label = "Super Resolution",
-         .tooltip = "Temporal anti-aliasing and upscaling backend replacing the game's TAA.",
-         .category = "Upscaling",
-         .default_value = Settings::EnumIndex{uint32_t(UserType::Auto)},
-         .enum_labels = USER_TYPE_LABELS,
+         .key = Effects::SR::Keys::SR_PROVIDER.key,
+         .label = "Super Resolution Provider",
+         .tooltip = "Temporal anti-aliasing and super_resolution backend replacing the game's TAA.",
+         .category = "Super Resolution",
+         .default_value = Settings::EnumIndex{uint32_t(Provider::Auto)},
+         .enum_labels = PROVIDER_LABELS,
          .is_visible = []() { return options.enable && Game::Registry::HasSupportedApi({Api::D3D11, Api::D3D12}); },
       },
       Settings::Setting{
-         .key = Settings::Core::SR_DLSS_PRESET.key,
+         .key = Effects::SR::Keys::SR_DLSS_PRESET.key,
          .label = "DLSS Preset",
          .tooltip = "DLSS model preset hint (Default lets NVIDIA pick; E/F are legacy CNN, J/K/L/M are Transformer models).",
-         .category = "Upscaling",
+         .category = "Super Resolution",
          .default_value = Settings::EnumIndex{0},
          .enum_labels = DLSS_PRESET_LABELS,
-         .is_visible = []() { return options.enable && GetRuntimeInfo().active_type == Type::Dlss; },
+         .is_visible = []() { return options.enable && GetRuntimeInfo().active_provider == Type::Dlss; },
       },
       Settings::Setting{
-         .key = Settings::Core::SR_FSR4_MODEL.key,
+         .key = Effects::SR::Keys::SR_FSR4_MODEL.key,
          .label = "FSR 4 Model",
          .tooltip = "Auto uses the best supported model. An unsupported selection falls back to Auto.",
-         .category = "Upscaling",
+         .category = "Super Resolution",
          .default_value = Settings::EnumIndex{0},
          .enum_labels = ::FidelityFX::FSR4_MODEL_LABELS,
-         .is_visible = []() { return options.enable && GetRuntimeInfo().active_type == Type::Fsr4; },
+         .is_visible = []() { return options.enable && GetRuntimeInfo().active_provider == Type::Fsr4; },
       },
       Settings::Setting{
-         .key = Settings::Core::SR_VELOCITY_FACTOR.key,
+         .key = Effects::SR::Keys::SR_VELOCITY_FACTOR.key,
          .label = "FSR Velocity Factor",
          .tooltip = "FSR 3 temporal stability factor for bright pixels (0 = more stable, 1 = default).",
-         .category = "Upscaling",
+         .category = "Super Resolution",
          .visibility = Settings::Visibility::Test,
          .default_value = 1.f,
          .range = Settings::Range{0.f, 1.f},
          .format = "%.2f",
-         .is_visible = []() { return options.enable && GetRuntimeInfo().active_type == Type::Fsr3; },
+         .is_visible = []() { return options.enable && GetRuntimeInfo().active_provider == Type::Fsr3; },
       },
       Settings::Setting{
-         .key = Settings::Core::SR_DEBUG_VIEW.key,
+         .key = Effects::SR::Keys::SR_DEBUG_VIEW.key,
          .label = "FSR Debug View",
          .tooltip = "Makes FSR 3/4 draw its internal debug visualization in its output.",
-         .category = "Upscaling",
+         .category = "Super Resolution",
          .visibility = Settings::Visibility::Development,
          .default_value = false,
          .is_visible = []() {
-            const Type t = GetRuntimeInfo().active_type;
+            const Type t = GetRuntimeInfo().active_provider;
             return options.enable && (t == Type::Fsr3 || t == Type::Fsr4);
          },
       },
       Settings::Setting{
-         .key = Settings::Core::SR_AUTO_EXPOSURE.key,
+         .key = Effects::SR::Keys::SR_AUTO_EXPOSURE.key,
          .label = "Auto Exposure",
          .tooltip = "Overrides the game's SR auto-exposure flag (Default uses the game's setting).",
-         .category = "Upscaling",
+         .category = "Super Resolution",
          .visibility = Settings::Visibility::Development,
          .default_value = Settings::EnumIndex{0},
          .enum_labels = AUTO_EXPOSURE_LABELS,
-         .is_visible = []() { return options.enable && GetRuntimeInfo().active_type != Type::None; },
+         .is_visible = []() { return options.enable && GetRuntimeInfo().active_provider != Type::None; },
       },
       Settings::Setting{
-         .key = Settings::Core::SR_PRE_EXPOSURE.key,
+         .key = Effects::SR::Keys::SR_PRE_EXPOSURE.key,
          .label = "Custom Pre-Exposure",
          .tooltip = "Overrides the pre-exposure passed to SR when > 0.",
-         .category = "Upscaling",
+         .category = "Super Resolution",
          .visibility = Settings::Visibility::Development,
          .default_value = 0.f,
          .range = Settings::Range{0.f, 10.f, false},
          .format = "%.4f",
-         .is_visible = []() { return options.enable && GetRuntimeInfo().active_type != Type::None; },
+         .is_visible = []() { return options.enable && GetRuntimeInfo().active_provider != Type::None; },
       },
    };
    Settings::Register(settings, Settings::Kind::Luma);
@@ -290,27 +291,27 @@ bool IsNeeded()
    return options.enable;
 }
 
-UserType GetUserType()
+Provider GetProvider()
 {
-   const int32_t index = Settings::Get(Settings::Core::SR_TYPE).value;
-   return (index >= 0 && index < int32_t(UserType::Count)) ? UserType(index) : UserType::None;
+   const int32_t index = Settings::Get(Effects::SR::Keys::SR_PROVIDER).value;
+   return (index >= 0 && index < int32_t(Provider::Count)) ? Provider(index) : Provider::None;
 }
 
 uint32_t GetDlssRenderPreset()
 {
-   const int32_t index = Settings::Get(Settings::Core::SR_DLSS_PRESET).value;
+   const int32_t index = Settings::Get(Effects::SR::Keys::SR_DLSS_PRESET).value;
    return (index >= 0 && size_t(index) < DLSS_PRESET_VALUES.size()) ? DLSS_PRESET_VALUES[size_t(index)] : 0u;
 }
 
 float GetFsrVelocityFactor()
 {
-   return std::clamp(Settings::Get(Settings::Core::SR_VELOCITY_FACTOR), 0.f, 1.f);
+   return std::clamp(Settings::Get(Effects::SR::Keys::SR_VELOCITY_FACTOR), 0.f, 1.f);
 }
 
 bool IsDebugViewEnabled()
 {
 #if DEVELOPMENT
-   return Settings::Get(Settings::Core::SR_DEBUG_VIEW);
+   return Settings::Get(Effects::SR::Keys::SR_DEBUG_VIEW);
 #else
    return false;
 #endif
@@ -319,7 +320,7 @@ bool IsDebugViewEnabled()
 float GetCustomPreExposure()
 {
 #if DEVELOPMENT
-   return Settings::Get(Settings::Core::SR_PRE_EXPOSURE);
+   return Settings::Get(Effects::SR::Keys::SR_PRE_EXPOSURE);
 #else
    return 0.f;
 #endif
@@ -351,13 +352,13 @@ RuntimeInfo GetRuntimeInfo()
 
 bool IsActive()
 {
-   return options.enable && GetUserType() != UserType::None && GetRuntimeInfo().active_type != Type::None;
+   return options.enable && GetProvider() != Provider::None && GetRuntimeInfo().active_provider != Type::None;
 }
 
-void UpdateSamplerLodBias(Device device, Type active_type, bool taa_detected, uint32_t render_height, uint32_t output_height)
+void UpdateSamplerLodBias(Device device, Type active_provider, bool taa_detected, uint32_t render_height, uint32_t output_height)
 {
-   if (active_type != Type::None && taa_detected && render_height > 0 && output_height > 0)
-      Resources::Samplers::SetLodBiasOffset(device, GetMipLODBias(active_type, float(render_height), float(output_height)));
+   if (active_provider != Type::None && taa_detected && render_height > 0 && output_height > 0)
+      Resources::Samplers::SetLodBiasOffset(device, GetMipLODBias(active_provider, float(render_height), float(output_height)));
    else
       Resources::Samplers::SetLodBiasOffset(device, 0.f);
 }
@@ -365,8 +366,8 @@ void UpdateSamplerLodBias(Device device, Type active_type, bool taa_detected, ui
 void PublishRecord(const Record& record)
 {
    PublishRuntimeInfo({.enabled = IsNeeded(),
-      .user_type = GetUserType(),
-      .active_type = record.active_type,
+      .provider = GetProvider(),
+      .active_provider = record.active_provider,
       .drew_this_frame = record.drew_this_frame,
       .backends = record.capabilities,
       .settings = record.last_settings,
@@ -374,21 +375,21 @@ void PublishRecord(const Record& record)
       .jitter_phases = record.last_jitter_phases});
 }
 
-void ChooseActiveType(Record& record)
+void ChooseActiveProvider(Record& record)
 {
-   record.active_type = ResolveActiveType(GetUserType(), record.capabilities);
+   record.active_provider = ResolveActiveProvider(GetProvider(), record.capabilities);
    PublishRecord(record);
 }
 
 void UpdateAtPresent(Record& record, Device device)
 {
-   const Type next_type = ResolveActiveType(GetUserType(), record.capabilities);
-   if (next_type != record.active_type)
+   const Type next_type = ResolveActiveProvider(GetProvider(), record.capabilities);
+   if (next_type != record.active_provider)
    {
-      record.active_type = next_type;
+      record.active_provider = next_type;
       record.force_reset = true;
    }
-   const uint32_t sr_type_value = uint32_t(record.active_type == Type::None ? -1 : int32_t(record.active_type));
+   const uint32_t sr_type_value = uint32_t(record.active_provider == Type::None ? -1 : int32_t(record.active_provider));
    if (Resources::LumaCBuffers::cb_luma_global_settings.SRType != sr_type_value)
    {
       Resources::LumaCBuffers::cb_luma_global_settings.SRType = sr_type_value;
@@ -396,7 +397,7 @@ void UpdateAtPresent(Record& record, Device device)
    }
    const DeviceData* data = Devices::Find(device);
    const Resolutions resolutions = data ? data->GetResolutions() : Devices::DefaultResolutions();
-   UpdateSamplerLodBias(device, record.active_type, data && data->HasPass(PassMarker::Taa), resolutions.render.y, resolutions.output.y);
+   UpdateSamplerLodBias(device, record.active_provider, data && data->HasPass(PassMarker::Taa), resolutions.render.y, resolutions.output.y);
    // Before the draw is forgotten: the dev tools see the frame that just ended
    PublishRecord(record);
    record.drew_this_frame = false;
@@ -404,15 +405,15 @@ void UpdateAtPresent(Record& record, Device device)
 
 std::optional<Prepared> PrepareDraw(const Record& record, Device device, const DrawOverrides& overrides)
 {
-   if (record.active_type == Type::None || record.active_type == Type::Count)
+   if (record.active_provider == Type::None || record.active_provider == Type::Count)
       return std::nullopt;
    const DeviceData* data = Devices::Find(device);
    const FrameInfo frame = data ? data->GetFrameInfo() : FrameInfo{.resolutions = Devices::DefaultResolutions()};
    Prepared prepared = {BuildSettingsData(GetOptions(), frame.resolutions, overrides), BuildDrawParams(frame.resolutions, frame.camera, frame.timing, overrides)};
-   if (record.active_type == Type::Fsr4)
-      prepared.settings.fsr4_model = ::FidelityFX::GetFsr4Model(uint32_t(Settings::Get(Settings::Core::SR_FSR4_MODEL).value));
+   if (record.active_provider == Type::Fsr4)
+      prepared.settings.fsr4_model = ::FidelityFX::GetFsr4Model(uint32_t(Settings::Get(Effects::SR::Keys::SR_FSR4_MODEL).value));
    prepared.params.reset |= record.force_reset;
-   const uint32_t min_res = record.capabilities[size_t(record.active_type)].min_resolution;
+   const uint32_t min_res = record.capabilities[size_t(record.active_provider)].min_resolution;
    if (prepared.settings.output_width < min_res || prepared.settings.output_height < min_res || prepared.params.render_width < min_res ||
       prepared.params.render_height < min_res)
       return std::nullopt;
@@ -441,8 +442,8 @@ Trace::Capture::SrInfo DescribeDraw(const Record& record, const Prepared& prepar
    const SettingsData& settings = prepared.settings;
    const DrawParams& params = prepared.params;
    return {
-      .backend = std::string(GetTypeName(record.active_type)),
-      .provider_version = record.capabilities[size_t(record.active_type)].provider_version,
+      .backend = std::string(GetTypeName(record.active_provider)),
+      .provider_version = record.capabilities[size_t(record.active_provider)].provider_version,
       .render_width = params.render_width,
       .render_height = params.render_height,
       .output_width = settings.output_width,

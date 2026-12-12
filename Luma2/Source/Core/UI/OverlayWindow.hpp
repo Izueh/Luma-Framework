@@ -13,7 +13,7 @@ struct DeviceData;
 namespace UI {
 enum class SettingsTab : uint8_t
 {
-   Settings, // Upscaling, Frame Generation, Display, Resolution, Game categories, and non-dev Recipes
+   Settings, // Game and framework settings, including non-development recipes
    Framework, // Development: "Framework" tab; Test/Release: "Advanced Settings" tab (Swapchain, ReShade, Shader Defines, etc.)
    Overlay, // Overlay appearance, keybind, and layout reset
    Development, // Development settings and the game's on_draw_development event

@@ -1,4 +1,5 @@
 #include "UI/DXGI/DXGIOverlay.hpp"
+#include "UI/UIKeys.hpp"
 
 #include <optional>
 #include <utility>
@@ -46,7 +47,7 @@ std::optional<Attachment> attached;
 bool WantsDetached()
 {
 #if DEVELOPMENT
-   return Settings::Get(Settings::Core::OVERLAY_DETACHED);
+   return Settings::Get(UI::Keys::OVERLAY_DETACHED);
 #else
    return false;
 #endif
@@ -108,7 +109,7 @@ struct Renderer<ID3D12CommandQueue>
 
 Encoding::Output GetOutput(IDXGISwapChain* swapchain, const DXGI_SWAP_CHAIN_DESC& desc)
 {
-   return {Encoding::GetKind(desc.BufferDesc.Format, Display::Swapchain::DXGI::GetColorSpace(swapchain)), Settings::Get(Settings::Core::OVERLAY_HDR_PAPER_WHITE)};
+   return {Encoding::GetKind(desc.BufferDesc.Format, Display::Swapchain::DXGI::GetColorSpace(swapchain)), Settings::Get(UI::Keys::OVERLAY_HDR_PAPER_WHITE)};
 }
 
 template <typename T>

@@ -1,4 +1,5 @@
 #include "Display/DisplayComposition.hpp"
+#include "Display/DisplayKeys.hpp"
 
 #include <array>
 #include <cmath>
@@ -53,7 +54,7 @@ constexpr std::array<std::string_view, 5> SPLIT_VIEW_MODE_LABELS = {"Off", "Hori
 
 constexpr std::array USER_SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::COMPOSITION_GAMMA_CORRECTION.key,
+      .key = Display::Keys::COMPOSITION_GAMMA_CORRECTION.key,
       .label = "Gamma Correction",
       .tooltip = "Emulates a specific SDR transfer function in HDR.\n"
                  "sRGB - piecewise sRGB\n"
@@ -71,7 +72,7 @@ constexpr std::array USER_SETTINGS = {
 
 constexpr std::array DEV_PARAM_SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::COMPOSITION_POST_PROCESS_SPACE.key,
+      .key = Display::Keys::COMPOSITION_POST_PROCESS_SPACE.key,
       .label = "Post Process Space",
       .tooltip = "Encoding of the game's post-processing color buffers.",
       .category = DEV_CATEGORY,
@@ -82,7 +83,7 @@ constexpr std::array DEV_PARAM_SETTINGS = {
       .is_visible = &Swapchain::IsSupported,
    },
    Settings::Setting{
-      .key = Settings::Core::COMPOSITION_EARLY_DISPLAY_ENCODING.key,
+      .key = Display::Keys::COMPOSITION_EARLY_DISPLAY_ENCODING.key,
       .label = "Early Display Encoding",
       .tooltip = "Whether gamma correction and paper white scaling happen early in post processing (applies when Post Process Space is Linear).",
       .category = DEV_CATEGORY,
@@ -91,7 +92,7 @@ constexpr std::array DEV_PARAM_SETTINGS = {
       .is_visible = &Swapchain::IsSupported,
    },
    Settings::Setting{
-      .key = Settings::Core::COMPOSITION_VANILLA_ENCODING.key,
+      .key = Display::Keys::COMPOSITION_VANILLA_ENCODING.key,
       .label = "Vanilla Encoding",
       .tooltip = "Transfer function the vanilla game wrote.",
       .category = DEV_CATEGORY,
@@ -102,7 +103,7 @@ constexpr std::array DEV_PARAM_SETTINGS = {
       .is_visible = &Swapchain::IsSupported,
    },
    Settings::Setting{
-      .key = Settings::Core::COMPOSITION_GAMUT_MAPPING.key,
+      .key = Display::Keys::COMPOSITION_GAMUT_MAPPING.key,
       .label = "Gamut Mapping",
       .tooltip = "Maps out-of-gamut colors back into the target gamut.",
       .category = DEV_CATEGORY,
@@ -113,7 +114,7 @@ constexpr std::array DEV_PARAM_SETTINGS = {
       .is_visible = &Swapchain::IsSupported,
    },
    Settings::Setting{
-      .key = Settings::Core::COMPOSITION_UI_DRAW_TYPE.key,
+      .key = Display::Keys::COMPOSITION_UI_DRAW_TYPE.key,
       .label = "UI Draw Type",
       .tooltip = "How the game UI draws (Raw disables separate UI paper white).",
       .category = DEV_CATEGORY,
@@ -125,7 +126,7 @@ constexpr std::array DEV_PARAM_SETTINGS = {
    },
 #if DEVELOPMENT
    Settings::Setting{
-      .key = Settings::Core::COMPOSITION_TEST_2X_ZOOM.key,
+      .key = Display::Keys::COMPOSITION_TEST_2X_ZOOM.key,
       .label = "Test 2x Zoom",
       .tooltip = "Zooms 2x into the image center for visual inspection.",
       .category = DEV_CATEGORY,
@@ -134,7 +135,7 @@ constexpr std::array DEV_PARAM_SETTINGS = {
       .is_visible = &Swapchain::IsSupported,
    },
    Settings::Setting{
-      .key = Settings::Core::COMPOSITION_SPLIT_VIEW_MODE.key,
+      .key = Display::Keys::COMPOSITION_SPLIT_VIEW_MODE.key,
       .label = "SDR/HDR Split View",
       .tooltip = "Clamps a portion of the screen to SDR for side-by-side comparison.",
       .category = DEV_CATEGORY,
@@ -145,7 +146,7 @@ constexpr std::array DEV_PARAM_SETTINGS = {
       .is_visible = &Swapchain::IsSupported,
    },
    Settings::Setting{
-      .key = Settings::Core::COMPOSITION_SPLIT_VIEW_NATIVE.key,
+      .key = Display::Keys::COMPOSITION_SPLIT_VIEW_NATIVE.key,
       .label = "Split View Native Impl",
       .tooltip = "Set when the game's tonemapper natively implements SDR/HDR split view instead of clipping in composition.",
       .category = DEV_CATEGORY,
@@ -162,7 +163,7 @@ std::array<Settings::Setting, size_t(Stage::Count)> MakeStageSettings()
    for (size_t i = 0; i < settings.size(); i++)
    {
       settings[i] = {
-         .key = Settings::Core::COMPOSITION_STAGES[i].key,
+         .key = Display::Keys::COMPOSITION_STAGES[i].key,
          .label = STAGE_LABELS[i],
          .tooltip = STAGE_TOOLTIPS[i],
          .category = DEV_CATEGORY,
@@ -179,7 +180,7 @@ uint32_t GetStages()
    uint32_t stages = 0;
    for (size_t i = 0; i < size_t(Stage::Count); i++)
    {
-      const bool on = Settings::Find(Settings::Core::COMPOSITION_STAGES[i].key) ? Settings::Get(Settings::Core::COMPOSITION_STAGES[i]) : true;
+      const bool on = Settings::Find(Display::Keys::COMPOSITION_STAGES[i].key) ? Settings::Get(Display::Keys::COMPOSITION_STAGES[i]) : true;
       stages |= on ? (1u << i) : 0u;
    }
    return stages;
@@ -194,19 +195,19 @@ void SyncToCBuffer()
    auto get_bool = [](const Settings::Id<bool>& id, bool fallback) -> bool {
       return Settings::Find(id.key) ? Settings::Get(id) : fallback;
    };
-   dc.PostProcessSpaceType = get_enum(Settings::Core::COMPOSITION_POST_PROCESS_SPACE, options.post_process_space);
-   dc.VanillaEncodingType = get_enum(Settings::Core::COMPOSITION_VANILLA_ENCODING, options.vanilla_encoding);
-   dc.GammaCorrectionType = get_enum(Settings::Core::COMPOSITION_GAMMA_CORRECTION, options.gamma_correction);
-   dc.GamutMappingType = get_enum(Settings::Core::COMPOSITION_GAMUT_MAPPING, options.gamut_mapping);
-   dc.UIDrawType = get_enum(Settings::Core::COMPOSITION_UI_DRAW_TYPE, options.ui_draw_type);
-   dc.EarlyDisplayEncoding = get_bool(Settings::Core::COMPOSITION_EARLY_DISPLAY_ENCODING, options.early_display_encoding) ? 1u : 0u;
+   dc.PostProcessSpaceType = get_enum(Display::Keys::COMPOSITION_POST_PROCESS_SPACE, options.post_process_space);
+   dc.VanillaEncodingType = get_enum(Display::Keys::COMPOSITION_VANILLA_ENCODING, options.vanilla_encoding);
+   dc.GammaCorrectionType = get_enum(Display::Keys::COMPOSITION_GAMMA_CORRECTION, options.gamma_correction);
+   dc.GamutMappingType = get_enum(Display::Keys::COMPOSITION_GAMUT_MAPPING, options.gamut_mapping);
+   dc.UIDrawType = get_enum(Display::Keys::COMPOSITION_UI_DRAW_TYPE, options.ui_draw_type);
+   dc.EarlyDisplayEncoding = get_bool(Display::Keys::COMPOSITION_EARLY_DISPLAY_ENCODING, options.early_display_encoding) ? 1u : 0u;
    dc.Stages = GetStages();
    uint32_t debug_flags = 0;
 #if DEVELOPMENT
-   if (get_bool(Settings::Core::COMPOSITION_TEST_2X_ZOOM, false))
+   if (get_bool(Display::Keys::COMPOSITION_TEST_2X_ZOOM, false))
       debug_flags |= 1u;
-   debug_flags |= (get_enum(Settings::Core::COMPOSITION_SPLIT_VIEW_MODE, 0) & 7u) << 1u;
-   if (get_bool(Settings::Core::COMPOSITION_SPLIT_VIEW_NATIVE, false))
+   debug_flags |= (get_enum(Display::Keys::COMPOSITION_SPLIT_VIEW_MODE, 0) & 7u) << 1u;
+   if (get_bool(Display::Keys::COMPOSITION_SPLIT_VIEW_NATIVE, false))
       debug_flags |= 16u;
 #endif
    dc.DebugFlags = debug_flags;
@@ -215,32 +216,32 @@ void SyncToCBuffer()
 
 void ApplyOptionDefaults()
 {
-   if (Settings::Find(Settings::Core::COMPOSITION_POST_PROCESS_SPACE.key))
-      Settings::SetDefault(Settings::Core::COMPOSITION_POST_PROCESS_SPACE, Settings::EnumIndex{options.post_process_space});
-   if (Settings::Find(Settings::Core::COMPOSITION_EARLY_DISPLAY_ENCODING.key))
-      Settings::SetDefault(Settings::Core::COMPOSITION_EARLY_DISPLAY_ENCODING, options.early_display_encoding);
-   if (Settings::Find(Settings::Core::COMPOSITION_VANILLA_ENCODING.key))
-      Settings::SetDefault(Settings::Core::COMPOSITION_VANILLA_ENCODING, Settings::EnumIndex{options.vanilla_encoding});
-   if (Settings::Find(Settings::Core::COMPOSITION_GAMMA_CORRECTION.key))
-      Settings::SetDefault(Settings::Core::COMPOSITION_GAMMA_CORRECTION, Settings::EnumIndex{options.gamma_correction});
-   if (Settings::Find(Settings::Core::COMPOSITION_GAMUT_MAPPING.key))
-      Settings::SetDefault(Settings::Core::COMPOSITION_GAMUT_MAPPING, Settings::EnumIndex{options.gamut_mapping});
-   if (Settings::Find(Settings::Core::COMPOSITION_UI_DRAW_TYPE.key))
-      Settings::SetDefault(Settings::Core::COMPOSITION_UI_DRAW_TYPE, Settings::EnumIndex{options.ui_draw_type});
+   if (Settings::Find(Display::Keys::COMPOSITION_POST_PROCESS_SPACE.key))
+      Settings::SetDefault(Display::Keys::COMPOSITION_POST_PROCESS_SPACE, Settings::EnumIndex{options.post_process_space});
+   if (Settings::Find(Display::Keys::COMPOSITION_EARLY_DISPLAY_ENCODING.key))
+      Settings::SetDefault(Display::Keys::COMPOSITION_EARLY_DISPLAY_ENCODING, options.early_display_encoding);
+   if (Settings::Find(Display::Keys::COMPOSITION_VANILLA_ENCODING.key))
+      Settings::SetDefault(Display::Keys::COMPOSITION_VANILLA_ENCODING, Settings::EnumIndex{options.vanilla_encoding});
+   if (Settings::Find(Display::Keys::COMPOSITION_GAMMA_CORRECTION.key))
+      Settings::SetDefault(Display::Keys::COMPOSITION_GAMMA_CORRECTION, Settings::EnumIndex{options.gamma_correction});
+   if (Settings::Find(Display::Keys::COMPOSITION_GAMUT_MAPPING.key))
+      Settings::SetDefault(Display::Keys::COMPOSITION_GAMUT_MAPPING, Settings::EnumIndex{options.gamut_mapping});
+   if (Settings::Find(Display::Keys::COMPOSITION_UI_DRAW_TYPE.key))
+      Settings::SetDefault(Display::Keys::COMPOSITION_UI_DRAW_TYPE, Settings::EnumIndex{options.ui_draw_type});
    SyncToCBuffer();
    DisplayMode::Refresh();
 }
 
 bool IsCompositionKey(std::string_view key)
 {
-   if (key == Settings::Core::COMPOSITION_GAMMA_CORRECTION.key)
+   if (key == Display::Keys::COMPOSITION_GAMMA_CORRECTION.key)
       return true;
    for (const Settings::Setting& setting : DEV_PARAM_SETTINGS)
    {
       if (key == setting.key)
          return true;
    }
-   for (const Settings::Id<bool>& stage : Settings::Core::COMPOSITION_STAGES)
+   for (const Settings::Id<bool>& stage : Display::Keys::COMPOSITION_STAGES)
    {
       if (key == stage.key)
          return true;
@@ -278,7 +279,7 @@ void RegisterSettings()
       if (!IsCompositionKey(setting.key))
          return;
       SyncToCBuffer();
-      if (setting.key == Settings::Core::COMPOSITION_UI_DRAW_TYPE.key)
+      if (setting.key == Display::Keys::COMPOSITION_UI_DRAW_TYPE.key)
          DisplayMode::Refresh();
    });
 }

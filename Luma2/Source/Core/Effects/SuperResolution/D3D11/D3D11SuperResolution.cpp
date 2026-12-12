@@ -69,7 +69,7 @@ void EnsureInitialized(DeviceState& state, ID3D11Device* device)
    state.initialized = true;
    Providers::ForEach(state.backends, [&](auto& provider) { Providers::Init(provider, device); });
    RefreshCapabilities(state);
-   ChooseActiveType(state.record);
+   ChooseActiveProvider(state.record);
 }
 
 ID3D11Resource* EnsureUavOutput(ID3D11Device* device, ID3D11Resource* output_resource, bool& needs_copy_back)
@@ -172,7 +172,7 @@ bool Draw(ID3D11DeviceContext* context, const DrawOverrides& overrides)
    EnsureInitialized(*state, device.Get());
    Record& record = state->record;
 
-   if (record.active_type == Type::None)
+   if (record.active_provider == Type::None)
       return false;
    DrawInputs<ID3D11Resource> inputs = GatherInputs<ID3D11Resource>([&](std::span<const uint64_t> keys, std::span<ID3D11Resource*> resources) {
       std::ranges::transform(keys, resources.begin(), [&](uint64_t key) { return Resources::Database::FindResource(device.Get(), key).resource; });
@@ -195,7 +195,7 @@ bool Draw(ID3D11DeviceContext* context, const DrawOverrides& overrides)
    Luma::Draw::D3D11::Save(context, gfx_stack);
    Luma::Draw::D3D11::Save(context, cs_stack);
 
-   const bool ok = Providers::Visit(state->backends, record.active_type, [&](auto& provider) {
+   const bool ok = Providers::Visit(state->backends, record.active_provider, [&](auto& provider) {
       if (!UpdateSettings(provider.state, context, prepared->settings))
          return false;
       record.last_jitter_phases = GetJitterPhases(provider.state);
@@ -214,7 +214,7 @@ bool Draw(ID3D11DeviceContext* context, const DrawOverrides& overrides)
 #if DEVELOPMENT
    if (Trace::DebugDraw::IsActive())
    {
-      Trace::DebugDraw::CaptureSrPassD3D11(context, std::format("Super Resolution ({})", GetTypeName(record.active_type)), inputs.source_color,
+      Trace::DebugDraw::CaptureSrPassD3D11(context, std::format("Super Resolution ({})", GetTypeName(record.active_provider)), inputs.source_color,
          inputs.depth_buffer, inputs.motion_vectors, inputs.exposure, inputs.bias_mask, inputs.transparency_alpha, final_output);
    }
    if (Trace::Capture::IsCapturing())
@@ -232,7 +232,7 @@ Type GetActiveType(ID3D11Device* device)
    if (!state)
       return Type::None;
    std::scoped_lock lock(state->mutex);
-   return state->record.active_type;
+   return state->record.active_provider;
 }
 
 int GetJitterPhases(ID3D11Device* device)

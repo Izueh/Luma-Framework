@@ -29,7 +29,7 @@ struct SrInfo;
 namespace Luma {
 namespace Effects {
 namespace SR {
-enum class UserType : uint8_t
+enum class Provider : uint8_t
 {
    None = 0,
    Auto,
@@ -54,16 +54,16 @@ constexpr std::string_view GetTypeName(Type type)
    }
 }
 
-constexpr bool AreTypesEqual(UserType user_type, Type type)
+constexpr bool MatchesProvider(Provider provider, Type type)
 {
-   switch (user_type)
+   switch (provider)
    {
-   case UserType::None: return type == Type::None;
-   case UserType::Auto: return false;
-   case UserType::Dlss: return type == Type::Dlss;
-   case UserType::Fsr3: return type == Type::Fsr3;
-   case UserType::Fsr4: return type == Type::Fsr4;
-   case UserType::XeSS: return type == Type::XeSS;
+   case Provider::None: return type == Type::None;
+   case Provider::Auto: return false;
+   case Provider::Dlss: return type == Type::Dlss;
+   case Provider::Fsr3: return type == Type::Fsr3;
+   case Provider::Fsr4: return type == Type::Fsr4;
+   case Provider::XeSS: return type == Type::XeSS;
    default: return false;
    }
 }
@@ -143,8 +143,8 @@ concept SrBackend = requires(StateT& state, const StateT& constant, ContextT* ct
 struct RuntimeInfo
 {
    bool enabled = false;
-   UserType user_type = UserType::None;
-   Type active_type = Type::None;
+   Provider provider = Provider::None;
+   Type active_provider = Type::None;
    bool drew_this_frame = false;
    bool suppressed = false;
    std::array<Capabilities, TYPE_COUNT> backends = {};
@@ -180,7 +180,7 @@ constexpr float HaltonSequence(uint32_t index, uint32_t base)
 struct Record
 {
    std::array<Capabilities, TYPE_COUNT> capabilities = {};
-   Type active_type = Type::None;
+   Type active_provider = Type::None;
    bool drew_this_frame = false;
    // A provider change or a failed draw: the next draw that succeeds starts the provider's history again
    bool force_reset = false;
@@ -222,7 +222,7 @@ bool HasRequiredInputs(const DrawInputs<Resource>& inputs)
 
 void PublishRecord(const Record& record);
 // Once the providers are initialized
-void ChooseActiveType(Record& record);
+void ChooseActiveProvider(Record& record);
 // At the device's present: the user's choice applied, SRType and the sampler LOD bias set, the record published, the frame's draw
 // forgotten
 void UpdateAtPresent(Record& record, Device device);
@@ -236,8 +236,8 @@ Trace::Capture::SrInfo DescribeDraw(const Record& record, const Prepared& prepar
 float GetMipLODBias(float render_height, float output_height);
 float GetMipLODBias(Type type, float render_height, float output_height);
 
-Type GetAutoType(const std::array<Capabilities, TYPE_COUNT>& backends);
-Type ResolveActiveType(UserType user_type, const std::array<Capabilities, TYPE_COUNT>& backends);
+Type GetAutoProvider(const std::array<Capabilities, TYPE_COUNT>& backends);
+Type ResolveActiveProvider(Provider provider, const std::array<Capabilities, TYPE_COUNT>& backends);
 SettingsData BuildSettingsData(const Options& options, const Resolutions& resolutions, const DrawOverrides& overrides);
 DrawParams BuildDrawParams(const Resolutions& resolutions, const Camera& camera, const Timing& timing, const DrawOverrides& overrides);
 
@@ -245,7 +245,7 @@ void SetOptions(const Options& options);
 const Options& GetOptions();
 void Register();
 bool IsNeeded();
-UserType GetUserType();
+Provider GetProvider();
 uint32_t GetDlssRenderPreset();
 float GetFsrVelocityFactor();
 bool IsDebugViewEnabled();
@@ -258,7 +258,7 @@ void PublishRuntimeInfo(const RuntimeInfo& info);
 RuntimeInfo GetRuntimeInfo();
 
 // Updates sampler LOD bias offset from current SR type and resolutions (unless Development custom bias is active)
-void UpdateSamplerLodBias(Device device, Type active_type, bool taa_detected, uint32_t render_height, uint32_t output_height);
+void UpdateSamplerLodBias(Device device, Type active_provider, bool taa_detected, uint32_t render_height, uint32_t output_height);
 } // namespace SR
 } // namespace Effects
 } // namespace Luma

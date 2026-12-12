@@ -1,4 +1,6 @@
 #include "Compatibility/ReShade/ReShade.hpp"
+#include "Compatibility/ReShade/ReShadeKeys.hpp"
+#include "Display/DisplayKeys.hpp"
 #include "Compatibility/ReShade/AddonEvents.hpp"
 #include "Compatibility/ReShade/ReShadeABI.hpp"
 
@@ -44,7 +46,7 @@ constexpr const wchar_t* LOADING_CHECK_VARIABLE = L"RESHADE_DISABLE_LOADING_CHEC
 
 constexpr std::array SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::LOAD_RESHADE.key,
+      .key = Compatibility::ReShade::Keys::LOAD_RESHADE.key,
       .label = "Load ReShade",
       .tooltip = "Loads ReShade64.dll when it's next to Luma, so ReShade's effects and add-ons run on top of Luma.",
       .category = "ReShade",
@@ -54,7 +56,7 @@ constexpr std::array SETTINGS = {
       .is_visible = [] { return Game::Registry::HasSupportedApi({Api::D3D11, Api::D3D12}); },
    },
    Settings::Setting{
-      .key = Settings::Core::RESHADE_BRIDGE.key,
+      .key = Compatibility::ReShade::Keys::RESHADE_BRIDGE.key,
       .label = "ReShade Bridge",
       .tooltip = "Luma registers as a ReShade add-on, so its display composition runs before ReShade's effects and its overlay after them. "
                  "Off, ReShade's effects see the image before the composition.",
@@ -294,10 +296,10 @@ void RegisterBridge()
       return;
    AddonEvents::Install(reinterpret_cast<HMODULE>(reshade_module_base), load_state.load(std::memory_order_acquire) != LoadState::LoadedByLuma);
    constexpr const char* FALLBACK = "Luma's present work runs at the proxy's Present: ReShade's effects and add-ons see the image before Luma's display composition";
-   if (!IsSettingOnOrUnregistered(Settings::Core::RESHADE_BRIDGE))
+   if (!IsSettingOnOrUnregistered(Compatibility::ReShade::Keys::RESHADE_BRIDGE))
    {
       bridge_state.store(BridgeState::TurnedOff, std::memory_order_relaxed);
-      Log::Info("ReShade bridge: off, turned off in Luma.toml ({} = false). {}", Settings::Core::RESHADE_BRIDGE.key, FALLBACK);
+      Log::Info("ReShade bridge: off, turned off in Luma.toml ({} = false). {}", Compatibility::ReShade::Keys::RESHADE_BRIDGE.key, FALLBACK);
       return;
    }
    const HMODULE module = reinterpret_cast<HMODULE>(reshade_module_base);
@@ -365,10 +367,10 @@ void Load()
          Utils::Strings::ToUtf8(path));
       return;
    }
-   if (!Settings::Get(Settings::Core::LOAD_RESHADE))
+   if (!Settings::Get(Compatibility::ReShade::Keys::LOAD_RESHADE))
    {
       not_loaded_reason = std::format("{} next to Luma, not loaded: turned off in Luma.toml", file);
-      Log::Info("ReShade: {} not loaded, turned off in Luma.toml ({} = false)", Utils::Strings::ToUtf8(path), Settings::Core::LOAD_RESHADE.key);
+      Log::Info("ReShade: {} not loaded, turned off in Luma.toml ({} = false)", Utils::Strings::ToUtf8(path), Compatibility::ReShade::Keys::LOAD_RESHADE.key);
       return;
    }
    // Mirror tells ReShade's own reads from the game's in the proxy the game holds
@@ -377,7 +379,7 @@ void Load()
       not_loaded_reason = std::format("{} next to Luma, not loaded: the swapchain is in Mirror mode without the swapchain wrapper", file);
       Log::Info("ReShade: {} not loaded, the game's swapchain is in Mirror mode without the swapchain wrapper ({} = false), where ReShade would "
                 "hand the game Luma's real buffers",
-         Utils::Strings::ToUtf8(path), Settings::Core::SWAPCHAIN_WRAP.key);
+         Utils::Strings::ToUtf8(path), Display::Keys::SWAPCHAIN_WRAP.key);
       return;
    }
 
@@ -436,7 +438,7 @@ void CheckHookOrderAtFirstPresent()
    if (!Display::Swapchain::Wraps())
       Log::Warning("ReShade: the game's swapchain is in Mirror mode without the swapchain wrapper ({} = false): ReShade's calls can't be told from "
                    "the game's, so the game may get Luma's real buffers",
-         Settings::Core::SWAPCHAIN_WRAP.key);
+         Display::Keys::SWAPCHAIN_WRAP.key);
    else if (bridge_state.load(std::memory_order_relaxed) != BridgeState::On)
       Log::Warning("ReShade: the game's swapchain is in Mirror mode and the bridge is off: ReShade's effects draw on the game's image, before Luma's display composition");
    else

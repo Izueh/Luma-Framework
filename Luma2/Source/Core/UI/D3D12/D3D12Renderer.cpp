@@ -1,4 +1,5 @@
 #include "UI/D3D12/D3D12Renderer.hpp"
+#include "UI/UIKeys.hpp"
 
 #include <array>
 #include <cstddef>
@@ -387,7 +388,7 @@ void RenderSecondaryWindow(ImGuiViewport* viewport, void*)
       command_list->ClearRenderTargetView(vd->rtv_handles[index], clear_color, 0, nullptr);
    // Secondary D3D12 viewports inherit the main swapchain's format: FP16 is linear scRGB in DWM and needs encoding
    if (renderer->format == DXGI_FORMAT_R16G16B16A16_FLOAT &&
-      PrepareEncoding(viewport->DrawData, {Encoding::Kind::ScRgb, Settings::Get(Settings::Core::OVERLAY_HDR_PAPER_WHITE)}))
+      PrepareEncoding(viewport->DrawData, {Encoding::Kind::ScRgb, Settings::Get(UI::Keys::OVERLAY_HDR_PAPER_WHITE)}))
       Encoding::InsertCallback(viewport->DrawData, &BindEncodingPipeline);
    ID3D12DescriptorHeap* heaps[] = {renderer->srv_heap.Get()};
    command_list->SetDescriptorHeaps(1, heaps);

@@ -3,7 +3,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <vector>
 
 #include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
@@ -107,99 +106,8 @@ TomlValue WriteValue(const Setting& setting, const Value& value)
       value);
 }
 
-std::string_view WithoutPrefix(std::string_view key, std::string_view prefix)
+const TomlValue* FindNode(Placement place)
 {
-   if (key.size() > prefix.size() + 1 && key.starts_with(prefix) && key[prefix.size()] == '.')
-      key.remove_prefix(prefix.size() + 1);
-   return key;
-}
-
-std::vector<std::string_view> SplitKey(std::string_view dotted)
-{
-   std::vector<std::string_view> parts;
-   while (!dotted.empty())
-   {
-      const size_t dot = dotted.find('.');
-      if (dot == std::string_view::npos)
-      {
-         parts.push_back(dotted);
-         break;
-      }
-      if (dot > 0)
-         parts.push_back(dotted.substr(0, dot));
-      dotted.remove_prefix(dot + 1);
-   }
-   return parts;
-}
-
-// Where a setting is in the file, by its kind and module hierarchy:
-// game settings in [Game.<Category>]; Luma settings by dotted path ("Luma.FG.Type" -> [Luma.FG] Type); defines in [Defines]; recipes in [Recipes."<identity>"];
-// development settings by dotted module path under [Development] ("Luma.Development.FG.XeSSFG.DebugView" -> [Development.FG.XeSSFG] DebugView).
-struct Place
-{
-   std::vector<std::string_view> tables;
-   std::string_view key;
-};
-
-Place GetPlace(const Setting& setting)
-{
-   const std::string_view category = GetCategory(setting);
-   switch (setting.kind)
-   {
-   case Kind::Luma:
-   {
-      const std::vector<std::string_view> parts = SplitKey(setting.key);
-      if (parts.size() >= 2 && parts.front() == "Luma")
-         return {{parts.begin(), parts.end() - 1}, parts.back()};
-      if (parts.size() >= 2)
-      {
-         std::vector<std::string_view> tables = {"Luma"};
-         tables.insert(tables.end(), parts.begin(), parts.end() - 1);
-         return {std::move(tables), parts.back()};
-      }
-      std::vector<std::string_view> tables = {"Luma"};
-      if (category != "Luma")
-         tables.push_back(category);
-      return {std::move(tables), parts.empty() ? setting.key : parts.back()};
-   }
-   case Kind::Define:
-   {
-      const Sources::Define* define = std::get_if<Sources::Define>(&setting.source);
-      return {{"Defines"}, define ? define->name : WithoutPrefix(setting.key, "Defines")};
-   }
-   case Kind::Recipe:
-   {
-      // A table per recipe, by its identity: its switch is Enabled, its environment values by name
-      if (const Sources::Recipe* recipe = std::get_if<Sources::Recipe>(&setting.source))
-         return {{"Recipes", recipe->identity}, recipe->env.empty() ? std::string_view("Enabled") : recipe->env};
-      return {{"Recipes"}, WithoutPrefix(setting.key, "Recipes")};
-   }
-   case Kind::Development:
-   {
-      std::vector<std::string_view> parts = SplitKey(WithoutPrefix(setting.key, "Luma"));
-      if (parts.empty())
-         return {{"Development"}, setting.key};
-      if (parts.front() != "Development")
-         parts.insert(parts.begin(), "Development");
-      if (parts.size() == 1)
-         return {{"Development"}, parts.back()};
-      return {{parts.begin(), parts.end() - 1}, parts.back()};
-   }
-   default:
-   {
-      std::vector<std::string_view> tables = {"Game", category};
-      const std::vector<std::string_view> parts = SplitKey(WithoutPrefix(setting.key, category));
-      if (parts.empty())
-         return {std::move(tables), setting.key};
-      tables.insert(tables.end(), parts.begin(), parts.end() - 1);
-      return {std::move(tables), parts.back()};
-   }
-   }
-}
-
-const TomlValue* FindNode(const Setting& setting)
-{
-   const Place place = GetPlace(setting);
    const Table* table = &document;
    for (const std::string_view name : place.tables)
    {
@@ -208,13 +116,12 @@ const TomlValue* FindNode(const Setting& setting)
          return nullptr;
       table = &it->second.get_object();
    }
-   const auto node = table->find(place.key);
+   const auto node = table->find(place.leaf);
    return node != table->end() ? &node->second : nullptr;
 }
 
-TomlValue& GetNode(const Setting& setting)
+TomlValue& GetNode(Placement place)
 {
-   const Place place = GetPlace(setting);
    Table* table = &document;
    for (const std::string_view name : place.tables)
    {
@@ -223,7 +130,7 @@ TomlValue& GetNode(const Setting& setting)
          child.data = Table{};
       table = &child.get_object();
    }
-   return (*table)[std::string(place.key)];
+   return (*table)[std::string(place.leaf)];
 }
 } // namespace
 
@@ -240,10 +147,13 @@ bool Load(const std::filesystem::path& path)
 
 void ApplySaved(const Setting& setting)
 {
-   const TomlValue* node = FindNode(setting);
+   const Setting* registered = Find(setting.key);
+   if (!registered)
+      return;
+   const TomlValue* node = FindNode(*registered->placement);
    if (!node)
       return;
-   if (const std::optional<Value> value = ReadValue(setting, *node))
+   if (const std::optional<Value> value = ReadValue(*registered, *node))
       Set(setting.key, *value);
    else
       Log::Warning("Settings: ignoring \"{}\", it has the wrong type", setting.key);
@@ -252,54 +162,39 @@ void ApplySaved(const Setting& setting)
 bool Save(const std::filesystem::path& path)
 {
    ForEach([](const Setting& setting, const Value& value) {
-      // PeakWhite stores 0 when at the display's default so future launches and monitor changes auto-follow the display
-      const bool store_zero_default = setting.key == Core::PEAK_WHITE.key && value == Clamp(setting, setting.default_value);
-      GetNode(setting) = WriteValue(setting, store_zero_default ? Value(0.f) : value);
+      GetNode(*setting.placement) = WriteValue(setting, setting.save_value ? setting.save_value(setting, value) : value);
    });
    return Utils::Toml::Save(path, document);
 }
 
-std::string GetOverlayLayout()
+std::string ReadString(Placement place)
 {
-   const Table* table = &document;
-   for (const std::string_view name : {"Luma", "Overlay", "Layout"})
-   {
-      const auto it = table->find(name);
-      if (it == table->end() || !it->second.is_object())
-         return {};
-      table = &it->second.get_object();
-   }
-   const auto it = table->find("ImGui");
-   if (it == table->end())
-      return {};
-   if (const std::string* text = std::get_if<std::string>(&it->second.data))
-      return *text;
+   if (const TomlValue* value = FindNode(place))
+      if (const auto* text = std::get_if<std::string>(&value->data))
+         return *text;
    return {};
 }
 
-void SetOverlayLayout(std::string_view ini)
+void WriteString(Placement place, std::string_view text)
 {
-   if (ini.empty())
+   if (!text.empty())
    {
-      if (const auto luma = document.find("Luma"); luma != document.end() && luma->second.is_object())
-      {
-         Table& luma_table = luma->second.get_object();
-         if (const auto overlay = luma_table.find("Overlay"); overlay != luma_table.end() && overlay->second.is_object())
-            overlay->second.get_object().erase("Layout");
-      }
+      GetNode(place).data = std::string(text);
       return;
    }
+
    Table* table = &document;
-   for (const std::string_view name : {"Luma", "Overlay", "Layout"})
+   Table* parent = nullptr;
+   for (const auto name : place.tables)
    {
-      TomlValue& child = (*table)[std::string(name)];
-      if (!child.is_object())
-         child.data = Table{};
-      table = &child.get_object();
+      const auto it = table->find(name);
+      if (it == table->end() || !it->second.is_object())
+         return;
+      parent = table;
+      table = &it->second.get_object();
    }
-   TomlValue value;
-   value.data = std::string(ini);
-   (*table)["ImGui"] = std::move(value);
+   if (table->erase(std::string(place.leaf)) && parent && table->empty())
+      parent->erase(std::string(place.tables.back()));
 }
 
 void Reset()

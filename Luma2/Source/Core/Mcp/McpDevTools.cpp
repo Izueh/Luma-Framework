@@ -1,4 +1,5 @@
 #include "Mcp/McpTools.hpp"
+#include "Resources/ResourceKeys.hpp"
 
 #if DEVELOPMENT
 #include <array>
@@ -31,8 +32,8 @@ struct SetDevValueReply
 std::string DevValues(const Request& request)
 {
    DevValuesReply reply;
-   for (size_t i = 0; i < Settings::Core::DEV_SETTINGS.size(); i++)
-      reply.values[i] = Settings::Get(Settings::Core::DEV_SETTINGS[i]);
+   for (size_t i = 0; i < Resources::Keys::DEV_SETTINGS.size(); i++)
+      reply.values[i] = Settings::Get(Resources::Keys::DEV_SETTINGS[i]);
    reply.ignored_args = GetIgnoredArgs(request, {});
    return Utils::Json::Write(reply);
 }
@@ -49,7 +50,7 @@ std::string SetDevValue(const Request& request)
    const auto [ptr, ec] = std::from_chars(it->second.data(), it->second.data() + it->second.size(), value);
    if (ec != std::errc{})
       return Error("value must be a number");
-   Settings::Set(Settings::Core::DEV_SETTINGS[index - 1], value);
+   Settings::Set(Resources::Keys::DEV_SETTINGS[index - 1], value);
    SetDevValueReply reply;
    reply.index = index;
    reply.value = value;
