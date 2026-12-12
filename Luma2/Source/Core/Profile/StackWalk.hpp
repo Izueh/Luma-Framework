@@ -6,9 +6,6 @@
 #include <utility>
 #include <vector>
 
-// Symbol-free x64 call-stack walker for the hitch recorder: suspends a thread, walks its stack via loaded module unwind tables
-// (no locks or allocations while suspended), and resumes it. Functions are formatted as "module+0xRVA" (IDA address at base 0)
-// or "module!Export" for exported symbols.
 namespace Luma {
 namespace Profile {
 namespace StackWalk {
@@ -56,6 +53,7 @@ struct Function
 };
 
 Function Resolve(const ModuleTable& table, uint64_t address, bool return_address);
+// module+RVA (IDA base 0), or module!Export when available.
 std::string Describe(ModuleTable& table, const Function& function);
 std::string DescribeAddress(ModuleTable& table, uint64_t address, bool return_address);
 bool IsWait(ModuleTable& table, const Function& function);

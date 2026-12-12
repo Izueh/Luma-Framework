@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Profile/Profile.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -7,14 +9,12 @@
 #include <string_view>
 #include <vector>
 
-// Development hitch recorder: samples call stacks of the game's main, presenting, and busiest threads (~1 kHz) into a ring buffer.
-// Frames exceeding `factor * median` and `median + min_extra_ms` produce structured reports (self/inclusive/waits/stacks/modules,
-// classified cause, and timed Luma events) kept for the overlay's Profile tab, MCP, and Luma/Dump/Hitches/<session>/.
 namespace Luma {
 namespace Profile {
 namespace HitchRecorder {
 struct Config
 {
+   // A hitch must exceed both factor * median and median + min_extra_ms.
    float factor = 2.f;
    float min_extra_ms = 8.f;
    uint32_t rate_hz = 1000;
@@ -111,14 +111,12 @@ struct Status
    uint32_t unique_requests = 0;
 };
 
+// Empty folder uses Luma/Dump/Hitches/<session>/.
 void Start(const Config& config, const std::filesystem::path& folder = {});
 void Stop();
 bool IsRecording();
 void OnPresent();
 void Mark(float seconds = 1.f);
-int64_t GetTicks();
-// `kind` must be a string literal.
-void RecordEvent(const char* kind, const void* caller, int64_t start_ticks, int64_t end_ticks, std::string_view detail = {}, bool capture_stack = false);
 Status GetStatus();
 std::vector<std::shared_ptr<const Report>> GetReports();
 std::shared_ptr<const Report> GetReport(uint32_t id);
