@@ -15,6 +15,7 @@
 
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
+#include "Utils/Overloaded.hpp"
 
 namespace Luma {
 namespace Hooks {

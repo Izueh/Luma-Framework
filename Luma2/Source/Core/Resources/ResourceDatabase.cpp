@@ -10,6 +10,7 @@
 #include "Shaders/ShadersModule.hpp"
 #include "Utils/Debug.hpp"
 #include "Log/Log.hpp"
+#include "Utils/Overloaded.hpp"
 
 namespace Luma {
 namespace Resources {

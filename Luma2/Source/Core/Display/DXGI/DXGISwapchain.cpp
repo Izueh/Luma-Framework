@@ -27,6 +27,7 @@
 #include "Trace/DebugDraw.hpp"
 #endif
 #include "Log/Log.hpp"
+#include "Utils/Overloaded.hpp"
 
 using Microsoft::WRL::ComPtr;
 

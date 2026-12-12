@@ -69,6 +69,7 @@
 #include "Utils/Strings.hpp"
 #include "Validation/D3D11/D3D11Validation.hpp"
 #include "Validation/D3D12/D3D12Validation.hpp"
+#include "Utils/Overloaded.hpp"
 
 using Microsoft::WRL::ComPtr;
 

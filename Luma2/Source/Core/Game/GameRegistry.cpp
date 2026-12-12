@@ -284,7 +284,7 @@ void LogDeclarations()
    const Info& info = declarations.info;
    const ApiSet apis = declarations.supported_apis;
    std::string used;
-   for (const Api api : {Api::D3D11, Api::D3D12, Api::Vulkan})
+   for (const Api api : ALL_APIS)
    {
       if (apis.Has(api))
          used += std::format("{}{}", used.empty() ? "" : ", ", GetName(api));

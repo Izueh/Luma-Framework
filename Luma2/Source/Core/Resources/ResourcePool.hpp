@@ -3,7 +3,7 @@
 #include <cstdint>
 
 #include "Hooks/HookFunctions.hpp"
-#include "Resources/Resources.hpp"
+#include "Resources/ResourceTypes.hpp"
 
 namespace Luma {
 namespace Resources {

@@ -3,6 +3,7 @@
 #include <variant>
 
 #include "Common/Api.hpp"
+#include "Utils/Overloaded.hpp"
 
 struct ID3D11Device;
 struct ID3D12CommandQueue;
