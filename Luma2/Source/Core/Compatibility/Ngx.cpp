@@ -2,279 +2,269 @@
 
 #include <array>
 #include <atomic>
-#include <cstdint>
-#include <vector>
+#include <mutex>
+#include <unordered_map>
 
-#include <Windows.h>
+#include <d3d11.h>
+#include <d3d12.h>
+#include <intrin.h>
+#include <wrl/client.h>
 
-#include "Hooks/HookManager.hpp"
+// The bundled ABI is also used in builds without a managed NGX provider.
+#define NGX_ENABLE_DEPRECATED_SHUTDOWN
+#include "../../../../Source/External/NGX/nvsdk_ngx.h"
+#undef NGX_ENABLE_DEPRECATED_SHUTDOWN
+
+#include "Compatibility/ModuleHooks.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
-#include "System/Modules.hpp"
 #include "Utils/Strings.hpp"
 
 namespace Luma {
 namespace Compatibility {
 namespace Ngx {
 namespace {
-// DLSS create flags from nvsdk_ngx_defs.h.
-constexpr int NGX_DLSS_FLAG_IS_HDR = 1 << 0;
-constexpr int NGX_DLSS_FLAG_AUTO_EXPOSURE = 1 << 6;
-
-int ApplyNgxDlssCreateFlags(int flags, const SrOptions& opts)
-{
-   if (opts.force_hdr.has_value())
-   {
-      if (*opts.force_hdr)
-         flags |= NGX_DLSS_FLAG_IS_HDR;
-      else
-         flags &= ~NGX_DLSS_FLAG_IS_HDR;
-   }
-   if (opts.force_auto_exposure.has_value())
-   {
-      if (*opts.force_auto_exposure)
-         flags |= NGX_DLSS_FLAG_AUTO_EXPOSURE;
-      else
-         flags &= ~NGX_DLSS_FLAG_AUTO_EXPOSURE;
-   }
-   return flags;
-}
-
-using NgxResult = uint32_t;
-constexpr NgxResult NGX_RESULT_SUCCESS = 0x1;
-constexpr int NGX_FEATURE_SUPER_SAMPLING = 1;
-constexpr int NGX_FEATURE_FRAME_GENERATION = 12;
-
-constexpr const char* PARAM_DLSS_CREATE_FLAGS = "DLSS.Feature.Create.Flags";
-constexpr const char* PARAM_PRE_EXPOSURE = "DLSS.Pre.Exposure";
-constexpr const char* PARAM_HINT_PRESET_DLAA = "DLSS.Hint.Render.Preset.DLAA";
-constexpr const char* PARAM_HINT_PRESET_QUALITY = "DLSS.Hint.Render.Preset.Quality";
-constexpr const char* PARAM_HINT_PRESET_BALANCED = "DLSS.Hint.Render.Preset.Balanced";
-constexpr const char* PARAM_HINT_PRESET_PERFORMANCE = "DLSS.Hint.Render.Preset.Performance";
-constexpr const char* PARAM_HINT_PRESET_ULTRA_PERFORMANCE = "DLSS.Hint.Render.Preset.UltraPerformance";
-constexpr const char* PARAM_HINT_PRESET_ULTRA_QUALITY = "DLSS.Hint.Render.Preset.UltraQuality";
-
-constexpr std::array<const char*, 9> RESOURCE_PARAMS = {
-   "Color",
-   "Output",
-   "Depth",
-   "MotionVectors",
-   "ExposureTexture",
-   "TransparencyMask",
-   "DLSS.Input.Bias.Current.Color.Mask",
-   "HUDLessColor",
-   "UIColor",
+using Result = NVSDK_NGX_Result;
+using Parameters = NVSDK_NGX_Parameter;
+using Handle = NVSDK_NGX_Handle;
+using Feature = NVSDK_NGX_Feature;
+constexpr auto SUCCESS = NVSDK_NGX_Result_Success;
+constexpr auto FLAGS = NVSDK_NGX_Parameter_DLSS_Feature_Create_Flags;
+constexpr auto PRE_EXPOSURE = NVSDK_NGX_Parameter_DLSS_Pre_Exposure;
+constexpr std::array PRESETS = {
+   NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,
+   NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,
+   NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced,
+   NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance,
+   NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance,
+   NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraQuality,
 };
-
-// ABI-exact NVSDK_NGX_Parameter vtable (nvsdk_ngx_params.h) so the shim works without LUMA_USE_NGX
-struct NgxParameter
-{
-   virtual void Set(const char* name, unsigned long long value) = 0;
-   virtual void Set(const char* name, float value) = 0;
-   virtual void Set(const char* name, double value) = 0;
-   virtual void Set(const char* name, unsigned int value) = 0;
-   virtual void Set(const char* name, int value) = 0;
-   virtual void SetD3D11(const char* name, void* value) = 0;
-   virtual void SetD3D12(const char* name, void* value) = 0;
-   virtual void Set(const char* name, void* value) = 0;
-
-   virtual NgxResult Get(const char* name, unsigned long long* out) const = 0;
-   virtual NgxResult Get(const char* name, float* out) const = 0;
-   virtual NgxResult Get(const char* name, double* out) const = 0;
-   virtual NgxResult Get(const char* name, unsigned int* out) const = 0;
-   virtual NgxResult Get(const char* name, int* out) const = 0;
-   virtual NgxResult GetD3D11(const char* name, void** out) const = 0;
-   virtual NgxResult GetD3D12(const char* name, void** out) const = 0;
-   virtual NgxResult Get(const char* name, void** out) const = 0;
-
-   virtual void Reset() = 0;
+constexpr std::array RESOURCES = {
+   NVSDK_NGX_Parameter_Color,
+   NVSDK_NGX_Parameter_Output,
+   NVSDK_NGX_Parameter_Depth,
+   NVSDK_NGX_Parameter_MotionVectors,
+   NVSDK_NGX_Parameter_ExposureTexture,
+   NVSDK_NGX_Parameter_TransparencyMask,
+   NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask,
 };
-
-using CreateFeatureD3D11Fn = NgxResult(__cdecl*)(void* context, int feature_id, NgxParameter* params, void** out_handle);
-using EvaluateFeatureD3D11Fn = NgxResult(__cdecl*)(void* context, const void* handle, const NgxParameter* params, void* callback);
-using CreateFeatureD3D12Fn = NgxResult(__cdecl*)(void* cmd_list, int feature_id, NgxParameter* params, void** out_handle);
-using EvaluateFeatureD3D12Fn = NgxResult(__cdecl*)(void* cmd_list, const void* handle, const NgxParameter* params, void* callback);
-
-CreateFeatureD3D11Fn original_create_d3d11 = nullptr;
-EvaluateFeatureD3D11Fn original_evaluate_d3d11 = nullptr;
-CreateFeatureD3D12Fn original_create_d3d12 = nullptr;
-EvaluateFeatureD3D12Fn original_evaluate_d3d12 = nullptr;
 
 std::atomic<bool> hooked = false;
 std::atomic<bool> logged_hdr_override = false;
 
-void ApplyCreateOverrides(int feature_id, NgxParameter* params)
+// A parameter block can be reused across features. Only change fields we can restore.
+template <typename T, size_t N>
+struct Changes
 {
-   if (!params)
-      return;
-   if (feature_id == NGX_FEATURE_FRAME_GENERATION)
+   Parameters& params;
+   std::array<std::pair<const char*, T>, N> saved = {};
+   size_t count = 0;
+
+   void Set(const char* key, T original, T replacement)
    {
-      RecordNativeFgActive("DLSS-G (NGX)");
-      return;
+      if (replacement == original)
+         return;
+      saved[count++] = {key, original};
+      params.Set(key, replacement);
    }
-   if (feature_id != NGX_FEATURE_SUPER_SAMPLING)
-      return;
 
-   SrOptions effective;
-   effective.force_hdr = GetForceHdr();
-   effective.force_auto_exposure = GetForceAutoExposure();
-   effective.force_render_preset = GetForceRenderPreset();
-
-   if (effective.force_hdr.has_value() || effective.force_auto_exposure.has_value())
+   ~Changes()
    {
-      int flags = 0;
-      params->Get(PARAM_DLSS_CREATE_FLAGS, &flags);
-      const int updated = ApplyNgxDlssCreateFlags(flags, effective);
-      if (updated != flags)
+      while (count)
       {
-         params->Set(PARAM_DLSS_CREATE_FLAGS, updated);
-         if (effective.force_hdr.has_value())
-         {
-            RecordHdrOverride();
-            if (!logged_hdr_override.exchange(true, std::memory_order_relaxed))
-               Log::Info("Compatibility NGX: overrode DLSS create flags 0x{:X} -> 0x{:X} (force_hdr={})", flags, updated, *effective.force_hdr);
-         }
+         const auto& [key, value] = saved[--count];
+         params.Set(key, value);
       }
    }
-
-   if (effective.force_render_preset.has_value())
-   {
-      const unsigned int preset = *effective.force_render_preset;
-      params->Set(PARAM_HINT_PRESET_DLAA, preset);
-      params->Set(PARAM_HINT_PRESET_QUALITY, preset);
-      params->Set(PARAM_HINT_PRESET_BALANCED, preset);
-      params->Set(PARAM_HINT_PRESET_PERFORMANCE, preset);
-      params->Set(PARAM_HINT_PRESET_ULTRA_PERFORMANCE, preset);
-      params->Set(PARAM_HINT_PRESET_ULTRA_QUALITY, preset);
-   }
-}
-
-struct SavedResource
-{
-   const char* name = nullptr;
-   void* original = nullptr;
 };
 
-template <bool IsD3D12>
-void SwapMirrorsInParams(NgxParameter* params, std::vector<SavedResource>& saved)
+Result CreateSuperSampling(Parameters& params, Handle** out, auto&& create)
 {
-   if (!params || !ShouldMirrorResources())
-      return;
-   for (const char* name : RESOURCE_PARAMS)
+   Changes<int, 1> flags{params};
+   Changes<unsigned int, PRESETS.size()> presets{params};
+   const auto hdr = GetForceHdr();
+   const auto exposure = GetForceAutoExposure();
+   int original = 0;
+   int updated = 0;
+   if ((hdr || exposure) && params.Get(FLAGS, &original) == SUCCESS)
    {
-      void* resource = nullptr;
-      const NgxResult res = IsD3D12 ? params->GetD3D12(name, &resource) : params->GetD3D11(name, &resource);
-      if (res != NGX_RESULT_SUCCESS || !resource)
-         continue;
-      void* mirror = IsD3D12 ? D3D12::FindMirrorResource(resource) : D3D11::FindMirrorResource(resource);
-      if (mirror && mirror != resource)
+      updated = original;
+      if (hdr)
+         updated = *hdr ? updated | NVSDK_NGX_DLSS_Feature_Flags_IsHDR : updated & ~NVSDK_NGX_DLSS_Feature_Flags_IsHDR;
+      if (exposure)
+         updated = *exposure ? updated | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure : updated & ~NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
+      flags.Set(FLAGS, original, updated);
+   }
+   if (const auto preset = GetForceRenderPreset())
+   {
+      for (const char* key : PRESETS)
       {
-         saved.push_back({name, resource});
-         if constexpr (IsD3D12)
-            params->SetD3D12(name, mirror);
+         unsigned int value = 0;
+         if (params.Get(key, &value) == SUCCESS)
+            presets.Set(key, value, *preset);
+      }
+   }
+   const Result result = create();
+   if (result == SUCCESS && *out && flags.count && ((original ^ updated) & NVSDK_NGX_DLSS_Feature_Flags_IsHDR))
+   {
+      RecordHdrOverride();
+      if (!logged_hdr_override.exchange(true, std::memory_order_relaxed))
+         Log::Info("Compatibility NGX: DLSS created with flags 0x{:X} -> 0x{:X}", original, updated);
+   }
+   return result;
+}
+
+template <typename Resource>
+Result EvaluateSuperSampling(Parameters& params, auto find_mirror, auto&& evaluate)
+{
+   Changes<Resource*, RESOURCES.size()> resources{params};
+   Changes<float, 1> exposure{params};
+   if (ShouldMirrorResources())
+   {
+      for (const char* key : RESOURCES)
+      {
+         Resource* value = nullptr;
+         if (params.Get(key, &value) == SUCCESS && value)
+            if (auto* mirror = static_cast<Resource*>(find_mirror(value)))
+               resources.Set(key, value, mirror);
+      }
+      if (resources.count)
+         RecordMirroredResource(resources.count);
+   }
+   if (const auto override_value = GetForcePreExposure())
+   {
+      float value = 0;
+      if (params.Get(PRE_EXPOSURE, &value) == SUCCESS)
+         exposure.Set(PRE_EXPOSURE, value, *override_value);
+   }
+   RecordSrCall();
+   return evaluate();
+}
+
+void GetDevice(ID3D11DeviceContext* context, Microsoft::WRL::ComPtr<ID3D11Device>& device)
+{
+   context->GetDevice(&device);
+}
+
+void GetDevice(ID3D12GraphicsCommandList* list, Microsoft::WRL::ComPtr<ID3D12Device>& device)
+{
+   if (FAILED(list->GetDevice(IID_PPV_ARGS(&device))))
+      device.Reset();
+}
+
+template <typename Context, typename Device, typename Resource, auto FindMirror>
+struct Adapter
+{
+   using CreateFn = Result(NVSDK_CONV*)(Context*, Feature, Parameters*, Handle**);
+   using EvaluateFn = Result(NVSDK_CONV*)(Context*, const Handle*, const Parameters*, PFN_NVSDK_NGX_ProgressCallback);
+   inline static CreateFn create = nullptr;
+   inline static EvaluateFn evaluate = nullptr;
+   inline static Result(NVSDK_CONV* release)(Handle*) = nullptr;
+   inline static Result(NVSDK_CONV* shutdown)() = nullptr;
+   inline static Result(NVSDK_CONV* shutdown_device)(Device*) = nullptr;
+
+   struct Instance
+   {
+      Device* device;
+      Parameters* params;
+   };
+
+   // Borrowed identities only. Never hold this lock across a driver or SDK call.
+   inline static std::mutex mutex;
+   inline static std::unordered_map<const Handle*, Instance> instances;
+
+   static Result NVSDK_CONV Create(Context* context, Feature feature, Parameters* params, Handle** out)
+   {
+      const auto forward = [&] { return create(context, feature, params, out); };
+      const bool sr = feature == NVSDK_NGX_Feature_SuperSampling;
+      const bool fg = feature == NVSDK_NGX_Feature_FrameGeneration;
+      const bool native = (sr || fg) && context && params && out && !Hooks::Scope::IsActive() && IsGameCaller(_ReturnAddress());
+      Microsoft::WRL::ComPtr<Device> device;
+      if (native)
+      {
+         Hooks::Scope::Guard scope;
+         GetDevice(context, device);
+      }
+      const Result result = device && sr ? CreateSuperSampling(*params, out, forward) : forward();
+      if (result != SUCCESS || !out || !*out)
+         return result;
+
+      // Reused handles must lose their previous ownership even for unrelated features.
+      {
+         std::scoped_lock lock(mutex);
+         if (device && sr && release)
+            instances.insert_or_assign(*out, Instance{device.Get(), params});
          else
-            params->SetD3D11(name, mirror);
+            instances.erase(*out);
       }
-   }
-   if (!saved.empty())
-      RecordMirroredResource(saved.size());
-}
-
-template <bool IsD3D12>
-void RestoreParams(NgxParameter* params, const std::vector<SavedResource>& saved)
-{
-   if (!params)
-      return;
-   for (const SavedResource& entry : saved)
-   {
-      if constexpr (IsD3D12)
-         params->SetD3D12(entry.name, entry.original);
-      else
-         params->SetD3D11(entry.name, entry.original);
-   }
-}
-
-NgxResult __cdecl DetourCreateFeatureD3D11(void* context, int feature_id, NgxParameter* params, void** out_handle)
-{
-   if (!Hooks::Scope::IsActive())
-   {
-      Hooks::Scope::Guard scope;
-      ApplyCreateOverrides(feature_id, params);
-   }
-   return original_create_d3d11(context, feature_id, params, out_handle);
-}
-
-NgxResult __cdecl DetourEvaluateFeatureD3D11(void* context, const void* handle, const NgxParameter* params, void* callback)
-{
-   if (Hooks::Scope::IsActive() || !params)
-      return original_evaluate_d3d11(context, handle, params, callback);
-
-   RecordSrCall();
-   auto* mutable_params = const_cast<NgxParameter*>(params);
-   std::vector<SavedResource> saved;
-   bool pre_exposure_saved = false;
-   float original_pre_exposure = 1.f;
-   {
-      Hooks::Scope::Guard scope;
-      SwapMirrorsInParams<false>(mutable_params, saved);
-      if (const std::optional<float> pre_exp = GetForcePreExposure())
+      if (device && fg)
       {
-         if (mutable_params->Get(PARAM_PRE_EXPOSURE, &original_pre_exposure) == NGX_RESULT_SUCCESS)
-            pre_exposure_saved = true;
-         mutable_params->Set(PARAM_PRE_EXPOSURE, *pre_exp);
+         RecordFgCall();
+         RecordNativeFgActive("DLSS-G (NGX)");
       }
+      return result;
    }
-   const NgxResult result = original_evaluate_d3d11(context, handle, params, callback);
-   if (!saved.empty() || pre_exposure_saved)
-   {
-      Hooks::Scope::Guard scope;
-      RestoreParams<false>(mutable_params, saved);
-      if (pre_exposure_saved)
-         mutable_params->Set(PARAM_PRE_EXPOSURE, original_pre_exposure);
-   }
-   return result;
-}
 
-NgxResult __cdecl DetourCreateFeatureD3D12(void* cmd_list, int feature_id, NgxParameter* params, void** out_handle)
-{
-   if (!Hooks::Scope::IsActive())
+   static Result NVSDK_CONV Evaluate(Context* context, const Handle* handle, const Parameters* params, PFN_NVSDK_NGX_ProgressCallback callback)
    {
-      Hooks::Scope::Guard scope;
-      ApplyCreateOverrides(feature_id, params);
-   }
-   return original_create_d3d12(cmd_list, feature_id, params, out_handle);
-}
-
-NgxResult __cdecl DetourEvaluateFeatureD3D12(void* cmd_list, const void* handle, const NgxParameter* params, void* callback)
-{
-   if (Hooks::Scope::IsActive() || !params)
-      return original_evaluate_d3d12(cmd_list, handle, params, callback);
-
-   RecordSrCall();
-   auto* mutable_params = const_cast<NgxParameter*>(params);
-   std::vector<SavedResource> saved;
-   bool pre_exposure_saved = false;
-   float original_pre_exposure = 1.f;
-   {
-      Hooks::Scope::Guard scope;
-      SwapMirrorsInParams<true>(mutable_params, saved);
-      if (const std::optional<float> pre_exp = GetForcePreExposure())
+      const auto forward = [&] { return evaluate(context, handle, params, callback); };
+      if (!context || !params || !handle || Hooks::Scope::IsActive())
+         return forward();
+      Instance instance = {};
       {
-         if (mutable_params->Get(PARAM_PRE_EXPOSURE, &original_pre_exposure) == NGX_RESULT_SUCCESS)
-            pre_exposure_saved = true;
-         mutable_params->Set(PARAM_PRE_EXPOSURE, *pre_exp);
+         std::scoped_lock lock(mutex);
+         if (const auto it = instances.find(handle); it != instances.end())
+            instance = it->second;
       }
+      // Evaluation accepts const parameters. Only the same mutable block seen at creation can be edited.
+      Microsoft::WRL::ComPtr<Device> device;
+      if (params != instance.params)
+         return forward();
+      {
+         Hooks::Scope::Guard scope;
+         GetDevice(context, device);
+      }
+      if (device.Get() != instance.device)
+         return forward();
+      return EvaluateSuperSampling<Resource>(*instance.params, FindMirror, forward);
    }
-   const NgxResult result = original_evaluate_d3d12(cmd_list, handle, params, callback);
-   if (!saved.empty() || pre_exposure_saved)
+
+   static Result NVSDK_CONV Release(Handle* handle)
    {
-      Hooks::Scope::Guard scope;
-      RestoreParams<true>(mutable_params, saved);
-      if (pre_exposure_saved)
-         mutable_params->Set(PARAM_PRE_EXPOSURE, original_pre_exposure);
+      const auto result = release(handle);
+      if (result == SUCCESS)
+      {
+         std::scoped_lock lock(mutex);
+         instances.erase(handle);
+      }
+      return result;
    }
-   return result;
-}
+
+   static Result NVSDK_CONV Shutdown()
+   {
+      const auto result = shutdown();
+      if (result == SUCCESS)
+      {
+         std::scoped_lock lock(mutex);
+         instances.clear();
+      }
+      return result;
+   }
+
+   static Result NVSDK_CONV ShutdownDevice(Device* device)
+   {
+      const auto result = shutdown_device(device);
+      if (result == SUCCESS)
+      {
+         std::scoped_lock lock(mutex);
+         std::erase_if(instances, [&](const auto& item) { return item.second.device == device; });
+      }
+      return result;
+   }
+};
+
+using D11 = Adapter<ID3D11DeviceContext, ID3D11Device, ID3D11Resource, D3D11::FindMirrorResource>;
+using D12 = Adapter<ID3D12GraphicsCommandList, ID3D12Device, ID3D12Resource, D3D12::FindMirrorResource>;
 } // namespace
 
 void OnModuleLoaded(std::wstring_view name, void* base)
@@ -284,27 +274,21 @@ void OnModuleLoaded(std::wstring_view name, void* base)
    if (hooked.exchange(true, std::memory_order_acq_rel))
       return;
 
-   HMODULE module = static_cast<HMODULE>(base);
-   std::vector<Hooks::Hook> hooks;
-   auto add = [&](const char* export_name, const char* label, void* detour, void** original) {
-      if (void* address = System::Modules::FindExport(module, export_name))
-         hooks.push_back(Hooks::Hook{Hooks::AddressTarget{address, label}, detour, original});
-   };
-
-   add("NVSDK_NGX_D3D11_CreateFeature", "_nvngx.dll!NVSDK_NGX_D3D11_CreateFeature", reinterpret_cast<void*>(&DetourCreateFeatureD3D11),
-      reinterpret_cast<void**>(&original_create_d3d11));
-   add("NVSDK_NGX_D3D11_EvaluateFeature", "_nvngx.dll!NVSDK_NGX_D3D11_EvaluateFeature", reinterpret_cast<void*>(&DetourEvaluateFeatureD3D11),
-      reinterpret_cast<void**>(&original_evaluate_d3d11));
-   add("NVSDK_NGX_D3D12_CreateFeature", "_nvngx.dll!NVSDK_NGX_D3D12_CreateFeature", reinterpret_cast<void*>(&DetourCreateFeatureD3D12),
-      reinterpret_cast<void**>(&original_create_d3d12));
-   add("NVSDK_NGX_D3D12_EvaluateFeature", "_nvngx.dll!NVSDK_NGX_D3D12_EvaluateFeature", reinterpret_cast<void*>(&DetourEvaluateFeatureD3D12),
-      reinterpret_cast<void**>(&original_evaluate_d3d12));
-
-   if (!hooks.empty())
+   ModuleHooks hooks(base);
+   hooks.Add<decltype(&NVSDK_NGX_D3D11_CreateFeature)>("NVSDK_NGX_D3D11_CreateFeature", &D11::Create, D11::create);
+   hooks.Add<decltype(&NVSDK_NGX_D3D11_EvaluateFeature)>("NVSDK_NGX_D3D11_EvaluateFeature", &D11::Evaluate, D11::evaluate);
+   hooks.Add<decltype(&NVSDK_NGX_D3D11_ReleaseFeature)>("NVSDK_NGX_D3D11_ReleaseFeature", &D11::Release, D11::release);
+   hooks.Add<decltype(&NVSDK_NGX_D3D11_Shutdown)>("NVSDK_NGX_D3D11_Shutdown", &D11::Shutdown, D11::shutdown);
+   hooks.Add<decltype(&NVSDK_NGX_D3D11_Shutdown1)>("NVSDK_NGX_D3D11_Shutdown1", &D11::ShutdownDevice, D11::shutdown_device);
+   hooks.Add<decltype(&NVSDK_NGX_D3D12_CreateFeature)>("NVSDK_NGX_D3D12_CreateFeature", &D12::Create, D12::create);
+   hooks.Add<decltype(&NVSDK_NGX_D3D12_EvaluateFeature)>("NVSDK_NGX_D3D12_EvaluateFeature", &D12::Evaluate, D12::evaluate);
+   hooks.Add<decltype(&NVSDK_NGX_D3D12_ReleaseFeature)>("NVSDK_NGX_D3D12_ReleaseFeature", &D12::Release, D12::release);
+   hooks.Add<decltype(&NVSDK_NGX_D3D12_Shutdown)>("NVSDK_NGX_D3D12_Shutdown", &D12::Shutdown, D12::shutdown);
+   hooks.Add<decltype(&NVSDK_NGX_D3D12_Shutdown1)>("NVSDK_NGX_D3D12_Shutdown1", &D12::ShutdownDevice, D12::shutdown_device);
+   if (const size_t declared = hooks.Declare())
    {
-      Hooks::Declare(hooks);
       MarkNgxHooked();
-      Log::Info("Compatibility: hooked {} NGX exports in _nvngx.dll", hooks.size());
+      Log::Info("Compatibility: declared {} NGX exports in _nvngx.dll", declared);
    }
 }
 } // namespace Ngx
