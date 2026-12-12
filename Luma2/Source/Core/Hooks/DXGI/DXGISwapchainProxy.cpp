@@ -1421,6 +1421,38 @@ bool HasProxy(IDXGISwapChain* swapchain)
    return FindProxy(swapchain) != nullptr;
 }
 
+std::optional<HRESULT> PresentIfProxy(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags,
+   const DXGI_PRESENT_PARAMETERS* parameters, bool present1)
+{
+   ProxiedSwapchain* proxy = FindProxyItself(swapchain);
+   return proxy ? std::optional(proxy->ForwardPresent(sync_interval, flags, parameters, present1)) : std::nullopt;
+}
+
+std::optional<HRESULT> ResizeBuffersIfProxy(IDXGISwapChain* swapchain, UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags, const void* caller)
+{
+   ProxiedSwapchain* proxy = FindProxyItself(swapchain);
+   return proxy ? std::optional(proxy->ForwardResizeBuffers(count, width, height, format, flags, caller)) : std::nullopt;
+}
+
+std::optional<HRESULT> ResizeBuffers1IfProxy(IDXGISwapChain3* swapchain, UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
+   const UINT* node_masks, IUnknown* const* queues, const void* caller)
+{
+   ProxiedSwapchain* proxy = FindProxyItself(swapchain);
+   return proxy ? std::optional(proxy->ForwardResizeBuffers1(count, width, height, format, flags, node_masks, queues, caller)) : std::nullopt;
+}
+
+std::optional<HRESULT> SetColorSpace1IfProxy(IDXGISwapChain3* swapchain, DXGI_COLOR_SPACE_TYPE color_space, const void* caller)
+{
+   ProxiedSwapchain* proxy = FindProxyItself(swapchain);
+   return proxy ? std::optional(proxy->ForwardSetColorSpace1(color_space, caller)) : std::nullopt;
+}
+
+std::optional<HRESULT> SetFullscreenStateIfProxy(IDXGISwapChain* swapchain, BOOL fullscreen, IDXGIOutput* output)
+{
+   ProxiedSwapchain* proxy = FindProxyItself(swapchain);
+   return proxy ? std::optional(proxy->ForwardSetFullscreenState(fullscreen, output)) : std::nullopt;
+}
+
 bool IsForwarding()
 {
    return forwarding_depth != 0;

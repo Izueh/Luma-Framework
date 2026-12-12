@@ -496,6 +496,8 @@ void HandleGamePresent(IDXGISwapChain* swapchain, UINT sync_interval, UINT& flag
 
 HRESULT STDMETHODCALLTYPE Present(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags)
 {
+   if (const auto forwarded = SwapchainProxy::PresentIfProxy(swapchain, sync_interval, flags))
+      return *forwarded;
    DXGI::CloseThirdPartyWorkWindowAtPresent();
    DepthGuard guard(present_depth);
    const bool is_game = IsGamePresent(guard, flags, swapchain);
@@ -525,6 +527,8 @@ HRESULT STDMETHODCALLTYPE Present(IDXGISwapChain* swapchain, UINT sync_interval,
 
 HRESULT STDMETHODCALLTYPE Present1(IDXGISwapChain1* swapchain, UINT sync_interval, UINT flags, const DXGI_PRESENT_PARAMETERS* parameters)
 {
+   if (const auto forwarded = SwapchainProxy::PresentIfProxy(swapchain, sync_interval, flags, parameters, true))
+      return *forwarded;
    DXGI::CloseThirdPartyWorkWindowAtPresent();
    DepthGuard guard(present_depth);
    const bool is_game = IsGamePresent(guard, flags, swapchain);
@@ -560,6 +564,8 @@ HRESULT STDMETHODCALLTYPE Present1(IDXGISwapChain1* swapchain, UINT sync_interva
 
 HRESULT STDMETHODCALLTYPE SetFullscreenState(IDXGISwapChain* swapchain, BOOL fullscreen, IDXGIOutput* output)
 {
+   if (const auto forwarded = SwapchainProxy::SetFullscreenStateIfProxy(swapchain, fullscreen, output))
+      return *forwarded;
    if (!Scope::IsActive() && IsGameView(swapchain))
    {
       Scope::Guard scope;
@@ -590,6 +596,8 @@ HRESULT ResizeForGame(IDXGISwapChain* swapchain, UINT count, UINT width, UINT he
 
 HRESULT STDMETHODCALLTYPE ResizeBuffers(IDXGISwapChain* swapchain, UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags)
 {
+   if (const auto forwarded = SwapchainProxy::ResizeBuffersIfProxy(swapchain, count, width, height, format, flags, _ReturnAddress()))
+      return *forwarded;
    DepthGuard guard(resize_depth);
    if (!guard.IsOutermost() || Scope::IsActive() || !IsGameView(swapchain))
       return CallRuntime(original_resize_buffers, swapchain, count, width, height, format, flags);
@@ -600,6 +608,8 @@ HRESULT STDMETHODCALLTYPE ResizeBuffers(IDXGISwapChain* swapchain, UINT count, U
 HRESULT STDMETHODCALLTYPE ResizeBuffers1(IDXGISwapChain3* swapchain, UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
    const UINT* node_masks, IUnknown* const* present_queues)
 {
+   if (const auto forwarded = SwapchainProxy::ResizeBuffers1IfProxy(swapchain, count, width, height, format, flags, node_masks, present_queues, _ReturnAddress()))
+      return *forwarded;
    DepthGuard guard(resize_depth);
    if (!guard.IsOutermost() || Scope::IsActive() || !IsGameView(swapchain))
       return CallRuntime(original_resize_buffers1, swapchain, count, width, height, format, flags, node_masks, present_queues);
@@ -611,6 +621,8 @@ HRESULT STDMETHODCALLTYPE ResizeBuffers1(IDXGISwapChain3* swapchain, UINT count,
 // kept as what its image is in.
 HRESULT STDMETHODCALLTYPE SetColorSpace1(IDXGISwapChain3* swapchain, DXGI_COLOR_SPACE_TYPE color_space)
 {
+   if (const auto forwarded = SwapchainProxy::SetColorSpace1IfProxy(swapchain, color_space, _ReturnAddress()))
+      return *forwarded;
    if (!Scope::IsActive() && IsGameView(swapchain))
    {
       Scope::Guard scope;

@@ -18,6 +18,15 @@ IDXGISwapChain* Unwrap(IDXGISwapChain* swapchain);
 bool HasProxy(IDXGISwapChain* swapchain);
 // This thread is in a call a proxy forwards: the game's
 bool IsForwarding();
+// An overlay that patched the proxy's methods (Steam, after a live switch) calls DXGI's with the proxy: Luma's hooks on those hand it
+// back to the proxy's own handling; empty when this is a real swapchain. `caller` is the code that called the proxy.
+std::optional<HRESULT> PresentIfProxy(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags,
+   const DXGI_PRESENT_PARAMETERS* parameters = nullptr, bool present1 = false);
+std::optional<HRESULT> ResizeBuffersIfProxy(IDXGISwapChain* swapchain, UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags, const void* caller);
+std::optional<HRESULT> ResizeBuffers1IfProxy(IDXGISwapChain3* swapchain, UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
+   const UINT* node_masks, IUnknown* const* queues, const void* caller);
+std::optional<HRESULT> SetColorSpace1IfProxy(IDXGISwapChain3* swapchain, DXGI_COLOR_SPACE_TYPE color_space, const void* caller);
+std::optional<HRESULT> SetFullscreenStateIfProxy(IDXGISwapChain* swapchain, BOOL fullscreen, IDXGIOutput* output);
 // Luma's own resize of the real swapchain (an output mode change): through the proxy where there is one, so a tool that hooked the
 // swapchain the game holds (Steam does) sees it and lets go of its buffers first (it fails otherwise), but not as the game's call
 HRESULT ResizeBuffers(IDXGISwapChain* swapchain, UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags);
