@@ -47,18 +47,18 @@ struct Window
 constexpr std::array SETTINGS = {
    Settings::Setting{
       .key = UI::Keys::OVERLAY_FONT_SIZE.key,
-      .label = "Font size",
+      .label = "Font Size",
       .tooltip = "Of this overlay, before the display's scaling",
-      .category = "Overlay",
+      .section = Settings::Section::Overlay,
       .default_value = Style::Sizes::DEFAULT_FONT,
       .range = Settings::Range{8.f, 48.f},
       .format = "%.0f px",
    },
    Settings::Setting{
       .key = UI::Keys::OVERLAY_OPACITY.key,
-      .label = "Background opacity",
+      .label = "Background Opacity",
       .tooltip = "Of this overlay's window: lower lets the game show through",
-      .category = "Overlay",
+      .section = Settings::Section::Overlay,
       .default_value = 100.f,
       .range = Settings::Range{20.f, 100.f},
       .format = "%.0f%%",
@@ -66,9 +66,9 @@ constexpr std::array SETTINGS = {
    },
    Settings::Setting{
       .key = UI::Keys::OVERLAY_HDR_PAPER_WHITE.key,
-      .label = "HDR brightness",
+      .label = "Overlay HDR Brightness",
       .tooltip = "This overlay's white on an HDR swapchain, in nits. 203 is BT.2408's reference white.",
-      .category = "Overlay",
+      .section = Settings::Section::Overlay,
       .default_value = 203.f,
       .range = Settings::Range{80.f, 500.f},
       .format = "%.0f nits",
@@ -76,9 +76,9 @@ constexpr std::array SETTINGS = {
    },
    Settings::Setting{
       .key = UI::Keys::OVERLAY_DETACHED.key,
-      .label = "Detached window",
+      .label = "Detached Overlay Window",
       .tooltip = "Runs the overlay in its own standalone OS window (e.g. on a second monitor) without blocking gameplay input.",
-      .category = "Overlay",
+      .section = Settings::Section::Overlay,
       .visibility = Settings::Visibility::Development,
       .default_value = false,
       .live = true,
@@ -93,7 +93,7 @@ constexpr std::array RULES = {
       .check = []() -> std::optional<std::string> {
          if (Settings::Get(Display::Keys::SWAPCHAIN_FULLSCREEN).value != 1)
             return std::nullopt;
-         return "Needs a window or borderless fullscreen (Swapchain > Fullscreen)";
+         return "Needs a window or borderless fullscreen (Swapchain > Fullscreen Mode)";
       }},
 };
 

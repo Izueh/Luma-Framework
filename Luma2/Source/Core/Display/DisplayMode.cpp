@@ -67,12 +67,12 @@ Settings::Value SavePeakWhite(const Settings::Setting& setting, const Settings::
 }
 
 constexpr Settings::Setting PEAK_WHITE_DESCRIPTOR = {
-   .label = "Peak White",
+   .label = "Peak White (nits)",
    .tooltip = "The brightest your display (TV or monitor) can show, in nits. Defaults to what Windows has for the display (its HDR "
               "calibration, HDR10+ Gaming or EDID): calibrating in Windows is suggested.",
-   .category = "Display",
+   .section = Settings::Section::Display,
    .range = Settings::Range{System::Display::MIN_PEAK_NITS, System::Display::MAX_PEAK_NITS},
-   .format = "%.0f nits",
+   .format = "%.0f",
    .live = true,
    .is_visible = [] { return Swapchain::IsSupported() && IsHdr(); },
    .normalize = &NormalizePeakWhite,
@@ -83,10 +83,10 @@ const std::array SETTINGS = {
    Settings::Setting{
       .key = Display::Keys::DISPLAY_MODE.key,
       .label = "Display Mode",
-      .tooltip = "Switches Luma between HDR and SDR in shaders without resizing the swapchain.\n"
+      .tooltip = "Changes the HDR or SDR appearance without changing the output format.\n"
                  "HDR - full HDR output\n"
                  "SDR - clamps and scales to SDR at paper white on an HDR swapchain",
-      .category = "Display",
+      .section = Settings::Section::Display,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = DISPLAY_MODES,
       .live = true,
@@ -95,32 +95,32 @@ const std::array SETTINGS = {
    Settings::WithSchema(Keys::PEAK_WHITE, {DISPLAY_TABLE, "PeakWhite"}, System::Display::DEFAULT_PEAK_NITS, PEAK_WHITE_DESCRIPTOR),
    Settings::Setting{
       .key = Display::Keys::LINK_OS_WHITE_LEVEL.key,
-      .label = "Link to OS Reference White Level",
+      .label = "Link Paper White to Windows SDR Brightness",
       .tooltip = "Links Luma's HDR Paper White value to the Windows SDR content brightness slider (Reference/Diffuse White Level). "
                  "This makes the game cursor brightness match the one of the game.",
-      .category = "Display",
+      .section = Settings::Section::Display,
       .default_value = true, // Linked by default, unlinked if the OS value can't be read or set
       .is_visible = [] { return Swapchain::IsSupported() && (IsHdr() || (IsShaderSdr() && display.hdr_enabled)); },
    },
    Settings::Setting{
       .key = Display::Keys::PAPER_WHITE.key,
-      .label = "Paper White",
+      .label = "Paper White (nits)",
       .tooltip = "The brightness of the game's white (and of the UI unless it has its own), in nits. 203 is BT.2408's reference white.",
-      .category = "Display",
+      .section = Settings::Section::Display,
       .default_value = System::Display::DEFAULT_PAPER_WHITE_NITS,
       .range = Settings::Range{System::Display::SRGB_WHITE_NITS, 500.f},
-      .format = "%.0f nits",
+      .format = "%.0f",
       .live = true,
       .is_visible = [] { return Swapchain::IsSupported() && (IsHdr() || (IsShaderSdr() && display.hdr_enabled)); },
    },
    Settings::Setting{
       .key = Display::Keys::UI_PAPER_WHITE.key,
-      .label = "UI Paper White",
+      .label = "UI Paper White (nits)",
       .tooltip = "The brightness of the game's UI (except the 2D hardware cursor, which is driven by Windows' SDR White Level), in nits.",
-      .category = "Display",
+      .section = Settings::Section::Display,
       .default_value = System::Display::DEFAULT_PAPER_WHITE_NITS,
       .range = Settings::Range{System::Display::SRGB_WHITE_NITS, 500.f},
-      .format = "%.0f nits",
+      .format = "%.0f",
       .live = true,
       .is_visible = [] { return Swapchain::IsSupported() && IsHdr() && HasSeparateUiPaperWhite() && !Settings::Get(Display::Keys::LINK_OS_WHITE_LEVEL); },
    },

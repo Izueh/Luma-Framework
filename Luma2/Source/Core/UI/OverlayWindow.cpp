@@ -88,11 +88,6 @@ std::vector<Game::Link> CollectFooterLinks(const Game::Info& info)
    return links;
 }
 
-bool IsShown(const Settings::Setting& setting)
-{
-   return Settings::IsVisibleInBuild(setting.visibility) && (!setting.is_visible || setting.is_visible());
-}
-
 void CallDrawEvent(void (*event)(DeviceData&), DeviceData* device_data)
 {
    if (event && device_data)
@@ -326,32 +321,40 @@ void DrawFgState(const Effects::FG::RuntimeInfo& fg)
       Widgets::Tag(std::format("{} {} not generating", Icons::INFO, name), Tone::Info, GetIdleFgReason(fg));
 }
 
+template <class Provider>
+void DrawInteropRow(const Settings::Setting& setting, const std::array<bool, size_t(Provider::Count)>& required)
+{
+   constexpr size_t N = size_t(Provider::Count);
+   if (setting.enum_labels.size() != N)
+   {
+      Widgets::SettingRow(setting);
+      return;
+   }
+   static const auto decorated = [&] {
+      std::array<std::string, N> names;
+      for (size_t i = 0; i < N; ++i)
+         names[i] = std::format("{} (DX12 Interop)", setting.enum_labels[i]);
+      return names;
+   }();
+   std::array<std::string_view, N> labels;
+   for (size_t i = 0; i < N; ++i)
+      labels[i] = required[i] ? std::string_view(decorated[i]) : setting.enum_labels[i];
+   Settings::Setting display = setting;
+   display.enum_labels = labels;
+   Widgets::SettingRow(display);
+}
+
 void DrawD3D11SettingsRow(const Settings::Setting& setting)
 {
    if (setting.key == Effects::SR::Keys::SR_PROVIDER.key)
-   {
-      using Effects::SR::Provider;
-      using Effects::SR::Type;
-      const auto sr = Effects::SR::GetRuntimeInfo();
-      const auto needs_interop = [&](Type type) { return type == Type::Fsr4 || (type == Type::XeSS && sr.backends[size_t(type)].requires_dx12_interop); };
-      std::array<std::string_view, size_t(Provider::Count)> labels;
-      std::ranges::copy(setting.enum_labels, labels.begin());
-      labels[size_t(Provider::Fsr4)] = "FSR 4 (DX12 Interop)";
-      if (needs_interop(Type::XeSS))
-         labels[size_t(Provider::XeSS)] = "XeSS (DX12 Interop)";
-      if (needs_interop(Effects::SR::GetAutoProvider(sr.backends)))
-         labels[size_t(Provider::Auto)] = "Auto (DX12 Interop)";
-      Settings::Setting display = setting;
-      display.enum_labels = labels;
-      Widgets::SettingRow(display);
-   }
+      DrawInteropRow<Effects::SR::Provider>(setting, Effects::SR::GetD3D11InteropRequirements());
    else if (setting.key == Effects::FG::Keys::FG_PROVIDER.key)
    {
-      constexpr std::array<std::string_view, size_t(Effects::FG::Provider::Count)> labels = {
-         "Off", "Auto (DX12 Interop)", "DLSS-G (DX12 Interop)", "XeSS-FG (DX12 Interop)", "FSR FG (DX12 Interop)"};
-      Settings::Setting display = setting;
-      display.enum_labels = labels;
-      Widgets::SettingRow(display);
+      using Effects::FG::Provider;
+      std::array<bool, size_t(Provider::Count)> required;
+      required.fill(true);
+      required[size_t(Provider::Off)] = false;
+      DrawInteropRow<Provider>(setting, required);
    }
    else
       Widgets::SettingRow(setting);
@@ -365,16 +368,16 @@ void DrawSection(const SettingsSection& section, std::optional<bool> force_open,
       Widgets::SetNextSectionOpen(*force_open);
    if (!Widgets::Section(section.title, section.default_open))
       return;
-   if (section.role == SettingsSection::Role::Defines)
+   if (section.id == Settings::Section::Defines)
       DrawPendingCompile(section);
-   if (section.title == "Display" && Display::DisplayMode::IsHdr() &&
+   if (section.id == Settings::Section::Display && Display::DisplayMode::IsHdr() &&
       Settings::Get(Display::Keys::PAPER_WHITE) > Settings::Get(Display::Keys::PEAK_WHITE))
    {
       if (Widgets::Banner(Tone::Warning, "Your Paper White setting is greater than your Peak White setting, the image will either look bad or broken.",
              "Reset Paper White", "Resets Paper White to its default value"))
          Settings::Reset(Display::Keys::PAPER_WHITE.key);
    }
-   if (section.title == "Super Resolution")
+   if (section.id == Settings::Section::SuperResolution)
    {
       const Effects::SR::RuntimeInfo sr = Effects::SR::GetRuntimeInfo();
       if (sr.provider != Effects::SR::Provider::None)
@@ -389,8 +392,8 @@ void DrawSection(const SettingsSection& section, std::optional<bool> force_open,
          }
          else if (sr.active_provider == Effects::SR::Type::None)
          {
-            Widgets::Tag(std::format("{} Selected backend unavailable on this GPU", Icons::WARNING), Tone::Warning,
-               "The selected upscaler is not supported on this hardware or its runtime DLL failed to initialize");
+            Widgets::Tag(std::format("{} No active super resolution provider", Icons::WARNING), Tone::Warning,
+               "Check provider availability and initialization in the Super Resolution settings and Luma log");
          }
          else
          {
@@ -399,7 +402,7 @@ void DrawSection(const SettingsSection& section, std::optional<bool> force_open,
          }
       }
    }
-   if (section.title == "Frame Generation")
+   if (section.id == Settings::Section::FrameGeneration)
       DrawFgState(Effects::FG::GetRuntimeInfo());
    for (const Settings::Setting* setting : section.settings)
    {
@@ -426,7 +429,11 @@ void DrawSettingsTab(SettingsTab tab, Api api, DeviceData* device_data)
       ImGui::PopStyleVar();
    }
    for (const SettingsSection& section : sections)
+   {
+      ImGui::PushID(int(section.id));
       DrawSection(section, force_open, api);
+      ImGui::PopID();
+   }
    if (tab == SettingsTab::Settings)
       CallDrawEvent(Game::Registry::GetEvents().on_draw_settings, device_data);
    else if (tab == SettingsTab::Overlay)
@@ -804,138 +811,6 @@ void DrawContent(Api api, DeviceData* device_data)
    }
 }
 } // namespace
-
-std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab)
-{
-   using Role = SettingsSection::Role;
-   std::vector<SettingsSection> sections;
-   const auto add = [](std::vector<SettingsSection>& list, std::string_view title, Role role, bool default_open, const Settings::Setting* setting) {
-      auto it = std::ranges::find(list, title, &SettingsSection::title);
-      if (it == list.end())
-         it = list.insert(it, {title, {}, role, default_open});
-      it->settings.push_back(setting);
-   };
-   const auto append = [&](SettingsSection& section) {
-      if (!section.settings.empty())
-         sections.push_back(std::move(section));
-   };
-
-   if (tab == SettingsTab::Overlay)
-   {
-      SettingsSection overlay = {"Overlay", {}, Role::Settings, true};
-      Settings::ForEach([&](const Settings::Setting& setting, const Settings::Value&) {
-         if (IsShown(setting) && setting.kind == Settings::Kind::Luma && Settings::GetCategory(setting) == "Overlay")
-            overlay.settings.push_back(&setting);
-      });
-      append(overlay);
-      return sections;
-   }
-
-   const auto is_framework_dev_category = [](std::string_view category) {
-      return category == "Resources" || category == "Display Composition";
-   };
-
-   if (tab == SettingsTab::Development)
-   {
-      std::vector<SettingsSection> dev;
-      Settings::ForEach([&](const Settings::Setting& setting, const Settings::Value&) {
-         if (!IsShown(setting) || setting.kind != Settings::Kind::Development)
-            return;
-         const std::string_view category = Settings::GetCategory(setting);
-         if (is_framework_dev_category(category))
-            return;
-         add(dev, category, Role::Development, category == "Dev Sliders", &setting);
-      });
-      for (SettingsSection& section : dev)
-         append(section);
-      return sections;
-   }
-
-   if (tab == SettingsTab::Framework)
-   {
-      std::vector<SettingsSection> framework;
-      SettingsSection defines = {"Shader Defines", {}, Role::Defines, false};
-#if DEVELOPMENT
-      SettingsSection recipes = {"Recipes", {}, Role::Settings, false};
-#endif
-      Settings::ForEach([&](const Settings::Setting& setting, const Settings::Value&) {
-#if DEVELOPMENT
-         // Recipes remain toggleable in Framework even when not exposed as user/game settings
-         if (setting.kind == Settings::Kind::Recipe)
-         {
-            recipes.settings.push_back(&setting);
-            return;
-         }
-#endif
-         if (!IsShown(setting))
-            return;
-         const std::string_view category = Settings::GetCategory(setting);
-         if (setting.kind == Settings::Kind::Define)
-            defines.settings.push_back(&setting);
-         else if (setting.kind == Settings::Kind::Luma)
-         {
-            if (setting.key == Shaders::Keys::AUTO_COMPILE.key)
-               defines.settings.insert(defines.settings.begin(), &setting);
-            else if (category != "Luma" && category != "Display" && category != "Overlay" && category != "Super Resolution" && category != "Frame Generation" && category != "Unreal Engine")
-               add(framework, category, Role::Settings, false, &setting);
-         }
-         else if (setting.kind == Settings::Kind::Development && is_framework_dev_category(category))
-         {
-            add(framework, category, Role::Settings, false, &setting);
-         }
-      });
-      if (std::ranges::none_of(defines.settings, [](const Settings::Setting* setting) { return setting->kind == Settings::Kind::Define; }))
-         defines.settings.clear();
-      for (SettingsSection& section : framework)
-         append(section);
-      append(defines);
-#if DEVELOPMENT
-      append(recipes);
-#endif
-      return sections;
-   }
-
-   // Luma.Enabled and Luma.EnabledKey live in the header bar, so there is no General category
-   SettingsSection super_resolution = {"Super Resolution", {}, Role::Settings, true};
-   SettingsSection frame_generation = {"Frame Generation", {}, Role::Settings, true};
-   SettingsSection display = {"Display", {}, Role::Settings, true};
-   SettingsSection resolution = {"Unreal Engine", {}, Role::Settings, true};
-   std::vector<SettingsSection> game;
-   SettingsSection recipes = {"Recipes", {}, Role::Game, true};
-   Settings::ForEach([&](const Settings::Setting& setting, const Settings::Value&) {
-      if (!IsShown(setting))
-         return;
-      const std::string_view category = Settings::GetCategory(setting);
-      if (setting.kind == Settings::Kind::Game)
-      {
-         add(game, category, Role::Game, true, &setting);
-      }
-      else if (setting.kind == Settings::Kind::Recipe)
-      {
-         if (setting.visibility != Settings::Visibility::Development)
-            recipes.settings.push_back(&setting);
-      }
-      else if (setting.kind == Settings::Kind::Luma)
-      {
-         if (category == "Super Resolution")
-            super_resolution.settings.push_back(&setting);
-         else if (category == "Frame Generation")
-            frame_generation.settings.push_back(&setting);
-         else if (category == "Display")
-            display.settings.push_back(&setting);
-         else if (category == "Unreal Engine")
-            resolution.settings.push_back(&setting);
-      }
-   });
-   append(super_resolution);
-   append(frame_generation);
-   append(display);
-   append(resolution);
-   for (SettingsSection& section : game)
-      append(section);
-   append(recipes);
-   return sections;
-}
 
 void RequestResetWindowLayout()
 {

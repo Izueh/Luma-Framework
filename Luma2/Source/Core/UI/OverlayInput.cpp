@@ -30,16 +30,16 @@ namespace {
 constexpr std::array SETTINGS = {
    Settings::Setting{
       .key = UI::Keys::OVERLAY_KEY.key,
-      .label = "Overlay key",
+      .label = "Overlay Shortcut",
       .tooltip = "Opens and closes this overlay",
-      .category = "Overlay",
+      .section = Settings::Section::Overlay,
       .default_value = Settings::Key{VK_INSERT},
    },
    Settings::Setting{
       .key = Settings::Core::ENABLED_KEY.key,
-      .label = "On/off key",
+      .label = "Toggle Luma Shortcut",
       .tooltip = "Switches Luma on and off, to compare with the game's own image",
-      .category = "Luma",
+      .section = Settings::Section::Header,
       .default_value = Settings::Key{VK_F9},
    },
 };

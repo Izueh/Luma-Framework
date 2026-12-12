@@ -35,8 +35,6 @@ constexpr std::array<std::string_view, size_t(Stage::Count)> STAGE_TOOLTIPS = {
    "Enables development views (debug draw, SDR/HDR split, 2x zoom).",
 };
 
-constexpr std::string_view DEV_CATEGORY = "Display Composition";
-
 constexpr std::array<std::string_view, 5> GAMMA_CORRECTION_LABELS = {
    "sRGB",
    "2.2",
@@ -62,7 +60,7 @@ constexpr std::array USER_SETTINGS = {
                  "sRGB Hues (By Channel) - sRGB hues with gamma 2.2 luminance by channel\n"
                  "sRGB Hues (By Luminance) - sRGB hues with gamma 2.2 luminance by luminance\n"
                  "Gamma 2.2 Luminance - gamma 2.2 luminance with per-channel chrominance",
-      .category = "Display",
+      .section = Settings::Section::Display,
       .default_value = Settings::EnumIndex{1},
       .enum_labels = GAMMA_CORRECTION_LABELS,
       .live = true,
@@ -73,9 +71,9 @@ constexpr std::array USER_SETTINGS = {
 constexpr std::array DEV_PARAM_SETTINGS = {
    Settings::Setting{
       .key = Display::Keys::COMPOSITION_POST_PROCESS_SPACE.key,
-      .label = "Post Process Space",
+      .label = "Post-Processing Color Space",
       .tooltip = "Encoding of the game's post-processing color buffers.",
-      .category = DEV_CATEGORY,
+      .section = Settings::Section::Composition,
       .visibility = Settings::Visibility::Development,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = POST_PROCESS_SPACE_LABELS,
@@ -86,16 +84,16 @@ constexpr std::array DEV_PARAM_SETTINGS = {
       .key = Display::Keys::COMPOSITION_EARLY_DISPLAY_ENCODING.key,
       .label = "Early Display Encoding",
       .tooltip = "Whether gamma correction and paper white scaling happen early in post processing (applies when Post Process Space is Linear).",
-      .category = DEV_CATEGORY,
+      .section = Settings::Section::Composition,
       .visibility = Settings::Visibility::Development,
       .default_value = false,
       .is_visible = &Swapchain::IsSupported,
    },
    Settings::Setting{
       .key = Display::Keys::COMPOSITION_VANILLA_ENCODING.key,
-      .label = "Vanilla Encoding",
+      .label = "Original Game Encoding",
       .tooltip = "Transfer function the vanilla game wrote.",
-      .category = DEV_CATEGORY,
+      .section = Settings::Section::Composition,
       .visibility = Settings::Visibility::Development,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = VANILLA_ENCODING_LABELS,
@@ -106,7 +104,7 @@ constexpr std::array DEV_PARAM_SETTINGS = {
       .key = Display::Keys::COMPOSITION_GAMUT_MAPPING.key,
       .label = "Gamut Mapping",
       .tooltip = "Maps out-of-gamut colors back into the target gamut.",
-      .category = DEV_CATEGORY,
+      .section = Settings::Section::Composition,
       .visibility = Settings::Visibility::Development,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = GAMUT_MAPPING_LABELS,
@@ -115,9 +113,9 @@ constexpr std::array DEV_PARAM_SETTINGS = {
    },
    Settings::Setting{
       .key = Display::Keys::COMPOSITION_UI_DRAW_TYPE.key,
-      .label = "UI Draw Type",
+      .label = "UI Rendering Mode",
       .tooltip = "How the game UI draws (Raw disables separate UI paper white).",
-      .category = DEV_CATEGORY,
+      .section = Settings::Section::Composition,
       .visibility = Settings::Visibility::Development,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = UI_DRAW_TYPE_LABELS,
@@ -127,9 +125,9 @@ constexpr std::array DEV_PARAM_SETTINGS = {
 #if DEVELOPMENT
    Settings::Setting{
       .key = Display::Keys::COMPOSITION_TEST_2X_ZOOM.key,
-      .label = "Test 2x Zoom",
+      .label = "2× Zoom Test",
       .tooltip = "Zooms 2x into the image center for visual inspection.",
-      .category = DEV_CATEGORY,
+      .section = Settings::Section::Composition,
       .visibility = Settings::Visibility::Development,
       .default_value = false,
       .is_visible = &Swapchain::IsSupported,
@@ -138,7 +136,7 @@ constexpr std::array DEV_PARAM_SETTINGS = {
       .key = Display::Keys::COMPOSITION_SPLIT_VIEW_MODE.key,
       .label = "SDR/HDR Split View",
       .tooltip = "Clamps a portion of the screen to SDR for side-by-side comparison.",
-      .category = DEV_CATEGORY,
+      .section = Settings::Section::Composition,
       .visibility = Settings::Visibility::Development,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = SPLIT_VIEW_MODE_LABELS,
@@ -147,9 +145,9 @@ constexpr std::array DEV_PARAM_SETTINGS = {
    },
    Settings::Setting{
       .key = Display::Keys::COMPOSITION_SPLIT_VIEW_NATIVE.key,
-      .label = "Split View Native Impl",
+      .label = "Native Split View",
       .tooltip = "Set when the game's tonemapper natively implements SDR/HDR split view instead of clipping in composition.",
-      .category = DEV_CATEGORY,
+      .section = Settings::Section::Composition,
       .visibility = Settings::Visibility::Development,
       .default_value = false,
       .is_visible = &Swapchain::IsSupported,
@@ -166,7 +164,7 @@ std::array<Settings::Setting, size_t(Stage::Count)> MakeStageSettings()
          .key = Display::Keys::COMPOSITION_STAGES[i].key,
          .label = STAGE_LABELS[i],
          .tooltip = STAGE_TOOLTIPS[i],
-         .category = DEV_CATEGORY,
+         .section = Settings::Section::Composition,
          .visibility = Settings::Visibility::Development,
          .default_value = true,
          .is_visible = &Swapchain::IsSupported,

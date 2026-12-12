@@ -18,22 +18,22 @@
 namespace Luma {
 namespace Compatibility {
 namespace {
-constexpr std::array<std::string_view, 3> FORCE_HDR_LABELS = {"Game Default", "Force Off", "Force On"};
+constexpr std::array<std::string_view, 3> FORCE_HDR_LABELS = {"Default", "Force Off", "Force On"};
 
 constexpr std::array SETTINGS = {
    Settings::Setting{
       .key = Compatibility::Keys::COMPATIBILITY_MIRROR_RESOURCES.key,
-      .label = "Mirror Resources for Game SR and FG",
+      .label = "Mirror Native SR and FG Resources",
       .tooltip = "Substitute Luma's upgraded mirrors for resources passed to game-shipped DLSS, FSR, XeSS, and Streamline.",
-      .category = "Compatibility",
+      .section = Settings::Section::Compatibility,
       .visibility = Settings::Visibility::Test,
       .default_value = true,
    },
    Settings::Setting{
       .key = Compatibility::Keys::COMPATIBILITY_FORCE_HDR.key,
-      .label = "Force Native SR HDR Flag",
-      .tooltip = "Override the HDR input flag passed to game-shipped SR (DLSS, FSR, XeSS). Game Default uses the mod's option.",
-      .category = "Compatibility",
+      .label = "Native SR HDR Override",
+      .tooltip = "Override the HDR input flag passed to game-shipped SR (DLSS, FSR, XeSS). Default follows the mod's choice if specified, otherwise the game's. Force Off clears the flag. Force On sets it. This does not transform pixel values. Changes may require the game to recreate the upscaler.",
+      .section = Settings::Section::Compatibility,
       .visibility = Settings::Visibility::Test,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = FORCE_HDR_LABELS,

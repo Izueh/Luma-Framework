@@ -368,7 +368,7 @@ void RegisterSettings(Recipe& recipe, std::vector<const Settings::Setting*>& add
    add({.key = recipe.key,
       .label = recipe.name,
       .tooltip = recipe.description,
-      .category = "Recipes",
+      .section = Settings::Section::Recipes,
       .visibility = recipe.visibility,
       .default_value = recipe.default_enabled,
       .source = Settings::Sources::Recipe{recipe.identity, {}}});
@@ -401,7 +401,7 @@ void RegisterSettings(Recipe& recipe, std::vector<const Settings::Setting*>& add
       add({.key = variable.key,
          .label = variable.label,
          .tooltip = variable.tooltip,
-         .category = "Recipes",
+         .section = Settings::Section::Recipes,
          .visibility = variable.visibility,
          .default_value = ToSetting(variable.default_value),
          .source = Settings::Sources::Recipe{recipe.identity, variable.name}});

@@ -94,6 +94,29 @@ struct Placement
    std::string_view leaf;
 };
 
+// Stable presentation identity, independent of display text and TOML placement.
+enum class Section : uint8_t
+{
+   Header,
+   SuperResolution,
+   FrameGeneration,
+   Display,
+   UnrealEngine,
+   Game,
+   Overlay,
+   System,
+   Swapchain,
+   Resources,
+   Compatibility,
+   ReShade,
+   Defines,
+   Recipes,
+   Composition,
+   DevSliders,
+   Validation,
+   Shaders,
+};
+
 // Declare as static arrays: the registry doesn't copy the strings. The value lives in the registry.
 struct Setting
 {
@@ -102,7 +125,8 @@ struct Setting
    std::string_view key;
    std::string_view label;
    std::string_view tooltip;
-   std::string_view category; // UI section
+   Section section = Section::Game;
+   std::string_view category; // Game-defined section title
    std::string_view game_table; // Stable table under Game. Defaults to category for older declarations.
    Visibility visibility = Visibility::Release;
    Value default_value = false;
@@ -116,6 +140,8 @@ struct Setting
    bool (*requires_restart)(const Setting& setting) = nullptr;
    // A row that makes no sense now (paper white in SDR). One that can't be changed now says why instead: Settings::Compatibility.
    bool (*is_visible)() = nullptr;
+   // A local reason this row cannot currently be changed, shared by all settings consumers.
+   std::optional<std::string> (*disabled_reason)() = nullptr;
    Kind kind = Kind::Game;
    std::optional<Placement> placement;
    Value (*normalize)(const Setting&, const Value&) = nullptr;
@@ -252,10 +278,21 @@ struct Rule
    std::optional<std::string> (*check)() = nullptr;
    // What a blocked option is applied as (scRGB as HDR10). Without one, features handle the blocked value themselves.
    std::optional<int32_t> fallback;
+   // Presentation requirements take precedence over provider preferences.
+   bool prerequisite = false;
 };
 
 // A rule whose id is registered already replaces it
 void Register(std::span<const Rule> rules);
+
+struct OptionStatus
+{
+   std::optional<std::string> reason;
+   std::optional<int32_t> fallback;
+   std::string_view rule_id;
+};
+
+OptionStatus EvaluateOption(std::string_view setting, int32_t option);
 
 // Why the setting, or its `option`, can't be picked now
 std::optional<std::string> GetDisabledReason(std::string_view setting);

@@ -131,7 +131,7 @@ void Register()
          .key = Resources::Keys::DEV_SETTINGS[i].key,
          .label = dev_setting_labels[i],
          .tooltip = std::string_view("DevSetting01 to 10 of the LumaSettings cbuffer (DVS1 to DVS10). Named in Includes/Core/CBuffers.hlsl."),
-         .category = "Dev Sliders",
+         .section = Settings::Section::DevSliders,
          .visibility = Settings::Visibility::Development,
          .default_value = dev_setting.default_value,
          .range = Settings::Range{dev_setting.min, dev_setting.max, false},

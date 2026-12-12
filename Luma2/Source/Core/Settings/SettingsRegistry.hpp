@@ -25,6 +25,12 @@ std::string_view GetCategory(const Setting& setting);
 std::string_view GetKindName(Kind kind);
 Value Clamp(const Setting& setting, const Value& value);
 bool IsVisibleInBuild(Visibility visibility);
+
+inline bool IsShown(const Setting& setting)
+{
+   return IsVisibleInBuild(setting.visibility) && (!setting.is_visible || setting.is_visible());
+}
+
 std::string_view GetTypeName(const Value& value);
 // Parses `text` as a value of the setting's type: 0/1/true/false, numbers, an enum label or index, a key code
 std::optional<Value> Parse(const Setting& setting, std::string_view text);

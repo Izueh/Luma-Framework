@@ -31,7 +31,7 @@ constexpr std::array SETTINGS = {
       .label = "Texture Upgrades",
       .tooltip = "Luma's higher precision copies of the game's textures (mirrors) in place of the game's. Off shows the game's own formats; the mirrors are "
                  "kept, so switching back is immediate. Textures upgraded in place (a game's rules may ask for it) stay upgraded.",
-      .category = "Resources",
+      .section = Settings::Section::Resources,
       .visibility = Settings::Visibility::Development,
       .default_value = true,
       // Only textures upgraded in place wait for the next launch

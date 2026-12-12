@@ -165,7 +165,7 @@ std::optional<std::string> GetScRgbProviderReason(Provider provider)
       return std::nullopt;
    for (const Type type : GetCandidates(provider, 0))
       if (IsBuilt(type))
-         return std::format("Output Mode is scRGB, which {} can't present: pick HDR10 first", GetTypeName(type));
+         return std::format("Output Format is scRGB, which {} can't present: pick HDR10 first", GetTypeName(type));
    return std::nullopt;
 }
 
@@ -212,7 +212,7 @@ constexpr std::array SETTINGS = {
       .key = Effects::FG::Keys::FG_PROVIDER.key,
       .label = "Frame Generation Provider",
       .tooltip = "Luma's frame generation. Off stops it at once. Mirror swapchains in a window or borderless can turn it on and switch providers during play (DX11 games present through a DX12 swapchain only while it's on).",
-      .category = "Frame Generation",
+      .section = Settings::Section::FrameGeneration,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = PROVIDER_LABELS,
       .requires_restart = &ProviderNeedsRestart,
@@ -222,7 +222,7 @@ constexpr std::array SETTINGS = {
       .key = Effects::FG::Keys::FG_MULTIPLIER.key,
       .label = "Frame Multiplier",
       .tooltip = "Frames on screen per rendered frame.",
-      .category = "Frame Generation",
+      .section = Settings::Section::FrameGeneration,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = MULTIPLIER_LABELS,
       // Shown once the backend runs and can do more than 2x
@@ -233,9 +233,9 @@ constexpr std::array SETTINGS = {
    },
    Settings::Setting{
       .key = Effects::FG::Keys::FG_LOW_LATENCY.key,
-      .label = "Low Latency",
+      .label = "Low Latency Mode",
       .tooltip = "NVIDIA Reflex or Intel XeLL, whichever the provider uses. On while generating, whatever this says.",
-      .category = "Frame Generation",
+      .section = Settings::Section::FrameGeneration,
       .default_value = Settings::EnumIndex{1},
       .enum_labels = LOW_LATENCY_LABELS,
       .is_visible = &IsNeeded,
@@ -244,7 +244,7 @@ constexpr std::array SETTINGS = {
       .key = Effects::FG::Keys::FG_XESS_FG_DEBUG_VIEW.key,
       .label = "XeSS-FG Debug View",
       .tooltip = "XeSS-FG's debug features: only its interpolated frames, a mark on them, or the frames whose interpolation failed.",
-      .category = "Frame Generation",
+      .section = Settings::Section::FrameGeneration,
       .visibility = Settings::Visibility::Development,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = XESS_FG_DEBUG_VIEW_LABELS,
@@ -254,7 +254,7 @@ constexpr std::array SETTINGS = {
       .key = Effects::FG::Keys::FG_DLSS_G_DEBUG_VIEW.key,
       .label = "DLSS-G Debug View",
       .tooltip = "DLSS-G's debug feature: only its interpolated frames are presented.",
-      .category = "Frame Generation",
+      .section = Settings::Section::FrameGeneration,
       .visibility = Settings::Visibility::Development,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = DLSS_G_DEBUG_VIEW_LABELS,
@@ -265,7 +265,7 @@ constexpr std::array SETTINGS = {
       .label = "FSR FG Debug View",
       .tooltip = "FSR FG's debug features: only its interpolated frames, its debug view (motion, disocclusion and inputs), or lines "
                  "drawn on the generated frames for tearing, resets and frame pacing.",
-      .category = "Frame Generation",
+      .section = Settings::Section::FrameGeneration,
       .visibility = Settings::Visibility::Development,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = FSR_FG_DEBUG_VIEW_LABELS,

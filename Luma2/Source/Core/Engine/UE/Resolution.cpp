@@ -59,15 +59,15 @@ constexpr std::array SETTINGS = {
                  "Game Default: keeps the game's own setting and resolution scales, with improved DRS heuristics when active.\n"
                  "Force Off: disables dynamic resolution (the game keeps control of its own resolution).\n"
                  "Force On: enables dynamic resolution with improved heuristics.",
-      .category = "Unreal Engine",
+      .section = Settings::Section::UnrealEngine,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = DYNAMIC_RES_MODE_LABELS,
    },
    Settings::Setting{
       .key = Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE.key,
-      .label = "Min Resolution Scale",
+      .label = "Minimum Resolution Scale",
       .tooltip = "Lowest internal resolution percentage dynamic resolution is allowed to drop to (r.DynamicRes.MinScreenPercentage).",
-      .category = "Unreal Engine",
+      .section = Settings::Section::UnrealEngine,
       .default_value = 50.f,
       .range = Settings::Range{50.f, 100.f},
       .format = "%.0f%%",
@@ -75,9 +75,9 @@ constexpr std::array SETTINGS = {
    },
    Settings::Setting{
       .key = Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE.key,
-      .label = "Max Resolution Scale",
+      .label = "Maximum Resolution Scale",
       .tooltip = "Highest internal resolution percentage dynamic resolution is allowed to reach (r.DynamicRes.MaxScreenPercentage).",
-      .category = "Unreal Engine",
+      .section = Settings::Section::UnrealEngine,
       .default_value = 100.f,
       .range = Settings::Range{50.f, 100.f},
       .format = "%.0f%%",
@@ -85,9 +85,9 @@ constexpr std::array SETTINGS = {
    },
    Settings::Setting{
       .key = Engine::UE::Resolution::Keys::UE_MAX_FPS.key,
-      .label = "Max FPS",
+      .label = "Frame Rate Limit",
       .tooltip = "Frame rate limit (t.MaxFPS), up to the display's refresh rate. 0 leaves it to the game's own frame rate option.",
-      .category = "Unreal Engine",
+      .section = Settings::Section::UnrealEngine,
       .default_value = 0.f,
       .range = Settings::Range{0.f, MAX_FPS_LIMIT},
       .format = "%.0f fps",

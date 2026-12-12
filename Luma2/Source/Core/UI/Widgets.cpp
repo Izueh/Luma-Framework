@@ -492,7 +492,6 @@ void EndFlexLayout()
    state.initialized = true;
 }
 
-
 // ---- Properties, prose and links ----
 
 void Property(std::string_view name, std::string_view value)
@@ -673,14 +672,14 @@ bool SettingRow(const Settings::Setting& setting)
    // A value from the file, or kept from before a rule applied, that is applied as another option
    if (const Settings::EnumIndex* option = std::get_if<Settings::EnumIndex>(&*current))
    {
-      if (const std::optional<std::string> reason = Settings::Compatibility::GetDisabledReason(setting.key, int32_t(option->value)))
+      if (const auto status = Settings::Compatibility::EvaluateOption(setting.key, option->value); status.reason)
       {
-         const int32_t effective = Settings::Compatibility::GetEffectiveOption(setting.key, int32_t(option->value));
+         const int32_t effective = status.fallback.value_or(option->value);
          ImGui::SameLine();
          Tag(effective != int32_t(option->value) && size_t(effective) < setting.enum_labels.size()
                ? std::format("{} As {}", Icons::WARNING, setting.enum_labels[size_t(effective)])
                : std::format("{} Not applied", Icons::WARNING),
-            Tone::Warning, *reason);
+            Tone::Warning, *status.reason);
       }
    }
    if (is_pending)

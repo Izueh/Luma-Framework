@@ -21,21 +21,13 @@ enum class SettingsTab : uint8_t
 
 struct SettingsSection
 {
-   enum class Role : uint8_t
-   {
-      Settings, // Core settings
-      Game, // A game's category
-      Defines, // With the pending compile banner
-      Development, // Development settings
-   };
-
+   Settings::Section id;
    std::string_view title;
    std::vector<const Settings::Setting*> settings;
-   Role role = Role::Settings;
    bool default_open = true;
 };
 
-// Registration order, excluding empty sections.
+// Section order, preserving game category registration order and excluding empty sections.
 std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab = SettingsTab::Settings);
 
 void RequestResetWindowLayout();

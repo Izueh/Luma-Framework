@@ -63,16 +63,16 @@ std::atomic<bool> initialized = false;
 constexpr std::array SETTINGS = {
    Settings::Setting{
       .key = Settings::Core::ENABLED.key,
-      .label = "Enabled",
+      .label = "Enable Luma",
       .tooltip = "Luma's changes to the image. Off shows the game's own image, everything Luma tracks keeps running.",
-      .category = "Luma",
+      .section = Settings::Section::Header,
       .default_value = true,
    },
    Settings::Setting{
       .key = Settings::Core::WORKER_THREADS.key,
-      .label = "Worker Threads",
+      .label = "Worker Thread Count",
       .tooltip = "How many background jobs run at once: compiling shaders, dumping, loading files. Fewer leaves more of the CPU to the game.",
-      .category = "System",
+      .section = Settings::Section::System,
       .visibility = Settings::Visibility::Test,
       // Replaced by GetDefaultWorkerThreads
       .default_value = int32_t(1),
@@ -83,7 +83,7 @@ constexpr std::array SETTINGS = {
       .label = "Silent Asserts",
       .tooltip = "Show asserts as toasts instead of a message box that asks to break into the debugger. For games that lose input or crash "
                  "when a window takes the focus.",
-      .category = "System",
+      .section = Settings::Section::System,
       .visibility = Settings::Visibility::Test,
       .default_value = false,
    },

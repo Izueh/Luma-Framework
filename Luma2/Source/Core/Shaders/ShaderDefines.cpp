@@ -27,14 +27,12 @@ using Settings::Setting;
 using Settings::Visibility;
 using Settings::Sources::Define;
 
-constexpr std::string_view CATEGORY = "Shader Defines";
-
 const std::array SETTINGS = {
    Setting{
       .key = Shaders::Keys::AUTO_COMPILE.key,
-      .label = "Auto Compile",
+      .label = "Auto Compile Shaders",
       .tooltip = "Compiles the shaders as soon as a define changes. Off, the Compile Shaders button does.",
-      .category = "Shaders",
+      .section = Settings::Section::Defines,
 #if DEVELOPMENT
       .default_value = false,
 #else
@@ -100,7 +98,7 @@ bool Add(const Definition& definition)
       .key = owned.key,
       .label = owned.label,
       .tooltip = owned.tooltip,
-      .category = CATEGORY,
+      .section = Settings::Section::Defines,
       .visibility = definition.visibility,
       .default_value = definition.default_value,
       .range = definition.range,

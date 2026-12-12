@@ -90,7 +90,7 @@ const std::array SETTINGS = {
    },
    Setting{
       .key = "GodraySourcePeak",
-      .label = "Godray Source Peak",
+      .label = "God Ray Source Peak",
       .tooltip = "Soft-cap peak on extracted godray source brightness before radial blur.",
       .category = "HDR Lighting",
       .game_table = "HDRLighting",
@@ -103,7 +103,7 @@ const std::array SETTINGS = {
    },
    Setting{
       .key = "HDRGodrayScale",
-      .label = "HDR Godray Scale",
+      .label = "HDR God Ray Scale",
       .tooltip = "Linear-space additive godray strength for HDR highlights above 1.0.",
       .category = "HDR Lighting",
       .game_table = "HDRLighting",
@@ -167,7 +167,7 @@ const std::array SETTINGS = {
    },
    Setting{
       .key = "PsychoDechroma",
-      .label = "PsychoV 35 Dechroma (Blowout)",
+      .label = "PsychoV 35 Highlight Desaturation",
       .tooltip = "PsychoV 35 highlight desaturation / blowout toward white (0.0 - 1.0).",
       .category = "HDR Lighting",
       .game_table = "HDRLighting",

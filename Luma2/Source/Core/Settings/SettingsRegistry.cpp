@@ -442,7 +442,28 @@ void ForEach(const std::function<void(const Setting& setting, const Value& value
 
 std::string_view GetCategory(const Setting& setting)
 {
-   return setting.category.empty() ? DEFAULT_CATEGORY : setting.category;
+   switch (setting.section)
+   {
+   case Section::Header: return "Luma";
+   case Section::SuperResolution: return "Super Resolution";
+   case Section::FrameGeneration: return "Frame Generation";
+   case Section::Display: return "Display";
+   case Section::UnrealEngine: return "Unreal Engine";
+   case Section::Recipes: return "Recipes";
+   case Section::Overlay: return "Overlay";
+   case Section::System: return "System";
+   case Section::Swapchain: return "Swapchain";
+   case Section::Resources: return "Resources";
+   case Section::Compatibility: return "Compatibility";
+   case Section::ReShade: return "ReShade";
+   case Section::Defines: return "Shader Defines";
+   case Section::Composition: return "Display Composition";
+   case Section::DevSliders: return "Dev Sliders";
+   case Section::Validation: return "Validation";
+   case Section::Shaders: return "Shaders";
+   case Section::Game: return setting.category.empty() ? DEFAULT_CATEGORY : setting.category;
+   }
+   return DEFAULT_CATEGORY;
 }
 
 std::string_view GetKindName(Kind kind)

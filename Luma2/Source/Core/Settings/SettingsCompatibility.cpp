@@ -1,4 +1,5 @@
 #include "Settings/Settings.hpp"
+#include "Settings/SettingsRegistry.hpp"
 
 #include <algorithm>
 #include <shared_mutex>
@@ -49,22 +50,48 @@ void Register(std::span<const Rule> added)
 
 std::optional<std::string> GetDisabledReason(std::string_view setting)
 {
+   if (const Setting* descriptor = Find(setting); descriptor && descriptor->disabled_reason)
+      if (std::optional<std::string> reason = descriptor->disabled_reason())
+         return reason;
    return Check(FindRules(setting, std::nullopt));
+}
+
+OptionStatus EvaluateOption(std::string_view setting, int32_t option)
+{
+   OptionStatus status;
+   for (const Rule& rule : FindRules(setting, option))
+   {
+      if (!rule.check)
+         continue;
+      auto reason = rule.check();
+      if (!reason)
+         continue;
+      if (!status.reason || rule.prerequisite)
+      {
+         if (status.reason)
+            *reason += "\n" + *status.reason;
+         status.reason = std::move(reason);
+         status.rule_id = rule.id;
+      }
+      else
+         *status.reason += "\n" + *reason;
+      if (rule.fallback && (!status.fallback || rule.prerequisite))
+         status.fallback = rule.fallback;
+   }
+   // A blocked fallback (for example Auto without any supported provider) cannot be advertised as applied.
+   if (status.fallback && Check(FindRules(setting, *status.fallback)))
+      status.fallback.reset();
+   return status;
 }
 
 std::optional<std::string> GetDisabledReason(std::string_view setting, int32_t option)
 {
-   return Check(FindRules(setting, option));
+   return EvaluateOption(setting, option).reason;
 }
 
 int32_t GetEffectiveOption(std::string_view setting, int32_t option)
 {
-   for (const Rule& rule : FindRules(setting, option))
-   {
-      if (rule.fallback && rule.check && rule.check())
-         return *rule.fallback;
-   }
-   return option;
+   return EvaluateOption(setting, option).fallback.value_or(option);
 }
 
 std::vector<std::string_view> GetRuleIds()

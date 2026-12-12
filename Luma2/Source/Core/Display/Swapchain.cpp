@@ -31,9 +31,9 @@ std::optional<std::string> GetNoFlipModelReason(std::string_view what)
 
 constexpr std::array RULES = {
    Settings::Compatibility::Rule{
-      .id = "swapchain.hdr10-flip-model", .setting = Display::Keys::OUTPUT_MODE.key, .option = 1, .check = [] { return GetNoFlipModelReason("HDR"); }, .fallback = 3},
+      .id = "swapchain.hdr10-flip-model", .setting = Display::Keys::OUTPUT_MODE.key, .option = 1, .check = [] { return GetNoFlipModelReason("HDR"); }, .fallback = 3, .prerequisite = true},
    Settings::Compatibility::Rule{
-      .id = "swapchain.scrgb-flip-model", .setting = Display::Keys::OUTPUT_MODE.key, .option = 2, .check = [] { return GetNoFlipModelReason("HDR"); }, .fallback = 3},
+      .id = "swapchain.scrgb-flip-model", .setting = Display::Keys::OUTPUT_MODE.key, .option = 2, .check = [] { return GetNoFlipModelReason("HDR"); }, .fallback = 3, .prerequisite = true},
    Settings::Compatibility::Rule{
       .id = "swapchain.tearing-flip-model", .setting = Display::Keys::SWAPCHAIN_TEARING.key, .check = [] { return GetNoFlipModelReason("Tearing"); }},
    Settings::Compatibility::Rule{.id = "swapchain.scale-mirror",
@@ -48,23 +48,23 @@ constexpr std::array RULES = {
 constexpr std::array LUMA_SETTINGS = {
    Settings::Setting{
       .key = Display::Keys::OUTPUT_MODE.key,
-      .label = "Output Mode",
-      .tooltip = "What the swapchain presents as. Switches live in Mirror mode; in In place mode SDR applies immediately in shaders and "
+      .label = "Output Format",
+      .tooltip = "The format sent to the display. Display Mode separately controls HDR or SDR appearance. Switches live in Mirror mode; in In place mode the picture changes to SDR immediately and "
                  "the swapchain format updates on resize or restart.\n"
                  "Auto - Follows Windows HDR by default; the mod can also require the game's HDR option. SDR when HDR is unavailable or disabled\n"
                  "HDR10 - 10 bit PQ, BT.2020\nscRGB - 16 bit float, linear\nSDR - 8 bit gamma 2.2",
-      .category = "Display",
+      .section = Settings::Section::Display,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = OUTPUT_MODES,
       .is_visible = [] { return IsSupported() && ManagesOutput(GetMode()); },
    },
    Settings::Setting{
       .key = Display::Keys::SWAPCHAIN_MODE.key,
-      .label = "Mode",
+      .label = "Swapchain Mode",
       .tooltip = "Mirror - the game draws to Luma's textures and Luma presents\nIn place - the game draws to the real buffers, upgraded in place\nNative "
                  "- the game draws to the real buffers in its own format and color space, nothing composed and no "
                  "output mode; flip model, tearing and fullscreen as below",
-      .category = "Swapchain",
+      .section = Settings::Section::Swapchain,
       .visibility = Settings::Visibility::Test,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = MODES,
@@ -76,7 +76,7 @@ constexpr std::array LUMA_SETTINGS = {
       .label = "Flip Model",
       .tooltip = "Present with the flip model (needed for HDR, and for independent flip in a borderless window). Off presents as the game "
                  "asked, in SDR.",
-      .category = "Swapchain",
+      .section = Settings::Section::Swapchain,
       .visibility = Settings::Visibility::Test,
       .default_value = true,
       .requires_restart = &Settings::ChangedSinceLaunch,
@@ -84,9 +84,9 @@ constexpr std::array LUMA_SETTINGS = {
    },
    Settings::Setting{
       .key = Display::Keys::SWAPCHAIN_TEARING.key,
-      .label = "Tearing",
+      .label = "Allow Tearing",
       .tooltip = "Allows tearing with V-Sync off in a window (variable refresh rate, uncapped frame rates).",
-      .category = "Swapchain",
+      .section = Settings::Section::Swapchain,
       .visibility = Settings::Visibility::Test,
       .default_value = true,
       .requires_restart = &Settings::ChangedSinceLaunch,
@@ -94,10 +94,10 @@ constexpr std::array LUMA_SETTINGS = {
    },
    Settings::Setting{
       .key = Display::Keys::SWAPCHAIN_WRAP.key,
-      .label = "Wrap",
+      .label = "Use Swapchain Proxy",
       .tooltip = "The game gets a wrapper of the swapchain: Luma composes before any overlay's Present runs, and only the game "
                  "sees its own back buffers. Off, the game holds the real swapchain.",
-      .category = "Swapchain",
+      .section = Settings::Section::Swapchain,
       .visibility = Settings::Visibility::Test,
       .default_value = true,
       .requires_restart = &Settings::ChangedSinceLaunch,
@@ -107,7 +107,7 @@ constexpr std::array LUMA_SETTINGS = {
       .key = Display::Keys::SUPPRESS_FOCUS_LOSS.key,
       .label = "Suppress Focus Loss",
       .tooltip = "Keeps the game from pausing when Alt-Tabbed by hiding focus-loss messages from its window.",
-      .category = "Swapchain",
+      .section = Settings::Section::Swapchain,
       .default_value = true,
       .is_visible = &IsSupported,
    },
@@ -115,17 +115,17 @@ constexpr std::array LUMA_SETTINGS = {
       .key = Display::Keys::HDR_METADATA.key,
       .label = "HDR10 Metadata",
       .tooltip = "In HDR10, tells the display the image's peak brightness is the display's own, so the display doesn't tone map it again.",
-      .category = "Swapchain",
+      .section = Settings::Section::Display,
       .visibility = Settings::Visibility::Test,
       .default_value = true,
       .is_visible = &IsSupported,
    },
    Settings::Setting{
       .key = Display::Keys::SWAPCHAIN_FULLSCREEN.key,
-      .label = "Fullscreen",
+      .label = "Fullscreen Mode",
       .tooltip = "Borderless - exclusive fullscreen becomes a borderless window covering the display\nExclusive - the game's exclusive "
                  "fullscreen is kept",
-      .category = "Swapchain",
+      .section = Settings::Section::Swapchain,
       .visibility = Settings::Visibility::Test,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = FULLSCREEN,
@@ -138,10 +138,10 @@ constexpr std::array LUMA_SETTINGS = {
 constexpr std::array DEV_SETTINGS = {
    Settings::Setting{
       .key = Display::Keys::SWAPCHAIN_AUTO_SOURCE.key,
-      .label = "Auto Output Source",
+      .label = "Automatic Output Source",
       .tooltip = "What the Auto output mode follows (the game sets it).\nDisplay - HDR when Windows has HDR on for the display\nGame - HDR "
                  "when the game asks for an HDR swapchain (turning Windows HDR on), SDR when it asks for SDR",
-      .category = "Display Composition",
+      .section = Settings::Section::Swapchain,
       .visibility = Settings::Visibility::Development,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = AUTO_SOURCES,
@@ -151,7 +151,7 @@ constexpr std::array DEV_SETTINGS = {
       .key = Display::Keys::SWAPCHAIN_SCALE.key,
       .label = "Swapchain Scale",
       .tooltip = "The real swapchain's size over the game's back buffer: composition scales the image (Mirror mode only).",
-      .category = "Display Composition",
+      .section = Settings::Section::Swapchain,
       .visibility = Settings::Visibility::Development,
       .default_value = 1.f,
       .range = Settings::Range{0.25f, 2.f},

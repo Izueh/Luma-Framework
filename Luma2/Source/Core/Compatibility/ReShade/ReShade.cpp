@@ -49,7 +49,7 @@ constexpr std::array SETTINGS = {
       .key = Compatibility::ReShade::Keys::LOAD_RESHADE.key,
       .label = "Load ReShade",
       .tooltip = "Loads ReShade64.dll when it's next to Luma, so ReShade's effects and add-ons run on top of Luma.",
-      .category = "ReShade",
+      .section = Settings::Section::ReShade,
       .visibility = Settings::Visibility::Test,
       .default_value = true,
       .requires_restart = &Settings::ChangedSinceLaunch,
@@ -60,7 +60,7 @@ constexpr std::array SETTINGS = {
       .label = "ReShade Bridge",
       .tooltip = "Luma registers as a ReShade add-on, so its display composition runs before ReShade's effects and its overlay after them. "
                  "Off, ReShade's effects see the image before the composition.",
-      .category = "ReShade",
+      .section = Settings::Section::ReShade,
       .visibility = Settings::Visibility::Test,
       .default_value = true,
       .requires_restart = &Settings::ChangedSinceLaunch,

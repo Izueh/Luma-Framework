@@ -67,6 +67,18 @@ Type GetAutoProvider(const std::array<Capabilities, TYPE_COUNT>& backends)
    return Type::None;
 }
 
+std::array<bool, size_t(Provider::Count)> GetD3D11InteropRequirements()
+{
+   const auto info = GetRuntimeInfo();
+   const Type automatic = GetAutoProvider(info.backends);
+   const bool xess = info.backends[size_t(Type::XeSS)].requires_dx12_interop;
+   std::array<bool, size_t(Provider::Count)> required = {};
+   required[size_t(Provider::Fsr4)] = true;
+   required[size_t(Provider::XeSS)] = xess;
+   required[size_t(Provider::Auto)] = automatic == Type::Fsr4 || (automatic == Type::XeSS && xess);
+   return required;
+}
+
 Type ResolveActiveProvider(Provider provider, const std::array<Capabilities, TYPE_COUNT>& backends)
 {
    if (provider == Provider::None)
@@ -177,13 +189,13 @@ constexpr std::array RULES = {
          return "No super resolution backend loaded here (see Luma.log)";
       }},
    Settings::Compatibility::Rule{
-      .id = "sr.dlss-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Dlss), .check = [] { return GetUnavailableReason(Type::Dlss); }},
+      .id = "sr.dlss-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Dlss), .check = [] { return GetUnavailableReason(Type::Dlss); }, .fallback = int32_t(Provider::Auto)},
    Settings::Compatibility::Rule{
-      .id = "sr.fsr3-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Fsr3), .check = [] { return GetUnavailableReason(Type::Fsr3); }},
+      .id = "sr.fsr3-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Fsr3), .check = [] { return GetUnavailableReason(Type::Fsr3); }, .fallback = int32_t(Provider::Auto)},
    Settings::Compatibility::Rule{
-      .id = "sr.fsr4-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Fsr4), .check = [] { return GetUnavailableReason(Type::Fsr4); }},
+      .id = "sr.fsr4-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Fsr4), .check = [] { return GetUnavailableReason(Type::Fsr4); }, .fallback = int32_t(Provider::Auto)},
    Settings::Compatibility::Rule{
-      .id = "sr.xess-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::XeSS), .check = [] { return GetUnavailableReason(Type::XeSS); }},
+      .id = "sr.xess-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::XeSS), .check = [] { return GetUnavailableReason(Type::XeSS); }, .fallback = int32_t(Provider::Auto)},
    Settings::Compatibility::Rule{.id = "sr.fsr4-fp8-unavailable",
       .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
       .option = int32_t(::FidelityFX::Fsr4Model::FP8),
@@ -214,7 +226,7 @@ void Register()
          .key = Effects::SR::Keys::SR_PROVIDER.key,
          .label = "Super Resolution Provider",
          .tooltip = "Temporal anti-aliasing and super_resolution backend replacing the game's TAA.",
-         .category = "Super Resolution",
+         .section = Settings::Section::SuperResolution,
          .default_value = Settings::EnumIndex{uint32_t(Provider::Auto)},
          .enum_labels = PROVIDER_LABELS,
          .is_visible = []() { return options.enable && Game::Registry::HasSupportedApi({Api::D3D11, Api::D3D12}); },
@@ -223,7 +235,7 @@ void Register()
          .key = Effects::SR::Keys::SR_DLSS_PRESET.key,
          .label = "DLSS Preset",
          .tooltip = "DLSS model preset hint (Default lets NVIDIA pick; E/F are legacy CNN, J/K/L/M are Transformer models).",
-         .category = "Super Resolution",
+         .section = Settings::Section::SuperResolution,
          .default_value = Settings::EnumIndex{0},
          .enum_labels = DLSS_PRESET_LABELS,
          .is_visible = []() { return options.enable && GetRuntimeInfo().active_provider == Type::Dlss; },
@@ -232,16 +244,16 @@ void Register()
          .key = Effects::SR::Keys::SR_FSR4_MODEL.key,
          .label = "FSR 4 Model",
          .tooltip = "Auto uses the best supported model. An unsupported selection falls back to Auto.",
-         .category = "Super Resolution",
+         .section = Settings::Section::SuperResolution,
          .default_value = Settings::EnumIndex{0},
          .enum_labels = ::FidelityFX::FSR4_MODEL_LABELS,
          .is_visible = []() { return options.enable && GetRuntimeInfo().active_provider == Type::Fsr4; },
       },
       Settings::Setting{
          .key = Effects::SR::Keys::SR_VELOCITY_FACTOR.key,
-         .label = "FSR Velocity Factor",
+         .label = "FSR Motion Vector Scale",
          .tooltip = "FSR 3 temporal stability factor for bright pixels (0 = more stable, 1 = default).",
-         .category = "Super Resolution",
+         .section = Settings::Section::SuperResolution,
          .visibility = Settings::Visibility::Test,
          .default_value = 1.f,
          .range = Settings::Range{0.f, 1.f},
@@ -252,7 +264,7 @@ void Register()
          .key = Effects::SR::Keys::SR_DEBUG_VIEW.key,
          .label = "FSR Debug View",
          .tooltip = "Makes FSR 3/4 draw its internal debug visualization in its output.",
-         .category = "Super Resolution",
+         .section = Settings::Section::SuperResolution,
          .visibility = Settings::Visibility::Development,
          .default_value = false,
          .is_visible = []() {
@@ -262,9 +274,9 @@ void Register()
       },
       Settings::Setting{
          .key = Effects::SR::Keys::SR_AUTO_EXPOSURE.key,
-         .label = "Auto Exposure",
+         .label = "Auto Exposure Override",
          .tooltip = "Overrides the game's SR auto-exposure flag (Default uses the game's setting).",
-         .category = "Super Resolution",
+         .section = Settings::Section::SuperResolution,
          .visibility = Settings::Visibility::Development,
          .default_value = Settings::EnumIndex{0},
          .enum_labels = AUTO_EXPOSURE_LABELS,
@@ -272,9 +284,9 @@ void Register()
       },
       Settings::Setting{
          .key = Effects::SR::Keys::SR_PRE_EXPOSURE.key,
-         .label = "Custom Pre-Exposure",
+         .label = "Pre-Exposure Override",
          .tooltip = "Overrides the pre-exposure passed to SR when > 0.",
-         .category = "Super Resolution",
+         .section = Settings::Section::SuperResolution,
          .visibility = Settings::Visibility::Development,
          .default_value = 0.f,
          .range = Settings::Range{0.f, 10.f, false},

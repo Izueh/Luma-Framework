@@ -256,6 +256,7 @@ Hooks::D3D12::Functions GetD3D12Functions();
 // Runtime status snapshot (any thread) for UI, luma_status, and luma_sr_state
 void PublishRuntimeInfo(const RuntimeInfo& info);
 RuntimeInfo GetRuntimeInfo();
+std::array<bool, size_t(Provider::Count)> GetD3D11InteropRequirements();
 
 // Updates sampler LOD bias offset from current SR type and resolutions (unless Development custom bias is active)
 void UpdateSamplerLodBias(Device device, Type active_provider, bool taa_detected, uint32_t render_height, uint32_t output_height);

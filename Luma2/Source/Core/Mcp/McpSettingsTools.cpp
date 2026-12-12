@@ -18,6 +18,8 @@ struct DisabledOption
 {
    std::string option;
    std::string reason;
+   std::string rule_id;
+   std::optional<std::string> fallback;
 };
 
 struct Setting
@@ -29,6 +31,7 @@ struct Setting
    std::string kind; // Game, Luma, Define, Recipe, Development: the table it's in
    std::string type;
    std::string visibility;
+   bool visible_in_context = false;
    std::string source;
    Utils::Json::Value value;
    Utils::Json::Value default_value;
@@ -115,6 +118,7 @@ std::string GetSettings(const Request& request)
       info.kind = Settings::GetKindName(setting.kind);
       info.type = Settings::GetTypeName(setting.default_value);
       info.visibility = GetVisibilityName(setting.visibility);
+      info.visible_in_context = Settings::IsShown(setting);
       info.source = GetSourceName(setting.source);
       info.value = ToJson(setting, value);
       info.default_value = ToJson(setting, setting.default_value);
@@ -128,8 +132,15 @@ std::string GetSettings(const Request& request)
       info.disabled_reason = Settings::Compatibility::GetDisabledReason(setting.key);
       for (int32_t i = 0; i < int32_t(setting.enum_labels.size()); i++)
       {
-         if (std::optional<std::string> reason = Settings::Compatibility::GetDisabledReason(setting.key, i))
-            info.disabled_options.push_back({std::string(setting.enum_labels[size_t(i)]), std::move(*reason)});
+         if (auto status = Settings::Compatibility::EvaluateOption(setting.key, i); status.reason)
+         {
+            auto& blocked = info.disabled_options.emplace_back();
+            blocked.option = setting.enum_labels[size_t(i)];
+            blocked.reason = std::move(*status.reason);
+            blocked.rule_id = status.rule_id;
+            if (status.fallback && size_t(*status.fallback) < setting.enum_labels.size())
+               blocked.fallback = setting.enum_labels[size_t(*status.fallback)];
+         }
       }
       info.restart_pending = Settings::IsRestartPending(setting);
       if (const std::optional<Settings::Value> launch = Settings::GetLaunchValue(setting.key); info.restart_pending && launch)

@@ -1214,16 +1214,6 @@ bool IsRcasVisible()
    return Effects::SR::IsActive();
 }
 
-const std::array RULES = {
-   Settings::Compatibility::Rule{.id = "ff7r.sharpness-resolution",
-      .setting = "FXRCAS",
-      .check = []() -> std::optional<std::string> {
-         if (can_sharpen_atomic.load(std::memory_order_relaxed))
-            return std::nullopt;
-         return "Sharpening runs only when the game renders at the output resolution";
-      }},
-};
-
 #if DEVELOPMENT || TEST
 constexpr std::array<std::string_view, 3> TONEMAP_TYPES = {"Vanilla", "Luma (Neutwo)", "Luma (CInf)"};
 #else
@@ -1237,7 +1227,7 @@ const std::array SETTINGS = {
 #if DEVELOPMENT || TEST
    Setting{
       .key = SSR_TEMPORAL_ENABLED.key,
-      .label = "Temporal SSR",
+      .label = "Temporal Screen-Space Reflections",
       .tooltip = "Spatially filters and reprojects screen-space reflections with scene motion before compositing. Always on in published "
                  "builds; off here, they're only filtered spatially.",
       .category = "Graphics",
@@ -1285,7 +1275,7 @@ const std::array SETTINGS = {
    },
    Setting{
       .key = "FXRCAS",
-      .label = "Sharpness",
+      .label = "RCAS Sharpness",
       .tooltip = "RCAS sharpening strength multiplier. 0 is the vanilla look.",
       .category = "Post Processing",
       .game_table = "PostProcessing",
@@ -1295,6 +1285,11 @@ const std::array SETTINGS = {
       .source = Binding{&cb_luma_global_settings.GameSettings.custom_sharpness_strength, [](float value) { return value * 0.01f; }},
       .live = true,
       .is_visible = &IsRcasVisible,
+      .disabled_reason = []() -> std::optional<std::string> {
+         if (can_sharpen_atomic.load(std::memory_order_relaxed))
+            return std::nullopt;
+         return "Sharpening runs only when the game renders at the output resolution";
+      },
    },
    Setting{
       .key = "FXHDRVideos",
@@ -1308,7 +1303,7 @@ const std::array SETTINGS = {
    },
    Setting{
       .key = "TonemapType",
-      .label = "Tone Map Type",
+      .label = "Tonemapper",
       .tooltip = "Tone mapping algorithm to use",
       .category = "Post Processing",
       .game_table = "PostProcessing",
@@ -1319,49 +1314,49 @@ const std::array SETTINGS = {
 #if DEVELOPMENT
    Setting{
       .key = "NeighbourPreload",
-      .label = "Neighbour Zone Preloading",
+      .label = "Preload Neighboring Zones",
       .tooltip = "Loads the zones beyond the ones the game already keeps around you, their State levels, and the NPCs the current story step can spawn, in the background and hidden, using the game's own zone adjacency. How far it reaches is decided once per area from the RAM available: the whole area when it fits, fewer zones otherwise, nothing when RAM is short. Removes traversal hitches.",
       .category = "Performance",
       .game_table = "Performance",
-      .visibility = Settings::Visibility::Test,
+      .visibility = Settings::Visibility::Development,
       .default_value = false,
       .source = Settings::Sources::Value{},
    },
    Setting{
       .key = "PreloadReach",
-      .label = "Preload Reach",
+      .label = "Preload Distance",
       .tooltip = "Diagnostic: cap neighbour preloading to Ring 1 or Rings 1-2 instead of the whole area, to compare RAM usage and traversal hitches.",
       .category = "Performance",
       .game_table = "Performance",
-      .visibility = Settings::Visibility::Test,
+      .visibility = Settings::Visibility::Development,
       .default_value = EnumIndex{3},
       .enum_labels = PRELOAD_REACH_MODES,
       .source = Settings::Sources::Value{},
    },
    Setting{
       .key = "PaceLevelVisibility",
-      .label = "Pace Level Visibility",
+      .label = "Pace Level Visibility Changes",
       .tooltip = "Shows and hides streamed levels within one shared time budget per frame (the game's own streaming time limits) instead of letting each level take the whole limit. Spreads the work of a zone change over several frames.",
       .category = "Performance",
       .game_table = "Performance",
-      .visibility = Settings::Visibility::Test,
+      .visibility = Settings::Visibility::Development,
       .default_value = true,
       .source = Settings::Sources::Value{},
    },
    Setting{
       .key = "SkipContendedPageTrim",
-      .label = "Skip Contended Upload Page Release",
+      .label = "Defer Contended Upload Page Release",
       .tooltip = "Experimental: at the end of a frame the DX12 renderer releases one spare upload page, waiting on a lock that streaming threads hold while creating new pages (tens of ms). Skip the release for that frame instead of waiting.",
       .category = "Performance",
       .game_table = "Performance",
-      .visibility = Settings::Visibility::Test,
+      .visibility = Settings::Visibility::Development,
       .default_value = false,
       .source = Settings::Sources::Value{},
    },
 #else
    Setting{
       .key = "PreloadArea",
-      .label = "Preload Area",
+      .label = "Preload Current Area",
       .tooltip = "Preloads the current area during loading screens to eliminate traversal stutter. Uses more system RAM (automatically RAM-guarded). Off uses resource pooling and visibility pacing only.",
       .category = "Performance",
       .game_table = "Performance",
@@ -1451,7 +1446,6 @@ void Luma::Game::Init()
    Engine::UE::EnableResolutionControls();
    Settings::Register(SETTINGS);
    Settings::AddChangeListener(&OnGameSettingChanged);
-   Settings::Compatibility::Register(RULES);
    Settings::SetDefault(Display::Keys::PAPER_WHITE, 250.f);
    Settings::SetDefault(Display::Keys::UI_PAPER_WHITE, 250.f);
    Settings::SetDefault(Display::Keys::LINK_OS_WHITE_LEVEL, false);

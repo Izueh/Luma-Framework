@@ -22,7 +22,7 @@ constexpr std::array<std::string_view, 2> RESOURCE_TABLE = {"Luma", "Resources"}
 constexpr Settings::Setting RESOURCE_POOL_DESCRIPTOR = {
    .label = "Resource Pool",
    .tooltip = "Pools staging/dynamic buffers and streaming textures and defers resource destruction off the hot path to reduce streaming hitches.",
-   .category = "Resources",
+   .section = Settings::Section::Resources,
    .visibility = Settings::Visibility::Test,
    .is_visible = [] { return IsSupported() && IsNeeded(); },
 };
