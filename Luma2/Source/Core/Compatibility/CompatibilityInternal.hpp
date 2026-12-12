@@ -25,6 +25,7 @@ void OnModuleLoaded(std::wstring_view name, void* base);
 }
 
 // What the hooks apply: Options with the Development and Test settings over them, nothing while Luma is off
+bool IsGameCaller(const void* address);
 bool ShouldMirrorResources();
 std::optional<bool> GetForceHdr();
 std::optional<bool> GetForceAutoExposure();
@@ -48,13 +49,10 @@ void RecordHdrOverride();
 // Luma's mirror standing in for a resource the game passes (null without one, or while mirrors aren't swapped in)
 namespace D3D11 {
 void* FindMirrorResource(void* resource);
-// For a library's API-agnostic resource (Streamline's sl::Resource::native): null if it isn't a D3D11 resource
-void* TryFindMirrorFromUnknown(void* unknown);
 } // namespace D3D11
 
 namespace D3D12 {
 void* FindMirrorResource(void* resource);
-void* TryFindMirrorFromUnknown(void* unknown);
 } // namespace D3D12
 } // namespace Compatibility
 } // namespace Luma

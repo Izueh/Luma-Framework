@@ -1,7 +1,6 @@
 #include "Compatibility/CompatibilityInternal.hpp"
 
 #include <d3d12.h>
-#include <wrl/client.h>
 
 #include "Hooks/HookScope.hpp"
 #include "Resources/D3D12/D3D12Mirrors.hpp"
@@ -16,17 +15,6 @@ void* FindMirrorResource(void* resource)
       return nullptr;
    Hooks::Scope::Guard scope;
    return Resources::Mirrors::FindMirror(static_cast<ID3D12Resource*>(resource));
-}
-
-void* TryFindMirrorFromUnknown(void* unknown)
-{
-   if (!unknown || !Resources::Mirrors::IsSwapping())
-      return nullptr;
-   Hooks::Scope::Guard scope;
-   Microsoft::WRL::ComPtr<ID3D12Resource> resource;
-   if (FAILED(static_cast<IUnknown*>(unknown)->QueryInterface(IID_PPV_ARGS(&resource))))
-      return nullptr;
-   return Resources::Mirrors::FindMirror(resource.Get());
 }
 } // namespace D3D12
 } // namespace Compatibility

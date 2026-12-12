@@ -112,6 +112,13 @@ void RecordNativeFgActive(std::string_view provider)
    }
 }
 
+// A direct call from the executable is positive evidence. A wrapper or plugin needs its own integration evidence.
+bool IsGameCaller(const void* address)
+{
+   MEMORY_BASIC_INFORMATION info = {};
+   return VirtualQuery(address, &info, sizeof(info)) && info.AllocationBase == GetModuleHandleW(nullptr);
+}
+
 bool ShouldMirrorResources()
 {
    if (!Settings::IsEnabled() || !options.mirror_resources)
