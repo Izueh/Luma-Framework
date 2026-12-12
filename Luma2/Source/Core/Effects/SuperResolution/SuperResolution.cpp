@@ -1,4 +1,4 @@
-#include "Effects/SuperResolution/SuperResolution.hpp"
+#include "Effects/SuperResolution/SuperResolutionModule.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,8 +10,7 @@
 #include "Game/GameRegistry.hpp"
 #include "Resources/LumaCBuffers.hpp"
 #include "Resources/SamplerMirrors.hpp"
-#include "Settings/Compatibility.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #if DEVELOPMENT
 #include "Trace/FrameCapture.hpp"
@@ -26,7 +25,7 @@ std::mutex runtime_info_mutex; // Never held with another
 RuntimeInfo runtime_info;
 
 constexpr std::array<std::string_view, 6> USER_TYPE_LABELS = {"Off", "Auto", "DLSS", "FSR 3", "FSR 4", "XeSS"};
-// Matches 1.0 DLSS render preset list (NVSDK_NGX_DLSS_Hint_Render_Preset_Default/E/F/J/K/L/M)
+// NGX's render presets in order: Default, E, F, J, K, L, M (NVSDK_NGX_DLSS_Hint_Render_Preset_*)
 constexpr std::array<std::string_view, 7> DLSS_PRESET_LABELS = {"Default", "E (CNN)", "F (CNN)", "J", "K", "L", "M"};
 constexpr std::array<uint32_t, 7> DLSS_PRESET_VALUES = {0u, 5u, 6u, 10u, 11u, 12u, 13u};
 constexpr std::array<std::string_view, 3> AUTO_EXPOSURE_LABELS = {"Default", "Force Off", "Force On"};
@@ -54,19 +53,9 @@ float GetMipLODBias(Type type, float render_height, float output_height)
    return type == Type::XeSS ? (bias + 1.f) : bias;
 }
 
-Math::uint2 FindClosestIntegerResolutionForAspectRatio(double target_width, double target_height, double aspect_ratio)
-{
-   const uint32_t w = uint32_t(std::max<long long>(1ll, std::llround(target_width)));
-   const uint32_t h = uint32_t(std::max<long long>(1ll, std::llround(target_height)));
-   if (aspect_ratio <= 0.0)
-      return {w, h};
-   const uint32_t rounded_h = uint32_t(std::max<long long>(1ll, std::llround(double(w) / aspect_ratio)));
-   return {w, rounded_h};
-}
-
 Type GetAutoType(const std::array<Capabilities, TYPE_COUNT>& backends)
 {
-   // Same auto preference order as 1.0: DLSS -> FSR 4 (AMD) -> XeSS (Intel) -> FSR 3
+   // Auto prefers DLSS, then FSR 4 (AMD), XeSS (Intel), FSR 3
    constexpr std::array<Type, 4> ORDER = {Type::Dlss, Type::Fsr4, Type::XeSS, Type::Fsr3};
    for (const Type type : ORDER)
    {
@@ -81,18 +70,14 @@ Type ResolveActiveType(UserType user_type, const std::array<Capabilities, TYPE_C
 {
    if (user_type == UserType::None)
       return Type::None;
-   if (user_type == UserType::Auto)
-      return GetAutoType(backends);
-   Type requested = Type::None;
-   switch (user_type)
+   // A selection that isn't supported, or a backend that failed and was disabled, falls back to Auto
+   for (size_t i = 0; i < TYPE_COUNT; i++)
    {
-   case UserType::Dlss: requested = Type::Dlss; break;
-   case UserType::Fsr3: requested = Type::Fsr3; break;
-   case UserType::Fsr4: requested = Type::Fsr4; break;
-   case UserType::XeSS: requested = Type::XeSS; break;
-   default: return Type::None;
+      const Type type = Type(i);
+      if (AreTypesEqual(user_type, type) && backends[i].supported)
+         return type;
    }
-   return backends[size_t(requested)].supported ? requested : Type::None;
+   return GetAutoType(backends);
 }
 
 SettingsData BuildSettingsData(const Options& opts, const Resolutions& resolutions, const DrawOverrides& overrides)
@@ -451,7 +436,7 @@ void FinishDraw(Record& record, Device device, const Prepared& prepared, bool su
 }
 
 #if DEVELOPMENT
-Trace::Capture::SrInfo DescribeDraw(const Record& record, const Prepared& prepared, DrawOutcome outcome)
+Trace::Capture::SrInfo DescribeDraw(const Record& record, const Prepared& prepared, bool succeeded, bool copy_back)
 {
    const SettingsData& settings = prepared.settings;
    const DrawParams& params = prepared.params;
@@ -468,8 +453,8 @@ Trace::Capture::SrInfo DescribeDraw(const Record& record, const Prepared& prepar
       .auto_exposure = settings.auto_exposure,
       .mvs_jittered = settings.mvs_jittered,
       .reset = params.reset,
-      .succeeded = outcome.succeeded,
-      .copy_back = outcome.copy_back,
+      .succeeded = succeeded,
+      .copy_back = copy_back,
       .jitter_x = params.jitter_x,
       .jitter_y = params.jitter_y,
       .jitter_phases = record.last_jitter_phases,

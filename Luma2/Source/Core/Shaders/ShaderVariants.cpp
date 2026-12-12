@@ -8,9 +8,11 @@
 #include <unordered_map>
 #include <utility>
 
+#include "Settings/Settings.hpp"
 #include "Shaders/ShaderDatabase.hpp"
 #include "Shaders/ShaderSignatures.hpp"
 #include "Shaders/ShaderStore.hpp"
+#include "Shaders/ShadersModule.hpp"
 
 namespace Luma {
 namespace Shaders {
@@ -196,6 +198,17 @@ bool HasVariant(const Store& store, uint32_t hash)
    std::shared_lock lock(store.variants.mutex);
    const auto it = store.variants.by_hash.find(hash);
    return it != store.variants.by_hash.end() && std::ranges::any_of(it->second, [](const Variant& variant) { return variant.compiled != nullptr; });
+}
+
+bool HasActiveGameVariants()
+{
+   if (!Settings::IsEnabled() || !IsLoaded())
+      return false;
+   const std::shared_ptr<Store> store = GetShownStore();
+   if (!store)
+      return false;
+   std::shared_lock lock(store->variants.mutex);
+   return std::ranges::any_of(store->variants.by_hash, [](const auto& entry) { return !entry.second.empty(); });
 }
 
 std::vector<Variant> GetAll(const Store& store)

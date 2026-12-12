@@ -6,17 +6,11 @@
 
 #include "Common/Device.hpp"
 #include "Hooks/HookFunctions.hpp"
+#include "Resources/Resources.hpp"
 
 namespace Luma {
 namespace Resources {
 namespace Samplers {
-struct Options
-{
-   bool upgrade = false;
-   bool upgrade_comparison = true;
-   bool force_upgrade_linear = false;
-};
-
 void SetOptions(const Options& options);
 const Options& GetOptions();
 void Register();
@@ -34,7 +28,6 @@ void DestroyDeviceState(Device device);
 // For the dev tools: the offset of the device that presented last
 float GetShownLodBiasOffset();
 
-// Works directly on native D3D11_SAMPLER_DESC and D3D12_SAMPLER_DESC
 template <typename D3DSamplerDesc>
 std::optional<D3DSamplerDesc> GetMirrorDesc(const D3DSamplerDesc& desc, float offset)
 {

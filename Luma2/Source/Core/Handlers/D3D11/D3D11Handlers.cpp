@@ -7,12 +7,12 @@
 
 #include "Settings/SettingsRegistry.hpp"
 #include "Draw/D3D11/D3D11Draw.hpp"
-#include "Draw/Draw.hpp"
+#include "Draw/DrawModule.hpp"
 #include "Display/D3D11/D3D12Interop.hpp"
-#include "Effects/FrameGeneration/D3D11/D3D11FrameGeneration.hpp"
-#include "Effects/FrameGeneration/FrameGeneration.hpp"
+#include "Effects/FrameGeneration/D3D11/D3D11FrameGenerationModule.hpp"
+#include "Effects/FrameGeneration/FrameGenerationModule.hpp"
 #include "Effects/SuperResolution/D3D11/D3D11SuperResolution.hpp"
-#include "Effects/SuperResolution/SuperResolution.hpp"
+#include "Effects/SuperResolution/SuperResolutionModule.hpp"
 #include "Game/D3D11/D3D11DrawEvents.hpp"
 #include "Game/GameRegistry.hpp"
 #include "Handlers/Handlers.hpp"
@@ -24,12 +24,13 @@
 #include "Resources/ResourceMirrors.hpp"
 #include "Resources/ResourcePool.hpp"
 #include "Resources/SamplerMirrors.hpp"
+#include "Resources/D3D11/D3D11ResourceAllocator.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
 #include "Resources/D3D11/D3D11ResourcePool.hpp"
 #include "Resources/LumaCBuffers.hpp"
 #include "Shaders/D3D11/D3D11Database.hpp"
 #include "Shaders/D3D11/D3D11Variants.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #if DEVELOPMENT
 #include "Trace/DebugDraw.hpp"
 #include "Trace/FrameCapture.hpp"
@@ -69,14 +70,14 @@ void ForgetContextState(ID3D11DeviceContext* context)
 }
 
 // With the game's buffers restored after draws, after Luma's cbuffers were bound on `stages`
-// (by the fulfil step for a call the API is about to run, or by a callback's BindLumaShader): Luma issues the call itself unless a
+// (by the fulfil step for a call the API is about to run, or by a callback's Resources::Database::BindShader): Luma issues the call itself unless a
 // callback ran or skipped it, and binds the game's buffers back at its slots. Whether the call was handled.
 bool RestoreGameBuffers(const Game::D3D11::Call& call, Shaders::StageSet stages, bool handled)
 {
    if (!stages.Any() || !IsRestoringGameBuffers())
       return handled;
    if (!handled)
-      Game::RunOriginal(call);
+      Draw::RunOriginal(call);
    Resources::LumaCBuffers::D3D11::RestoreGameBuffers(call.context, stages);
    return true;
 }
@@ -143,7 +144,8 @@ void PrepareView(ID3D11Resource* resource, std::optional<Desc>& desc)
 }
 } // namespace
 
-// Device lifecycle
+// ---- Device lifecycle ----
+
 void PreCreateDevice(UINT& flags, const D3D_FEATURE_LEVEL*& feature_levels, UINT& feature_level_count)
 {
    flags = Validation::D3D11::GetCreateFlags(flags);
@@ -159,6 +161,7 @@ void PostCreateDevice(ID3D11Device* device)
       [&] {
          if (Shaders::IsNeeded())
             Shaders::Variants::D3D11::CreateVariantStore(device);
+         Resources::Allocator::D3D11::CreateDeviceObjects(device);
          Resources::Database::CreateDeviceObjects(device);
          if (Effects::SR::IsNeeded())
             Effects::SR::CreateDeviceObjects(device);
@@ -183,11 +186,13 @@ void OnDeviceDestroyed(ID3D11Device* device)
          Resources::Mirrors::ReleaseDeviceObjects(device);
          Resources::Pool::D3D11::ReleaseDeviceObjects(device);
          Resources::Database::ReleaseDeviceObjects(device);
+         Resources::Allocator::D3D11::ReleaseDeviceObjects(device);
       },
       [&] { Validation::D3D11::StopWatchingDevice(device); });
 }
 
-// Resources and GetDesc
+// ---- Resources and GetDesc ----
+
 void PreCreateBuffer(ID3D11Device* device, D3D11_BUFFER_DESC& desc, const D3D11_SUBRESOURCE_DATA*& initial_data)
 {
    Game::Registry::Call(GameEvents().on_create_buffer, device, desc, initial_data);
@@ -274,7 +279,8 @@ void OnResourceDestroyed(ID3D11Device* device, const ID3D11Resource* resource)
    Game::Registry::Call(GameEvents().on_resource_destroyed, device, resource);
 }
 
-// Views and state objects
+// ---- Views and state objects ----
+
 void PreCreateShaderResourceView(ID3D11Device*, ID3D11Resource* resource, std::optional<D3D11_SHADER_RESOURCE_VIEW_DESC1>& desc)
 {
    PrepareView(resource, desc);
@@ -400,12 +406,13 @@ void PreCreateBlendState(ID3D11Device* device, D3D11_BLEND_DESC1& desc)
 
 void PostCreateBlendState(ID3D11Device*, const D3D11_BLEND_DESC1&, ID3D11BlendState*) {}
 
-// Shaders and input layouts
+// ---- Shaders and input layouts ----
+
 // Nothing changes the game's bytecode, which is what Core hashes: shaders are changed through variants
-void PreCreateShader(ID3D11Device* device, ShaderStage stage, const void* bytecode, SIZE_T length, bool stream_output)
+void PreCreateShader(ID3D11Device* device, ShaderStage stage, const void* bytecode, SIZE_T length, bool stream_output, ID3D11ClassLinkage* linkage)
 {
    if (Shaders::IsNeeded() && bytecode && !stream_output)
-      Shaders::Variants::D3D11::CreateVariant(device, Shaders::Database::Track(Shaders::GetStore(device).get(), stage, {static_cast<const uint8_t*>(bytecode), length}));
+      Shaders::Variants::D3D11::CreateVariant(device, Shaders::Database::Track(Shaders::GetStore(device).get(), stage, {static_cast<const uint8_t*>(bytecode), length}), linkage);
 }
 
 void PostCreateShader(ID3D11Device* device, ShaderStage stage, const void* bytecode, SIZE_T length, bool stream_output, ID3D11DeviceChild* shader)
@@ -428,7 +435,8 @@ void PostCreateInputLayout(ID3D11Device*, const D3D11_INPUT_ELEMENT_DESC*, UINT,
 
 void OnInputLayoutDestroyed(ID3D11Device*, const ID3D11InputLayout*) {}
 
-// Pipeline and state binds
+// ---- Pipeline and state binds ----
+
 bool PreSetShader(ID3D11DeviceContext* context, ShaderStage stage, ID3D11DeviceChild*& shader)
 {
    if (Shaders::IsNeeded())
@@ -443,11 +451,11 @@ bool PreSetShaderResources(ID3D11DeviceContext* context, ShaderStage stage, UINT
    return false;
 }
 
-bool PreSetConstantBuffers(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11Buffer** buffers, const UINT* first_constant,
-   const UINT* num_constants)
+bool PreSetConstantBuffers(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11Buffer** buffers, UINT* first_constant,
+   UINT* num_constants)
 {
    // Reported before Core records them
-   Game::Registry::Call(GameEvents().on_bind_constant_buffers, context, stage, start, count, buffers);
+   Game::Registry::Call(GameEvents().on_bind_constant_buffers, context, stage, start, count, buffers, first_constant, num_constants);
    if (IsRestoringGameBuffers())
       Resources::LumaCBuffers::D3D11::RecordGameBuffers(context, stage, start, count, buffers, first_constant, num_constants);
    return false;
@@ -548,7 +556,8 @@ void PostClearState(ID3D11DeviceContext* context)
    Game::Registry::Call(GameEvents().on_clear_state, context);
 }
 
-// CPU writes
+// ---- CPU writes ----
+
 void PostMap(ID3D11DeviceContext* context, ID3D11Resource* resource, UINT subresource, D3D11_MAP type, UINT flags, D3D11_MAPPED_SUBRESOURCE& mapped)
 {
 #if DEVELOPMENT
@@ -626,7 +635,8 @@ bool PreUpdateSubresource(ID3D11DeviceContext* context, ID3D11Resource* resource
    return Resources::Mirrors::D3D11::WriteSubresource(context, resource, subresource, box, data, row_pitch, depth_pitch);
 }
 
-// Copies and resolves
+// ---- Copies and resolves ----
+
 bool PreCopyResource(ID3D11DeviceContext* context, ID3D11Resource* destination, ID3D11Resource* source)
 {
    ID3D11Resource* effective_dst = destination;
@@ -698,7 +708,8 @@ bool PreResolveSubresource(ID3D11DeviceContext* context, ID3D11Resource* destina
    return Resources::Mirrors::IsNeeded() && Resources::Mirrors::D3D11::RedirectResolve(context, destination, destination_subresource, source, source_subresource, format);
 }
 
-// Clears
+// ---- Clears ----
+
 bool PreClearRenderTargetView(ID3D11DeviceContext* context, ID3D11RenderTargetView* view, const FLOAT color[4])
 {
    ID3D11RenderTargetView* effective_view = Resources::Mirrors::IsNeeded() ? Resources::Mirrors::D3D11::GetEffectiveView(view) : view;
@@ -817,7 +828,8 @@ bool RunCall(ID3D11DeviceContext* context, const Call& call)
 #endif
 }
 
-// Draws and dispatches
+// ---- Draws and dispatches ----
+
 bool PreDraw(ID3D11DeviceContext* context, const DrawCall& draw)
 {
    return RunCall(context, draw);
@@ -840,7 +852,8 @@ void PostDispatch(ID3D11DeviceContext* context)
       Resources::Mirrors::FinishDrawOrDispatch(context, true);
 }
 
-// Deferred contexts and command lists
+// ---- Deferred contexts and command lists ----
+
 void PostCreateDeferredContext(ID3D11Device* device, ID3D11DeviceContext* context)
 {
    Game::Registry::Call(GameEvents().on_init_deferred_context, device, context);
@@ -893,7 +906,8 @@ bool PreFlush(ID3D11DeviceContext*)
    return false;
 }
 
-// Present
+// ---- Present ----
+
 void PresentD3D11(ID3D11Device* device)
 {
    if (Shaders::IsNeeded())
@@ -912,7 +926,6 @@ void PresentD3D11(ID3D11Device* device)
       device->GetImmediateContext(&ctx);
       Effects::FG::UpdateAtPresent(device, ctx.Get());
    }
-   Resources::Database::ClearFrameTags(device);
    if (DeviceData* data = Devices::Find(device))
       data->AdvanceFrame();
    Resources::Database::D3D11::UpdateShaderObjects(device);

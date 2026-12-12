@@ -1,5 +1,6 @@
 #include "Trace/D3D11/D3D11Readback.hpp"
 
+#include "Draw/Draw.hpp"
 #include "Display/DXGI/DXGISwapchain.hpp"
 
 #if DEVELOPMENT
@@ -30,19 +31,18 @@ namespace D3D11 {
 namespace {
 using namespace Utils::Format::DXGI;
 
-// The view copied at the call, read at the next present
 struct Copy
 {
    ComPtr<ID3D11Resource> texture;
    DXGI_FORMAT view_format = DXGI_FORMAT_UNKNOWN;
    std::string resource;
    bool mirrored = false;
+   uint64_t request = 0;
 };
 
 std::mutex mutex;
 std::optional<Copy> pending;
 
-// A GPU copy of `source` (no bindings, not CPU readable: the staging copy is made at present, on the immediate context)
 ComPtr<ID3D11Resource> CreateCopy(ID3D11Device* device, ID3D11Resource* source)
 {
    D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
@@ -85,7 +85,6 @@ struct Layout
    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
 };
 
-// The staging copy's desc and the texture's layout
 template <typename Texture, typename Desc>
 HRESULT CreateStaging(ID3D11Device* device, ID3D11Resource* source, Layout& layout, ComPtr<ID3D11Resource>& staging)
 {
@@ -120,7 +119,6 @@ HRESULT CreateStaging(ID3D11Device* device, ID3D11Resource* source, Layout& layo
    }
 }
 
-// One mip, every slice, multisampled textures resolved first. On the immediate context.
 Result ReadTexture(ID3D11DeviceContext* context, ID3D11Resource* source, DXGI_FORMAT view_format, uint32_t mip)
 {
    ComPtr<ID3D11Device> device;
@@ -207,7 +205,6 @@ Result ReadTexture(ID3D11DeviceContext* context, ID3D11Resource* source, DXGI_FO
    return {.texture = std::move(texture)};
 }
 
-// The view the call has at the target's slot, holding its resource, and the format to read it as
 struct Found
 {
    ComPtr<ID3D11Resource> resource;
@@ -292,9 +289,8 @@ bool ReadAfterCall(const Game::D3D11::Call& call, Shaders::StageSet stages, bool
    const Shaders::Database::Shader* shader = bound ? bound->shaders[size_t(target->stage)] : nullptr;
    if (!shader || shader->hash != target->hash || !CountCall())
       return handled;
-   // The views are read once the call wrote them
    if (!handled)
-      Game::RunOriginal(call);
+      Draw::RunOriginal(call);
    const bool compute = call.dispatch != nullptr;
    Found found = FindView(call.context, *target, compute);
    // The bound view is a mirror's: named after the game's texture, which `original` reads instead
@@ -312,9 +308,14 @@ bool ReadAfterCall(const Game::D3D11::Call& call, Shaders::StageSet stages, bool
    }
    if (!found.resource)
    {
-      // Reported at the present: the slot was empty at the call
       MarkCopied();
       Finish({.error = std::format("the call has no {} at slot {}", GetName(target->view), target->slot)});
+      return true;
+   }
+   if (call.context->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED)
+   {
+      MarkCopied();
+      Finish({.error = "the call is on a deferred context, which readbacks don't follow yet"});
       return true;
    }
    ComPtr<ID3D11Device> device;
@@ -327,12 +328,7 @@ bool ReadAfterCall(const Game::D3D11::Call& call, Shaders::StageSet stages, bool
       return true;
    }
    call.context->CopyResource(copy.texture.Get(), found.resource.Get());
-   if (call.context->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED)
-   {
-      MarkCopied();
-      Finish({.error = "the call is on a deferred context, which readbacks don't follow yet"});
-      return true;
-   }
+   copy.request = GetRequest();
    {
       std::scoped_lock lock(mutex);
       pending = std::move(copy);
@@ -370,7 +366,7 @@ void ReadBack(IDXGISwapChain* swapchain, ID3D11Device* device)
       std::scoped_lock lock(mutex);
       copy = std::exchange(pending, std::nullopt);
    }
-   if (!copy)
+   if (!copy || copy->request != GetRequest())
       return;
    Result result = ReadTexture(context.Get(), copy->texture.Get(), copy->view_format, target->mip);
    if (result.texture)

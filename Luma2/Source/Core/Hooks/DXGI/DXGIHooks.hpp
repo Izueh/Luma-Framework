@@ -13,12 +13,17 @@ namespace Hooks {
 namespace DXGI {
 // A live replacement of the real swapchain (Handlers::ReplaceSwapchain): its last Present finished and its present work isn't running here
 bool IsPresentIdle(IDXGISwapChain* swapchain);
-// The flags the game asked for
+// Its last present wasn't refused as still drawing (the present work done at ReShade's present event aside)
+bool IsLastPresentDone(IDXGISwapChain* swapchain);
+// This frame's present work ran already for it, at ReShade's present event
+bool IsPresentWorkDone(IDXGISwapChain* swapchain);
+// A replacement made after that work: the frame composed again into it, and its work counted as done (it isn't run twice)
+void ComposeReplacement(IDXGISwapChain* replacement);
 std::optional<UINT> GetGameFlags(IDXGISwapChain* swapchain);
-// What the game was told of the swapchain, to move onto its replacement
 Microsoft::WRL::ComPtr<IUnknown> RetainGameView(IDXGISwapChain* swapchain);
-// A replacement becomes the game's: its view, its release tracked, and DXGI's methods taken from it when it's native
-bool AdoptReplacement(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue, IUnknown* game_view, bool frame_generation);
+// A replacement becomes the game's: its view, its release tracked, and DXGI's methods taken from it when it's native. `creator` is the
+// D3D11 device or the D3D12 queue.
+bool AdoptReplacement(IDXGISwapChain* swapchain, IUnknown* creator, IUnknown* game_view, bool frame_generation);
 
 // The proxy of a frame generation swapchain: the game's calls handled as the hooks of a native one would
 void NotifyFrameGenerationSwapchainReleased(IDXGISwapChain* swapchain);
@@ -50,7 +55,6 @@ HRESULT PresentForGame(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags
    std::optional<bool> prologue = std::nullopt);
 // An overlay asked the proxy for a buffer or the index (Display::Swapchain::DXGI::ComposeForOverlay)
 void OnOverlayBufferRequest(IDXGISwapChain* swapchain);
-// What ReShade's calls on this swapchain get (Display::Swapchain::DXGI)
 SwapchainProxy::ReShadeSwapchainView GetReShadeSwapchainView(IDXGISwapChain* swapchain);
 // ReShade's present event ran the present work of this swapchain on this thread, and Luma's Present hasn't come yet
 bool IsThirdPartyWorkWindowOpenFor(IDXGISwapChain* swapchain);

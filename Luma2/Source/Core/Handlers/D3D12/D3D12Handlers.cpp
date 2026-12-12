@@ -8,10 +8,10 @@
 
 #include "DeviceData/DeviceData.hpp"
 #include "Draw/D3D12/D3D12Draw.hpp"
-#include "Effects/FrameGeneration/D3D12/D3D12FrameGeneration.hpp"
-#include "Effects/FrameGeneration/FrameGeneration.hpp"
+#include "Effects/FrameGeneration/D3D12/D3D12FrameGenerationModule.hpp"
+#include "Effects/FrameGeneration/FrameGenerationModule.hpp"
 #include "Effects/SuperResolution/D3D12/D3D12SuperResolution.hpp"
-#include "Effects/SuperResolution/SuperResolution.hpp"
+#include "Effects/SuperResolution/SuperResolutionModule.hpp"
 #include "Game/GameRegistry.hpp"
 #include "Handlers/Handlers.hpp"
 #include "Hooks/D3D12/D3D12Lifetime.hpp"
@@ -23,12 +23,13 @@
 #include "Resources/ResourcePool.hpp"
 #include "Resources/SamplerMirrors.hpp"
 #include "Resources/ResourceUpgrades.hpp"
+#include "Resources/D3D12/D3D12ResourceAllocator.hpp"
 #include "Resources/D3D12/D3D12ResourceDatabase.hpp"
 #include "Shaders/D3D12/D3D12Database.hpp"
 #include "Shaders/D3D12/D3D12PipelineLibrary.hpp"
 #include "Shaders/D3D12/D3D12RootSignatures.hpp"
 #include "Shaders/D3D12/D3D12Variants.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "Game/D3D12/D3D12DrawEvents.hpp"
 #include "Resources/D3D12/D3D12Descriptors.hpp"
 #if DEVELOPMENT
@@ -69,7 +70,7 @@ void BindVariantRequests(ID3D12GraphicsCommandList* command_list)
    {
       if ((bound->textures && bound->table == Resources::Database::D3D12::NO_TABLE) ||
          !Resources::Database::D3D12::BindRequested(command_list, bound->compute, bound->entries, {}, bound->table))
-         Shaders::Variants::D3D12::UseOriginal(command_list);
+         Shaders::Variants::UseOriginal(command_list);
    }
 }
 
@@ -149,6 +150,7 @@ void PostCreateDevice(ID3D12Device* device)
       device, {},
       [&] { Validation::D3D12::WatchDeviceMessages(device); },
       [&] {
+         Resources::Allocator::D3D12::CreateDeviceObjects(device);
          if (Shaders::IsNeeded() || Effects::SR::IsNeeded())
             Resources::Database::CreateDeviceObjects(device);
          if (Effects::SR::IsNeeded())
@@ -175,10 +177,16 @@ void OnDeviceDestroyed(ID3D12Device* device)
          Resources::Database::ReleaseDeviceObjects(device);
          Resources::Mirrors::ReleaseDeviceObjects(device);
          Resources::Pool::D3D12::ReleaseDeviceObjects(device);
+         Resources::Allocator::D3D12::ReleaseDeviceObjects(device);
          Shaders::RootSignatures::D3D12::ReleaseDeviceObjects(device);
          Shaders::PipelineLibrary::D3D12::ReleaseDeviceObjects(device);
       },
       [&] { Validation::D3D12::StopWatchingDevice(device); });
+}
+
+void PreExecuteCommandLists(UINT count, ID3D12CommandList* const* command_lists, const void* caller)
+{
+   Validation::D3D12::NameSubmitted(count, command_lists, caller);
 }
 
 void PostExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* command_lists)
@@ -241,7 +249,8 @@ HRESULT CreatePipeline(ID3D12Device* device, PipelineKind kind, const Desc* desc
 }
 } // namespace
 
-// Pipelines and root signatures
+// ---- Pipelines and root signatures ----
+
 HRESULT CreateGraphicsPipelineState(ID3D12Device* device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc, bool from_library, void** pipeline,
    const std::function<HRESULT(const D3D12_GRAPHICS_PIPELINE_STATE_DESC*)>& call_original)
 {
@@ -353,7 +362,8 @@ void PostCreateStateObject(ID3D12Device* device, const D3D12_STATE_OBJECT_DESC* 
       Shaders::Database::D3D12::TrackStateObject(device, desc, object.Get());
 }
 
-// Descriptor heaps and views
+// ---- Descriptor heaps and views ----
+
 HRESULT CreateDescriptorHeap(ID3D12Device* device, const D3D12_DESCRIPTOR_HEAP_DESC& game_desc, void** heap,
    const std::function<HRESULT(const D3D12_DESCRIPTOR_HEAP_DESC&)>& call_original)
 {
@@ -449,7 +459,7 @@ void PostCopyDescriptors(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE desti
 {
    if (Resources::Mirrors::IsNeeded() || Resources::Samplers::IsNeeded())
       Resources::Mirrors::D3D12::TrackCopiedDescriptors(device, destination, source, count, type,
-         {.views = Resources::Mirrors::IsSwapping(), .samplers = Resources::Samplers::IsSwapping()});
+         Resources::Mirrors::IsSwapping(), Resources::Samplers::IsSwapping());
 #if DEVELOPMENT
    Resources::Descriptors::D3D12::Copy(destination, source, count);
    Trace::Stats::D3D12::RecordCopy(destination, count);
@@ -459,7 +469,8 @@ void PostCopyDescriptors(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE desti
 #endif
 }
 
-// Resources and GetDesc
+// ---- Resources and GetDesc ----
+
 bool PreCreateCommittedResource(ID3D12Device* device, D3D12_RESOURCE_DESC& desc, D3D12_CLEAR_VALUE* clear, const D3D12_HEAP_PROPERTIES* heap, D3D12_HEAP_FLAGS flags)
 {
    using namespace Resources::Mirrors::D3D12;
@@ -506,7 +517,8 @@ void PostGetDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC1& desc)
       Resources::Pool::D3D12::SpoofDesc(resource, desc);
 }
 
-// Command list lifecycle and pipeline binds
+// ---- Command list lifecycle and pipeline binds ----
+
 void PreReset(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState*& pipeline)
 {
    // No targets bound any more
@@ -581,6 +593,7 @@ void PreSetDescriptorHeaps(ID3D12GraphicsCommandList* command_list, UINT count, 
 
 void PreSetRootTable(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_DESCRIPTOR_HANDLE table)
 {
+   Game::Registry::Call(Game::Registry::GetD3D12Events().on_set_root_descriptor_table, command_list, compute, index, table);
    if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers)
       Resources::Database::D3D12::SetRootTable(command_list, compute, index, table);
 #if DEVELOPMENT
@@ -588,8 +601,21 @@ void PreSetRootTable(ID3D12GraphicsCommandList* command_list, bool compute, UINT
 #endif
 }
 
-void PreSetRootDescriptor(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address)
+void PreSetRootDescriptor(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address, RootDescriptorKind kind)
 {
+   const auto& events = Game::Registry::GetD3D12Events();
+   switch (kind)
+   {
+   case RootDescriptorKind::ConstantBuffer:
+      Game::Registry::Call(events.on_set_root_cbv, command_list, compute, index, address);
+      break;
+   case RootDescriptorKind::ShaderResource:
+      Game::Registry::Call(events.on_set_root_srv, command_list, compute, index, address);
+      break;
+   case RootDescriptorKind::UnorderedAccess:
+      Game::Registry::Call(events.on_set_root_uav, command_list, compute, index, address);
+      break;
+   }
    if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers)
       Resources::Database::D3D12::SetRootDescriptor(command_list, compute, index, address);
 #if DEVELOPMENT
@@ -597,20 +623,20 @@ void PreSetRootDescriptor(ID3D12GraphicsCommandList* command_list, bool compute,
 #endif
 }
 
-void PreSetRootConstants([[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] bool compute, [[maybe_unused]] UINT index, [[maybe_unused]] UINT count,
-   [[maybe_unused]] const void* values, [[maybe_unused]] UINT offset)
+void PreSetRootConstants(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, UINT count, const void* values, UINT offset)
 {
+   Game::Registry::Call(Game::Registry::GetD3D12Events().on_set_root_constants, command_list, compute, index, count, values, offset);
 #if DEVELOPMENT
    Trace::Capture::D3D12::RecordRootConstants(command_list, compute, index, count, values, offset);
 #endif
 }
 
-// Render targets and rasterizer/OM state
+// ---- Render targets and rasterizer/OM state ----
+
 void PreOMSetRenderTargets(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE*& render_targets, BOOL& single_range,
    const D3D12_CPU_DESCRIPTOR_HANDLE*& depth_stencil)
 {
 #if DEVELOPMENT
-   // The game's targets
    Trace::Capture::D3D12::RecordRenderTargets(command_list, count, render_targets, single_range, depth_stencil);
    Trace::Stats::D3D12::RecordBind(command_list, Trace::Stats::D3D12::Bind::RenderTargets);
 #endif
@@ -667,9 +693,11 @@ void PreSetStencilRef([[maybe_unused]] ID3D12GraphicsCommandList* command_list, 
 #endif
 }
 
-// Barriers, copies and clears
-std::span<const D3D12_RESOURCE_BARRIER> PreResourceBarrier([[maybe_unused]] ID3D12GraphicsCommandList* command_list, std::span<const D3D12_RESOURCE_BARRIER> barriers)
+// ---- Barriers, copies and clears ----
+
+std::span<const D3D12_RESOURCE_BARRIER> PreResourceBarrier(ID3D12GraphicsCommandList* command_list, std::span<const D3D12_RESOURCE_BARRIER> barriers)
 {
+   Game::Registry::Call(Game::Registry::GetD3D12Events().on_resource_barrier, command_list, UINT(barriers.size()), barriers.data());
 #if DEVELOPMENT
    Trace::Capture::D3D12::RecordBarrier(command_list, UINT(barriers.size()), barriers.data());
    if (Trace::DebugDraw::IsActive())
@@ -686,8 +714,26 @@ std::span<const D3D12_RESOURCE_BARRIER> PreResourceBarrier([[maybe_unused]] ID3D
    return Resources::Mirrors::IsNeeded() ? Resources::Mirrors::D3D12::AddMirrorBarriers(command_list, barriers) : barriers;
 }
 
-bool PreCopyResource([[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] ID3D12Resource*& destination, [[maybe_unused]] ID3D12Resource*& source)
+void PostMapResource(ID3D12Resource* resource, UINT subresource, const D3D12_RANGE* read_range, void* data)
 {
+   Game::Registry::Call(Game::Registry::GetD3D12Events().on_map, resource, subresource, read_range, data);
+}
+
+void PreUnmapResource(ID3D12Resource* resource, UINT subresource, const D3D12_RANGE* written_range)
+{
+   Game::Registry::Call(Game::Registry::GetD3D12Events().on_unmap, resource, subresource, written_range);
+}
+
+// The game's copy before any of Core's handling: true skips it
+bool ReportCopy(ID3D12GraphicsCommandList* command_list, const Game::D3D12::CopyCall& call)
+{
+   return Game::Registry::Call(Game::Registry::GetD3D12Events().on_copy, command_list, call);
+}
+
+bool PreCopyResource(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& destination, ID3D12Resource*& source)
+{
+   if (ReportCopy(command_list, {.function = Game::D3D12::CopyFunction::CopyResource, .destination = destination, .source = source}))
+      return true;
 #if DEVELOPMENT
    if (Trace::Capture::IsCapturing())
       Trace::Capture::D3D12::AddCopy(command_list, "CopyResource", destination, source, {});
@@ -704,6 +750,9 @@ bool PreCopyResource([[maybe_unused]] ID3D12GraphicsCommandList* command_list, [
 bool PreCopyTextureRegion([[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] D3D12_TEXTURE_COPY_LOCATION& destination, [[maybe_unused]] UINT& x,
    [[maybe_unused]] UINT& y, [[maybe_unused]] UINT& z, [[maybe_unused]] D3D12_TEXTURE_COPY_LOCATION& source, [[maybe_unused]] const D3D12_BOX*& box)
 {
+   if (ReportCopy(command_list, {.function = Game::D3D12::CopyFunction::CopyTextureRegion, .destination = destination.pResource, .source = source.pResource,
+            .destination_location = &destination, .source_location = &source, .x = x, .y = y, .z = z, .box = box}))
+      return true;
 #if DEVELOPMENT
    if (Trace::Capture::IsCapturing())
    {
@@ -750,6 +799,9 @@ bool PreCopyTextureRegion([[maybe_unused]] ID3D12GraphicsCommandList* command_li
 bool PreCopyBufferRegion([[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] ID3D12Resource* destination, [[maybe_unused]] UINT64 destination_offset,
    [[maybe_unused]] ID3D12Resource* source, [[maybe_unused]] UINT64 source_offset, [[maybe_unused]] UINT64 size)
 {
+   if (ReportCopy(command_list, {.function = Game::D3D12::CopyFunction::CopyBufferRegion, .destination = destination, .source = source,
+            .destination_offset = destination_offset, .source_offset = source_offset, .size = size}))
+      return true;
 #if DEVELOPMENT
    if (Trace::Capture::IsCapturing())
       Trace::Capture::D3D12::AddCopy(command_list, "CopyBufferRegion", destination, source,
@@ -768,6 +820,9 @@ bool PreCopyBufferRegion([[maybe_unused]] ID3D12GraphicsCommandList* command_lis
 bool PreResolveSubresource(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& destination, UINT destination_subresource, ID3D12Resource*& source,
    UINT source_subresource, DXGI_FORMAT& format)
 {
+   if (ReportCopy(command_list, {.function = Game::D3D12::CopyFunction::ResolveSubresource, .destination = destination, .source = source,
+            .destination_subresource = destination_subresource, .source_subresource = source_subresource, .format = format}))
+      return true;
 #if DEVELOPMENT
    if (Trace::Capture::IsCapturing())
       Trace::Capture::D3D12::AddCopy(command_list, "ResolveSubresource", destination, source,
@@ -819,7 +874,8 @@ bool PreClearUnorderedAccessView([[maybe_unused]] ID3D12GraphicsCommandList* com
    return false;
 }
 
-// Draws, dispatches and bundles
+// ---- Draws, dispatches and bundles ----
+
 bool PreDraw(ID3D12GraphicsCommandList* command_list, const Game::D3D12::DrawCall& draw)
 {
    return RunCall(command_list, draw);
@@ -833,7 +889,14 @@ void PostDraw(ID3D12GraphicsCommandList* command_list)
 
 bool PreDispatch(ID3D12GraphicsCommandList* command_list, const Game::D3D12::DispatchCall& dispatch)
 {
-   return RunCall(command_list, dispatch);
+   if (RunCall(command_list, dispatch))
+      return true;
+   if (!Validation::D3D12::IsDredOn())
+      return false;
+   const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(command_list);
+   if (const Shaders::Database::Shader* compute = bound.tracked ? bound.tracked->shaders[size_t(ShaderStage::Compute)] : nullptr)
+      Validation::D3D12::MarkDispatch(command_list, compute->hash, bound.built != nullptr);
+   return false;
 }
 
 void PostDispatch(ID3D12GraphicsCommandList* command_list)
@@ -875,7 +938,8 @@ void PreExecuteBundle(ID3D12GraphicsCommandList* command_list, [[maybe_unused]] 
    Resources::Database::D3D12::BindForBundle(command_list);
 }
 
-// Present
+// ---- Present ----
+
 void PresentD3D12(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain)
 {
    if (queue)
@@ -890,8 +954,7 @@ void PresentD3D12(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain)
          if (Effects::SR::IsNeeded())
             Effects::SR::UpdateAtPresent(device.Get());
          if (Effects::FG::IsNeeded())
-            Effects::FG::UpdateAtPresent(device.Get(), swapchain);
-         Resources::Database::ClearFrameTags(device.Get());
+            Effects::FG::UpdateAtPresent(queue, swapchain);
          if (DeviceData* data = Devices::Find(device.Get()))
             data->AdvanceFrame();
       }

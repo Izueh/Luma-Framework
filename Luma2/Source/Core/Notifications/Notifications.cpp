@@ -1,4 +1,4 @@
-#include "Notifications/Notifications.hpp"
+#include "Notifications/NotificationsModule.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -75,7 +75,7 @@ void Assert(std::string_view expression, std::string_view message, const char* f
       Queue(Kind::Error, std::format("Assertion failed: {}\n{}{}File: {}\nLine: {}", expression, message, message.empty() ? "" : "\n", file, line), LONG);
       return;
    }
-   // As 1.0's ASSERT: the CRT's dialog in debug builds (Retry breaks), an OK box otherwise
+   // The CRT's dialog in debug builds (Retry breaks), an OK box otherwise.
    if (message.empty())
    {
 #if _DEBUG
@@ -87,7 +87,6 @@ void Assert(std::string_view expression, std::string_view message, const char* f
 #endif
       return;
    }
-   // As 1.0's ASSERT_MSG
    const std::string text = std::format("Assertion failed:\n\n{}\n\n{}\n\nFile: {}\nLine: {}\n\nPress Yes to break into debugger.\nPress No to continue.",
       expression, message, file, line);
    if (MessageBoxA(nullptr, text.c_str(), "Assertion Failed", MB_ICONERROR | MB_YESNO) == IDYES)

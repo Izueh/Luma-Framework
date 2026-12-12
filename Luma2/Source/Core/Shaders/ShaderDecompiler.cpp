@@ -35,7 +35,7 @@ std::string MakeKey(uint32_t hash, std::string_view tag)
 
 std::filesystem::path GetCachePath(std::string_view key)
 {
-   return System::Paths::GetCache() / L"Decomp" / std::format("{}.hlsl", key);
+   return System::Paths::GetShaderCache() / L"Decomp" / std::format("{}.hlsl", key);
 }
 
 std::filesystem::path FindDecompilerTool(std::wstring_view exe_name)
@@ -106,6 +106,9 @@ Result DecompileSync(const std::string& key, const Bytecode& bytecode)
    if (const std::optional<std::string> cached = ReadTextFile(cache_path); cached && !cached->empty())
       return {.state = State::Ready, .cached = true, .tool = "cache", .hlsl = *cached};
 
+   if (const auto cached = ReadTextFile(System::Paths::GetCache() / L"Decomp" / cache_path.filename()); cached && !cached->empty())
+      return {.state = State::Ready, .cached = true, .tool = "cache", .hlsl = *cached};
+
    const bool is_dxil = Container::HasChunk(bytecode, "DXIL");
    const std::wstring_view exe_name = is_dxil ? L"decomp.exe" : L"cmd_Decompiler.exe";
    const std::string tool_name = is_dxil ? "decomp.exe" : "cmd_Decompiler.exe";
@@ -121,7 +124,7 @@ Result DecompileSync(const std::string& key, const Bytecode& bytecode)
    }
 
    std::error_code error;
-   const std::filesystem::path work_dir = System::Paths::GetCache() / L"Decomp" / L"Temp";
+   const std::filesystem::path work_dir = System::Paths::GetShaderCache() / L"Decomp" / L"Temp";
    std::filesystem::create_directories(work_dir, error);
    const std::filesystem::path cso_path = work_dir / std::format("{}.bin", key);
    const std::filesystem::path out_hlsl_path = work_dir / std::format("{}.hlsl", key);

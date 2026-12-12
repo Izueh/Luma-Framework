@@ -4,10 +4,9 @@
 #include <d3d11.h>
 #include <dxgi.h>
 
-#include "Game/GameEvents.hpp"
+#include "Game/Game.hpp"
 #include "Shaders/ShaderStages.hpp"
 
-// Trace::Readback on D3D11: the armed view is copied on the context right after the armed call ran, and read at the next present
 namespace Luma {
 namespace Trace {
 namespace Readback {

@@ -11,6 +11,7 @@
 #include "Display/D3D11/D3D12Interop.hpp"
 #include "Compatibility/DXGI/DXGIFidelityFXSpoofing.hpp"
 #include "Hooks/HookScope.hpp"
+#include "Resources/D3D11/D3D11ResourceAllocator.hpp"
 #include "Log/Log.hpp"
 #include "System/Modules.hpp"
 #include "System/Paths.hpp"
@@ -132,9 +133,9 @@ bool Init([[maybe_unused]] State& state, [[maybe_unused]] ID3D11Device* device, 
    state.capabilities.auto_selectable = interop->adapter_desc.VendorId == VENDOR_ID_AMD;
    Fsr4Provider::SetAdapter(state.model_support, upscaler, interop->device_12.Get(), interop->adapter_desc);
    if (!state.capabilities.auto_selectable && state.model_support.forced_models == 0)
-      state.spoof_amd = DXGI::FidelityFXSpoofing::Init(interop->adapter.Get());
+      state.spoof_amd = Compatibility::FidelityFX::Spoofing::Init(interop->adapter.Get());
 
-   const DXGI::FidelityFXSpoofing::Scope spoofing(state.spoof_amd ? upscaler : nullptr);
+   const Compatibility::FidelityFX::Spoofing::Scope spoofing(state.spoof_amd ? upscaler : nullptr);
    const std::string version = QueryFsr4Version(state);
    if (version.empty())
    {
@@ -191,7 +192,6 @@ void Deinit([[maybe_unused]] State& state)
    state.interop = nullptr;
    state.model_support = {};
    state.spoof_amd = false;
-   state.default_exposure.Reset();
    state.capabilities = {};
    state.settings = {};
 }
@@ -247,7 +247,7 @@ bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D11Device
    if (selected.version_id)
       api_ver.header.pNext = &version_override.header;
    const auto ret = [&] {
-      const DXGI::FidelityFXSpoofing::Scope spoofing(state.spoof_amd ? state.upscaler_module : nullptr);
+      const Compatibility::FidelityFX::Spoofing::Scope spoofing(state.spoof_amd ? state.upscaler_module : nullptr);
       const Fsr4Provider::ScopedModel model_scope(state.model_support, state.upscaler_module, selected.model);
       return create_fn(&state.context, &desc.header, nullptr);
    }();
@@ -285,32 +285,29 @@ bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D11DeviceContex
    ID3D11Resource* exposure_source = inputs.exposure;
    if (!exposure_source && !state.settings.auto_exposure && state.interop->device_11)
    {
-      if (!state.default_exposure)
+      // 1 (neutral), written when it's created
+      const std::optional<Resources::Allocator::D3D11::Texture> neutral = Resources::Allocator::D3D11::Acquire(state.interop->device_11.Get(), "sr_neutral_exposure"_h,
+         {.name = "SR neutral exposure", .width = 1, .height = 1, .format = DXGI_FORMAT_R32_FLOAT});
+      if (neutral && neutral->created)
       {
          const float one = 1.f;
-         const D3D11_TEXTURE2D_DESC desc = {1, 1, 1, 1, DXGI_FORMAT_R32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0};
-         const D3D11_SUBRESOURCE_DATA init = {&one, sizeof(float), sizeof(float)};
          Hooks::Scope::Guard scope;
-         state.interop->device_11->CreateTexture2D(&desc, &init, &state.default_exposure);
+         context->UpdateSubresource(neutral->resource, 0, nullptr, &one, sizeof(float), sizeof(float));
       }
-      exposure_source = state.default_exposure.Get();
+      exposure_source = neutral ? neutral->resource : nullptr;
    }
    ID3D11Resource* const sources[size_t(Slot::Count)] = {
       inputs.source_color, inputs.depth_buffer, inputs.motion_vectors, exposure_source, inputs.bias_mask, inputs.transparency_alpha, inputs.output_color};
    for (size_t i = 0; i < size_t(Slot::Count); i++)
    {
-      if (sources[i] &&
-         !D3D12Interop::UpdateSharedTextureFrom(*state.interop, state.interop->textures[i], sources[i],
-            {.is_depth = i == size_t(Slot::Depth), .unordered_access = i == size_t(Slot::Depth) || i == size_t(Slot::Output)}))
+      if (!sources[i])
+         continue;
+      const Slot slot = Slot(i);
+      const bool ready = slot == Slot::Output
+         ? D3D12Interop::UpdateSharedTextureFrom(*state.interop, state.interop->textures[i], sources[i], false, true)
+         : D3D12Interop::CopyInput(*state.interop, slot, context, sources[i]);
+      if (!ready)
          return false;
-   }
-
-   if (!D3D12Interop::CopyDepth(*state.interop, state.interop->textures[size_t(Slot::Depth)], context, inputs.depth_buffer))
-      return false;
-   for (Slot s : {Slot::Color, Slot::MotionVectors, Slot::Exposure, Slot::Reactive, Slot::Transparency})
-   {
-      if (sources[size_t(s)])
-         context->CopyResource(state.interop->textures[size_t(s)].resource_11.Get(), sources[size_t(s)]);
    }
 
    ID3D12GraphicsCommandList* const list_12 = D3D12Interop::BeginCommandList(*state.interop, context);

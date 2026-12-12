@@ -213,10 +213,10 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] Reflex::State& ref
    const sl::Extent motion_extent{0, 0, std::min(uint32_t(motion.Width), frame.render_size.x), std::min(motion.Height, frame.render_size.y)};
    const sl::Extent output_extent{0, 0, state.desc.Width, state.desc.Height};
    constexpr auto UNTIL_PRESENT = sl::ResourceLifecycle::eValidUntilPresent;
-   sl::Resource depth_resource{sl::ResourceType::eTex2d, inputs.depth, D3D12_RESOURCE_STATE_COMMON};
-   sl::Resource motion_resource{sl::ResourceType::eTex2d, inputs.motion_vectors, D3D12_RESOURCE_STATE_COMMON};
-   sl::Resource hudless_resource{sl::ResourceType::eTex2d, inputs.hudless, D3D12_RESOURCE_STATE_COMMON};
-   sl::Resource ui_resource{sl::ResourceType::eTex2d, inputs.ui, D3D12_RESOURCE_STATE_COMMON};
+   sl::Resource depth_resource{sl::ResourceType::eTex2d, inputs.depth, uint32_t(inputs.states.depth)};
+   sl::Resource motion_resource{sl::ResourceType::eTex2d, inputs.motion_vectors, uint32_t(inputs.states.motion_vectors)};
+   sl::Resource hudless_resource{sl::ResourceType::eTex2d, inputs.hudless, uint32_t(inputs.states.hudless)};
+   sl::Resource ui_resource{sl::ResourceType::eTex2d, inputs.ui, uint32_t(inputs.states.ui)};
    const sl::ResourceTag tags[] = {
       {valid ? &depth_resource : nullptr, sl::kBufferTypeDepth, UNTIL_PRESENT, &depth_extent},
       {valid ? &motion_resource : nullptr, sl::kBufferTypeMotionVectors, UNTIL_PRESENT, &motion_extent},

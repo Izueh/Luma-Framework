@@ -38,6 +38,8 @@ constexpr GUID PROXY_GUID = {0x4c554d41, 0x5357, 0x5052, {0x4f, 0x58, 0x59, 0x00
 // On the real swapchain, set by ReShade's wrapper through the proxy: a pointer to the wrapper. Its __uuidof(DXGISwapChain) in ReShade
 // 6.8.0, an internal detail to check against each release.
 constexpr GUID RESHADE_WRAPPER_GUID = {0x1f445f9f, 0x9887, 0x4c4c, {0x90, 0x55, 0x4e, 0x3b, 0xad, 0xaf, 0xcc, 0xa8}};
+// DXGI's internal IDXGISwapChainTest: ReShade's SetColorSpace1 reads the previous color space through it
+constexpr GUID SWAPCHAIN_TEST_IID = {0x8c803e30, 0x9e41, 0x4ddf, {0xb2, 0x06, 0x46, 0xf2, 0x8e, 0x90, 0xe4, 0x05}};
 // Special K's color space private data, which ReShade reads and writes
 constexpr GUID COLOR_SPACE_GUID = {0x18b57e4, 0x1493, 0x4953, {0xad, 0xf2, 0xde, 0x6d, 0x99, 0xcc, 0x5, 0xe5}};
 
@@ -46,7 +48,6 @@ thread_local uint32_t forwarding_depth = 0;
 // swapchain inside Luma's scope
 thread_local bool is_luma_own_call = false;
 
-// ReShade's code, written once it's known
 std::atomic<uintptr_t> reshade_begin = 0;
 std::atomic<uintptr_t> reshade_end = 0;
 std::atomic<bool> reshade_bridged = false;
@@ -68,6 +69,10 @@ struct LumaResizeThroughReShade
 };
 
 thread_local std::optional<LumaResizeThroughReShade> pending_luma_resize;
+
+// A provider switch under ReShade: Luma's call through ReShade's wrapper carries it to the proxy's ResizeBuffers, which swaps the real
+// swapchain where it would have resized it. ReShade let go of its views on the old buffers before, and reads the new ones after.
+thread_local const Handlers::SwapchainReplacement* pending_replacement = nullptr;
 
 // What ReShade's color space read answers inside its window, until Luma's call through its wrapper returns: the color space the real
 // swapchain is getting (Luma sets it below ReShade after the resize, and it isn't in the private data yet)
@@ -168,10 +173,9 @@ std::optional<uint32_t> GetProxiedVersion(REFIID riid)
 // every other tool's see it, marked as the game's.
 class ProxiedSwapchain final : public IDXGISwapChain4
 {
-   // A provider switch (on the presenting thread) replaces the real swapchain with the only access to the binding: it starts when no
-   // call is in flight, and calls made meanwhile wait for it. Except on the window's thread: DXGI may send that thread messages while it
-   // creates the replacement, so its calls don't wait, and are answered from what the switch recorded before it began (Snapshot). Its
-   // ResizeBuffers and SetFullscreenState run after the replacement instead (DeferToSwitch); a GetBuffer meanwhile is still refused.
+   // A provider switch (presenting thread) replaces the real swapchain with the only access to the binding: it starts when no call is in flight, and calls made meanwhile wait for it.
+   // Except on the window's thread: DXGI may send it messages while it creates the replacement, so its calls don't wait and are answered from what the switch recorded before it began (Snapshot).
+   // Its ResizeBuffers and SetFullscreenState run after the replacement instead (DeferToSwitch); a GetBuffer meanwhile is still refused.
    struct BindingUse
    {
    public:
@@ -218,7 +222,6 @@ class ProxiedSwapchain final : public IDXGISwapChain4
 
       HRESULT Error() const { return result; }
 
-      // Refused because a switch runs: the window's thread
       bool Deferred() const { return deferred; }
 
    private:
@@ -252,7 +255,6 @@ public:
       *reinterpret_cast<void**>(static_cast<IDXGISwapChain4*>(this)) = vtable.data();
    }
 
-   // IUnknown
    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override
    {
       if (!object)
@@ -271,6 +273,13 @@ public:
       }
       const BindingUse binding(*this);
       if (!binding.Ready())
+      {
+         *object = nullptr;
+         return E_NOINTERFACE;
+      }
+      // Refused rather than given from the real swapchain, which would end live switching: its callers fall back to the color space in the
+      // private data (Special K's GUID), which Luma keeps on the real swapchain
+      if (riid == SWAPCHAIN_TEST_IID)
       {
          *object = nullptr;
          return E_NOINTERFACE;
@@ -297,7 +306,6 @@ public:
       return count;
    }
 
-   // IDXGIObject
    HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID name, UINT size, const void* data) override
    {
       const BindingUse binding(*this);
@@ -306,7 +314,10 @@ public:
       // In Mirror the real swapchain's color space is Luma's (its own SetColorSpace1 records it): ReShade's wrapper writes the game's
       if (name == COLOR_SPACE_GUID && IsReShadeCode(_ReturnAddress()) && DXGI::GetReShadeSwapchainView(real) != ReShadeSwapchainView::SameAsOverlay)
          return S_OK;
-      return ForwardKeepingInitWindow([&] { return real->SetPrivateData(name, size, data); });
+      const HRESULT result = ForwardKeepingInitWindow([&] { return real->SetPrivateData(name, size, data); });
+      if (SUCCEEDED(result))
+         RecordPrivateData(name, size != 0 && data, false);
+      return result;
    }
 
    HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID name, const IUnknown* unknown) override
@@ -314,7 +325,10 @@ public:
       const BindingUse binding(*this);
       if (!binding.Ready())
          return binding.Error();
-      return ForwardEndingInitWindow([&] { return real->SetPrivateDataInterface(name, unknown); });
+      const HRESULT result = ForwardEndingInitWindow([&] { return real->SetPrivateDataInterface(name, unknown); });
+      if (SUCCEEDED(result))
+         RecordPrivateData(name, unknown != nullptr, true);
+      return result;
    }
 
    HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID name, UINT* size, void* data) override
@@ -337,7 +351,6 @@ public:
       return ForwardEndingInitWindow([&] { return real->GetParent(riid, parent); });
    }
 
-   // IDXGIDeviceSubObject
    HRESULT STDMETHODCALLTYPE GetDevice(REFIID riid, void** device) override
    {
       const BindingUse binding(*this);
@@ -346,19 +359,9 @@ public:
       return ForwardEndingInitWindow([&] { return real->GetDevice(riid, device); });
    }
 
-   // IDXGISwapChain
    HRESULT STDMETHODCALLTYPE Present(UINT sync_interval, UINT flags) override
    {
-      const BindingUse binding(*this);
-      if (!binding.Ready())
-      {
-         ReleaseUnsourcedLatency(flags);
-         return binding.Error();
-      }
-      EndInitWindow();
-      const HRESULT result = DXGI::PresentForGame(real, sync_interval, flags, nullptr, false, std::exchange(prologue_done, std::nullopt));
-      ReleaseUnsourcedLatency(flags);
-      return result;
+      return ForwardPresent(sync_interval, flags, nullptr, false);
    }
 
    // An overlay that hooked the proxy (Steam does) calls these from its Present, before the proxy's, and gets the real buffers composed
@@ -387,13 +390,15 @@ public:
       return ForwardKeepingInitWindow([&] { return real->GetBuffer(index, riid, buffer); });
    }
 
-   HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL fullscreen, IDXGIOutput* output) override
+   HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL fullscreen, IDXGIOutput* output) override { return ForwardSetFullscreenState(fullscreen, output); }
+
+   HRESULT ForwardSetFullscreenState(BOOL fullscreen, IDXGIOutput* output)
    {
       const BindingUse binding(*this);
       if (!binding.Ready())
       {
          if (binding.Deferred() &&
-            DeferToSwitch([fullscreen, kept = ComPtr<IDXGIOutput>(output)](ProxiedSwapchain& proxy) { proxy.SetFullscreenState(fullscreen, kept.Get()); }))
+            DeferToSwitch([fullscreen, kept = ComPtr<IDXGIOutput>(output)](ProxiedSwapchain& proxy) { proxy.ForwardSetFullscreenState(fullscreen, kept.Get()); }))
             return S_OK;
          return binding.Error();
       }
@@ -449,16 +454,28 @@ public:
 
    HRESULT STDMETHODCALLTYPE ResizeBuffers(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags) override
    {
+      return ForwardResizeBuffers(count, width, height, format, flags, _ReturnAddress());
+   }
+
+   // Nonvirtual, as the ones below: an overlay that patched the entry point of the virtual one (Steam) calls DXGI's with the proxy, whose
+   // hook comes back here
+   HRESULT ForwardResizeBuffers(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags, const void* caller)
+   {
       const BindingUse binding(*this);
       if (!binding.Ready())
       {
-         if (binding.Deferred() && DeferToSwitch([=](ProxiedSwapchain& proxy) { proxy.ResizeBuffers(count, width, height, format, flags); }))
+         if (binding.Deferred() && DeferToSwitch([=](ProxiedSwapchain& proxy) { proxy.ForwardResizeBuffers(count, width, height, format, flags, caller); }))
             return S_OK;
          return binding.Error();
       }
-      const void* caller = _ReturnAddress();
       HRESULT result = E_FAIL;
-      if (std::exchange(is_luma_own_call, false))
+      if (const Handlers::SwapchainReplacement* replacement = is_luma_own_call ? std::exchange(pending_replacement, nullptr) : nullptr)
+      {
+         is_luma_own_call = false;
+         EndInitWindow();
+         result = SwapReal(*replacement);
+      }
+      else if (std::exchange(is_luma_own_call, false))
       {
          EndInitWindow();
          // Luma's call through ReShade's wrapper came with the game's values
@@ -525,7 +542,6 @@ public:
       return ForwardEndingInitWindow([&] { return real->GetLastPresentCount(count); });
    }
 
-   // IDXGISwapChain1
    HRESULT STDMETHODCALLTYPE GetDesc1(DXGI_SWAP_CHAIN_DESC1* desc) override
    {
       const BindingUse binding(*this);
@@ -570,16 +586,7 @@ public:
 
    HRESULT STDMETHODCALLTYPE Present1(UINT sync_interval, UINT flags, const DXGI_PRESENT_PARAMETERS* parameters) override
    {
-      const BindingUse binding(*this);
-      if (!binding.Ready())
-      {
-         ReleaseUnsourcedLatency(flags);
-         return binding.Error();
-      }
-      EndInitWindow();
-      const HRESULT result = DXGI::PresentForGame(real, sync_interval, flags, parameters, true, std::exchange(prologue_done, std::nullopt));
-      ReleaseUnsourcedLatency(flags);
-      return result;
+      return ForwardPresent(sync_interval, flags, parameters, true);
    }
 
    BOOL STDMETHODCALLTYPE IsTemporaryMonoSupported() override
@@ -630,7 +637,6 @@ public:
       return ForwardEndingInitWindow([&] { return real1->GetRotation(rotation); });
    }
 
-   // IDXGISwapChain2
    HRESULT STDMETHODCALLTYPE SetSourceSize(UINT width, UINT height) override
    {
       const BindingUse binding(*this);
@@ -713,7 +719,6 @@ public:
       return ForwardEndingInitWindow([&] { return real2->GetMatrixTransform(matrix); });
    }
 
-   // IDXGISwapChain3
    UINT STDMETHODCALLTYPE GetCurrentBackBufferIndex() override
    {
       const BindingUse binding(*this);
@@ -747,12 +752,13 @@ public:
    }
 
    // ReShade's wrapper resets its runtime here when the value changes, and reads the swapchain again once this returns
-   HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE color_space) override
+   HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE color_space) override { return ForwardSetColorSpace1(color_space, _ReturnAddress()); }
+
+   HRESULT ForwardSetColorSpace1(DXGI_COLOR_SPACE_TYPE color_space, const void* caller)
    {
       const BindingUse binding(*this);
       if (!binding.Ready())
          return binding.Error();
-      const void* caller = _ReturnAddress();
       HRESULT result = E_FAIL;
       if (std::exchange(is_luma_own_call, false))
       {
@@ -775,14 +781,19 @@ public:
 
    HRESULT STDMETHODCALLTYPE ResizeBuffers1(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags, const UINT* node_masks, IUnknown* const* queues) override
    {
+      return ForwardResizeBuffers1(count, width, height, format, flags, node_masks, queues, _ReturnAddress());
+   }
+
+   HRESULT ForwardResizeBuffers1(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags, const UINT* node_masks, IUnknown* const* queues,
+      const void* caller)
+   {
       const BindingUse binding(*this);
       if (!binding.Ready())
       {
-         if (binding.Deferred() && DeferResizeBuffers1(count, width, height, format, flags, node_masks, queues))
+         if (binding.Deferred() && DeferResizeBuffers1(count, width, height, format, flags, node_masks, queues, caller))
             return S_OK;
          return binding.Error();
       }
-      const void* caller = _ReturnAddress();
       EndInitWindow();
       const HRESULT result = frame_generation && !Scope::IsActive()
          ? DXGI::ResizeFrameGenerationSwapchain(real3, count, width, height, format, flags, node_masks, queues)
@@ -791,7 +802,6 @@ public:
       return result;
    }
 
-   // IDXGISwapChain4
    HRESULT STDMETHODCALLTYPE SetHDRMetaData(DXGI_HDR_METADATA_TYPE type, UINT size, void* metadata) override
    {
       const BindingUse binding(*this);
@@ -813,7 +823,21 @@ public:
 
    IDXGISwapChain* GetReal() const { return real; }
 
-   // True the first time: the missing ReShade wrapper is logged once per swapchain
+   // Nonvirtual: recovering a cached native hook must not re-enter an overlay's patched Present entry point.
+   HRESULT ForwardPresent(UINT sync_interval, UINT flags, const DXGI_PRESENT_PARAMETERS* parameters, bool present1)
+   {
+      const BindingUse binding(*this);
+      if (!binding.Ready())
+      {
+         ReleaseUnsourcedLatency(flags);
+         return binding.Error();
+      }
+      EndInitWindow();
+      const HRESULT result = DXGI::PresentForGame(real, sync_interval, flags, parameters, present1, std::exchange(prologue_done, std::nullopt));
+      ReleaseUnsourcedLatency(flags);
+      return result;
+   }
+
    bool IsFirstMissingWrapperReport() { return !std::exchange(missing_wrapper_logged, true); }
 
    // The proxy's creation returned: ReShade wraps it and reads it next
@@ -920,22 +944,136 @@ private:
    void ReplaceReal()
    {
       Scope::Guard scope;
-      const std::optional<Handlers::SwapchainReplacement> replacement = Handlers::PrepareSwapchainReplacement(
-         this, {.real = real, .frame_generation = frame_generation, .overlay_has_real_buffers = overlay_has_real_buffers.load(std::memory_order_relaxed), .interface_version = interface_version});
+      if (Handlers::SwitchProviderInPlace(this, real))
+         return;
+      // ReShade's runtime holds views on the real buffers, which only its own ResizeBuffers lets go of (and takes the new ones in)
+      IDXGISwapChain* const wrapper = IsReShadeBridged() ? FindReShadeWrapper(real) : nullptr;
+      if (IsReShadeBridged() && !wrapper && DXGI::GetReShadeSwapchainView(real) == ReShadeSwapchainView::RealInsideWindows)
+      {
+         if (Handlers::OnRealSwapchainExposed(this))
+            Log::Warning("FG: live switching unavailable: ReShade's wrapper of {} isn't in its private data (a ReShade newer than 6.8 keeps it elsewhere?)",
+               static_cast<void*>(real));
+         return;
+      }
+      // Through ReShade's wrapper, an overlay holding the real buffers lets go of them as for any resize
+      const std::optional<Handlers::SwapchainReplacement> replacement = Handlers::PrepareSwapchainReplacement(this,
+         {.real = real,
+            .frame_generation = frame_generation,
+            .overlay_has_real_buffers = !wrapper && overlay_has_real_buffers.load(std::memory_order_relaxed),
+            .through_reshade = wrapper != nullptr,
+            .interface_version = interface_version});
       if (!replacement)
          return;
+      if (!wrapper)
+      {
+         SwapReal(*replacement);
+         return;
+      }
+      DXGI_SWAP_CHAIN_DESC1 game = {};
+      {
+         std::scoped_lock lock(snapshot_mutex);
+         if (snapshot)
+            game = snapshot->desc1;
+      }
+      pending_replacement = &*replacement;
+      is_luma_own_call = true;
+      const HRESULT result = wrapper->ResizeBuffers(game.BufferCount, game.Width, game.Height, game.Format, game.Flags);
+      is_luma_own_call = false;
+      // ReShade answered without calling the proxy: its runtime still holds the old buffers, so they stay
+      if (std::exchange(pending_replacement, nullptr))
+         Handlers::AbandonSwapchainReplacement(this, FAILED(result) ? result : E_FAIL);
+   }
+
+   // The real swapchain replaced with the provider's (or a plain one), what was set on it through the proxy carried over
+   HRESULT SwapReal(const Handlers::SwapchainReplacement& replacement)
+   {
+      const std::vector<CarriedPrivateData> carried = ReadPrivateData();
+      // Inside ReShade's ResizeBuffers from the proxy's Present: the frame was composed into the old buffers at ReShade's event
+      const bool present_work_done = DXGI::IsPresentWorkDone(real);
+      Handlers::ReleasingRealSwapchain(real);
       ReleaseReal();
-      std::expected<Handlers::ReplacedSwapchain, HRESULT> replaced = Handlers::ReplaceSwapchain(this, *replacement);
+      std::expected<Handlers::ReplacedSwapchain, HRESULT> replaced = Handlers::ReplaceSwapchain(this, replacement);
       if (!replaced)
       {
          binding_error = replaced.error();
          RelayFrameLatency();
-         return;
+         return replaced.error();
       }
       BindReal(replaced->swapchain.Detach(), replaced->frame_generation);
+      WritePrivateData(carried);
       overlay_has_real_buffers.store(false, std::memory_order_relaxed);
-      Handlers::FinishSwapchainReplacement(real, *replacement);
+      Handlers::FinishSwapchainReplacement(real, replacement);
+      if (present_work_done)
+         DXGI::ComposeReplacement(real);
       RelayFrameLatency();
+      return S_OK;
+   }
+
+   // What a tool or the game set on the swapchain through the proxy (ReShade's wrapper is found by its own), for a replacement to get
+   struct ForwardedPrivateData
+   {
+      GUID name = {};
+      bool is_interface = false;
+   };
+
+   struct CarriedPrivateData
+   {
+      GUID name = {};
+      std::vector<uint8_t> bytes;
+      ComPtr<IUnknown> unknown;
+   };
+
+   void RecordPrivateData(REFGUID name, bool set, bool is_interface)
+   {
+      std::scoped_lock lock(private_data_mutex);
+      std::erase_if(private_data, [&](const ForwardedPrivateData& entry) { return entry.name == name; });
+      if (set)
+         private_data.push_back({name, is_interface});
+   }
+
+   std::vector<CarriedPrivateData> ReadPrivateData() const
+   {
+      std::vector<ForwardedPrivateData> names;
+      {
+         std::scoped_lock lock(private_data_mutex);
+         names = private_data;
+      }
+      std::vector<CarriedPrivateData> carried;
+      for (const ForwardedPrivateData& entry : names)
+      {
+         CarriedPrivateData data = {.name = entry.name};
+         if (entry.is_interface)
+         {
+            UINT size = sizeof(IUnknown*);
+            IUnknown* unknown = nullptr;
+            if (FAILED(real->GetPrivateData(entry.name, &size, &unknown)) || !unknown)
+               continue;
+            data.unknown.Attach(unknown);
+         }
+         else
+         {
+            UINT size = 0;
+            if (FAILED(real->GetPrivateData(entry.name, &size, nullptr)) || size == 0)
+               continue;
+            data.bytes.resize(size);
+            if (FAILED(real->GetPrivateData(entry.name, &size, data.bytes.data())))
+               continue;
+            data.bytes.resize(size);
+         }
+         carried.push_back(std::move(data));
+      }
+      return carried;
+   }
+
+   void WritePrivateData(const std::vector<CarriedPrivateData>& carried)
+   {
+      for (const CarriedPrivateData& data : carried)
+      {
+         if (data.unknown)
+            real->SetPrivateDataInterface(data.name, data.unknown.Get());
+         else
+            real->SetPrivateData(data.name, UINT(data.bytes.size()), data.bytes.data());
+      }
    }
 
    // The game's frame-latency semaphore follows the real swapchain's (its frame latency is already the game's)
@@ -970,9 +1108,8 @@ private:
       return true;
    }
 
-   bool DeferResizeBuffers1(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags, const UINT* node_masks, IUnknown* const* queues)
+   bool DeferResizeBuffers1(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags, const UINT* node_masks, IUnknown* const* queues, const void* caller)
    {
-      // One per buffer: the count asked for, else the current one
       UINT buffers = count;
       if (!buffers)
       {
@@ -987,7 +1124,7 @@ private:
          std::vector<IUnknown*> raw_queues;
          for (const ComPtr<IUnknown>& queue : kept_queues)
             raw_queues.push_back(queue.Get());
-         proxy.ResizeBuffers1(count, width, height, format, flags, masks.empty() ? nullptr : masks.data(), raw_queues.empty() ? nullptr : raw_queues.data());
+         proxy.ForwardResizeBuffers1(count, width, height, format, flags, masks.empty() ? nullptr : masks.data(), raw_queues.empty() ? nullptr : raw_queues.data(), caller);
       });
    }
 
@@ -1048,6 +1185,11 @@ private:
       RunWindowCalls();
    }
 
+   // A frame generation swapchain presents the final images through DXGI's Present, where tools hooked on it see them (XeSS-FG and FSR FG
+   // from their own threads): a tool's Present on the proxy would hold its lock (the Steam overlay's) while the provider's thread waits on
+   // it. So the proxy's own Present, as when frame generation started on and no tool hooked the proxy.
+   void* NextPresent(void* next, void* inner) const { return frame_generation ? inner : next; }
+
    using PresentFunction = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain4* self, UINT sync_interval, UINT flags);
    using Present1Function = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain4* self, UINT sync_interval, UINT flags, const DXGI_PRESENT_PARAMETERS* parameters);
 
@@ -1068,7 +1210,7 @@ private:
       proxy->Reclaim(LumaSlot_IDXGISwapChain_Present, GetOuters().present, GetOuters().present_signatures, proxy->next_present);
       in_outer_present = true;
       prologue_done = DXGI::PresentPrologue(proxy->real, sync_interval, flags);
-      const HRESULT result = reinterpret_cast<PresentFunction>(proxy->next_present)(self, sync_interval, flags);
+      const HRESULT result = reinterpret_cast<PresentFunction>(proxy->NextPresent(proxy->next_present, proxy->inner_present))(self, sync_interval, flags);
       prologue_done.reset();
       in_outer_present = false;
       return result;
@@ -1090,7 +1232,8 @@ private:
       proxy->Reclaim(LumaSlot_IDXGISwapChain1_Present1, GetOuters().present1, GetOuters().present1_signatures, proxy->next_present1);
       in_outer_present = true;
       prologue_done = DXGI::PresentPrologue(proxy->real, sync_interval, flags);
-      const HRESULT result = reinterpret_cast<Present1Function>(proxy->next_present1)(self, sync_interval, flags, parameters);
+      const HRESULT result =
+         reinterpret_cast<Present1Function>(proxy->NextPresent(proxy->next_present1, proxy->inner_present1))(self, sync_interval, flags, parameters);
       prologue_done.reset();
       in_outer_present = false;
       return result;
@@ -1205,22 +1348,23 @@ private:
    IDXGISwapChain3* real3 = nullptr;
    IDXGISwapChain4* real4 = nullptr;
    bool frame_generation = false;
-   // The highest IDXGISwapChain version the game is given
    uint32_t interface_version = 0;
    DWORD window_thread = 0;
    std::atomic<bool> real_exposed = false;
    std::atomic<bool> overlay_has_real_buffers = false;
+   mutable std::mutex private_data_mutex; // Lock order: never held with another lock
+   std::vector<ForwardedPrivateData> private_data;
    // The game's frame-latency handle: Luma's, so a switch doesn't take it away. Mirror only, made when the game first asks for it;
    // `latency_relayed` publishes it to the present thread.
    std::mutex latency_mutex; // Lock order: never held with another lock
    std::unique_ptr<System::Semaphores::Relay> latency_relay;
    std::atomic<bool> latency_relayed = false;
-   std::atomic<bool> latency_unsourced = false; // The real swapchain has none (a failed switch)
+   std::atomic<bool> latency_unsourced = false; // No real swapchain latency handle backs the relay
    HRESULT binding_error = E_FAIL;
    // The calls in flight, -1 while a switch replaces the real swapchain
    std::atomic<int> binding_users = 0;
    inline static thread_local ProxiedSwapchain* binding_writer = nullptr;
-   // Lock order: never held with another lock, nor across a DXGI call
+   // Lock order: never held with another lock. Snapshot answers may query device/factory interfaces while held.
    std::mutex snapshot_mutex;
    std::optional<Snapshot> snapshot; // Set while a switch runs
    std::vector<std::function<void(ProxiedSwapchain&)>> window_calls; // Under snapshot_mutex
@@ -1258,11 +1402,18 @@ void Wrap(IDXGISwapChain1** swapchain, bool frame_generation)
    proxy->OpenInitWindowAtCreation();
 }
 
+// The proxy itself, not the real swapchain it names in its private data
+ProxiedSwapchain* FindProxyItself(IDXGISwapChain* swapchain)
+{
+   ProxiedSwapchain* proxy = FindProxy(swapchain);
+   return proxy && static_cast<IDXGISwapChain*>(static_cast<IDXGISwapChain4*>(proxy)) == swapchain ? proxy : nullptr;
+}
+
 IDXGISwapChain* Unwrap(IDXGISwapChain* swapchain)
 {
    // A proxy's private data is the real swapchain's, which names the proxy: the pointer asked about is the proxy itself, or the real one
-   ProxiedSwapchain* proxy = FindProxy(swapchain);
-   return proxy && static_cast<IDXGISwapChain*>(static_cast<IDXGISwapChain4*>(proxy)) == swapchain ? proxy->GetReal() : swapchain;
+   ProxiedSwapchain* proxy = FindProxyItself(swapchain);
+   return proxy ? proxy->GetReal() : swapchain;
 }
 
 bool HasProxy(IDXGISwapChain* swapchain)

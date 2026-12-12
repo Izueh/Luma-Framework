@@ -1,4 +1,4 @@
-#include "Compatibility/StreamlineHooks.hpp"
+#include "Compatibility/CompatibilityInternal.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -7,9 +7,6 @@
 
 #include <Windows.h>
 
-#include "Compatibility/D3D11/D3D11Middleware.hpp"
-#include "Compatibility/D3D12/D3D12Middleware.hpp"
-#include "Compatibility/Middleware.hpp"
 #include "Hooks/HookManager.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
@@ -17,8 +14,7 @@
 #include "Utils/Strings.hpp"
 
 namespace Luma {
-namespace Compat {
-namespace Middleware {
+namespace Compatibility {
 namespace Streamline {
 namespace {
 using SlResult = int;
@@ -114,7 +110,6 @@ std::atomic<SlDlssSetOptionsFn> real_dlss_set_options = nullptr;
 std::atomic<SlDlssGSetOptionsFn> real_dlssg_set_options = nullptr;
 
 std::atomic<bool> hooked = false;
-std::atomic<bool> game_hosted = false;
 std::atomic<bool> logged_hdr_override = false;
 
 struct SavedSlResource
@@ -213,7 +208,7 @@ SlResult __cdecl DetourDlssSetOptions(const void* viewport, const SlDlssOptions&
          modified = true;
          RecordHdrOverride();
          if (!logged_hdr_override.exchange(true, std::memory_order_relaxed))
-            Log::Info("Middleware Streamline: overrode DLSSOptions::colorBuffersHDR -> {}", *force_hdr);
+            Log::Info("Compatibility Streamline: overrode DLSSOptions::colorBuffersHDR -> {}", *force_hdr);
       }
    }
    if (const std::optional<float> pre_exp = GetForcePreExposure())
@@ -295,7 +290,6 @@ void OnModuleLoaded(std::wstring_view name, void* base)
 {
    if (!base || Hooks::Scope::IsActive() || !Utils::Strings::EqualsIgnoreCase(name, L"sl.interposer.dll"))
       return;
-   game_hosted.store(true, std::memory_order_release);
    if (hooked.exchange(true, std::memory_order_acq_rel))
       return;
 
@@ -316,15 +310,10 @@ void OnModuleLoaded(std::wstring_view name, void* base)
    {
       Hooks::Declare(hooks);
       MarkStreamlineHooked();
-      Log::Info("Middleware: hooked {} Streamline exports in sl.interposer.dll", hooks.size());
+      Log::Info("Compatibility: hooked {} Streamline exports in sl.interposer.dll", hooks.size());
    }
 }
 
-bool IsGameHosted()
-{
-   return game_hosted.load(std::memory_order_acquire);
-}
 } // namespace Streamline
-} // namespace Middleware
-} // namespace Compat
+} // namespace Compatibility
 } // namespace Luma

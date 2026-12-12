@@ -10,10 +10,6 @@
 
 #include "Common/ShaderStage.hpp"
 
-// luma_read_resource: one view of one call read back right after the call ran, or the back buffer at present. One readback
-// at a time: the pipe thread arms a target and waits, the draw path copies the view at the target call (D3D11's and D3D12's parts),
-// the present reads the copy and finishes it. Development builds; the draw path asks IsArmed() (a relaxed load) and does nothing
-// else while nothing is armed.
 namespace Luma {
 namespace Trace {
 namespace Readback {
@@ -70,13 +66,15 @@ struct Result
    std::string error;
 };
 
-// Pipe thread: arms `target`, waits for the result until `deadline`, disarms
+// Pipe thread; one readback at a time: arms and waits until deadline; draw copies, present finishes, then disarms.
 Result Read(const Target& target, std::chrono::steady_clock::time_point deadline);
 
 // Any thread, on the draw path
 bool IsArmed();
 // The armed target, if any
 std::optional<Target> GetTarget();
+// Which Read is running: a copy recorded for an earlier one (timed out) isn't this one's result
+uint64_t GetRequest();
 // Any thread, on the draw path, for a call of the armed shader at its stage: whether it is the armed instance
 bool CountCall();
 // Any thread: the API part copied the view at the call, the result comes with a later present

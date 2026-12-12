@@ -6,7 +6,7 @@
 #include <string_view>
 
 #include "Shaders/ShaderContainer.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 
 #if DEVELOPMENT || TEST
 namespace Luma {

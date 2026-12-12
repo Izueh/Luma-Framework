@@ -28,6 +28,7 @@
 #include "Utils/Strings.hpp"
 
 namespace Luma {
+namespace Compatibility {
 namespace ReShade {
 namespace AddonEvents {
 namespace {
@@ -150,7 +151,7 @@ uint64_t __cdecl Wrapper(LUMA_HANDLER_ARGS_DECL)
       Hooks::Scope::Guard scope;
       result = handler(LUMA_HANDLER_ARGS);
    }
-   // ReShade draw/dispatch callbacks return bool (low byte in AL): true means the add-on consumed the game's call
+   // Draw/dispatch callbacks return bool in the low byte (AL): true means the add-on consumed the game's call
    if (trace_draw && (result & 0xFFu) != 0)
       RecordInterceptedCall(Index, event_id, std::move(bound_shaders), deferred);
    return result;
@@ -313,7 +314,6 @@ void ScanLoadedAddonModules()
    }
 }
 
-// With the lock held
 size_t FindWrapperLocked(const void* address)
 {
    for (size_t slot = 0; slot < SLOT_COUNT; slot++)
@@ -561,4 +561,5 @@ std::string Describe()
 }
 } // namespace AddonEvents
 } // namespace ReShade
+} // namespace Compatibility
 } // namespace Luma

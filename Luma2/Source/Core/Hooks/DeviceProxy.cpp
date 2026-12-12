@@ -42,7 +42,7 @@ static_assert(offsetof(Facet, real) == sizeof(void*));
 
 struct Device
 {
-   Facet device; // The base interface
+   Facet device;
    std::atomic<ULONG> references = 0;
    ReleasedCallback on_released = nullptr;
    // Other interfaces (IDXGIDevice), sharing its count
@@ -109,17 +109,7 @@ HRESULT STDMETHODCALLTYPE QueryInterface(Facet* self, REFIID riid, void** result
 ULONG STDMETHODCALLTYPE AddRef(Facet* self);
 ULONG STDMETHODCALLTYPE Release(Facet* self);
 
-// Slots 0-2 are the proxy's IUnknown, every other one a thunk.
-// x64:
-//   mov rcx, [rcx + 8]           ; this = facet->real
-//   mov rax, [rcx]               ; its vtable
-//   jmp qword ptr [rax + slot*8] ; its function, with the caller's arguments and return address
-// x86 (stdcall, `this` on the stack):
-//   mov eax, [esp + 4]           ; the facet
-//   mov eax, [eax + 4]           ; facet->real
-//   mov [esp + 4], eax           ; this = facet->real
-//   mov eax, [eax]               ; its vtable
-//   jmp dword ptr [eax + slot*4] ; its function
+// Slots 0-2 are the proxy's IUnknown, every other one a thunk that loads facet->real into `this` and jumps through its vtable slot with the caller's arguments and return address (x64 and x86 stdcall variants).
 void WriteThunk(uint8_t* thunk, uint32_t offset)
 {
    std::memset(thunk, 0xCC, THUNK_SIZE);
@@ -155,9 +145,7 @@ void* const* GetVtable()
    return vtable;
 }
 
-// With the registry locked. Null for interfaces proxies don't cover.
-// When `added` is true, the caller transfers its reference on `real` to the new facet (tear-off interfaces like RenderDoc's
-// WrappedIDXGIDevice4 have their own refcount and would be destroyed if released immediately).
+// With the registry locked. Null for interfaces proxies don't cover. When `added` is true the caller transfers its reference on `real` to the new facet (tear-off interfaces like RenderDoc's WrappedIDXGIDevice4 have their own refcount and would be destroyed if released immediately).
 Facet* GetFacetLocked(Registry& registry, Device& device, IUnknown* real, REFIID riid, bool& added)
 {
    added = false;
@@ -181,7 +169,6 @@ HRESULT STDMETHODCALLTYPE QueryInterface(Facet* self, REFIID riid, void** result
    if (!result)
       return E_POINTER;
    Device& device = *self->owner;
-   // COM identity
    if (riid == __uuidof(IUnknown))
    {
       device.references++;
@@ -262,7 +249,8 @@ bool Wrap(void** object, REFIID riid, IUnknown* device, ReleasedCallback on_rele
    if (!object || !*object || !device)
       return false;
    auto* returned = static_cast<IUnknown*>(*object);
-   if (returned != device && !IsFaceted(riid))
+   // An interface the proxy doesn't cover keeps the real object
+   if (!IsFaceted(riid))
       return false;
 
    Registry& registry = GetRegistry();

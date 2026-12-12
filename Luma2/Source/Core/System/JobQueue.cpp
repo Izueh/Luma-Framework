@@ -13,7 +13,7 @@
 #include <concurrentqueue.h>
 
 #include "Log/Log.hpp"
-#include "Notifications/Notifications.hpp"
+#include "Notifications/NotificationsModule.hpp"
 
 namespace Luma {
 namespace System {
@@ -36,14 +36,13 @@ struct State
    // Protects only the running list (for GetStatus's oldest-job display); never held on Queue, SetProgress, or RunFinished
    std::mutex running_mutex;
    std::vector<Job*> running;
-   // Lock-free MPSC queue: workers enqueue completed jobs, the presenting thread drains them without locking
+   // Lock-free MPSC: workers enqueue completed jobs, the presenting thread drains them.
    moodycamel::ConcurrentQueue<std::unique_ptr<Job>> finished;
    std::mutex report_mutex;
    Report last_report;
 
    std::once_flag pool_created;
    std::atomic<PTP_POOL> pool = nullptr;
-   // One environment per priority, the Priority's value indexing them
    TP_CALLBACK_ENVIRON environments[2] = {};
    std::atomic<uint32_t> threads = 1;
    std::atomic<uint32_t> burst_count = 0;
@@ -56,7 +55,6 @@ State& GetState()
    return *state;
 }
 
-// The job this worker is running
 thread_local Job* current_job = nullptr;
 
 uint32_t GetBurstThreadCount(const State& state)
@@ -92,7 +90,6 @@ void CreatePool(State& state)
    SetThreadpoolCallbackPriority(&state.environments[size_t(Priority::Low)], TP_CALLBACK_PRIORITY_LOW);
    SetThreadpoolThreadMaximum(pool, state.threads.load(std::memory_order_relaxed));
    state.pool.store(pool, std::memory_order_release);
-   // A count set while the pool was being made
    ApplyThreadCount(state);
    Log::Info("Jobs: Win32 thread pool, up to {} threads", state.threads.load(std::memory_order_relaxed));
 }

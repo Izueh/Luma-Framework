@@ -5,19 +5,17 @@
 #include <atomic>
 #include <variant>
 
-#include "Display/DisplayComposition.hpp"
 #include "Display/Swapchain.hpp"
 #include "Resources/LumaCBuffers.hpp"
-#include "Settings/Compatibility.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
+#include "Shaders/ShaderVariants.hpp"
 #include "Log/Log.hpp"
 
 namespace Luma {
 namespace Display {
 namespace DisplayMode {
 namespace {
-// Presenting thread
 bool managed = true;
 bool output_hdr = true;
 bool forced_shader_sdr = false;
@@ -41,10 +39,11 @@ bool IsShaderSdr()
    return HasHdrOutput() && (forced_shader_sdr || Settings::Get(Settings::Core::DISPLAY_MODE).value != 0);
 }
 
-// Compatibility rules
+// ---- Compatibility rules ----
+
 std::optional<std::string> GetNotComposingReason()
 {
-   if (Composition::IsModActive())
+   if (Shaders::Variants::HasActiveGameVariants())
       return std::nullopt;
    return "Luma is off, or the mod's shaders haven't loaded yet";
 }
@@ -85,7 +84,7 @@ const std::array SETTINGS = {
       .tooltip = "Links Luma's HDR Paper White value to the Windows SDR content brightness slider (Reference/Diffuse White Level). "
                  "This makes the game cursor brightness match the one of the game.",
       .category = "Display",
-      .default_value = true, // Luma 1.0 defaulted to linked, falling back to unlinked if the OS value can't be read or set
+      .default_value = true, // Linked by default, unlinked if the OS value can't be read or set
       .is_visible = [] { return Swapchain::IsSupported() && (IsHdr() || (IsShaderSdr() && display.hdr_enabled)); },
    },
    Settings::Setting{
@@ -112,7 +111,8 @@ const std::array SETTINGS = {
    },
 };
 
-// LumaSettings from the state and the settings
+// ---- LumaSettings from the state and the settings ----
+
 void Write()
 {
    CB::LumaGlobalSettings& settings = Resources::LumaCBuffers::cb_luma_global_settings;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Effects/FrameGeneration/D3D12/D3D12FrameGeneration.hpp"
+#include "Effects/FrameGeneration/D3D12/D3D12FrameGenerationModule.hpp"
 
 #if defined(LUMA_USE_STREAMLINE) && LUMA_USE_STREAMLINE
 #include <sl.h>
@@ -23,10 +23,8 @@ struct Api
    PFun_slSetTagForFrame* set_tags = nullptr;
 };
 
-// Initializes Streamline on `device` the first time, and stays initialized for the process: slInit after slShutdown crashes in
-// slSetD3DDevice, a second slSetD3DDevice is refused, and slShutdown shuts NGX down under Luma's DLSS SR. Streamline keeps the device
-// alive meanwhile, so a game that recreates it on the same adapter gets the same device back (Guidelines, Streamline lifetime).
-// True again for the same device; false for another, or once it failed.
+// Process lifetime: re-init crashes, re-setting a device is refused, and shutdown tears down DLSS SR's NGX.
+// Keeps the device alive; succeeds again for that device, fails for another or after a failed start.
 bool Start(ID3D12Device* device);
 const Api& GetApi();
 std::expected<Microsoft::WRL::ComPtr<IDXGISwapChain1>, HRESULT> CreateSwapchain(const SwapchainRequest& request);

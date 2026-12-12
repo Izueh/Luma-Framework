@@ -50,7 +50,6 @@ std::atomic<uint32_t> format_variant_count = 0;
 std::atomic<uint32_t> warmed_count = 0;
 std::atomic<uint32_t> without_desc_count = 0;
 
-// A pipeline with the formats of the mirrors it draws into, made from the game's desc or a variant's
 struct FormatVariant
 {
    std::shared_ptr<const Built> built; // Null for the game's shaders
@@ -92,13 +91,11 @@ struct Core
    bool format_logged = false;
 };
 
-// In the game pipeline's private data
 struct Holder
 {
    std::shared_ptr<Core> core;
 };
 
-// What a list has bound
 struct ListRecord
 {
    std::shared_ptr<const Built> bound;
@@ -187,7 +184,6 @@ Key Choose(const Core& core, std::array<Source, STAGE_COUNT>& sources)
    return key;
 }
 
-// The desc with the variants' bytecode in place of the game's
 std::vector<std::byte> MakeDesc(const Database::D3D12::DescCopy& desc, const Key& key)
 {
    std::vector<std::byte> bytes = desc.bytes;
@@ -201,7 +197,6 @@ std::vector<std::byte> MakeDesc(const Database::D3D12::DescCopy& desc, const Key
    return bytes;
 }
 
-// What the native call takes: the struct, or a stream desc over the bytes (made at the call: a copy moves the bytes)
 struct NativeDesc
 {
    std::vector<std::byte> bytes;
@@ -400,7 +395,6 @@ FormatVariant* GetFormatVariant(Core& core, const std::shared_ptr<const Built>& 
    std::scoped_lock lock(core.format_mutex);
    if (FormatVariant* found = FindFormatVariant(core, built, formats))
       return found->object.current.load(std::memory_order_relaxed) ? found : nullptr;
-   // Drop variants for obsolete shader choices
    const std::shared_ptr<const Built> current = core.built.load(std::memory_order_acquire);
    std::erase_if(core.format_variants, [&](const std::unique_ptr<FormatVariant>& variant) { return variant->built && variant->built != current; });
    std::wstring name;
@@ -474,7 +468,6 @@ void WarmFormatVariants(const std::shared_ptr<Core>& core)
 
 void Update(const std::shared_ptr<Core>& core);
 
-// Any thread: `pipeline` (null if it couldn't be made) is what binds take from now on
 void Publish(const std::shared_ptr<Core>& core, Key key, const std::array<Source, STAGE_COUNT>& sources, ComPtr<ID3D12PipelineState> pipeline)
 {
    bool update_again = false;
@@ -504,7 +497,6 @@ void Publish(const std::shared_ptr<Core>& core, Key key, const std::array<Source
                ReportUnbound(request.entry, core->shaders[i]);
             }
          }
-         // Luma's textures by register of its table: one layout for the pipeline's stages
          Resources::Database::D3D12::TextureEntriesBySlot texture_entries;
          texture_entries.fill(UINT32_MAX);
          bool textures = false;
@@ -606,7 +598,8 @@ ListRecord* GetRecord(ID3D12GraphicsCommandList* command_list)
 }
 } // namespace
 
-// Pipeline creation and variant attachment
+// ---- Pipeline creation and variant attachment ----
+
 bool NeedsDescCopy([[maybe_unused]] const Database::D3D12::PipelineDesc& desc)
 {
 #if DEVELOPMENT || TEST
@@ -653,7 +646,8 @@ void AttachVariants(ID3D12PipelineState* pipeline, const Database::D3D12::Pipeli
       WarmFormatVariants(core);
 }
 
-// Command-list bind, restore and format variants
+// ---- Command-list bind, restore and format variants ----
+
 void SwapInVariant(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState*& pipeline)
 {
    ListRecord* record = GetRecord(command_list);
@@ -701,20 +695,6 @@ BoundPipeline GetBoundPipeline(ID3D12GraphicsCommandList* command_list)
    if (!record)
       return {};
    return {record->game, record->tracked, record->bound.get()};
-}
-
-void UseOriginal(ID3D12GraphicsCommandList* command_list)
-{
-   ListRecord* record = GetRecord(command_list);
-   if (!record || !record->bound || !record->game)
-      return;
-   {
-      Hooks::Scope::Guard scope;
-      command_list->SetPipelineState(record->game);
-   }
-   record->bound.reset();
-   record->formats_dirty = record->targets_mirrored;
-   record->format_variant_bound = false;
 }
 
 void RestorePipeline(ID3D12GraphicsCommandList* command_list)
@@ -778,7 +758,8 @@ void BindFormatVariant(ID3D12GraphicsCommandList* command_list)
    }
 }
 
-// Frame update and stats
+// ---- Frame update and stats ----
+
 void UpdateVariants()
 {
    const uint64_t any_generation = GetAnyGeneration();
@@ -829,6 +810,20 @@ Stats GetStats()
    return stats;
 }
 } // namespace D3D12
+
+void UseOriginal(ID3D12GraphicsCommandList* command_list)
+{
+   D3D12::ListRecord* record = D3D12::GetRecord(command_list);
+   if (!record || !record->bound || !record->game)
+      return;
+   {
+      Hooks::Scope::Guard scope;
+      command_list->SetPipelineState(record->game);
+   }
+   record->bound.reset();
+   record->formats_dirty = record->targets_mirrored;
+   record->format_variant_bound = false;
+}
 } // namespace Variants
 } // namespace Shaders
 } // namespace Luma

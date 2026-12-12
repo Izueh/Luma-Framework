@@ -1,6 +1,7 @@
 #include "Trace/D3D12/D3D12Capture.hpp"
 
 #if DEVELOPMENT
+#include "Trace/Trace.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -82,9 +83,7 @@ struct ListState
    // The state each resource was last moved to on this list by a whole resource (or first subresource) transition: what a readback's
    // barriers start from. A ClearState keeps them.
    std::vector<std::pair<ID3D12Resource*, D3D12_RESOURCE_STATES>> resource_states;
-   // Recorded while capturing, until the list is reset
    std::vector<Event> events;
-   // Per-list live cbuffer tracking candidates, resolved in GPU submission order inside RecordExecute
    uint64_t track_generation = 0;
    uint32_t track_match_count = 0;
    std::vector<std::optional<TrackedReading>> track_candidates;
@@ -147,7 +146,6 @@ Resource DescribeResource(ID3D12Resource* resource, uint64_t expected_id)
       if (upgrade->resized)
          described.in_place_game_size = std::array<uint32_t, 4>{game.width, game.height, game.depth_or_layers, game.levels};
    }
-   // What the call read or wrote while the mirrors are swapped in
    if (Resources::Mirrors::IsSwapping())
    {
       if (const std::optional<Resources::Mirrors::MirrorSummary> summary = Resources::Mirrors::FindMirrorSummary(resource))
@@ -265,7 +263,6 @@ View DescribeView(const Descriptor& descriptor, uint32_t slot)
    return described;
 }
 
-// A root SRV or UAV: a buffer by address
 View DescribeBufferView(D3D12_GPU_VIRTUAL_ADDRESS address, uint32_t slot)
 {
    View described = {.slot = slot};
@@ -286,7 +283,6 @@ Sampler DescribeSampler(uint32_t slot, D3D12_FILTER filter, D3D12_TEXTURE_ADDRES
       std::format("{} {} {}", StateNames::GetAddressName(u), StateNames::GetAddressName(v), StateNames::GetAddressName(w)), mip_lod_bias};
 }
 
-// The parameters a stage sees: compute sees all of its signature's
 bool IsVisible(const RootParameter& parameter, bool compute, ShaderStage stage)
 {
    if (compute || parameter.visibility == D3D12_SHADER_VISIBILITY_ALL)
@@ -328,7 +324,6 @@ bool Reads(const Shaders::Database::Shader* shader, BindingType type, uint32_t s
    }
 }
 
-// The registers of a range looked at: more when the shader's declarations say which it reads
 uint32_t GetReadCount(const D3D12_DESCRIPTOR_RANGE& range, const Shaders::Database::Shader* shader)
 {
    return std::min(range.NumDescriptors, shader && shader->bindings.found ? MAX_DECLARED_REGISTERS : MAX_UNREFLECTED_REGISTERS);
@@ -612,9 +607,7 @@ void AddOutputState(Event& event, ID3D12GraphicsCommandList* command_list, ListS
    event.topology = uint32_t(state.topology);
 }
 
-// A game call: its shaders from the pipeline bound, its main stage's views
-// What Luma binds for a variant at the call, after the trace recorded the game's state: its cbuffers at its root parameters and its
-// textures in its table, in its space, described from the variant's requests
+// Record variant bindings after the game's state, using Luma's register space.
 void AddLumaBindings(Event& event, ShaderStage stage, const Shaders::CompiledShader& shader)
 {
    const uint32_t space = Resources::Bindings::GetOptions().d3d12_space;
@@ -704,7 +697,8 @@ void AddResourceEvent(ID3D12GraphicsCommandList* command_list, Event event)
 }
 } // namespace
 
-// Command-list state recording
+// ---- Command-list state recording ----
+
 void RecordReset(ID3D12GraphicsCommandList* command_list)
 {
    if (ListState* state = GetState(command_list))
@@ -828,14 +822,12 @@ void RecordBarrier(ID3D12GraphicsCommandList* command_list, UINT count, const D3
    }
 }
 
-// Event capture
-Recording BeginDraw(ID3D12GraphicsCommandList* command_list, const Game::D3D12::DrawCall& draw)
+// ---- Event capture ----
+
+namespace {
+void SetDrawArguments(Event& event, const Game::D3D12::DrawCall& draw)
 {
    using Game::D3D12::DrawFunction;
-   Recording recording = BeginGameCall(command_list, EventType::Draw, Shaders::GRAPHICS_STAGES);
-   Event& event = recording.event;
-   constexpr std::array<std::string_view, 4> NAMES = {"DrawInstanced", "DrawIndexedInstanced", "DispatchMesh", "ExecuteIndirect"};
-   event.name = NAMES[size_t(draw.function)];
    event.vertex_or_index_count = draw.vertex_or_index_count;
    event.instance_count = draw.instance_count;
    event.start_vertex_or_index = draw.start_vertex_or_index;
@@ -846,6 +838,16 @@ Recording BeginDraw(ID3D12GraphicsCommandList* command_list, const Game::D3D12::
       event.dispatch = {draw.mesh_groups[0], draw.mesh_groups[1], draw.mesh_groups[2]};
    if (draw.function == DrawFunction::ExecuteIndirect)
       SetIndirect(event, draw.indirect);
+}
+} // namespace
+
+Recording BeginDraw(ID3D12GraphicsCommandList* command_list, const Game::D3D12::DrawCall& draw)
+{
+   Recording recording = BeginGameCall(command_list, EventType::Draw, Shaders::GRAPHICS_STAGES);
+   Event& event = recording.event;
+   constexpr std::array<std::string_view, 4> NAMES = {"DrawInstanced", "DrawIndexedInstanced", "DispatchMesh", "ExecuteIndirect"};
+   event.name = NAMES[size_t(draw.function)];
+   SetDrawArguments(event, draw);
    return recording;
 }
 
@@ -866,16 +868,16 @@ void End(Recording recording, Outcome outcome)
       state->events.push_back(std::move(recording.event));
 }
 
-void AddFullscreenPass(ID3D12GraphicsCommandList* command_list, uint32_t vertex_entry, const Shaders::CompiledShader& vertex_shader, uint32_t pixel_entry,
+void RecordFullscreenPass(ID3D12GraphicsCommandList* command_list, std::string_view name, uint32_t vertex_entry, const Shaders::CompiledShader& vertex_shader, uint32_t pixel_entry,
    const Shaders::CompiledShader& pixel_shader, ID3D12Resource* target, DXGI_FORMAT format, const D3D12_VIEWPORT& viewport, const D3D12_RECT& scissor,
    ID3D12Resource* second_target, DXGI_FORMAT second_format)
 {
-   ListState* state = GetState(command_list);
+   ListState* state = IsCapturing() ? GetState(command_list) : nullptr;
    if (!state)
       return;
    Event event = {.type = EventType::LumaPass,
       .thread = GetCurrentThreadId(),
-      .name = Resources::Database::Get(pixel_entry).name,
+      .name = std::string(name),
       .vertex_or_index_count = 4,
       .instance_count = 1,
       .topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP};
@@ -919,7 +921,7 @@ void AddFullscreenPass(ID3D12GraphicsCommandList* command_list, uint32_t vertex_
    };
    add_shader(ShaderStage::Vertex, vertex_entry, vertex_shader);
    add_shader(ShaderStage::Pixel, pixel_entry, pixel_shader);
-   state->events.push_back(std::move(event));
+   End({.event = std::move(event), .command_list = command_list});
 }
 
 void AddCopy(ID3D12GraphicsCommandList* command_list, std::string_view name, ID3D12Resource* destination, ID3D12Resource* source, const Copy& copy)
@@ -1049,7 +1051,8 @@ void RecordExecute(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* con
    }
 }
 
-// Readback view queries
+// ---- Readback view queries ----
+
 std::optional<D3D12_RESOURCE_STATES> FindListState(ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource)
 {
    const ListState* state = GetState(command_list);
@@ -1132,7 +1135,8 @@ std::optional<BoundView> FindBoundView(ID3D12GraphicsCommandList* command_list, 
    }
 }
 
-// Cbuffer tracking and shader skipping
+// ---- Cbuffer tracking and shader skipping ----
+
 bool IsSkipped(ID3D12GraphicsCommandList* command_list, Shaders::StageSet stages)
 {
    const Shaders::Variants::D3D12::BoundPipeline bound = Shaders::Variants::D3D12::GetBoundPipeline(command_list);
@@ -1223,6 +1227,14 @@ void ReadBackTracked()
       Track::SetReading(std::nullopt);
 }
 } // namespace D3D12
+
+void RecordLumaPass(ID3D12GraphicsCommandList* command_list, std::string_view name)
+{
+   if (!IsCapturing())
+      return;
+   Event event = {.type = EventType::LumaPass, .thread = GetCurrentThreadId(), .name = std::string(name), .vertex_or_index_count = 4, .instance_count = 1};
+   D3D12::End({.event = std::move(event), .command_list = command_list});
+}
 } // namespace Capture
 } // namespace Trace
 } // namespace Luma

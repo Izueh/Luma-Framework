@@ -4,8 +4,7 @@
 #include <span>
 
 #include "Game/GameRegistry.hpp"
-#include "Settings/Compatibility.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "System/WindowPolicy.hpp"
 
@@ -20,7 +19,8 @@ constexpr std::array<std::string_view, 3> MODES = {"Mirror", "In place", "Native
 constexpr std::array<std::string_view, 2> FULLSCREEN = {"Borderless", "Exclusive"};
 constexpr std::array<std::string_view, 2> AUTO_SOURCES = {"Display", "Game"};
 
-// Compatibility rules
+// ---- Compatibility rules ----
+
 std::optional<std::string> GetNoFlipModelReason(std::string_view what)
 {
    if (Settings::Get(Settings::Core::SWAPCHAIN_FLIP_MODEL))
@@ -50,8 +50,7 @@ constexpr std::array LUMA_SETTINGS = {
       .label = "Output Mode",
       .tooltip = "What the swapchain presents as. Switches live in Mirror mode; in In place mode SDR applies immediately in shaders and "
                  "the swapchain format updates on resize or restart.\n"
-                 "Auto - HDR when the game's own HDR option is on (or, in a game without one, when Windows has HDR on for the display), "
-                 "SDR otherwise\n"
+                 "Auto - Follows Windows HDR by default; the mod can also require the game's HDR option. SDR when HDR is unavailable or disabled\n"
                  "HDR10 - 10 bit PQ, BT.2020\nscRGB - 16 bit float, linear\nSDR - 8 bit gamma 2.2",
       .category = "Display",
       .default_value = Settings::EnumIndex{0},
@@ -275,9 +274,9 @@ AutoSource GetAutoSource()
 #endif
 }
 
-OutputMode GetOutputMode(OutputModeInputs inputs)
+OutputMode GetOutputMode(bool display_hdr, bool game_hdr)
 {
-   if (!UsesFlipModel() || !inputs.display_hdr)
+   if (!UsesFlipModel() || !display_hdr)
       return OutputMode::Sdr;
    switch (Settings::Compatibility::GetEffective(Settings::Core::OUTPUT_MODE).value)
    {
@@ -285,7 +284,7 @@ OutputMode GetOutputMode(OutputModeInputs inputs)
    case 2: return OutputMode::ScRgb;
    case 3: return OutputMode::Sdr;
    default:
-      if (GetAutoSource() == AutoSource::Game && !inputs.game_hdr)
+      if (GetAutoSource() == AutoSource::Game && !game_hdr)
          return OutputMode::Sdr;
       // Auto takes the mod's HDR choice, as HDR10 while a rule blocks scRGB
       return options.hdr_output == OutputMode::ScRgb && Settings::Compatibility::GetDisabledReason(Settings::Core::OUTPUT_MODE.key, 2)

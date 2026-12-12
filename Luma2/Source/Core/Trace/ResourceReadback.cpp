@@ -21,6 +21,7 @@ std::mutex mutex;
 std::optional<Target> target;
 std::optional<Result> result;
 uint32_t missed = 0;
+uint64_t request = 0;
 } // namespace
 
 Result Read(const Target& requested, std::chrono::steady_clock::time_point deadline)
@@ -30,6 +31,7 @@ Result Read(const Target& requested, std::chrono::steady_clock::time_point deadl
       if (target)
          return {.error = "another readback is running"};
       target = requested;
+      request++;
       result.reset();
       missed = 0;
       calls = 0;
@@ -58,6 +60,12 @@ Result Read(const Target& requested, std::chrono::steady_clock::time_point deadl
    result.reset();
    armed = false;
    return {.error = "timed out: the game isn't presenting (minimized, paused or loading), or the pass's command list wasn't executed"};
+}
+
+uint64_t GetRequest()
+{
+   std::scoped_lock lock(mutex);
+   return request;
 }
 
 bool IsArmed()

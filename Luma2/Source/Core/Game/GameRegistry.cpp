@@ -9,13 +9,16 @@
 #include <variant>
 #include <vector>
 
-#include "Compatibility/Middleware.hpp"
+#include "Compatibility/CompatibilityModule.hpp"
 #include "DeviceData/DeviceData.hpp"
+#include "Display/DisplayComposition.hpp"
 #include "Display/DisplayMode.hpp"
-#include "Effects/FrameGeneration/FrameGeneration.hpp"
-#include "Effects/SuperResolution/SuperResolution.hpp"
+#include "Display/Swapchain.hpp"
+#include "Draw/DrawModule.hpp"
+#include "Effects/FrameGeneration/FrameGenerationModule.hpp"
+#include "Effects/SuperResolution/SuperResolutionModule.hpp"
 #include "Hooks/DeviceProxy.hpp"
-#include "Notifications/Notifications.hpp"
+#include "Notifications/NotificationsModule.hpp"
 #include "Resources/ResourceBindings.hpp"
 #include "Resources/ResourceChains.hpp"
 #include "Resources/LumaCBuffers.hpp"
@@ -25,10 +28,8 @@
 #include "Resources/TextureLoader.hpp"
 #include "Resources/ResourceUpgrades.hpp"
 #include "Shaders/ShaderPatching.hpp"
-#include "Shaders/ShaderDatabase.hpp"
-#include "Shaders/ShaderFiles.hpp"
 #include "Shaders/ShaderStore.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "Utils/Debug.hpp"
 #include "Log/Log.hpp"
 
@@ -38,10 +39,9 @@ namespace {
 struct Declarations
 {
    Info info;
+   Events events;
    D3D11::Events d3d11_events;
    D3D12::Events d3d12_events;
-   Vulkan::Events vulkan_events;
-   Panels panels;
    GameDeviceDataType device_data;
    ApiSet supported_apis = {Api::D3D11, Api::D3D12};
    bool options_set = false;
@@ -60,15 +60,18 @@ void Request(Functions& functions, Callback callback, std::initializer_list<Func
       functions.set(size_t(function));
 }
 
-template <typename Callbacks>
-size_t CountCallbacks(const Callbacks& callbacks)
+template <typename ShaderDraw, typename Callback>
+void IndexShaderDraws(const std::vector<ShaderDraw>& shader_draws, std::unordered_map<uint32_t, Callback>& callbacks, Api api)
 {
-   // Every field is a function pointer
-   const auto* fields = reinterpret_cast<void* const*>(&callbacks);
-   size_t count = 0;
-   for (size_t i = 0; i < sizeof(Callbacks) / sizeof(void*); i++)
-      count += fields[i] != nullptr;
-   return count;
+   callbacks.clear();
+   for (const ShaderDraw& shader_draw : shader_draws)
+   {
+      for (const uint32_t hash : shader_draw.hashes)
+      {
+         if (!callbacks.insert_or_assign(hash, shader_draw.callback).second)
+            Log::Warning("Game: a second {} draw callback for 0x{:08X} replaces the first", GetName(api), hash);
+      }
+   }
 }
 } // namespace
 
@@ -81,54 +84,21 @@ void SetInfo(const Info& info)
 #endif
 }
 
+void SetEvents(const Events& events)
+{
+   declarations.events = events;
+}
+
 void SetEvents(const D3D11::Events& events)
 {
    declarations.d3d11_events = events;
+   IndexShaderDraws(events.on_shader_draw, declarations.draw_callbacks, Api::D3D11);
 }
 
 void SetEvents(const D3D12::Events& events)
 {
    declarations.d3d12_events = events;
-}
-
-void SetEvents(const Vulkan::Events& events)
-{
-   declarations.vulkan_events = events;
-}
-
-void OnShaderDraw(std::span<const uint32_t> hashes, D3D11::DrawCallback callback)
-{
-   for (const uint32_t hash : hashes)
-   {
-      const auto [it, added] = declarations.draw_callbacks.insert_or_assign(hash, callback);
-      if (!added)
-         Log::Warning("Game: a second draw callback for 0x{:08X} replaces the first", hash);
-   }
-}
-
-void OnShaderDraw(std::span<const uint32_t> hashes, D3D12::DrawCallback callback)
-{
-   for (const uint32_t hash : hashes)
-   {
-      const auto [it, added] = declarations.d3d12_draw_callbacks.insert_or_assign(hash, callback);
-      if (!added)
-         Log::Warning("Game: a second D3D12 draw callback for 0x{:08X} replaces the first", hash);
-   }
-}
-
-void Shaders::SetDebugName(std::string_view name, std::span<const uint32_t> hashes)
-{
-   Luma::Shaders::Database::Name(name, hashes);
-}
-
-void Shaders::RedirectHashes(std::string_view file_name, std::span<const uint32_t> hashes)
-{
-   Luma::Shaders::Files::AddRedirect(file_name, hashes);
-}
-
-void Shaders::AddDefine(const Luma::Shaders::Defines::Definition& definition)
-{
-   Luma::Shaders::Defines::Add(definition);
+   IndexShaderDraws(events.on_shader_draw, declarations.d3d12_draw_callbacks, Api::D3D12);
 }
 
 void SetOptions(const Options& options)
@@ -140,72 +110,36 @@ void SetOptions(const Options& options)
       return;
    }
    declarations.options_set = true;
-   Luma::Resources::LumaCBuffers::SetOptions(options.cbuffers);
-   Luma::Resources::Bindings::SetOptions(options.bindings);
-   Luma::Resources::Textures::SetOptions(options.textures);
-   Luma::Shaders::Patching::SetOptions(options.patching);
-   Luma::Resources::Samplers::SetOptions(options.samplers);
-   Luma::Resources::Chains::SetOptions(options.chains);
-   Luma::Resources::Scaling::SetOptions(options.scaling);
-   Luma::Resources::Pool::SetOptions(options.resource_pool);
+   Resources::LumaCBuffers::SetOptions(options.cbuffers);
+   Resources::Bindings::SetOptions(options.bindings);
+   Resources::Textures::SetOptions(options.textures);
+   Shaders::Patching::SetOptions(options.patching);
+   Resources::Samplers::SetOptions(options.samplers);
+   Resources::Chains::SetOptions(options.chains);
+   Resources::Scaling::SetOptions(options.scaling);
+   Resources::Pool::SetOptions(options.resource_pool);
    Draw::SetOptions(options.draw);
-   Luma::Display::Swapchain::SetOptions(options.swapchain);
+   Display::Swapchain::SetOptions(options.swapchain);
    // Before the saved settings load, so asserts in the rest of Init follow the game's choice
-   Luma::Notifications::SetSilentAsserts(options.notifications.silent_asserts);
+   Notifications::SetSilentAsserts(options.notifications.silent_asserts);
    Luma::Settings::SetDefault(Luma::Settings::Core::SILENT_ASSERTS, options.notifications.silent_asserts);
-   Luma::Display::Composition::SetOptions(options.composition);
-   Luma::Effects::SR::SetOptions(options.sr);
-   Luma::Effects::FG::SetOptions(options.fg);
-   Luma::Compat::Middleware::SetOptions(options.middleware);
+   Display::Composition::SetOptions(options.composition);
+   Effects::SR::SetOptions(options.sr);
+   Effects::FG::SetOptions(options.fg);
+   Compatibility::SetOptions(options.compatibility);
    declarations.device_data = options.device_data;
    declarations.supported_apis = options.supported_apis;
-}
-
-void Display::SetHdr(bool hdr)
-{
-   Luma::Display::DisplayMode::SetGameHdr(hdr);
-}
-
-void Resources::SetUpgrades(const Luma::Resources::Upgrade::Rules& rules)
-{
-   Luma::Resources::Upgrade::SetRules(rules);
-}
-
-void MarkLumaSettingsDirty()
-{
-   Luma::Resources::LumaCBuffers::MarkSettingsDirty();
-}
-
-void SetPanels(const Panels& panels)
-{
-   declarations.panels = panels;
-}
-
-DeviceData* GetDeviceData(Device device)
-{
-   return Devices::Find(device);
-}
-
-GameDeviceData* GetGameDeviceData(Device device)
-{
-   DeviceData* data = GetDeviceData(device);
-   return data ? data->game : nullptr;
-}
-
-bool Effects::SR::IsActive()
-{
-   return Luma::Effects::SR::IsActive();
-}
-
-Math::uint2 Effects::SR::FindClosestIntegerResolutionForAspectRatio(double target_width, double target_height, double aspect_ratio)
-{
-   return Luma::Effects::SR::FindClosestIntegerResolutionForAspectRatio(target_width, target_height, aspect_ratio);
 }
 
 namespace Registry {
 const Info& GetInfo()
 {
    return declarations.info;
+}
+
+const Events& GetEvents()
+{
+   return declarations.events;
 }
 
 const D3D11::Events& GetD3D11Events()
@@ -218,11 +152,6 @@ const D3D12::Events& GetD3D12Events()
    return declarations.d3d12_events;
 }
 
-const Vulkan::Events& GetVulkanEvents()
-{
-   return declarations.vulkan_events;
-}
-
 ApiSet GetSupportedApis()
 {
    return declarations.supported_apis;
@@ -230,14 +159,9 @@ ApiSet GetSupportedApis()
 
 bool HasSupportedApi(ApiSet apis)
 {
-   if (const std::shared_ptr<Luma::Shaders::Store> shown = Luma::Shaders::GetShownStore())
+   if (const std::shared_ptr<Shaders::Store> shown = Shaders::GetShownStore())
       return apis.Has(shown->api);
    return declarations.supported_apis.Intersects(apis);
-}
-
-const Panels& GetPanels()
-{
-   return declarations.panels;
 }
 
 D3D11::DrawCallback FindDrawCallback(uint32_t hash)
@@ -274,22 +198,30 @@ Hooks::D3D12::Functions GetRequestedD3D12Functions()
       for (const Hooks::D3D12::Function function : {Reset, ClearState, SetPipelineState, Draw, Dispatch, ExecuteIndirect, ExecuteBundle})
          functions.set(size_t(function));
    }
+   const D3D12::Events& events = declarations.d3d12_events;
+   Request(functions, events.on_map, {ResourcePool});
+   Request(functions, events.on_unmap, {ResourcePool});
+   Request(functions, events.on_copy, {Copy});
+   Request(functions, events.on_resource_barrier, {ResourceBarrier});
+   Request(functions, events.on_set_root_cbv, {SetRootArguments});
+   Request(functions, events.on_set_root_srv, {SetRootArguments});
+   Request(functions, events.on_set_root_uav, {SetRootArguments});
+   Request(functions, events.on_set_root_constants, {SetRootArguments});
+   Request(functions, events.on_set_root_descriptor_table, {SetRootArguments});
    return functions;
 }
 
 Hooks::DXGI::Functions GetRequestedDXGIFunctions()
 {
    using enum Hooks::DXGI::Function;
-   const D3D11::Events& d3d11 = declarations.d3d11_events;
-   const D3D12::Events& d3d12 = declarations.d3d12_events;
-   // Swapchain creation and destruction are always hooked
+   const Events& events = declarations.events;
+   // Core hooks every DXGI function at startup, so these requests only record what the events need.
    Hooks::DXGI::Functions functions;
-   Request(functions, d3d11.on_create_swapchain, {ResizeBuffers});
-   Request(functions, d3d12.on_create_swapchain, {ResizeBuffers});
-   Request(functions, d3d11.on_init_swapchain, {ResizeBuffers});
-   Request(functions, d3d12.on_init_swapchain, {ResizeBuffers});
-   Request(functions, d3d11.on_present, {Present});
-   Request(functions, d3d12.on_present, {Present});
+   Request(functions, events.on_create_swapchain, {ResizeBuffers});
+   Request(functions, events.on_init_swapchain, {ResizeBuffers});
+   Request(functions, events.on_present, {Present});
+   Request(functions, events.on_post_present, {Present});
+   Request(functions, declarations.d3d12_events.on_present, {Present});
    return functions;
 }
 
@@ -297,7 +229,6 @@ Hooks::D3D11::Functions GetRequestedFunctions()
 {
    using enum Hooks::D3D11::Function;
    const D3D11::Events& d3d11 = declarations.d3d11_events;
-   // Device creation and destruction are always hooked
    Hooks::D3D11::Functions functions;
    Request(functions, d3d11.on_create_shader,
       {CreateVertexShader, CreateHullShader, CreateDomainShader, CreateGeometryShader, CreateGeometryShaderWithStreamOutput, CreatePixelShader, CreateComputeShader});
@@ -338,7 +269,6 @@ Hooks::D3D11::Functions GetRequestedFunctions()
    Request(functions, d3d11.on_deferred_context_destroyed, {CreateDeferredContext});
    Request(functions, d3d11.on_finish_command_list, {FinishCommandList});
    Request(functions, d3d11.on_execute_command_list, {ExecuteCommandList});
-   // The draw events, and the callbacks of OnShaderDraw
    Request(functions, HasDrawCallbacks(),
       {Draw, DrawInstanced, DrawIndexed, DrawIndexedInstanced, DrawAuto, DrawInstancedIndirect, DrawIndexedInstancedIndirect, Dispatch, DispatchIndirect});
    return functions;
@@ -359,24 +289,24 @@ void LogDeclarations()
       if (apis.Has(api))
          used += std::format("{}{}", used.empty() ? "" : ", ", GetName(api));
    }
-   Log::Info("Game: {} {} set {} D3D11, {} D3D12 and {} Vulkan events, uses {}", info.name.empty() ? "(unnamed game)" : info.name,
-      info.version, CountCallbacks(declarations.d3d11_events), CountCallbacks(declarations.d3d12_events),
-      CountCallbacks(declarations.vulkan_events), used.empty() ? "no API" : used);
+   Log::Info("Game: {} {} uses {}. Its events need {} DXGI, {} D3D11 and {} D3D12 functions, with draw callbacks for {} D3D11 and {} D3D12 shaders",
+      info.name.empty() ? "(unnamed game)" : info.name, info.version, used.empty() ? "no API" : used, GetRequestedDXGIFunctions().count(),
+      GetRequestedFunctions().count(), GetRequestedD3D12Functions().count(), declarations.draw_callbacks.size(), declarations.d3d12_draw_callbacks.size());
 }
 
 void Reset()
 {
    declarations = {};
-   Luma::Resources::LumaCBuffers::SetOptions({});
-   Luma::Resources::Bindings::SetOptions({});
-   Luma::Resources::Textures::SetOptions({});
-   Luma::Shaders::Patching::SetOptions({});
-   Luma::Resources::Samplers::SetOptions({});
-   Luma::Resources::Chains::SetOptions({});
-   Luma::Resources::Scaling::SetOptions({});
-   Luma::Resources::Upgrade::SetRules({});
-   Luma::Display::Swapchain::SetOptions({});
-   Luma::Display::Composition::SetOptions({});
+   Resources::LumaCBuffers::SetOptions({});
+   Resources::Bindings::SetOptions({});
+   Resources::Textures::SetOptions({});
+   Shaders::Patching::SetOptions({});
+   Resources::Samplers::SetOptions({});
+   Resources::Chains::SetOptions({});
+   Resources::Scaling::SetOptions({});
+   Resources::Upgrade::SetRules({});
+   Display::Swapchain::SetOptions({});
+   Display::Composition::SetOptions({});
    Draw::SetOptions({});
 }
 

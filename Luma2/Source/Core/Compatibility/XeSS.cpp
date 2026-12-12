@@ -1,4 +1,4 @@
-#include "Compatibility/XeSSHooks.hpp"
+#include "Compatibility/CompatibilityInternal.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -6,9 +6,6 @@
 
 #include <Windows.h>
 
-#include "Compatibility/D3D11/D3D11Middleware.hpp"
-#include "Compatibility/D3D12/D3D12Middleware.hpp"
-#include "Compatibility/Middleware.hpp"
 #include "Hooks/HookManager.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
@@ -16,10 +13,32 @@
 #include "Utils/Strings.hpp"
 
 namespace Luma {
-namespace Compat {
-namespace Middleware {
+namespace Compatibility {
 namespace XeSS {
 namespace {
+// Init flags from xess.h.
+constexpr uint32_t XESS_FLAG_LDR_INPUT_COLOR = 1u << 6;
+constexpr uint32_t XESS_FLAG_ENABLE_AUTOEXPOSURE = 1u << 8;
+
+uint32_t ApplyXeSSInitFlags(uint32_t flags, const SrOptions& opts)
+{
+   if (opts.force_hdr.has_value())
+   {
+      if (*opts.force_hdr)
+         flags &= ~XESS_FLAG_LDR_INPUT_COLOR;
+      else
+         flags |= XESS_FLAG_LDR_INPUT_COLOR;
+   }
+   if (opts.force_auto_exposure.has_value())
+   {
+      if (*opts.force_auto_exposure)
+         flags |= XESS_FLAG_ENABLE_AUTOEXPOSURE;
+      else
+         flags &= ~XESS_FLAG_ENABLE_AUTOEXPOSURE;
+   }
+   return flags;
+}
+
 using XeSSResult = int32_t;
 
 #pragma pack(push, 8)
@@ -169,7 +188,7 @@ XeSSResult __cdecl DetourD3D11Init(void* ctx, const XeSSD3D11InitParams* params)
          {
             RecordHdrOverride();
             if (!logged_hdr_override.exchange(true, std::memory_order_relaxed))
-               Log::Info("Middleware XeSS: overrode init flags 0x{:X} -> 0x{:X} (force_hdr={})", copy.init_flags, updated, *effective.force_hdr);
+               Log::Info("Compatibility XeSS: overrode init flags 0x{:X} -> 0x{:X} (force_hdr={})", copy.init_flags, updated, *effective.force_hdr);
          }
          copy.init_flags = updated;
       }
@@ -215,7 +234,7 @@ XeSSResult __cdecl DetourD3D12Init(void* ctx, const XeSSD3D12InitParams* params)
          {
             RecordHdrOverride();
             if (!logged_hdr_override.exchange(true, std::memory_order_relaxed))
-               Log::Info("Middleware XeSS: overrode init flags 0x{:X} -> 0x{:X} (force_hdr={})", copy.init_flags, updated, *effective.force_hdr);
+               Log::Info("Compatibility XeSS: overrode init flags 0x{:X} -> 0x{:X} (force_hdr={})", copy.init_flags, updated, *effective.force_hdr);
          }
          copy.init_flags = updated;
       }
@@ -295,7 +314,7 @@ void OnModuleLoaded(std::wstring_view name, void* base)
       {
          Hooks::Declare(hooks);
          MarkXeSSHooked();
-         Log::Info("Middleware: hooked {} XeSS D3D11 exports in libxess_dx11.dll", hooks.size());
+         Log::Info("Compatibility: hooked {} XeSS D3D11 exports in libxess_dx11.dll", hooks.size());
       }
    }
    else if (Utils::Strings::EqualsIgnoreCase(name, L"libxess.dll") && !d3d12_hooked.exchange(true, std::memory_order_acq_rel))
@@ -311,7 +330,7 @@ void OnModuleLoaded(std::wstring_view name, void* base)
       {
          Hooks::Declare(hooks);
          MarkXeSSHooked();
-         Log::Info("Middleware: hooked {} XeSS D3D12 exports in libxess.dll", hooks.size());
+         Log::Info("Compatibility: hooked {} XeSS D3D12 exports in libxess.dll", hooks.size());
       }
    }
    else if (Utils::Strings::EqualsIgnoreCase(name, L"libxess_fg.dll") && !fg_hooked.exchange(true, std::memory_order_acq_rel))
@@ -327,11 +346,10 @@ void OnModuleLoaded(std::wstring_view name, void* base)
       {
          Hooks::Declare(hooks);
          MarkXeSSFgHooked();
-         Log::Info("Middleware: hooked {} XeSS-FG exports in libxess_fg.dll", hooks.size());
+         Log::Info("Compatibility: hooked {} XeSS-FG exports in libxess_fg.dll", hooks.size());
       }
    }
 }
 } // namespace XeSS
-} // namespace Middleware
-} // namespace Compat
+} // namespace Compatibility
 } // namespace Luma

@@ -20,6 +20,7 @@
 #include "Hooks/HookScope.hpp"
 #include "Resources/ResourcePool.hpp"
 #include "Resources/ResourcePoolInternal.hpp"
+#include "Utils/DXGI/DXGIFormat.hpp"
 
 using Microsoft::WRL::ComPtr;
 
@@ -204,8 +205,8 @@ uint32_t BucketDynamicBufferBytes(uint32_t bytes)
 bool CanBucketDynamicBuffer(const D3D11_BUFFER_DESC& desc)
 {
    return desc.Usage == D3D11_USAGE_DYNAMIC && (desc.CPUAccessFlags & D3D11_CPU_ACCESS_WRITE) != 0 && desc.MiscFlags == 0 &&
-          desc.StructureByteStride == 0 && (desc.BindFlags & ~(D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER)) == 0 &&
-          desc.ByteWidth >= MIN_POOLED_BYTES && desc.ByteWidth <= MAX_POOLED_BYTES;
+      desc.StructureByteStride == 0 && (desc.BindFlags & ~(D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER)) == 0 &&
+      desc.ByteWidth >= MIN_POOLED_BYTES && desc.ByteWidth <= MAX_POOLED_BYTES;
 }
 
 ResourceCategory ClassifyBuffer(const D3D11_BUFFER_DESC& desc)
@@ -228,7 +229,7 @@ ResourceCategory ClassifyBuffer(const D3D11_BUFFER_DESC& desc)
    else if (desc.Usage == D3D11_USAGE_DEFAULT && opts.pool_default_buffers)
    {
       if (desc.CPUAccessFlags == 0 && (desc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) == 0 &&
-          (desc.MiscFlags == 0 || desc.MiscFlags == D3D11_RESOURCE_MISC_BUFFER_STRUCTURED))
+         (desc.MiscFlags == 0 || desc.MiscFlags == D3D11_RESOURCE_MISC_BUFFER_STRUCTURED))
          return ResourceCategory::Default;
    }
    return ResourceCategory::None;
@@ -240,7 +241,7 @@ ResourceCategory ClassifyTexture2D(const D3D11_TEXTURE2D_DESC1& desc)
    if (!opts.pool_streaming_textures)
       return ResourceCategory::None;
    if (desc.SampleDesc.Count != 1 || desc.SampleDesc.Quality != 0 || desc.Width < 16 || desc.Height < 16 || desc.MiscFlags != 0 ||
-       desc.TextureLayout != D3D11_TEXTURE_LAYOUT_UNDEFINED)
+      desc.TextureLayout != D3D11_TEXTURE_LAYOUT_UNDEFINED)
       return ResourceCategory::None;
    if ((desc.BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS)) != 0)
       return ResourceCategory::None;
@@ -249,78 +250,9 @@ ResourceCategory ClassifyTexture2D(const D3D11_TEXTURE2D_DESC1& desc)
    return ResourceCategory::None;
 }
 
-uint32_t EstimateBitsPerPixel(DXGI_FORMAT format)
-{
-   switch (format)
-   {
-   case DXGI_FORMAT_BC1_TYPELESS:
-   case DXGI_FORMAT_BC1_UNORM:
-   case DXGI_FORMAT_BC1_UNORM_SRGB:
-   case DXGI_FORMAT_BC4_TYPELESS:
-   case DXGI_FORMAT_BC4_UNORM:
-   case DXGI_FORMAT_BC4_SNORM:
-      return 4;
-   case DXGI_FORMAT_BC2_TYPELESS:
-   case DXGI_FORMAT_BC2_UNORM:
-   case DXGI_FORMAT_BC2_UNORM_SRGB:
-   case DXGI_FORMAT_BC3_TYPELESS:
-   case DXGI_FORMAT_BC3_UNORM:
-   case DXGI_FORMAT_BC3_UNORM_SRGB:
-   case DXGI_FORMAT_BC5_TYPELESS:
-   case DXGI_FORMAT_BC5_UNORM:
-   case DXGI_FORMAT_BC5_SNORM:
-   case DXGI_FORMAT_BC6H_TYPELESS:
-   case DXGI_FORMAT_BC6H_UF16:
-   case DXGI_FORMAT_BC6H_SF16:
-   case DXGI_FORMAT_BC7_TYPELESS:
-   case DXGI_FORMAT_BC7_UNORM:
-   case DXGI_FORMAT_BC7_UNORM_SRGB:
-   case DXGI_FORMAT_R8_TYPELESS:
-   case DXGI_FORMAT_R8_UNORM:
-   case DXGI_FORMAT_R8_UINT:
-   case DXGI_FORMAT_R8_SNORM:
-   case DXGI_FORMAT_R8_SINT:
-   case DXGI_FORMAT_A8_UNORM:
-      return 8;
-   case DXGI_FORMAT_R16_TYPELESS:
-   case DXGI_FORMAT_R16_FLOAT:
-   case DXGI_FORMAT_R16_UNORM:
-   case DXGI_FORMAT_R16_UINT:
-   case DXGI_FORMAT_R16_SNORM:
-   case DXGI_FORMAT_R16_SINT:
-   case DXGI_FORMAT_D16_UNORM:
-   case DXGI_FORMAT_R8G8_TYPELESS:
-   case DXGI_FORMAT_R8G8_UNORM:
-   case DXGI_FORMAT_R8G8_UINT:
-   case DXGI_FORMAT_R8G8_SNORM:
-   case DXGI_FORMAT_R8G8_SINT:
-   case DXGI_FORMAT_B5G6R5_UNORM:
-   case DXGI_FORMAT_B5G5R5A1_UNORM:
-      return 16;
-   case DXGI_FORMAT_R16G16B16A16_TYPELESS:
-   case DXGI_FORMAT_R16G16B16A16_FLOAT:
-   case DXGI_FORMAT_R16G16B16A16_UNORM:
-   case DXGI_FORMAT_R16G16B16A16_UINT:
-   case DXGI_FORMAT_R16G16B16A16_SNORM:
-   case DXGI_FORMAT_R16G16B16A16_SINT:
-   case DXGI_FORMAT_R32G32_TYPELESS:
-   case DXGI_FORMAT_R32G32_FLOAT:
-   case DXGI_FORMAT_R32G32_UINT:
-   case DXGI_FORMAT_R32G32_SINT:
-      return 64;
-   case DXGI_FORMAT_R32G32B32A32_TYPELESS:
-   case DXGI_FORMAT_R32G32B32A32_FLOAT:
-   case DXGI_FORMAT_R32G32B32A32_UINT:
-   case DXGI_FORMAT_R32G32B32A32_SINT:
-      return 128;
-   default:
-      return 32;
-   }
-}
-
 uint64_t EstimateTexture2DBytes(const D3D11_TEXTURE2D_DESC1& desc)
 {
-   const uint32_t bpp = EstimateBitsPerPixel(desc.Format);
+   const uint32_t bpp = Utils::Format::DXGI::GetBitsPerPixel(desc.Format);
    const uint32_t mips = desc.MipLevels == 0 ? 8u : desc.MipLevels;
    const uint64_t base = (uint64_t(desc.Width) * uint64_t(desc.Height) * std::max<uint32_t>(bpp, 8u)) / 8ull;
    const uint64_t with_mips = mips > 1 ? (base * 4ull) / 3ull : base;
@@ -829,7 +761,8 @@ void OnPresent(ID3D11Device* device)
    const float elapsed_ms = float(QpcNowMs() - start_ms);
    float prev_worst = pool->worst_drain_ms.load(std::memory_order_relaxed);
    while (elapsed_ms > prev_worst && !pool->worst_drain_ms.compare_exchange_weak(prev_worst, elapsed_ms, std::memory_order_relaxed))
-   {}
+   {
+   }
 }
 
 void FlushDevice(ID3D11Device* device)

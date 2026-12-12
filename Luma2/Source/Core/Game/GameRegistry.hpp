@@ -5,7 +5,6 @@
 
 #include "Common/Api.hpp"
 #include "Game/Game.hpp"
-#include "Game/GameEvents.hpp"
 #include "Hooks/HookFunctions.hpp"
 
 namespace Luma {
@@ -13,28 +12,24 @@ namespace Game {
 namespace Registry {
 // Written only while Init runs, so read without a lock
 const Info& GetInfo();
+const Events& GetEvents();
 const D3D11::Events& GetD3D11Events();
 const D3D12::Events& GetD3D12Events();
-const Vulkan::Events& GetVulkanEvents();
-const Panels& GetPanels();
 ApiSet GetSupportedApis();
 // True if the active device's API (or any declared supported API before a device exists) is in `apis`
 bool HasSupportedApi(ApiSet apis);
-// Null if the game set none for the hash (OnShaderDraw)
+// Null if the game set none for the hash (on_shader_draw)
 D3D11::DrawCallback FindDrawCallback(uint32_t hash);
-// Any draw event: OnShaderDraw, on_variant_draw or on_draw_or_dispatch
 bool HasDrawCallbacks();
 D3D12::DrawCallback FindD3D12DrawCallback(uint32_t hash);
 bool HasD3D12DrawCallbacks();
-// The native D3D12 functions the game's draw events need hooked
 Hooks::D3D12::Functions GetRequestedD3D12Functions();
 
-// The native functions the game's events need hooked
 Hooks::DXGI::Functions GetRequestedDXGIFunctions();
 Hooks::D3D11::Functions GetRequestedFunctions();
 Hooks::Vulkan::Functions GetRequestedVulkanFunctions();
 void LogDeclarations();
-// Forgets the info, events, callbacks, panels and options (tests)
+// Forgets the info, events and options (tests)
 void Reset();
 
 // With each device the game creates, before its callbacks
@@ -56,12 +51,10 @@ const auto& GetEvents()
 {
    if constexpr (api == Api::D3D11)
       return GetD3D11Events();
-   else if constexpr (api == Api::D3D12)
-      return GetD3D12Events();
    else
    {
-      static_assert(api == Api::Vulkan);
-      return GetVulkanEvents();
+      static_assert(api == Api::D3D12);
+      return GetD3D12Events();
    }
 }
 
@@ -90,7 +83,7 @@ bool HasDrawCallbacks()
 }
 
 template <Api api, typename Call, typename RefreshVariantStagesFn>
-DrawResult DispatchDrawEvents(Call& call, Luma::Shaders::StageSet callback_stages, RefreshVariantStagesFn&& refresh_variant_stages)
+DrawResult DispatchDrawEvents(Call& call, Shaders::StageSet callback_stages, RefreshVariantStagesFn&& refresh_variant_stages)
 {
    constexpr auto get_order = [] {
       if constexpr (api == Api::D3D12)

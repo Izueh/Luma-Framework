@@ -7,6 +7,7 @@
 
 #include "Settings/SettingsRegistry.hpp"
 
+#include "Game/Game.hpp"
 #include "Hooks/D3D11/D3D11Stages.hpp"
 #include "Hooks/ObjectLifetime.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
@@ -15,6 +16,7 @@
 #include "Utils/Debug.hpp"
 #include "Utils/Hash.hpp"
 #include "Log/Log.hpp"
+#include "Trace/Trace.hpp"
 #if DEVELOPMENT
 #include "Trace/DebugDraw.hpp"
 #include "Trace/FrameCapture.hpp"
@@ -30,7 +32,6 @@ namespace {
 using Context = ID3D11DeviceContext;
 using Context1 = ID3D11DeviceContext1;
 
-// The per stage functions, in ShaderStage order
 struct StageFunctions
 {
    void (STDMETHODCALLTYPE Context::*get_resources)(UINT, UINT, ID3D11ShaderResourceView**);
@@ -77,7 +78,6 @@ Range Clamp(Range range, uint32_t slots)
    return range;
 }
 
-// ComPtr arrays as the raw pointers the API takes (a ComPtr is one pointer)
 template <typename T>
 T** AsRaw(std::vector<ComPtr<T>>& items)
 {
@@ -109,7 +109,6 @@ RecordedContextBindings* GetRecord(Context* context)
    return Hooks::Lifetime::GetOrCreateStateCached<RecordedContextBindings>(context);
 }
 
-// The width and height of the view's mip, 0 if it isn't a 2D texture's
 std::pair<UINT, UINT> GetTargetSize(ID3D11RenderTargetView* target)
 {
    ComPtr<ID3D11Resource> resource;
@@ -351,8 +350,8 @@ bool DrawFullscreen(Context* context, const FullscreenPass& pass)
       return false;
    ComPtr<ID3D11Device> device;
    context->GetDevice(&device);
-   const Shaders::D3D11::Live* vertex_shader = Resources::Database::D3D11::GetShader(device.Get(), pass.vertex_shader);
-   const Shaders::D3D11::Live* pixel_shader = Resources::Database::D3D11::GetShader(device.Get(), pass.pixel_shader);
+   const Shaders::D3D11::Live* vertex_shader = Resources::Database::D3D11::GetShader(device.Get(), pass.shaders.vertex_shader);
+   const Shaders::D3D11::Live* pixel_shader = Resources::Database::D3D11::GetShader(device.Get(), pass.shaders.pixel_shader);
    const auto [width, height] = GetTargetSize(pass.target);
    if (!vertex_shader || !pixel_shader || !width)
       return false;
@@ -384,20 +383,13 @@ bool DrawFullscreen(Context* context, const FullscreenPass& pass)
    context->OMSetDepthStencilState(pass.depth, 0);
    Shaders::D3D11::Bind(context, ShaderStage::Vertex, vertex_shader->object.Get());
    Shaders::D3D11::Bind(context, ShaderStage::Pixel, pixel_shader->object.Get());
-   // What Luma's shaders read (its cbuffers), where they declared them
-   Resources::Database::D3D11::BindRequested(context, ShaderStage::Vertex, *vertex_shader->compiled, pass.custom, pass.while_off);
-   Resources::Database::D3D11::BindRequested(context, ShaderStage::Pixel, *pixel_shader->compiled, pass.custom, pass.while_off);
-#if DEVELOPMENT
-   std::optional<Trace::Capture::D3D11::Recording> recording;
-   if (Trace::Capture::IsCapturing())
-      recording = Trace::Capture::D3D11::BeginPass(context, pass.name, ShaderStage::Pixel, pass.pixel_shader);
-#endif
+   Resources::Database::D3D11::BindRequested(context, ShaderStage::Vertex, *vertex_shader->compiled, pass.shaders.custom, pass.while_off);
+   Resources::Database::D3D11::BindRequested(context, ShaderStage::Pixel, *pixel_shader->compiled, pass.shaders.custom, pass.while_off);
    context->Draw(4, 0);
+   Trace::Capture::RecordLumaPass(context, pass.shaders.name, pass.shaders.pixel_shader);
 #if DEVELOPMENT
    if (Trace::DebugDraw::IsActive())
-      Trace::DebugDraw::CaptureLumaPassD3D11(context, pass.name);
-   if (recording)
-      Trace::Capture::D3D11::End(std::move(*recording));
+      Trace::DebugDraw::CaptureLumaPassD3D11(context, pass.shaders.name);
 #endif
    Restore(context, stack);
    return true;
@@ -405,7 +397,7 @@ bool DrawFullscreen(Context* context, const FullscreenPass& pass)
 
 bool Copy(Context* context, ID3D11ShaderResourceView* source, ID3D11RenderTargetView* target, CopyOptions options)
 {
-   return DrawFullscreen(context, {.name = "Luma Copy", .vertex_shader = "Luma_Copy_VS"_h, .pixel_shader = "Luma_Copy_PS"_h, .source = source, .target = target, .while_off = options.while_off, .state_mask = options.state_mask});
+   return DrawFullscreen(context, {.shaders = {.name = "Luma Copy", .vertex_shader = "Luma_Copy_VS"_h, .pixel_shader = "Luma_Copy_PS"_h}, .source = source, .target = target, .while_off = options.while_off, .state_mask = options.state_mask});
 }
 
 bool Scale(Context* context, ID3D11ShaderResourceView* source, ID3D11RenderTargetView* target, CopyOptions options)
@@ -419,8 +411,36 @@ bool Scale(Context* context, ID3D11ShaderResourceView* source, ID3D11RenderTarge
    if (FAILED(device->CreateSamplerState(&desc, &linear_sampler)))
       return false;
    return DrawFullscreen(
-      context, {.name = "Luma Scale", .vertex_shader = "Luma_Scale_VS"_h, .pixel_shader = "Luma_Scale_PS"_h, .source = source, .target = target, .sampler = linear_sampler.Get(), .while_off = options.while_off, .state_mask = options.state_mask});
+      context, {.shaders = {.name = "Luma Scale", .vertex_shader = "Luma_Scale_VS"_h, .pixel_shader = "Luma_Scale_PS"_h}, .source = source, .target = target, .sampler = linear_sampler.Get(), .while_off = options.while_off, .state_mask = options.state_mask});
 }
 } // namespace D3D11
+
+void RunOriginal(const Game::D3D11::Call& call)
+{
+   using Function = Hooks::D3D11::Function;
+   ID3D11DeviceContext* context = call.context;
+   if (const Game::D3D11::DispatchCall* dispatch = call.dispatch)
+   {
+      if (dispatch->arguments)
+         context->DispatchIndirect(dispatch->arguments, dispatch->arguments_offset);
+      else
+         context->Dispatch(dispatch->x, dispatch->y, dispatch->z);
+      return;
+   }
+   const Game::D3D11::DrawCall& draw = *call.draw;
+   switch (draw.function)
+   {
+   case Function::Draw: context->Draw(draw.vertex_or_index_count, draw.start_vertex_or_index); break;
+   case Function::DrawInstanced: context->DrawInstanced(draw.vertex_or_index_count, draw.instance_count, draw.start_vertex_or_index, draw.start_instance); break;
+   case Function::DrawIndexed: context->DrawIndexed(draw.vertex_or_index_count, draw.start_vertex_or_index, draw.base_vertex); break;
+   case Function::DrawIndexedInstanced:
+      context->DrawIndexedInstanced(draw.vertex_or_index_count, draw.instance_count, draw.start_vertex_or_index, draw.base_vertex, draw.start_instance);
+      break;
+   case Function::DrawAuto: context->DrawAuto(); break;
+   case Function::DrawInstancedIndirect: context->DrawInstancedIndirect(draw.arguments, draw.arguments_offset); break;
+   case Function::DrawIndexedInstancedIndirect: context->DrawIndexedInstancedIndirect(draw.arguments, draw.arguments_offset); break;
+   default: ASSERT_ONCE_MSG(false, "Not a draw function"); break;
+   }
+}
 } // namespace Draw
 } // namespace Luma

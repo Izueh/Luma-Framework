@@ -1,6 +1,7 @@
 #include "Trace/D3D11/D3D11Capture.hpp"
 
 #if DEVELOPMENT
+#include "Trace/Trace.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -56,7 +57,6 @@ struct TrackedCopy
    std::vector<std::byte> contents;
 };
 
-// Deferred copies a frame doesn't execute wait for a later one, up to this many
 constexpr size_t MAX_TRACKED_COPIES = 8;
 
 // Never held with another lock
@@ -299,8 +299,7 @@ void GetConstantBuffers(ID3D11DeviceContext* context, ID3D11DeviceContext1* cont
    }
 }
 
-// The constant buffers a stage's shader reads (all bound ones when its reflection didn't tell), copied for their contents on the
-// immediate context. Also includes Luma cbuffers requested by a replaced/patched shader.
+// Only game buffers on the immediate context get staging copies; Luma buffers are described by their requests.
 void AddConstantBuffers(Recording& recording, ID3D11DeviceContext1* context1, ShaderStage stage, const Shaders::Database::Shader* shader,
    const Shaders::CompiledShader* compiled = nullptr)
 {
@@ -551,7 +550,6 @@ void DescribeState(Recording& recording, ShaderStage stage, bool recorded)
    }
 }
 
-// A game call: its shaders from Variants' record, its main stage's state
 Recording BeginGameCall(ID3D11DeviceContext* context, EventType type, Shaders::StageSet stages)
 {
    Recording recording = {.event = {.type = type}, .context = context};
@@ -600,17 +598,12 @@ Recording BeginGameCall(ID3D11DeviceContext* context, EventType type, Shaders::S
 }
 } // namespace
 
-// Event capture
-Recording BeginDraw(ID3D11DeviceContext* context, const Game::D3D11::DrawCall& draw)
+// ---- Event capture ----
+
+namespace {
+void SetDrawArguments(Event& event, const Game::D3D11::DrawCall& draw)
 {
    using Function = Hooks::D3D11::Function;
-   Recording recording = BeginGameCall(context, EventType::Draw, Shaders::GRAPHICS_STAGES);
-   Event& event = recording.event;
-   // In Function's order
-   constexpr std::array<std::string_view, 7> NAMES = {"Draw", "DrawInstanced", "DrawIndexed", "DrawIndexedInstanced", "DrawAuto", "DrawInstancedIndirect",
-      "DrawIndexedInstancedIndirect"};
-   const size_t function = size_t(draw.function) - size_t(Function::Draw);
-   event.name = function < NAMES.size() ? NAMES[function] : "Draw";
    event.vertex_or_index_count = draw.vertex_or_index_count;
    event.instance_count = draw.instance_count;
    event.start_vertex_or_index = draw.start_vertex_or_index;
@@ -618,6 +611,19 @@ Recording BeginDraw(ID3D11DeviceContext* context, const Game::D3D11::DrawCall& d
    event.start_instance = draw.start_instance;
    event.indexed = draw.function == Function::DrawIndexed || draw.function == Function::DrawIndexedInstanced || draw.function == Function::DrawIndexedInstancedIndirect;
    event.indirect = draw.arguments != nullptr;
+}
+} // namespace
+
+Recording BeginDraw(ID3D11DeviceContext* context, const Game::D3D11::DrawCall& draw)
+{
+   using Function = Hooks::D3D11::Function;
+   Recording recording = BeginGameCall(context, EventType::Draw, Shaders::GRAPHICS_STAGES);
+   Event& event = recording.event;
+   constexpr std::array<std::string_view, 7> NAMES = {"Draw", "DrawInstanced", "DrawIndexed", "DrawIndexedInstanced", "DrawAuto", "DrawInstancedIndirect",
+      "DrawIndexedInstancedIndirect"};
+   const size_t function = size_t(draw.function) - size_t(Function::Draw);
+   event.name = function < NAMES.size() ? NAMES[function] : "Draw";
+   SetDrawArguments(event, draw);
    return recording;
 }
 
@@ -741,7 +747,8 @@ void AddSrPass(ID3D11DeviceContext* context, const SrInfo& info, ID3D11Resource*
    Add(std::move(event));
 }
 
-// Cbuffer tracking and shader skipping
+// ---- Cbuffer tracking and shader skipping ----
+
 bool IsSkipped(ID3D11DeviceContext* context, Shaders::StageSet stages)
 {
    const Shaders::Variants::D3D11::BoundShaders* bound = Shaders::Variants::D3D11::GetBoundShaders(context);
@@ -785,7 +792,7 @@ std::optional<Track::Target> TrackCall(ID3D11DeviceContext* context, Shaders::St
    const D3D11_BUFFER_DESC copy_desc = {desc.ByteWidth, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0, 0};
    if (FAILED(copy.device->CreateBuffer(&copy_desc, nullptr, &copy.copy)))
       return std::nullopt;
-   // On a deferred context the copy runs when its command list does (OnFinishCommandList, OnExecuteCommandList)
+   // A deferred copy becomes readable only after its command list executes.
    context->CopyResource(copy.copy.Get(), buffer.Get());
    QueueTrackedCopy(std::move(copy));
    return std::nullopt;
@@ -844,7 +851,8 @@ void MergeCommandList(ID3D11DeviceContext* context, const ID3D11CommandList* com
    }
 }
 
-// Present readbacks
+// ---- Present readbacks ----
+
 void ReadBackTracked()
 {
    // The newest copy whose contents are there, older ones dropped; the others keep waiting for their execution
@@ -873,7 +881,6 @@ void ReadBackTracked()
    D3D11_MAPPED_SUBRESOURCE mapped = {};
    if (FAILED(immediate->Map(copy->copy.Get(), 0, D3D11_MAP_READ, 0, &mapped)))
       return Track::SetReading(std::nullopt, &*target);
-   // The range the shader sees (16 bytes a constant)
    const size_t begin = std::min<size_t>(size_t(copy->first_constant) * 16, desc.ByteWidth);
    const size_t end = copy->constant_count ? std::min<size_t>(begin + size_t(copy->constant_count) * 16, desc.ByteWidth) : desc.ByteWidth;
    const auto* bytes = static_cast<const std::byte*>(mapped.pData);
@@ -903,6 +910,16 @@ void ReadBackConstantBuffers()
    }
 }
 } // namespace D3D11
+
+void RecordLumaPass(ID3D11DeviceContext* context, std::string_view name, uint64_t pixel_shader)
+{
+   if (!IsCapturing())
+      return;
+   D3D11::Recording recording = D3D11::BeginPass(context, name, ShaderStage::Pixel, pixel_shader);
+   recording.event.thread = GetCurrentThreadId();
+   recording.event.deferred = context->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED;
+   D3D11::End(std::move(recording));
+}
 } // namespace Capture
 } // namespace Trace
 } // namespace Luma

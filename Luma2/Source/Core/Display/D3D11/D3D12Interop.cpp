@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <format>
 
+#include "Draw/D3D11/D3D11Draw.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Hooks/ObjectLifetime.hpp"
 #include "Log/Log.hpp"
+#include "Resources/D3D11/D3D11ResourceAllocator.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
 #include "Utils/DXGI/DXGIFormat.hpp"
 #include "Utils/Hash.hpp"
@@ -46,50 +48,47 @@ bool WaitForFence(Context& context, UINT64 value)
    return true;
 }
 
-void DrainRetiredTextures(Context& context)
+constexpr std::array<std::string_view, size_t(TextureSlot::Count)> SLOT_NAMES = {
+   "SR color", "Scene depth", "Scene motion vectors", "SR exposure", "SR reactive", "SR transparency", "SR output", "FG hudless", "FG UI", "FG back buffer"};
+constexpr uint64_t TEST_KEY = "d3d12_interop_test"_h;
+
+uint64_t GetKey(const Context& context, const SharedTexture& texture)
 {
-   if (context.retired_textures.empty() || !context.fence_12)
-      return;
-   const UINT64 completed = context.fence_12->GetCompletedValue();
-   std::erase_if(context.retired_textures, [completed](const RetiredTexture& entry) { return entry.fence_value <= completed; });
+   const size_t slot = size_t(&texture - context.textures.data());
+   return slot < context.textures.size() ? Utils::Hash::Name(std::format("d3d12_interop_{}", slot)) : TEST_KEY;
+}
+
+std::string_view GetName(const Context& context, const SharedTexture& texture)
+{
+   const size_t slot = size_t(&texture - context.textures.data());
+   return slot < SLOT_NAMES.size() ? SLOT_NAMES[slot] : "D3D12 interop test";
+}
+
+Resources::Allocator::D3D11::SharedWith GetSharedWith(const Context& context)
+{
+   return {.device = context.device_12.Get(), .fence = context.fence_12.Get(), .fence_value = context.fence_value};
 }
 
 bool CreateSharedTexture(Context& context, SharedTexture& texture, UINT width, UINT height, DXGI_FORMAT format, bool unordered_access)
 {
-   if (texture.resource_11 || texture.resource_12)
-   {
-      context.retired_textures.push_back({std::move(texture.resource_11), std::move(texture.resource_12), std::move(texture.uav_11), context.fence_value});
-   }
+   using Resources::Allocator::Usage;
+   const std::optional<Resources::Allocator::D3D11::Texture> created = Resources::Allocator::D3D11::Acquire(context.device_11.Get(), GetKey(context, texture),
+      {.name = GetName(context, texture),
+         .width = width,
+         .height = height,
+         .format = format,
+         .usage = Usage::ShaderRead | (unordered_access ? Usage::UnorderedAccess : Usage::None),
+         .sharing = Resources::Allocator::Sharing::D3D12},
+      GetSharedWith(context));
    texture = {};
-   D3D11_TEXTURE2D_DESC desc = {};
-   desc.Width = width;
-   desc.Height = height;
-   desc.MipLevels = 1;
-   desc.ArraySize = 1;
-   desc.Format = format;
-   desc.SampleDesc.Count = 1;
-   desc.Usage = D3D11_USAGE_DEFAULT;
-   desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | (unordered_access ? D3D11_BIND_UNORDERED_ACCESS : 0);
-   desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
-
-   Hooks::Scope::Guard scope;
-   ComPtr<IDXGIResource> dxgi_resource;
-   HANDLE shared_handle = nullptr;
-   HRESULT hr = context.device_11->CreateTexture2D(&desc, nullptr, &texture.resource_11);
-   if (SUCCEEDED(hr))
-      hr = texture.resource_11.As(&dxgi_resource);
-   if (SUCCEEDED(hr))
-      hr = dxgi_resource->GetSharedHandle(&shared_handle);
-   if (SUCCEEDED(hr))
-      hr = context.device_12->OpenSharedHandle(shared_handle, IID_PPV_ARGS(&texture.resource_12));
-   if (SUCCEEDED(hr) && unordered_access)
-      hr = context.device_11->CreateUnorderedAccessView(texture.resource_11.Get(), nullptr, &texture.uav_11);
-   if (FAILED(hr))
+   if (!created || !created->shared || (unordered_access && !created->uav))
    {
-      LogError(context, std::format("Failed to share DX11 texture with DX12 ({}x{}, format {}), hr = {:#010x}", width, height, int(format), uint32_t(hr)));
-      texture = {};
+      LogError(context, std::format("Failed to share DX11 texture with DX12 ({}x{}, format {})", width, height, int(format)));
       return false;
    }
+   texture.resource_11 = created->resource;
+   texture.resource_12 = created->shared;
+   texture.uav_11 = created->uav;
    texture.width = width;
    texture.height = height;
    texture.format = format;
@@ -174,12 +173,13 @@ bool Init(Context& context, ID3D11Device* device, IDXGIAdapter* adapter)
    }
 
    SharedTexture test_texture;
-   if (!CreateSharedTexture(context, test_texture, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, true))
+   const bool shared = CreateSharedTexture(context, test_texture, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, true);
+   Resources::Allocator::D3D11::Release(device, TEST_KEY);
+   if (!shared)
    {
       Deinit(context);
       return false;
    }
-   context.retired_textures.clear();
    context.initialized = true;
    Log::Info("D3D12Interop: initialized");
    return true;
@@ -192,6 +192,12 @@ bool WaitForIdle(Context& context)
 
 void Deinit(Context& context)
 {
+   // Idle by now: the slots' D3D12 sides go with the D3D12 device
+   if (context.device_11)
+   {
+      for (const SharedTexture& texture : context.textures)
+         Resources::Allocator::D3D11::Release(context.device_11.Get(), GetKey(context, texture));
+   }
    if (context.fence_event)
       CloseHandle(context.fence_event);
    context = {};
@@ -204,7 +210,7 @@ bool UpdateSharedTexture(Context& context, SharedTexture& texture, UINT width, U
    return CreateSharedTexture(context, texture, width, height, format, unordered_access);
 }
 
-bool UpdateSharedTextureFrom(Context& context, SharedTexture& texture, ID3D11Resource* source, SharedTextureOptions options)
+bool UpdateSharedTextureFrom(Context& context, SharedTexture& texture, ID3D11Resource* source, bool is_depth, bool unordered_access)
 {
    ComPtr<ID3D11Texture2D> source_texture;
    if (FAILED(source->QueryInterface(IID_PPV_ARGS(&source_texture))))
@@ -215,15 +221,16 @@ bool UpdateSharedTextureFrom(Context& context, SharedTexture& texture, ID3D11Res
    D3D11_TEXTURE2D_DESC source_desc = {};
    source_texture->GetDesc(&source_desc);
    const bool is_srgb = Utils::Format::DXGI::GetEncoding(source_desc.Format) == Utils::Format::DXGI::Encoding::UnormSrgb;
-   if (!options.is_depth && (source_desc.MipLevels != 1 || source_desc.ArraySize != 1 || source_desc.SampleDesc.Count != 1 || is_srgb))
+   if (!is_depth && (source_desc.MipLevels != 1 || source_desc.ArraySize != 1 || source_desc.SampleDesc.Count != 1 || is_srgb))
    {
       LogError(context, std::format("Unsupported texture (mips {}, array {}, samples {}, format {})", source_desc.MipLevels, source_desc.ArraySize, source_desc.SampleDesc.Count, int(source_desc.Format)));
       return false;
    }
-   const DXGI_FORMAT format = options.is_depth ? DXGI_FORMAT_R32_FLOAT : Utils::Format::DXGI::GetDefaultTyped(source_desc.Format);
-   return UpdateSharedTexture(context, texture, source_desc.Width, source_desc.Height, format, options.unordered_access);
+   const DXGI_FORMAT format = is_depth ? DXGI_FORMAT_R32_FLOAT : Utils::Format::DXGI::GetDefaultTyped(source_desc.Format);
+   return UpdateSharedTexture(context, texture, source_desc.Width, source_desc.Height, format, unordered_access);
 }
 
+namespace {
 bool CopyDepth(Context& context, SharedTexture& texture, ID3D11DeviceContext* device_context, ID3D11Resource* source)
 {
    const Shaders::D3D11::Live* live_cs = Resources::Database::D3D11::GetShader(context.device_11.Get(), COPY_DEPTH_CS_HASH);
@@ -253,6 +260,13 @@ bool CopyDepth(Context& context, SharedTexture& texture, ID3D11DeviceContext* de
       }
    }
 
+   // This copy also runs before SR saves its state, or with SR disabled for FG.
+   Luma::Draw::D3D11::StateStack saved{.mask = {.shaders = Shaders::COMPUTE_STAGES,
+                                          .shader_resources = Shaders::COMPUTE_STAGES,
+                                          .shader_resource_slots = {0, 1},
+                                          .unordered_access = {ShaderStage::Pixel, ShaderStage::Compute},
+                                          .targets = true}};
+   Luma::Draw::D3D11::Save(device_context, saved);
    device_context->OMSetRenderTargets(0, nullptr, nullptr);
    ID3D11ShaderResourceView* const depth_srv = context.depth_source_srv.Get();
    ID3D11UnorderedAccessView* const depth_uav = texture.uav_11.Get();
@@ -260,13 +274,53 @@ bool CopyDepth(Context& context, SharedTexture& texture, ID3D11DeviceContext* de
    device_context->CSSetShaderResources(0, 1, &depth_srv);
    device_context->CSSetUnorderedAccessViews(0, 1, &depth_uav, nullptr);
    device_context->Dispatch((texture.width + 7) / 8, (texture.height + 7) / 8, 1);
+   // Release our views before restoring outputs that may alias the depth input.
+   ID3D11ShaderResourceView* const no_srv = nullptr;
+   ID3D11UnorderedAccessView* const no_uav = nullptr;
+   device_context->CSSetShaderResources(0, 1, &no_srv);
+   device_context->CSSetUnorderedAccessViews(0, 1, &no_uav, nullptr);
+   Luma::Draw::D3D11::Restore(device_context, saved);
    return true;
+}
+} // namespace
+
+bool CopyInput(Context& context, TextureSlot slot, ID3D11DeviceContext* device_context, ID3D11Resource* source)
+{
+   if (!source || !device_context || slot >= TextureSlot::Output)
+      return false;
+   const size_t index = size_t(slot);
+   const bool scene_input = slot == TextureSlot::Depth || slot == TextureSlot::MotionVectors;
+   if (scene_input && context.copied_from[index] == source)
+      return true;
+   const bool is_depth = slot == TextureSlot::Depth;
+   SharedTexture& target = context.textures[index];
+   if (!UpdateSharedTextureFrom(context, target, source, is_depth, is_depth))
+      return false;
+   if (is_depth)
+   {
+      if (!CopyDepth(context, target, device_context, source))
+         return false;
+   }
+   else
+   {
+      Hooks::Scope::Guard scope;
+      device_context->CopyResource(target.resource_11.Get(), source);
+   }
+   if (scene_input)
+      context.copied_from[index] = source;
+   return true;
+}
+
+void NewFrame(ID3D11Device* device)
+{
+   if (Context* context = Find(device))
+      context->copied_from = {};
 }
 
 ID3D12GraphicsCommandList* BeginCommandList(Context& context, ID3D11DeviceContext* device_context)
 {
    Hooks::Scope::Guard scope;
-   DrainRetiredTextures(context);
+   Resources::Allocator::D3D11::ReleaseRetired(context.device_11.Get());
 
    ComPtr<ID3D11DeviceContext4> device_context_4;
    HRESULT hr = device_context->QueryInterface(IID_PPV_ARGS(&device_context_4));
@@ -364,9 +418,7 @@ Context* GetOrCreate(ID3D11Device* device)
 {
    if (!device)
       return nullptr;
-   if (Context* existing = Hooks::Lifetime::GetState<Context>(device))
-      return existing;
-   return Hooks::Lifetime::SetState<Context>(device);
+   return Hooks::Lifetime::GetOrCreateState<Context>(device, [] { return new Context(); });
 }
 
 Context* Find(ID3D11Device* device)

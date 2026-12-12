@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "Settings/Settings.hpp"
 #include "Utils/Debug.hpp"
 #include "Log/Log.hpp"
 
@@ -36,8 +37,7 @@ struct StringHash
    size_t operator()(std::string_view text) const { return std::hash<std::string_view>{}(text); }
 };
 
-// The startup index is immutable once launch values are recorded. Keep later registrations in a separate index so reads of
-// startup settings still take no lock. Entries stay at fixed addresses in the deque.
+// The startup index is immutable once launch values are recorded: later registrations go in a separate index so startup settings are still read without a lock. Entries stay at fixed addresses in the deque.
 using EntryIndex = std::unordered_map<std::string, Entry*, StringHash, std::equal_to<>>;
 std::deque<Entry> entries;
 EntryIndex startup_entries;
@@ -113,7 +113,7 @@ void Store(Entry& entry, const Value& value)
    }
    const uint32_t bits = ToBits(value);
    entry.bits.store(bits, std::memory_order_release);
-   if (entry.setting.key == "Luma.Enabled")
+   if (entry.setting.key == Core::ENABLED.key)
       luma_enabled.store(bits != 0, std::memory_order_relaxed);
 }
 
@@ -130,7 +130,6 @@ float ToFloat(const Value& value)
    return 0.f;
 }
 
-// What a change does besides storing the value
 void ApplySource(const Setting& setting, const Value& value)
 {
    if (const Sources::Binding* binding = std::get_if<Sources::Binding>(&setting.source))
@@ -305,7 +304,7 @@ bool Set(std::string_view key, const Value& value)
       return false;
    // 0 for PeakWhite is the config sentinel for the display's default peak luminance
    const float* float_value = std::get_if<float>(&value);
-   const Value effective_value = (key == "Luma.Display.PeakWhite" && float_value && *float_value <= 0.f) ? entry->setting.default_value : value;
+   const Value effective_value = (key == Core::PEAK_WHITE.key && float_value && *float_value <= 0.f) ? entry->setting.default_value : value;
    const Value clamped_value = Clamp(entry->setting, effective_value);
    if (clamped_value == Load(*entry))
       return true;

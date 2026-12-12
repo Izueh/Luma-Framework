@@ -1,4 +1,5 @@
 #include "Trace/DebugDraw.hpp"
+#include "Draw/Draw.hpp"
 #include "Trace/DebugDrawInternal.hpp"
 
 #if DEVELOPMENT
@@ -25,11 +26,11 @@ namespace Luma {
 namespace Trace {
 namespace DebugDraw {
 namespace {
-using Detail::DIM_BIT_2D;
-using Detail::DIM_BIT_3D;
-using Detail::DIM_BIT_ARRAY;
-using Detail::DIM_BIT_MS;
-using Detail::Slot;
+using Internal::DIM_BIT_2D;
+using Internal::DIM_BIT_3D;
+using Internal::DIM_BIT_ARRAY;
+using Internal::DIM_BIT_MS;
+using Internal::Slot;
 
 struct D3D12Snapshot
 {
@@ -73,12 +74,12 @@ void UpdateSnapshotInfoLocked(const std::shared_ptr<D3D12Snapshot>& snapshot)
 {
    if (!snapshot || !snapshot->texture)
    {
-      Detail::snapshot_info.valid = false;
+      Internal::snapshot_info.valid = false;
       return;
    }
-   Detail::snapshot_info.valid = true;
-   Detail::snapshot_info.format = snapshot->srv_format;
-   Detail::snapshot_info.size = {uint32_t(snapshot->desc.Width), snapshot->desc.Height, snapshot->desc.DepthOrArraySize, snapshot->desc.MipLevels};
+   Internal::snapshot_info.valid = true;
+   Internal::snapshot_info.format = snapshot->srv_format;
+   Internal::snapshot_info.size = {uint32_t(snapshot->desc.Width), snapshot->desc.Height, snapshot->desc.DepthOrArraySize, snapshot->desc.MipLevels};
 }
 
 bool IsCompatibleSrvFormat(DXGI_FORMAT resource_format, DXGI_FORMAT srv_format)
@@ -95,7 +96,7 @@ bool IsCompatibleSrvFormat(DXGI_FORMAT resource_format, DXGI_FORMAT srv_format)
    // Partially-typeless depth/stencil SRV formats (e.g. R24_UNORM_X8_TYPELESS / X24_TYPELESS_G8_UINT on R24G8_TYPELESS / D24_UNORM_S8_UINT)
    if (Utils::Format::DXGI::IsDepthStencil(resource_format))
       return srv_format == Utils::Format::DXGI::GetDepthReadFormat(resource_format, false) ||
-             srv_format == Utils::Format::DXGI::GetDepthReadFormat(resource_format, true);
+         srv_format == Utils::Format::DXGI::GetDepthReadFormat(resource_format, true);
    return false;
 }
 
@@ -106,7 +107,7 @@ constexpr D3D12_RESOURCE_STATES GRAPHICS_ONLY_STATES = D3D12_RESOURCE_STATE_VERT
 // Snapshots `resource` into `snapshot` on `list`.
 // Resting state is D3D12_RESOURCE_STATE_COMMON so both Direct and Compute command lists can legally transition COMMON <-> COPY_DEST
 // without touching PIXEL_SHADER_RESOURCE (which is illegal on async Compute lists). BindD3D12 on the Direct queue implicitly promotes COMMON -> PSR.
-bool RecordSnapshot(D3D12Snapshot& snapshot, ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource, D3D12_RESOURCE_STATES current_state,
+bool RecordSnapshot(std::shared_ptr<D3D12Snapshot>& holder, ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource, D3D12_RESOURCE_STATES current_state,
    DXGI_FORMAT view_format, bool stencil)
 {
    if (!command_list || !resource)
@@ -121,9 +122,9 @@ bool RecordSnapshot(D3D12Snapshot& snapshot, ID3D12GraphicsCommandList* command_
       return false;
 
    DXGI_FORMAT fallback_forced = DXGI_FORMAT_UNKNOWN;
-   const DXGI_FORMAT fallback_srv_format = Detail::GetReadableSrvFormat(desc.Format, stencil, &fallback_forced);
+   const DXGI_FORMAT fallback_srv_format = Internal::GetReadableSrvFormat(desc.Format, stencil, &fallback_forced);
    DXGI_FORMAT preferred_forced = DXGI_FORMAT_UNKNOWN;
-   DXGI_FORMAT preferred = view_format != DXGI_FORMAT_UNKNOWN ? Detail::GetReadableSrvFormat(view_format, stencil, &preferred_forced) : fallback_srv_format;
+   DXGI_FORMAT preferred = view_format != DXGI_FORMAT_UNKNOWN ? Internal::GetReadableSrvFormat(view_format, stencil, &preferred_forced) : fallback_srv_format;
    // Guard against upgraded mirrors whose resource format (e.g. R16G16B16A16_FLOAT) differs from the game's original view format (e.g. R11G11B10_FLOAT)
    if (!IsCompatibleSrvFormat(desc.Format, preferred))
    {
@@ -140,10 +141,16 @@ bool RecordSnapshot(D3D12Snapshot& snapshot, ID3D12GraphicsCommandList* command_
       return false;
 
    Hooks::Scope::Guard scope;
-   const bool needs_new = !snapshot.texture || snapshot.device != device.Get() || snapshot.desc.Dimension != desc.Dimension ||
-      snapshot.desc.Width != desc.Width || snapshot.desc.Height != desc.Height || snapshot.desc.DepthOrArraySize != desc.DepthOrArraySize ||
-      snapshot.desc.MipLevels != desc.MipLevels || snapshot.desc.SampleDesc.Count != desc.SampleDesc.Count || snapshot.desc.Format != desc.Format ||
-      snapshot.srv_format != srv_format;
+   if (!holder)
+      holder = std::make_shared<D3D12Snapshot>();
+   const bool needs_new = !holder->texture || holder->device != device.Get() || holder->desc.Dimension != desc.Dimension ||
+      holder->desc.Width != desc.Width || holder->desc.Height != desc.Height || holder->desc.DepthOrArraySize != desc.DepthOrArraySize ||
+      holder->desc.MipLevels != desc.MipLevels || holder->desc.SampleDesc.Count != desc.SampleDesc.Count || holder->desc.Format != desc.Format ||
+      holder->srv_format != srv_format;
+   // The presenting thread may show this snapshot (BindD3D12): one it shares is replaced, not changed
+   if (needs_new && holder.use_count() > 1)
+      holder = std::make_shared<D3D12Snapshot>();
+   D3D12Snapshot& snapshot = *holder;
    if (needs_new)
    {
       D3D12_RESOURCE_DESC copy_desc = desc;
@@ -205,7 +212,7 @@ void RecordAddressSnapshot(ID3D12GraphicsCommandList* command_list, ID3D12Resour
    ListDebugDrawState* state = Hooks::Lifetime::GetOrCreateStateCached<ListDebugDrawState>(command_list);
    if (!state)
       return;
-   const uint64_t generation = Detail::target_generation.load(std::memory_order_acquire);
+   const uint64_t generation = Internal::target_generation.load(std::memory_order_acquire);
    std::scoped_lock lock(state->mutex);
    if (state->generation != generation)
    {
@@ -216,9 +223,7 @@ void RecordAddressSnapshot(ID3D12GraphicsCommandList* command_list, ID3D12Resour
       state->candidate.reset();
       state->address_snapshot.reset();
    }
-   if (!state->address_snapshot)
-      state->address_snapshot = std::make_shared<D3D12Snapshot>();
-   state->has_address_snapshot = RecordSnapshot(*state->address_snapshot, command_list, resource, current_state, view_format, false);
+   state->has_address_snapshot = RecordSnapshot(state->address_snapshot, command_list, resource, current_state, view_format, false);
 }
 
 void RecordPassCandidate(ID3D12GraphicsCommandList* command_list, const PassTarget& target, ID3D12Resource* resource, D3D12_RESOURCE_STATES current_state,
@@ -227,7 +232,7 @@ void RecordPassCandidate(ID3D12GraphicsCommandList* command_list, const PassTarg
    ListDebugDrawState* state = Hooks::Lifetime::GetOrCreateStateCached<ListDebugDrawState>(command_list);
    if (!state)
       return;
-   const uint64_t generation = Detail::target_generation.load(std::memory_order_acquire);
+   const uint64_t generation = Internal::target_generation.load(std::memory_order_acquire);
    std::scoped_lock lock(state->mutex);
    if (state->generation != generation)
    {
@@ -239,13 +244,11 @@ void RecordPassCandidate(ID3D12GraphicsCommandList* command_list, const PassTarg
       state->address_snapshot.reset();
    }
    const int32_t local_index = state->match_count++;
-   const int32_t wanted_offset = Detail::expected_local_offset.load(std::memory_order_relaxed);
+   const int32_t wanted_offset = Internal::expected_local_offset.load(std::memory_order_relaxed);
    // At most 1 snapshot texture per matching command list: overwrite on every match for "last" (-1), or capture at the learned local offset
    if (target.instance < 0 || local_index == wanted_offset)
    {
-      if (!state->candidate)
-         state->candidate = std::make_shared<D3D12Snapshot>();
-      if (RecordSnapshot(*state->candidate, command_list, resource, current_state, view_format, stencil))
+      if (RecordSnapshot(state->candidate, command_list, resource, current_state, view_format, stencil))
          state->captured_local_index = local_index;
    }
 }
@@ -263,7 +266,7 @@ void TryCaptureAddressOnCallD3D12(const Game::D3D12::Call& call, Shaders::StageS
          {
             if (!handled)
             {
-               Game::RunOriginal(call);
+               Draw::RunOriginal(call);
                handled = true;
             }
             ID3D12Resource* res = view->resource;
@@ -278,7 +281,7 @@ void TryCaptureAddressOnCallD3D12(const Game::D3D12::Call& call, Shaders::StageS
       {
          if (!handled)
          {
-            Game::RunOriginal(call);
+            Draw::RunOriginal(call);
             handled = true;
          }
          ID3D12Resource* res = dsv->resource;
@@ -296,7 +299,7 @@ void TryCaptureAddressOnCallD3D12(const Game::D3D12::Call& call, Shaders::StageS
       {
          if (!handled)
          {
-            Game::RunOriginal(call);
+            Draw::RunOriginal(call);
             handled = true;
          }
          ID3D12Resource* res = uav->resource;
@@ -328,17 +331,18 @@ void TryCaptureAddressOnCallD3D12(const Game::D3D12::Call& call, Shaders::StageS
 }
 } // namespace
 
-namespace Detail {
+namespace Internal {
 void ClearD3D12StateLocked()
 {
    active_snapshot.reset();
 }
-} // namespace Detail
+} // namespace Internal
 
-// D3D12 capture, command-list tracking, and bind
+// ---- D3D12 capture, command-list tracking, and bind ----
+
 void CaptureD3D12(ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource, D3D12_RESOURCE_STATES current_state)
 {
-   const uintptr_t address = Detail::target_address.load(std::memory_order_acquire);
+   const uintptr_t address = Internal::target_address.load(std::memory_order_acquire);
    if (!command_list || !MatchesD3D12Target(resource, address))
       return;
    if (ID3D12Resource* mirror = Resources::Mirrors::FindMirror(resource))
@@ -350,9 +354,9 @@ bool CaptureCallD3D12(const Game::D3D12::Call& call, Shaders::StageSet stages, b
 {
    if (!IsActive() || !call.command_list)
       return handled;
-   if (!Detail::pass_active.load(std::memory_order_acquire))
+   if (!Internal::pass_active.load(std::memory_order_acquire))
    {
-      const uintptr_t address = Detail::target_address.load(std::memory_order_acquire);
+      const uintptr_t address = Internal::target_address.load(std::memory_order_acquire);
       if (address)
          TryCaptureAddressOnCallD3D12(call, stages, handled, address);
       return handled;
@@ -361,9 +365,9 @@ bool CaptureCallD3D12(const Game::D3D12::Call& call, Shaders::StageSet stages, b
    std::optional<PassTarget> target;
    Options options;
    {
-      std::scoped_lock lock(Detail::mutex);
-      target = Detail::pass_target;
-      options = Detail::current_options;
+      std::scoped_lock lock(Internal::mutex);
+      target = Internal::pass_target;
+      options = Internal::current_options;
    }
    if (!target || !target->luma_pass.empty() || !stages.Has(target->stage))
       return handled;
@@ -373,7 +377,7 @@ bool CaptureCallD3D12(const Game::D3D12::Call& call, Shaders::StageSet stages, b
    const uint64_t pipeline_hash = bound.tracked ? bound.tracked->pipeline_hash : 0;
    const uint32_t shader_hash = shader ? shader->hash : 0;
    const uintptr_t native_object = reinterpret_cast<uintptr_t>(bound.game);
-   if (!Detail::MatchesPassIdentity(*target, options, pipeline_hash, shader_hash, native_object, GetCurrentThreadId()))
+   if (!Internal::MatchesPassIdentity(*target, options, pipeline_hash, shader_hash, native_object, GetCurrentThreadId()))
       return handled;
 
    Readback::ViewKind kind = Readback::ViewKind::RenderTarget;
@@ -408,7 +412,7 @@ bool CaptureCallD3D12(const Game::D3D12::Call& call, Shaders::StageSet stages, b
    // For output views (RTV/UAV/DSV), run the draw first so we snapshot what this call wrote
    if (!handled && target->mode != ViewMode::ShaderResource)
    {
-      Game::RunOriginal(call);
+      Draw::RunOriginal(call);
       handled = true;
    }
 
@@ -435,7 +439,7 @@ void ResetCommandListD3D12(ID3D12GraphicsCommandList* command_list)
       std::scoped_lock lock(state->mutex);
       // Keep the allocated snapshot texture cached for reuse across frames; only reset per-recording counters.
       // If DebugDraw is no longer active (or generation changed), release the cached texture so VRAM is reclaimed.
-      const uint64_t generation = Detail::target_generation.load(std::memory_order_acquire);
+      const uint64_t generation = Internal::target_generation.load(std::memory_order_acquire);
       if (!IsActive() || state->generation != generation)
       {
          state->candidate.reset();
@@ -451,7 +455,7 @@ void ExecuteCommandListsD3D12(ID3D12CommandQueue*, UINT count, ID3D12CommandList
 {
    if (!IsActive() || !command_lists || count == 0)
       return;
-   const uint64_t generation = Detail::target_generation.load(std::memory_order_acquire);
+   const uint64_t generation = Internal::target_generation.load(std::memory_order_acquire);
    for (UINT i = 0; i < count; i++)
    {
       ComPtr<ID3D12GraphicsCommandList> command_list;
@@ -479,37 +483,37 @@ void ExecuteCommandListsD3D12(ID3D12CommandQueue*, UINT count, ID3D12CommandList
 
       if (addr_snap && addr_snap->texture)
       {
-         std::scoped_lock lock(Detail::mutex);
+         std::scoped_lock lock(Internal::mutex);
          active_snapshot = std::move(addr_snap);
          UpdateSnapshotInfoLocked(active_snapshot);
-         Detail::captured_this_frame = true;
+         Internal::captured_this_frame = true;
       }
       if (match_count > 0)
       {
-         std::scoped_lock lock(Detail::mutex);
-         if (!Detail::pass_target)
+         std::scoped_lock lock(Internal::mutex);
+         if (!Internal::pass_target)
             continue;
-         const int32_t target_instance = Detail::pass_target->instance;
-         const int32_t start = Detail::frame_instance_counter.fetch_add(match_count, std::memory_order_relaxed);
+         const int32_t target_instance = Internal::pass_target->instance;
+         const int32_t start = Internal::frame_instance_counter.fetch_add(match_count, std::memory_order_relaxed);
          if (target_instance < 0)
          {
             if (candidate && candidate->texture)
             {
                active_snapshot = std::move(candidate);
                UpdateSnapshotInfoLocked(active_snapshot);
-               Detail::captured_this_frame = true;
+               Internal::captured_this_frame = true;
             }
          }
          else if (target_instance >= start && target_instance < start + match_count)
          {
             const int32_t needed_offset = target_instance - start;
             // Self-corrects in 1 frame if parallel list counts shift, keeping VRAM to 1 texture per matching list
-            Detail::expected_local_offset.store(needed_offset, std::memory_order_relaxed);
+            Internal::expected_local_offset.store(needed_offset, std::memory_order_relaxed);
             if (captured_local_index == needed_offset && candidate && candidate->texture)
             {
                active_snapshot = std::move(candidate);
                UpdateSnapshotInfoLocked(active_snapshot);
-               Detail::captured_this_frame = true;
+               Internal::captured_this_frame = true;
             }
          }
       }
@@ -522,7 +526,7 @@ void CaptureSrPassD3D12(ID3D12GraphicsCommandList* command_list, std::string_vie
    if (!IsActive() || !command_list)
       return;
    const std::array<ID3D12Resource*, 6> inputs = {color, depth, motion_vectors, exposure, reactive, transparency};
-   if (Detail::pass_active.load(std::memory_order_acquire))
+   if (Internal::pass_active.load(std::memory_order_acquire))
    {
       const std::optional<PassTarget> target = GetPassTarget();
       if (!target || target->luma_pass.empty() || target->luma_pass != pass_name)
@@ -533,7 +537,7 @@ void CaptureSrPassD3D12(ID3D12GraphicsCommandList* command_list, std::string_vie
          RecordPassCandidate(command_list, *target, inputs[target->slot], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, DXGI_FORMAT_UNKNOWN, false);
       return;
    }
-   const uintptr_t address = Detail::target_address.load(std::memory_order_acquire);
+   const uintptr_t address = Internal::target_address.load(std::memory_order_acquire);
    if (!address)
       return;
    if (MatchesD3D12Target(output, address))
@@ -555,8 +559,8 @@ bool BindD3D12(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE table_start, ui
 {
    if (!IsActive() || !device)
       return false;
-   std::scoped_lock lock(Detail::mutex);
-   if (!active_snapshot || !active_snapshot->texture || active_snapshot->device != device || !Detail::HasFreshSnapshotLocked())
+   std::scoped_lock lock(Internal::mutex);
+   if (!active_snapshot || !active_snapshot->texture || active_snapshot->device != device || !Internal::HasFreshSnapshotLocked())
       return false;
    D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {.Format = active_snapshot->srv_format, .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
    switch (active_snapshot->slot)
@@ -591,7 +595,7 @@ bool BindD3D12(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE table_start, ui
    }
    const D3D12_CPU_DESCRIPTOR_HANDLE handle = {table_start.ptr + SIZE_T(active_snapshot->slot) * view_increment};
    device->CreateShaderResourceView(active_snapshot->texture.Get(), &srv_desc, handle);
-   const Options effective = ResolveBindOptions(Detail::current_options, active_snapshot->srv_format);
+   const Options effective = ResolveBindOptions(Internal::current_options, active_snapshot->srv_format);
    custom_data_2 = PackFlags(effective, active_snapshot->dim_bits);
    custom_data_3 = float(std::max(effective.mip_level, 0));
    return true;
@@ -599,13 +603,13 @@ bool BindD3D12(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE table_start, ui
 
 void ReleaseD3D12(const ID3D12Device* device)
 {
-   std::scoped_lock lock(Detail::mutex);
+   std::scoped_lock lock(Internal::mutex);
    if (active_snapshot && active_snapshot->device == device)
    {
       active_snapshot.reset();
-      Detail::snapshot_info = {};
-      Detail::captured_this_frame = false;
-      Detail::captured_prev_frame = false;
+      Internal::snapshot_info = {};
+      Internal::captured_this_frame = false;
+      Internal::captured_prev_frame = false;
    }
 }
 } // namespace DebugDraw

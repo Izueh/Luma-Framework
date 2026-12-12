@@ -238,6 +238,18 @@ struct ResourcePoolInfo
    float worst_drain_ms = 0.f;
 };
 
+// Luma's own textures (Resources::Allocator): kept ones by key, and the pool of temporaries
+struct ResourceAllocatorInfo
+{
+   uint32_t textures = 0;
+   uint64_t mb = 0;
+   uint32_t transient_textures = 0;
+   uint64_t transient_mb = 0;
+   uint64_t created = 0;
+   uint64_t transient_hits = 0;
+   uint64_t transient_misses = 0;
+};
+
 struct D3D12Info
 {
    uint32_t pipelines = 0;
@@ -355,8 +367,8 @@ struct PropertyEntry
 {
    std::string name;
    std::string expected; // Optional target value (empty for plain key-value properties)
-   std::string value;    // Current live value
-   std::string status;   // Optional status ("ok", "drifted", "unreadable", etc.)
+   std::string value; // Current live value
+   std::string status; // Optional status ("ok", "drifted", "unreadable", etc.)
 };
 
 struct PropertyGroup
@@ -391,6 +403,7 @@ struct Status
    PatchesInfo patches;
    ResourcesInfo resources;
    ResourcePoolInfo resource_pool;
+   ResourceAllocatorInfo resource_allocator;
    SrInfo sr;
    FgInfo fg;
    FramePacingInfo frame_pacing;
@@ -424,12 +437,12 @@ void SetSwapchain(SwapchainInfo info);
 void RemoveSwapchain(const void* swapchain);
 void RecordPresent();
 
-using PropertyProvider = std::vector<PropertyEntry>(*)();
+using PropertyProvider = std::vector<PropertyEntry> (*)();
 void RegisterPropertyProvider(std::string_view group_name, PropertyProvider provider);
 
 // Lightweight overlay summary (safe to call every frame in all build configurations)
 OverlaySummary GetOverlaySummary();
-Status GetStatus();
+Status GetStatus(bool overlay_open);
 std::string DescribeRootSignatures();
 } // namespace Trace
 } // namespace Luma

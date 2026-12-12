@@ -122,7 +122,8 @@ bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D11Device
    if (err != FFX_OK)
    {
       std::free(scratch);
-      Log::Error("SR: D3D11 FSR 3 ffxGetInterfaceDX11 failed ({})", int(err));
+      if (state.logged_errors++ < 10)
+         Log::Error("SR: D3D11 FSR 3 ffxGetInterfaceDX11 failed ({})", int(err));
       return false;
    }
 
@@ -147,7 +148,8 @@ bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D11Device
    if (err != FFX_OK)
    {
       std::free(scratch);
-      Log::Error("SR: D3D11 FSR 3 ffxFsr3ContextCreate failed ({})", int(err));
+      if (state.logged_errors++ < 10)
+         Log::Error("SR: D3D11 FSR 3 ffxFsr3ContextCreate failed ({})", int(err));
       return false;
    }
    state.scratch_buffer = scratch;

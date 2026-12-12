@@ -1,4 +1,3 @@
-#include "Game/Game.hpp"
 #include "Luma.hpp"
 
 #include <array>
@@ -7,7 +6,7 @@
 using namespace Luma;
 
 namespace {
-using Game::cb_luma_global_settings;
+using Resources::LumaCBuffers::cb_luma_global_settings;
 using Settings::EnumIndex;
 using Settings::Range;
 using Settings::Setting;
@@ -192,19 +191,19 @@ void Luma::Game::Init()
       .credits = CREDITS,
    });
 
-   Shaders::SetDebugName("Final", SHADER_HASHES_FINAL);
-   Shaders::SetDebugName("Final (SDR)", SHADER_HASHES_FINAL_SDR);
-   Shaders::SetDebugName("Scene Copy", SHADER_HASHES_SCENE_COPY);
-   Shaders::SetDebugName("TAA", SHADER_HASHES_TAA);
-   Shaders::SetDebugName("Glow", SHADER_HASHES_GLOW);
-   Shaders::SetDebugName("Godray Source", SHADER_HASHES_GODRAY_SOURCE);
-   Shaders::SetDebugName("Godray", SHADER_HASHES_GODRAY);
-   Shaders::SetDebugName("Sky", SHADER_HASHES_SKY);
-   Shaders::SetDebugName("AutoExposure Luma", SHADER_HASHES_AUTO_EXPOSURE_LUMA);
+   Shaders::Database::SetDebugName("Final", SHADER_HASHES_FINAL);
+   Shaders::Database::SetDebugName("Final (SDR)", SHADER_HASHES_FINAL_SDR);
+   Shaders::Database::SetDebugName("Scene Copy", SHADER_HASHES_SCENE_COPY);
+   Shaders::Database::SetDebugName("TAA", SHADER_HASHES_TAA);
+   Shaders::Database::SetDebugName("Glow", SHADER_HASHES_GLOW);
+   Shaders::Database::SetDebugName("Godray Source", SHADER_HASHES_GODRAY_SOURCE);
+   Shaders::Database::SetDebugName("Godray", SHADER_HASHES_GODRAY);
+   Shaders::Database::SetDebugName("Sky", SHADER_HASHES_SKY);
+   Shaders::Database::SetDebugName("AutoExposure Luma", SHADER_HASHES_AUTO_EXPOSURE_LUMA);
 
    Settings::Register(SETTINGS);
 
-   // Final (SDR) outputs linear RGB (1.0 = GamePaperWhiteNits); Luma Display Composition handles paper white scaling and
+   // Final (SDR) outputs linear RGB (one = GamePaperWhiteNits); Luma Display Composition handles paper white scaling and
    // HDR10 / scRGB / SDR-on-HDR / SDR swapchain encoding.
    SetOptions({
       .cbuffers = {.settings_slot = 13, .data_slot = 12},
@@ -217,7 +216,7 @@ void Luma::Game::Init()
          .ui_draw_type = 1,
       },
       // Vanilla passes tonemapped/clipped SDR to native DLSS with HDR=off; with Luma's patches the input is linear HDR
-      .middleware = {
+      .compatibility = {
          .sr = {.force_hdr = true},
       },
       .supported_apis = {Api::D3D11},
@@ -225,7 +224,7 @@ void Luma::Game::Init()
 
    // The TAA's history is an 8 bit copy of its output (0xA22BF9AA into R8G8B8A8), which clips the highlights the patched TAA keeps, so
    // the game's render targets are mirrored in 16 bit float
-   Resources::SetUpgrades({
+   Resources::Upgrade::SetRules({
       .formats = {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_B8G8R8A8_UNORM,
          DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, DXGI_FORMAT_B8G8R8A8_TYPELESS, DXGI_FORMAT_B8G8R8X8_UNORM, DXGI_FORMAT_B8G8R8X8_UNORM_SRGB,
          DXGI_FORMAT_B8G8R8X8_TYPELESS, DXGI_FORMAT_R11G11B10_FLOAT},

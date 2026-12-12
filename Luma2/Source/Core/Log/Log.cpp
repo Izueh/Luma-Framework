@@ -1,4 +1,5 @@
 #include "Log/Log.hpp"
+#include "Log/LogFile.hpp"
 
 #include <cstdio>
 #include <mutex>

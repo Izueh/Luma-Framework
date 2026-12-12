@@ -3,29 +3,11 @@
 #include <cstdint>
 
 #include "Hooks/HookFunctions.hpp"
+#include "Resources/Resources.hpp"
 
 namespace Luma {
 namespace Resources {
 namespace Pool {
-// Opt-in resource pooling and deferred destruction (fixed in Game::Init).
-struct Options
-{
-   bool enabled = false;
-   bool pool_upload_buffers = true;
-   bool pool_readback_buffers = true;
-   bool pool_default_buffers = false;
-   bool pool_streaming_textures = false;
-   bool throttle_releases = true;
-   bool persistent_map = true;
-   // 0 = no hard cap; governed by idle_evict_frames and DXGI/system memory pressure instead.
-   uint32_t max_upload_pool_mb = 0;
-   uint32_t max_readback_pool_mb = 0;
-   uint32_t max_default_pool_mb = 0;
-   uint32_t max_texture_pool_mb = 0;
-   uint32_t idle_evict_frames = 1800;
-   float release_budget_ms = 1.5f;
-};
-
 struct Stats
 {
    bool enabled = false;

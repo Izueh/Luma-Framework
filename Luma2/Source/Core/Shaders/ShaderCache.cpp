@@ -38,7 +38,7 @@ uint64_t Hash(std::string_view text, uint64_t hash)
 
 std::filesystem::path GetDirectory()
 {
-   return System::Paths::GetCache() / L"Shaders";
+   return System::Paths::GetShaderCache();
 }
 
 std::optional<std::string> Read(const std::filesystem::path& path)
@@ -110,7 +110,10 @@ uint64_t GetPatchKey(uint32_t hash, std::string_view patch)
 
 std::optional<Bytecode> ReadShader(uint64_t key)
 {
-   const std::optional<std::string> data = Read(GetShaderPath(key));
+   const auto path = GetShaderPath(key);
+   auto data = Read(path);
+   if (!data)
+      data = Read(System::Paths::GetCache() / L"Shaders" / path.filename());
    if (!data || data->empty())
       return std::nullopt;
    return Bytecode(data->begin(), data->end());
@@ -132,15 +135,18 @@ std::unordered_map<uint32_t, std::string>& GetReflectionsLocked()
    if (reflections)
       return *reflections;
    reflections.emplace();
-   std::error_code error;
-   for (const auto& entry : std::filesystem::directory_iterator(GetDirectory() / L"Reflection", error))
+   for (const auto& directory : {GetDirectory(), System::Paths::GetCache() / L"Shaders"})
    {
-      const std::wstring name = entry.path().filename().wstring();
-      uint32_t hash = 0;
-      if (name.size() != 15 || !name.ends_with(L".json") || swscanf_s(name.c_str(), L"0x%8X.json", &hash) != 1)
-         continue;
-      if (std::optional<std::string> text = Read(entry.path()))
-         reflections->emplace(hash, std::move(*text));
+      std::error_code error;
+      for (std::filesystem::directory_iterator it(directory / L"Reflection", error), end; !error && it != end; it.increment(error))
+      {
+         const std::wstring name = it->path().filename().wstring();
+         uint32_t hash = 0;
+         if (name.size() != 15 || !name.ends_with(L".json") || swscanf_s(name.c_str(), L"0x%8X.json", &hash) != 1)
+            continue;
+         if (std::optional<std::string> text = Read(it->path()))
+            reflections->emplace(hash, std::move(*text));
+      }
    }
    return *reflections;
 }
@@ -165,7 +171,9 @@ void WriteReflection(uint32_t hash, std::string_view text)
 
 std::optional<std::string> ReadPatchIndex()
 {
-   return Read(GetDirectory() / L"Patches.json");
+   if (auto index = Read(GetDirectory() / L"Patches.json"))
+      return index;
+   return Read(System::Paths::GetCache() / L"Shaders" / L"Patches.json");
 }
 
 void WritePatchIndex(std::string_view text)

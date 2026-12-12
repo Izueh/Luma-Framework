@@ -25,11 +25,11 @@ namespace Luma {
 namespace Trace {
 namespace DebugDraw {
 namespace {
-using Detail::DIM_BIT_2D;
-using Detail::DIM_BIT_3D;
-using Detail::DIM_BIT_ARRAY;
-using Detail::DIM_BIT_MS;
-using Detail::Slot;
+using Internal::DIM_BIT_2D;
+using Internal::DIM_BIT_3D;
+using Internal::DIM_BIT_ARRAY;
+using Internal::DIM_BIT_MS;
+using Internal::Slot;
 
 struct D3D11Snapshot
 {
@@ -78,13 +78,13 @@ void UpdateSnapshotInfoLocked(const D3D11Snapshot& snapshot)
 {
    if (!snapshot.srv)
    {
-      Detail::snapshot_info.valid = false;
+      Internal::snapshot_info.valid = false;
       return;
    }
-   Detail::snapshot_info.valid = true;
-   Detail::snapshot_info.format = snapshot.srv_format;
+   Internal::snapshot_info.valid = true;
+   Internal::snapshot_info.format = snapshot.srv_format;
    const uint32_t third = snapshot.dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D ? snapshot.depth : snapshot.array_size;
-   Detail::snapshot_info.size = {snapshot.width, snapshot.height, third, snapshot.mips};
+   Internal::snapshot_info.size = {snapshot.width, snapshot.height, third, snapshot.mips};
 }
 
 bool PopulateSnapshot(D3D11Snapshot& snapshot, ID3D11DeviceContext* context, ID3D11Resource* resource, DXGI_FORMAT view_format, bool stencil)
@@ -108,9 +108,9 @@ bool PopulateSnapshot(D3D11Snapshot& snapshot, ID3D11DeviceContext* context, ID3
 
    const auto resolve_srv_format = [&](DXGI_FORMAT resource_format, DXGI_FORMAT& fallback, DXGI_FORMAT& forced_resource_format) -> DXGI_FORMAT {
       DXGI_FORMAT fallback_forced = DXGI_FORMAT_UNKNOWN;
-      fallback = Detail::GetReadableSrvFormat(resource_format, stencil, &fallback_forced);
+      fallback = Internal::GetReadableSrvFormat(resource_format, stencil, &fallback_forced);
       DXGI_FORMAT preferred_forced = DXGI_FORMAT_UNKNOWN;
-      DXGI_FORMAT preferred = view_format != DXGI_FORMAT_UNKNOWN ? Detail::GetReadableSrvFormat(view_format, stencil, &preferred_forced) : fallback;
+      DXGI_FORMAT preferred = view_format != DXGI_FORMAT_UNKNOWN ? Internal::GetReadableSrvFormat(view_format, stencil, &preferred_forced) : fallback;
       const DXGI_FORMAT res_typeless = Utils::Format::DXGI::GetTypeless(resource_format);
       const bool compatible = preferred == resource_format ||
          (res_typeless != DXGI_FORMAT_UNKNOWN && Utils::Format::DXGI::GetTypeless(preferred) == res_typeless) ||
@@ -153,7 +153,7 @@ bool PopulateSnapshot(D3D11Snapshot& snapshot, ID3D11DeviceContext* context, ID3
          copy_desc.Usage = D3D11_USAGE_DEFAULT;
          copy_desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
          copy_desc.CPUAccessFlags = 0;
-         // Strip cube/shared/gen-mips flags (matching 1.0) so cubemaps can be sampled as Texture2DArray
+         // Strips the cube/shared/gen-mips flags so cubemaps can be sampled as Texture2DArray
          copy_desc.MiscFlags = 0;
          if (forced_resource_format != DXGI_FORMAT_UNKNOWN)
             copy_desc.Format = forced_resource_format;
@@ -395,17 +395,17 @@ bool PopulateSnapshot(D3D11Snapshot& snapshot, ID3D11DeviceContext* context, ID3
 
 void SnapshotImmediate(ID3D11DeviceContext* context, ID3D11Resource* resource, DXGI_FORMAT view_format = DXGI_FORMAT_UNKNOWN, bool stencil = false)
 {
-   std::scoped_lock lock(Detail::mutex);
+   std::scoped_lock lock(Internal::mutex);
    if (PopulateSnapshot(active_snapshot, context, resource, view_format, stencil))
    {
       UpdateSnapshotInfoLocked(active_snapshot);
-      Detail::captured_this_frame = true;
+      Internal::captured_this_frame = true;
    }
    else
    {
       active_snapshot = {};
-      Detail::snapshot_info.valid = false;
-      Detail::captured_this_frame = false;
+      Internal::snapshot_info.valid = false;
+      Internal::captured_this_frame = false;
    }
 }
 
@@ -516,7 +516,7 @@ void RecordDeferredCandidate(ID3D11DeviceContext* context, const PassTarget& tar
    DeferredListState* state = Hooks::Lifetime::GetOrCreateStateCached<DeferredListState>(context);
    if (!state)
       return;
-   const uint64_t generation = Detail::target_generation.load(std::memory_order_acquire);
+   const uint64_t generation = Internal::target_generation.load(std::memory_order_acquire);
    std::scoped_lock lock(state->mutex);
    if (state->generation != generation)
    {
@@ -526,13 +526,23 @@ void RecordDeferredCandidate(ID3D11DeviceContext* context, const PassTarget& tar
       state->candidate = {};
    }
    const int32_t local_index = state->match_count++;
-   const int32_t wanted_offset = Detail::expected_local_offset.load(std::memory_order_relaxed);
+   const int32_t wanted_offset = Internal::expected_local_offset.load(std::memory_order_relaxed);
    // At most 1 snapshot texture per deferred context: overwrite on every match for "last" (-1), or capture at the learned local offset
    if (target.instance < 0 || local_index == wanted_offset)
    {
       if (PopulateSnapshot(state->candidate, context, resource, view_format, stencil))
          state->captured_local_index = local_index;
    }
+}
+
+// An address capture: a deferred context only records the copy, so it's this list's candidate (the last match), shown when the
+// list runs on the immediate context
+void SnapshotOrRecord(ID3D11DeviceContext* context, ID3D11Resource* resource, DXGI_FORMAT view_format = DXGI_FORMAT_UNKNOWN)
+{
+   if (context->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED)
+      RecordDeferredCandidate(context, PassTarget{}, resource, view_format, false);
+   else
+      SnapshotImmediate(context, resource, view_format);
 }
 
 void CaptureViewD3D11(ID3D11DeviceContext* context, const PassTarget& target, bool is_compute)
@@ -547,7 +557,7 @@ void CaptureViewD3D11(ID3D11DeviceContext* context, const PassTarget& target, bo
       SnapshotImmediate(context, view.resource.Get(), view.view_format, stencil);
 }
 
-// Clones a bound resource for FreezeInputs (matching Luma 1.0's DrawStateStack::Clone)
+// Clones a bound resource for FreezeInputs
 ComPtr<ID3D11Resource> CloneResource(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Resource* src)
 {
    if (!device || !context || !src)
@@ -624,12 +634,12 @@ ComPtr<ID3D11Resource> CloneResource(ID3D11Device* device, ID3D11DeviceContext* 
    return nullptr;
 }
 
-// Restores the pass inputs cloned the first time it drew since they were frozen, so a shader can be edited live on them (matching Luma 1.0)
+// Restores the pass inputs cloned the first time it drew since they were frozen, so a shader can be edited live on them
 void ApplyFreezeInputsD3D11(ID3D11DeviceContext* context, bool is_dispatch)
 {
    std::shared_ptr<Draw::D3D11::StateStack> frozen;
    {
-      std::scoped_lock lock(Detail::mutex);
+      std::scoped_lock lock(Internal::mutex);
       frozen = frozen_input_state;
    }
    Hooks::Scope::Guard scope;
@@ -641,7 +651,7 @@ void ApplyFreezeInputsD3D11(ID3D11DeviceContext* context, bool is_dispatch)
          return;
       auto stack = std::make_shared<Draw::D3D11::StateStack>();
       const Shaders::StageSet active_stages = is_dispatch ? Shaders::COMPUTE_STAGES : Shaders::GRAPHICS_STAGES;
-      // Keep RTVs, UAVs and shaders untouched so live editing of custom shaders works (matching Luma 1.0)
+      // RTVs, UAVs and shaders stay untouched so live editing of custom shaders works
       stack->mask = {
          .shader_resources = active_stages,
          .constant_buffers = active_stages,
@@ -678,7 +688,7 @@ void ApplyFreezeInputsD3D11(ID3D11DeviceContext* context, bool is_dispatch)
             }
          }
       }
-      std::scoped_lock lock(Detail::mutex);
+      std::scoped_lock lock(Internal::mutex);
       if (!frozen_input_state)
          frozen_input_state = stack;
       frozen = frozen_input_state;
@@ -719,7 +729,7 @@ bool MatchesCurrentD3D11Pass(ID3D11DeviceContext* context, Shaders::StageSet sta
       return false;
    const uint64_t pipeline_hash = uint64_t(shader->hash);
    const uintptr_t native_object = reinterpret_cast<uintptr_t>(bound->game_shaders[size_t(target.stage)]);
-   return Detail::MatchesPassIdentity(target, options, pipeline_hash, shader->hash, native_object, GetCurrentThreadId());
+   return Internal::MatchesPassIdentity(target, options, pipeline_hash, shader->hash, native_object, GetCurrentThreadId());
 }
 
 ExtractedView FindBoundOutputD3D11(ID3D11DeviceContext* context, uintptr_t address, bool is_compute)
@@ -827,7 +837,7 @@ ExtractedView FindBoundSrvD3D11(ID3D11DeviceContext* context, uintptr_t address,
 }
 } // namespace
 
-namespace Detail {
+namespace Internal {
 void ClearD3D11StateLocked(bool clear_frozen_inputs)
 {
    active_snapshot = {};
@@ -839,38 +849,39 @@ void ResetD3D11FrozenInputsLocked()
 {
    frozen_input_state.reset();
 }
-} // namespace Detail
+} // namespace Internal
 
-// D3D11 capture, command-list tracking, and bind
+// ---- D3D11 capture, command-list tracking, and bind ----
+
 void CaptureD3D11(ID3D11DeviceContext* context, ID3D11Resource* resource)
 {
-   const uintptr_t address = Detail::target_address.load(std::memory_order_acquire);
+   const uintptr_t address = Internal::target_address.load(std::memory_order_acquire);
    if (!context || !MatchesD3D11Target(resource, address))
       return;
    if (ID3D11Resource* mirror = Resources::Mirrors::FindMirror(resource))
       resource = mirror;
-   SnapshotImmediate(context, resource);
+   SnapshotOrRecord(context, resource);
 }
 
 D3D11DrawGuard BeginCallD3D11(ID3D11DeviceContext* context, Shaders::StageSet stages, bool is_dispatch)
 {
    D3D11DrawGuard guard;
    guard.is_dispatch = is_dispatch;
-   if (!IsActive() || !context || !Detail::pass_active.load(std::memory_order_acquire))
+   if (!IsActive() || !context || !Internal::pass_active.load(std::memory_order_acquire))
       return guard;
    std::optional<PassTarget> target;
    Options options;
    {
-      std::scoped_lock lock(Detail::mutex);
-      target = Detail::pass_target;
-      options = Detail::current_options;
+      std::scoped_lock lock(Internal::mutex);
+      target = Internal::pass_target;
+      options = Internal::current_options;
    }
    if (!target || !MatchesCurrentD3D11Pass(context, stages, *target, options))
       return guard;
    guard.matched = true;
    if (options.freeze_inputs)
       ApplyFreezeInputsD3D11(context, is_dispatch);
-   // Cache pre-draw state only if a game draw callback could replace this pass (matching 1.0 BeginGameDraw)
+   // Caches the pre-draw state only if a game draw callback could replace this pass
    if (!options.replaced_pass && Game::Registry::HasDrawCallbacks<Api::D3D11>())
       guard.pre_draw_state = SaveFullStateD3D11(context, is_dispatch);
    if (!is_dispatch && options.disable_blends)
@@ -901,10 +912,10 @@ bool CaptureCallD3D11(const Game::D3D11::Call& call, Shaders::StageSet stages, b
       restore_blend();
       return handled;
    }
-   if (!Detail::pass_active.load(std::memory_order_acquire))
+   if (!Internal::pass_active.load(std::memory_order_acquire))
    {
       restore_blend();
-      const uintptr_t address = Detail::target_address.load(std::memory_order_acquire);
+      const uintptr_t address = Internal::target_address.load(std::memory_order_acquire);
       if (!address)
          return handled;
       const bool is_compute = call.dispatch != nullptr;
@@ -913,23 +924,23 @@ bool CaptureCallD3D11(const Game::D3D11::Call& call, Shaders::StageSet stages, b
          // Run the draw/dispatch first so we snapshot what this call wrote rather than the previous frame
          if (!handled)
          {
-            Game::RunOriginal(call);
+            Draw::RunOriginal(call);
             handled = true;
          }
-         SnapshotImmediate(call.context, output.resource.Get(), output.view_format);
+         SnapshotOrRecord(call.context, output.resource.Get(), output.view_format);
          return handled;
       }
       if (const ExtractedView srv = FindBoundSrvD3D11(call.context, address, stages); srv.resource)
-         SnapshotImmediate(call.context, srv.resource.Get(), srv.view_format);
+         SnapshotOrRecord(call.context, srv.resource.Get(), srv.view_format);
       return handled;
    }
 
    std::optional<PassTarget> target;
    Options options;
    {
-      std::scoped_lock lock(Detail::mutex);
-      target = Detail::pass_target;
-      options = Detail::current_options;
+      std::scoped_lock lock(Internal::mutex);
+      target = Internal::pass_target;
+      options = Internal::current_options;
    }
    if (!target || (!guard.matched && !MatchesCurrentD3D11Pass(call.context, stages, *target, options)))
    {
@@ -938,18 +949,18 @@ bool CaptureCallD3D11(const Game::D3D11::Call& call, Shaders::StageSet stages, b
    }
 
    const bool deferred = call.context->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED;
-   if (!deferred && !Detail::IsTargetInstance(Detail::frame_instance_counter, target->instance))
+   if (!deferred && !Internal::IsTargetInstance(Internal::frame_instance_counter, target->instance))
    {
       restore_blend();
       return handled;
    }
 
-   // A replaced pass is read back as the game drew it, unless asked otherwise (matching Luma 1.0 EndGameDraw)
+   // A replaced pass is read back as the game drew it, unless asked otherwise
    const bool read_original = guard.replaced && !options.replaced_pass && guard.pre_draw_state != nullptr;
    std::shared_ptr<Draw::D3D11::StateStack> post_draw_state;
    if (!handled && target->mode != ViewMode::ShaderResource)
    {
-      Game::RunOriginal(call);
+      Draw::RunOriginal(call);
       handled = true;
    }
    else if (read_original)
@@ -1022,7 +1033,7 @@ void ExecuteCommandListD3D11(ID3D11DeviceContext* context, ID3D11CommandList* co
       captured_local_index = src->captured_local_index;
       candidate = src->candidate; // Copy because a command list may be executed more than once
    }
-   if (generation != Detail::target_generation.load(std::memory_order_acquire))
+   if (generation != Internal::target_generation.load(std::memory_order_acquire))
       return;
 
    if (context->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED)
@@ -1047,50 +1058,51 @@ void ExecuteCommandListD3D11(ID3D11DeviceContext* context, ID3D11CommandList* co
       return;
    }
 
-   std::scoped_lock lock(Detail::mutex);
-   if (!Detail::pass_target)
+   std::scoped_lock lock(Internal::mutex);
+   // A pass's candidate, or an address capture's (no pass: the last match)
+   if (!Internal::pass_target && !Internal::target_address.load(std::memory_order_acquire))
       return;
-   const int32_t target_instance = Detail::pass_target->instance;
-   const int32_t start = Detail::frame_instance_counter.fetch_add(match_count, std::memory_order_relaxed);
+   const int32_t target_instance = Internal::pass_target ? Internal::pass_target->instance : -1;
+   const int32_t start = Internal::frame_instance_counter.fetch_add(match_count, std::memory_order_relaxed);
    if (target_instance < 0)
    {
       if (candidate.srv)
       {
          active_snapshot = std::move(candidate);
          UpdateSnapshotInfoLocked(active_snapshot);
-         Detail::captured_this_frame = true;
+         Internal::captured_this_frame = true;
       }
    }
    else if (target_instance >= start && target_instance < start + match_count)
    {
       const int32_t needed_offset = target_instance - start;
       // Self-corrects in 1 frame if parallel list counts shift, keeping VRAM to 1 texture per matching list
-      Detail::expected_local_offset.store(needed_offset, std::memory_order_relaxed);
+      Internal::expected_local_offset.store(needed_offset, std::memory_order_relaxed);
       if (captured_local_index == needed_offset && candidate.srv)
       {
          active_snapshot = std::move(candidate);
          UpdateSnapshotInfoLocked(active_snapshot);
-         Detail::captured_this_frame = true;
+         Internal::captured_this_frame = true;
       }
    }
 }
 
 void CaptureLumaPassD3D11(ID3D11DeviceContext* context, std::string_view pass_name)
 {
-   if (!Detail::pass_active.load(std::memory_order_relaxed) || !context)
+   if (!Internal::pass_active.load(std::memory_order_relaxed) || !context)
       return;
    std::optional<PassTarget> target;
    Options options;
    {
-      std::scoped_lock lock(Detail::mutex);
-      target = Detail::pass_target;
-      options = Detail::current_options;
+      std::scoped_lock lock(Internal::mutex);
+      target = Internal::pass_target;
+      options = Internal::current_options;
    }
    if (!target || target->luma_pass.empty() || target->luma_pass != pass_name)
       return;
    if (options.filter_by_thread && target->thread_id != 0 && target->thread_id != GetCurrentThreadId())
       return;
-   if (context->GetType() != D3D11_DEVICE_CONTEXT_DEFERRED && !Detail::IsTargetInstance(Detail::frame_instance_counter, target->instance))
+   if (context->GetType() != D3D11_DEVICE_CONTEXT_DEFERRED && !Internal::IsTargetInstance(Internal::frame_instance_counter, target->instance))
       return;
    CaptureViewD3D11(context, *target, false);
 }
@@ -1101,12 +1113,12 @@ void CaptureSrPassD3D11(ID3D11DeviceContext* context, std::string_view pass_name
    if (!IsActive() || !context)
       return;
    const std::array<ID3D11Resource*, 6> inputs = {color, depth, motion_vectors, exposure, reactive, transparency};
-   if (Detail::pass_active.load(std::memory_order_acquire))
+   if (Internal::pass_active.load(std::memory_order_acquire))
    {
       const std::optional<PassTarget> target = GetPassTarget();
       if (!target || target->luma_pass.empty() || target->luma_pass != pass_name)
          return;
-      if (!Detail::IsTargetInstance(Detail::frame_instance_counter, target->instance))
+      if (!Internal::IsTargetInstance(Internal::frame_instance_counter, target->instance))
          return;
       ID3D11Resource* chosen = nullptr;
       if (target->mode == ViewMode::RenderTarget && target->slot == 0)
@@ -1116,17 +1128,17 @@ void CaptureSrPassD3D11(ID3D11DeviceContext* context, std::string_view pass_name
       if (chosen)
       {
          Hooks::Scope::Guard scope;
-         SnapshotImmediate(context, chosen);
+         SnapshotOrRecord(context, chosen);
       }
       return;
    }
-   const uintptr_t address = Detail::target_address.load(std::memory_order_acquire);
+   const uintptr_t address = Internal::target_address.load(std::memory_order_acquire);
    if (!address)
       return;
    if (MatchesD3D11Target(output, address))
    {
       Hooks::Scope::Guard scope;
-      SnapshotImmediate(context, output);
+      SnapshotOrRecord(context, output);
       return;
    }
    for (ID3D11Resource* res : inputs)
@@ -1134,43 +1146,22 @@ void CaptureSrPassD3D11(ID3D11DeviceContext* context, std::string_view pass_name
       if (MatchesD3D11Target(res, address))
       {
          Hooks::Scope::Guard scope;
-         SnapshotImmediate(context, res);
+         SnapshotOrRecord(context, res);
          return;
       }
    }
-}
-
-void CaptureBoundD3D11(ID3D11DeviceContext* context)
-{
-   if (!IsActive() || !context)
-      return;
-   const uintptr_t address = Detail::target_address.load(std::memory_order_acquire);
-   if (!address)
-      return;
-   if (const ExtractedView output = FindBoundOutputD3D11(context, address, false); output.resource)
-   {
-      SnapshotImmediate(context, output.resource.Get(), output.view_format);
-      return;
-   }
-   if (const ExtractedView compute_output = FindBoundOutputD3D11(context, address, true); compute_output.resource)
-   {
-      SnapshotImmediate(context, compute_output.resource.Get(), compute_output.view_format);
-      return;
-   }
-   if (const ExtractedView srv = FindBoundSrvD3D11(context, address, Shaders::GRAPHICS_STAGES | Shaders::COMPUTE_STAGES); srv.resource)
-      SnapshotImmediate(context, srv.resource.Get(), srv.view_format);
 }
 
 bool BindD3D11(ID3D11DeviceContext* context, uint32_t& custom_data_2, float& custom_data_3)
 {
    if (!IsActive() || !context)
       return false;
-   std::scoped_lock lock(Detail::mutex);
-   if (!active_snapshot.srv || !Detail::HasFreshSnapshotLocked())
+   std::scoped_lock lock(Internal::mutex);
+   if (!active_snapshot.srv || !Internal::HasFreshSnapshotLocked())
       return false;
    ID3D11ShaderResourceView* srv = active_snapshot.srv.Get();
    context->PSSetShaderResources(UINT(active_snapshot.slot), 1, &srv);
-   const Options effective = ResolveBindOptions(Detail::current_options, active_snapshot.srv_format);
+   const Options effective = ResolveBindOptions(Internal::current_options, active_snapshot.srv_format);
    custom_data_2 = PackFlags(effective, active_snapshot.dim_bits);
    custom_data_3 = float(std::max(effective.mip_level, 0));
    return true;
@@ -1178,13 +1169,15 @@ bool BindD3D11(ID3D11DeviceContext* context, uint32_t& custom_data_2, float& cus
 
 void ReleaseD3D11(const ID3D11Device* device)
 {
-   std::scoped_lock lock(Detail::mutex);
+   std::scoped_lock lock(Internal::mutex);
+   // The frozen inputs are views of the game's device (there's one D3D11 device): they'd keep it alive
+   Internal::ResetD3D11FrozenInputsLocked();
    if (active_snapshot.device == device)
    {
-      Detail::ClearD3D11StateLocked(true);
-      Detail::snapshot_info = {};
-      Detail::captured_this_frame = false;
-      Detail::captured_prev_frame = false;
+      Internal::ClearD3D11StateLocked(true);
+      Internal::snapshot_info = {};
+      Internal::captured_this_frame = false;
+      Internal::captured_prev_frame = false;
    }
 }
 } // namespace DebugDraw

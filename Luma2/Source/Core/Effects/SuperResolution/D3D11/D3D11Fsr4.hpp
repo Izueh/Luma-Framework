@@ -6,12 +6,16 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
-#include "Effects/SuperResolution/SuperResolution.hpp"
+#include "Effects/SuperResolution/SuperResolutionModule.hpp"
 
 namespace Luma {
-namespace Display::D3D11::D3D12Interop {
+namespace Display {
+namespace D3D11 {
+namespace D3D12Interop {
 struct Context;
-}
+} // namespace D3D12Interop
+} // namespace D3D11
+} // namespace Display
 
 namespace Effects {
 namespace SR {
@@ -29,7 +33,6 @@ struct State
    void* fn_query = nullptr;
    void* fn_dispatch = nullptr;
    void* context = nullptr;
-   Microsoft::WRL::ComPtr<ID3D11Texture2D> default_exposure;
    int phase_count = 16;
    bool spoof_amd = false;
    ::FidelityFX::Fsr4ModelSupport model_support;

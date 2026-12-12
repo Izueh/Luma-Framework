@@ -1,4 +1,5 @@
 #include "Trace/FrameCapture.hpp"
+#include "Trace/Trace.hpp"
 
 #if DEVELOPMENT
 #include <algorithm>

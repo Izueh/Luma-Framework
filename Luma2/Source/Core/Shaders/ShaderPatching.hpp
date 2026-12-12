@@ -11,11 +11,8 @@
 #include <vector>
 
 #include "Common/ShaderStage.hpp"
+#include "Shaders/Shaders.hpp"
 
-// Game shaders changed in their bytecode: DXP recipes from the Recipes folder, and the game's own bytecode patches. A patch is a
-// variant of its shader (Variants::Source::Patch, below a replacement file), made when the game creates the shader, so binds,
-// requests and fulfil, the draw events, trace and D3D12's pipelines treat it as any other. Each recipe is its own setting (and
-// each of its environment values): a change patches every shader the game created again, at once, mostly from the cache.
 namespace Luma {
 namespace Shaders {
 struct Store;
@@ -25,20 +22,6 @@ struct Shader;
 }
 
 namespace Patching {
-// A game's bytecode patch: `code` is the program's instructions
-// (Container::GetProgramCode), `container` the whole shader. The new instructions, or nothing to leave the shader as it is.
-// Luma puts them back in the container and signs it.
-using BytecodePatcher = std::optional<std::vector<uint8_t>> (*)(ShaderStage stage, uint32_t hash, std::span<const uint8_t> code, std::span<const uint8_t> container);
-
-// Game::Options::patching: fixed for the process
-struct Options
-{
-   // In the game's creation call, so the patch is there before the shader's first bind
-   BytecodePatcher patch_sync = nullptr;
-   // On a job, after the creation
-   BytecodePatcher patch_async = nullptr;
-};
-
 // Init only (Game::SetOptions)
 void SetOptions(const Options& options);
 const Options& GetOptions();
@@ -46,7 +29,6 @@ const Options& GetOptions();
 // After the game's Init and the roots, before the settings load: reads the recipes and registers their settings
 void Register();
 bool IsSupported();
-// Recipes, or a bytecode patch callback. Decided by Register.
 bool IsNeeded();
 
 // Any thread, at each of the device's shader creations (Database::Track), once per hash: the sync callback runs now, the rest at
@@ -112,10 +94,8 @@ struct PatchInfo
 struct State
 {
    mutable std::mutex shaders_mutex;
-   // Every shader the device created, once each: what a change patches again
    std::vector<const Database::Shader*> created;
    std::unordered_set<uint32_t> created_hashes;
-   // Created since the last job
    std::vector<const Database::Shader*> pending;
    std::atomic<bool> running = false;
    // Set on any thread by recipe setting changes, consumed on the presenting thread
@@ -143,10 +123,9 @@ struct Status
    uint64_t generation = 0; // Moves with each finished job
 };
 
-// Null `store`: the recipes alone, before any device
+// Null store reports recipes alone, before a device exists.
 Status GetStatus(const Store* store);
 std::vector<RecipeInfo> GetRecipes(const Store* store);
-// The device's shaders a patch changed or tried to, by hash
 std::vector<PatchInfo> GetPatches(const Store& store);
 std::optional<PatchInfo> FindPatch(const Store& store, uint32_t hash);
 } // namespace Patching

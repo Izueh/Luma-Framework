@@ -1,5 +1,6 @@
 #include "Trace/D3D12/D3D12Readback.hpp"
 
+#include "Draw/Draw.hpp"
 #include "Display/DXGI/DXGISwapchain.hpp"
 
 #if DEVELOPMENT
@@ -45,6 +46,7 @@ struct Copy
    uint32_t mip = 0;
    DXGI_FORMAT view_format = DXGI_FORMAT_UNKNOWN;
    std::string resource;
+   uint64_t request = 0;
    bool mirrored = false; // Read from Luma's mirror of `resource`
    // Compared only: the list the copy was recorded on, then the queue that executed it
    const void* command_list = nullptr;
@@ -221,6 +223,7 @@ void CopyView(ID3D12GraphicsCommandList* command_list, const Target& target, ID3
       copy->resource = Capture::GetObjectId(resource);
       copy->mirrored = true;
    }
+   copy->request = GetRequest();
    std::scoped_lock lock(mutex);
    pending = std::move(*copy);
 }
@@ -237,7 +240,7 @@ bool ReadAfterCall(const Game::D3D12::Call& call, Shaders::StageSet stages, bool
    // The view is found before the call: a callback's own work after it doesn't change the list's record
    const std::optional<Capture::D3D12::BoundView> view = Capture::D3D12::FindBoundView(call.command_list, target->view, target->stage, target->slot);
    if (!handled)
-      Game::RunOriginal(call);
+      Draw::RunOriginal(call);
    MarkCopied();
    if (!view)
    {
@@ -273,13 +276,14 @@ void ReadAfterLumaPass(ID3D12GraphicsCommandList* command_list, std::string_view
          if (FAILED(command_list->GetDevice(IID_PPV_ARGS(&device))))
             return Finish({.error = "the list's device couldn't be found"});
          const uint64_t name_hash = Resources::Database::Get(request->entry).name_hash;
-         ID3D12Resource* const resource = Resources::Database::GetResource(device.Get(), name_hash);
+         const Resources::Database::D3D12::EntryResource found = Resources::Database::FindResource(device.Get(), name_hash);
+         ID3D12Resource* const resource = found.resource;
          if (!resource)
             return Finish({.error = std::format("the Luma texture {} at slot {} has no resource", Resources::Database::Get(request->entry).name, target->slot)});
-         // A managed texture's state is Luma's own; a game resource tagged as one is in the state this list moved it to
-         std::optional<D3D12_RESOURCE_STATES> state = Resources::Database::D3D12::GetActiveManagedState(device.Get(), name_hash);
+         // As this list moved it, else as tagged or as Luma's texture is tracked
+         std::optional<D3D12_RESOURCE_STATES> state = Capture::D3D12::FindListState(command_list, resource);
          if (!state)
-            state = Capture::D3D12::FindListState(command_list, resource);
+            state = found.state;
          return CopyView(command_list, *target, resource, state, DXGI_FORMAT_UNKNOWN);
       }
       if (const std::optional<Capture::D3D12::BoundView> view = Capture::D3D12::FindBoundView(command_list, ViewKind::ShaderResource, ShaderStage::Pixel, target->slot))
@@ -322,7 +326,11 @@ void ReadBack(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue)
          return;
       copy = std::exchange(pending, std::nullopt);
    }
-   if (!WaitForQueue(copy->queue.Get()))
+   // Waited for even when it's an earlier request's: its buffer is freed here
+   const bool waited = WaitForQueue(copy->queue.Get());
+   if (copy->request != GetRequest())
+      return;
+   if (!waited)
       return Finish({.error = "the readback couldn't be waited for"});
    Finish(Read(*copy));
 }

@@ -2,7 +2,7 @@
 
 #include <d3d11.h>
 
-#include "Effects/SuperResolution/SuperResolution.hpp"
+#include "Effects/SuperResolution/SuperResolutionModule.hpp"
 
 namespace Luma {
 namespace Effects {
@@ -17,6 +17,7 @@ struct State
    void* scratch_buffer = nullptr;
    bool has_context = false;
    int phase_count = 16;
+   uint32_t logged_errors = 0;
 };
 
 bool Init(State& state, ID3D11Device* device);

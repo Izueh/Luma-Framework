@@ -4,6 +4,7 @@
 #include <string>
 
 namespace Luma {
+namespace Compatibility {
 namespace ReShade {
 enum class LoadState : uint8_t
 {
@@ -12,7 +13,7 @@ enum class LoadState : uint8_t
    LoadedByAnotherModule, // Another module exports "ReShadeVersion" (ReShade as dxgi.dll, or injected by something else): not loaded twice
 };
 
-// Its settings, before the saved values load
+// Before saved settings are loaded.
 void Register();
 // From Loader::Attach, after Luma's loader notification is registered and the loaded dlls were seen, never from the notification
 void Load();
@@ -32,4 +33,5 @@ std::string DescribeBridge();
 // Whether ReShade's own reads of the Mirror swapchain get the real one, and the output switches through its wrapper
 std::string DescribeMirrorSwapchainView();
 } // namespace ReShade
+} // namespace Compatibility
 } // namespace Luma

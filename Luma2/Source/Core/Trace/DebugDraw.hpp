@@ -12,17 +12,15 @@
 #include <d3d12.h>
 
 #include "Common/ShaderStage.hpp"
-#include "Game/GameEvents.hpp"
+#include "Game/Game.hpp"
 #include "Shaders/ShaderStages.hpp"
 
-// Live texture debug draw: snapshots a selected game texture on the GPU and binds it to Luma_DisplayComposition.hlsl (t2..t8)
-// with CustomData2 (display flags + texture dimension bits) and CustomData3 (mip level). Development builds only.
 namespace Luma {
 namespace Trace {
 namespace DebugDraw {
 enum class ViewMode : uint32_t
 {
-   Resource, // Direct resource address (ResourcesPanel or non-shader events; Luma 1.0 "Custom")
+   Resource, // Direct resource address (ResourcesPanel or non-shader events)
    RenderTarget,
    ShaderResource,
    UnorderedAccess,
@@ -40,7 +38,7 @@ struct PassTarget
    uintptr_t native_object = 0;
    ShaderStage stage = ShaderStage::Pixel;
    std::string luma_pass; // Non-empty for Luma passes (event.name)
-   int32_t instance = -1; // 0-based call index of this shader/pass in the frame, or -1 for all/last instance (matching 1.0)
+   int32_t instance = -1; // 0-based call index in the frame, or -1 for all/last instance
    uint32_t thread_id = 0; // Optional recording thread filter (0 = any thread)
    ViewMode mode = ViewMode::RenderTarget;
    uint32_t slot = 0;
@@ -57,7 +55,6 @@ struct PassTarget
 
 struct Options
 {
-   // Defaults match Luma 1.0: Fullscreen | BackgroundPassthrough | Tonemap | AutoGamma
    bool fullscreen = true;
    bool render_resolution_scale = false;
    bool show_alpha = false;
@@ -78,7 +75,6 @@ struct Options
    bool denormalize = false;
    int32_t mip_level = 0;
 
-   // Luma 1.0 parity controls
    bool auto_gamma = true;
    // Is it persistent or not (in case the target texture stopped being found on newer frames)
    bool auto_clear_texture = false;
@@ -112,15 +108,15 @@ struct D3D11DrawGuard
    std::shared_ptr<void> saved_blend_state;
 };
 
-// Targeting and lifecycle
+// ---- Targeting and lifecycle ----
+
 // Relaxed atomic check for hot draw paths
 bool IsActive();
 // Direct resource-address targeting (ResourcesPanel, Copy/Clear/CPU events)
 void SetTarget(std::string resource_id);
 std::string GetTarget();
-// Pass + instance + view targeting (matches Luma 1.0 Trace behavior, using API-agnostic pipeline/shader hash)
 void SetPassTarget(PassTarget target);
-// Manual 32-bit shader hash targeting (matches any PSO/object with that hash, like Luma 1.0's hash input box)
+// Matches any PSO/object with this 32-bit shader hash.
 void SetShaderHashTarget(uint32_t shader_hash, ShaderStage stage = ShaderStage::Pixel);
 std::optional<PassTarget> GetPassTarget();
 bool IsPassTarget(const PassTarget& target);
@@ -134,7 +130,8 @@ void Clear();
 // Resets per-frame submission instance counter on Present
 void ResetFrame();
 
-// Display options
+// ---- Display options ----
+
 Options GetOptions();
 void SetOptions(const Options& options);
 // Packs Options + texture dimension bits into LumaData.CustomData2 for Luma_DisplayComposition.hlsl
@@ -142,7 +139,8 @@ uint32_t PackFlags(const Options& options, uint32_t dimension_bits);
 // Applies bind-time adjustments (AutoGamma and disabling Tonemap when saturating or viewing non-float formats)
 Options ResolveBindOptions(const Options& options, DXGI_FORMAT view_format);
 
-// D3D11 capture, command-list tracking, and bind
+// ---- D3D11 capture, command-list tracking, and bind ----
+
 // Snapshots `resource` if its address matches the target (or its mirror)
 void CaptureD3D11(ID3D11DeviceContext* context, ID3D11Resource* resource);
 // Called before game draw callbacks to apply FreezeInputs / DisableBlends and cache pre-draw state for ReplacedPass
@@ -157,13 +155,12 @@ void CaptureLumaPassD3D11(ID3D11DeviceContext* context, std::string_view pass_na
 // Snapshots an SR pass input or output texture
 void CaptureSrPassD3D11(ID3D11DeviceContext* context, std::string_view pass_name, ID3D11Resource* color, ID3D11Resource* depth,
    ID3D11Resource* motion_vectors, ID3D11Resource* exposure, ID3D11Resource* reactive, ID3D11Resource* transparency, ID3D11Resource* output);
-// Scans bound render targets, depth, SRVs and UAVs on `context` and snapshots if any matches
-void CaptureBoundD3D11(ID3D11DeviceContext* context);
 // Binds the snapshot SRV into t2..t8 and sets CustomData2/CustomData3
 bool BindD3D11(ID3D11DeviceContext* context, uint32_t& custom_data_2, float& custom_data_3);
 void ReleaseD3D11(const ID3D11Device* device);
 
-// D3D12 capture, command-list tracking, and bind
+// ---- D3D12 capture, command-list tracking, and bind ----
+
 // Snapshots `resource` (currently in `current_state`) if its address matches the target
 void CaptureD3D12(ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource, D3D12_RESOURCE_STATES current_state);
 // Snapshots the target view on a game draw/dispatch (pass-instance mode or resource-address fallback)

@@ -15,16 +15,16 @@
 #include <imgui_internal.h>
 
 #include "Display/DisplayMode.hpp"
-#include "Effects/FrameGeneration/FrameGeneration.hpp"
-#include "Effects/SuperResolution/SuperResolution.hpp"
+#include "Effects/FrameGeneration/FrameGenerationModule.hpp"
+#include "Effects/SuperResolution/SuperResolutionModule.hpp"
 #include "Game/GameRegistry.hpp"
 #include "Hooks/HookManager.hpp"
 #include "Resources/ResourceMirrors.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "Shaders/ShaderDefines.hpp"
 #include "Shaders/ShaderPatching.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "System/JobQueue.hpp"
 #include "Trace/Performance.hpp"
 #include "Trace/RuntimeStatus.hpp"
@@ -34,13 +34,9 @@
 #include "UI/Icons.hpp"
 #include "UI/Overlay.hpp"
 #include "UI/OverlayInput.hpp"
-#include "UI/Panels/PatchesPanel.hpp"
-#include "UI/Panels/ProfilePanel.hpp"
-#include "UI/Panels/ResourcesPanel.hpp"
-#include "UI/Panels/ShadersPanel.hpp"
-#include "UI/Panels/TracePanel.hpp"
+#include "UI/Panels/Panels.hpp"
 #include "UI/Style.hpp"
-#include "UI/Widgets.hpp"
+#include "UI/OverlayWidgets.hpp"
 
 namespace Luma {
 namespace UI {
@@ -71,7 +67,6 @@ Tab current_tab = Tab::Settings;
 std::atomic<bool> reset_window_layout = false;
 bool capturing_enabled_key = false;
 
-// Shared project links appended after each game's donation links in the footer
 constexpr std::array<Game::Link, 2> CORE_LINKS = {{
    {"Join our \"HDR Den\" Discord", "https://discord.gg/J9fM3EVuEZ"},
    {"Contribute on Github", "https://github.com/Filoppi/Luma-Framework"},
@@ -93,17 +88,16 @@ bool IsShown(const Settings::Setting& setting)
    return Settings::IsVisibleInBuild(setting.visibility) && (!setting.is_visible || setting.is_visible());
 }
 
-void CallPanel(void (*panel)())
+void CallDrawEvent(void (*event)(DeviceData&), DeviceData* device_data)
 {
-   if (panel)
-      panel();
+   if (event && device_data)
+      event(*device_data);
 }
 
 void DrawHeader(const Trace::OverlaySummary& summary)
 {
    const Game::Info& info = Game::Registry::GetInfo();
 
-   // Update captured on/off hotkey if the header keybind button requested one
    uint32_t enabled_key_code = Settings::Get(Settings::Core::ENABLED_KEY).code;
    if (capturing_enabled_key && !Input::IsCapturingKey())
    {
@@ -117,7 +111,6 @@ void DrawHeader(const Trace::OverlaySummary& summary)
    const std::string key_name = capturing_enabled_key ? "..." : Input::GetKeyName(enabled_key_code);
    const std::string key_label = std::format("{} {}", Icons::KEYBOARD, key_name);
 
-   // Right aligned: the API, optional detach/reattach button (Development), compact on/off hotkey button, then the global switch
    const std::string_view api = summary.primary_swapchain ? std::string_view(summary.primary_swapchain->api) : std::string_view();
    const float unit = Style::Scale(Style::Sizes::UNIT);
    const ImGuiStyle& style = ImGui::GetStyle();
@@ -187,7 +180,8 @@ void DrawPendingCompile(const SettingsSection& section)
    ImGui::EndDisabled();
 }
 
-// Super resolution and frame generation status
+// ---- Super resolution and frame generation status ----
+
 std::optional<Effects::FG::Type> GetPickedType(Effects::FG::Provider provider)
 {
    switch (provider)
@@ -239,7 +233,6 @@ Widgets::Chip GetChip(Effects::FG::Type type)
    return Widgets::Chip::Idle;
 }
 
-// The SR and FG running, each in its vendor's color (grey when selected but not running this frame), and the frame rate
 std::vector<Widgets::StatusItem> GetRenderingItems()
 {
    std::vector<Widgets::StatusItem> items;
@@ -273,7 +266,6 @@ std::vector<Widgets::StatusItem> GetRenderingItems()
    return items;
 }
 
-// One tag: what runs, or what it takes to run what was picked. Nothing while Off.
 void DrawFgState(const Effects::FG::RuntimeInfo& fg)
 {
    if (fg.deferred_to_native_fg)
@@ -414,7 +406,7 @@ void DrawSection(const SettingsSection& section, std::optional<bool> force_open,
    Widgets::EndSection();
 }
 
-void DrawSettingsTab(SettingsTab tab, Api api)
+void DrawSettingsTab(SettingsTab tab, Api api, DeviceData* device_data)
 {
    const std::vector<SettingsSection> sections = CollectSettingsSections(tab);
    std::optional<bool> force_open;
@@ -431,20 +423,20 @@ void DrawSettingsTab(SettingsTab tab, Api api)
    for (const SettingsSection& section : sections)
       DrawSection(section, force_open, api);
    if (tab == SettingsTab::Settings)
-      CallPanel(Game::Registry::GetPanels().settings);
+      CallDrawEvent(Game::Registry::GetEvents().on_draw_settings, device_data);
    else if (tab == SettingsTab::Overlay)
    {
       if (Widgets::Button("Reset Layout", Widgets::ButtonKind::Secondary, "Resets overlay window size, position, and column widths saved in Luma.toml"))
          ResetLayout();
    }
 #if DEVELOPMENT
-   else if (tab == SettingsTab::Development && Game::Registry::GetPanels().development)
+   else if (tab == SettingsTab::Development && Game::Registry::GetEvents().on_draw_development)
    {
       if (force_open)
          Widgets::SetNextSectionOpen(*force_open);
       if (Widgets::Section("Game Development", true))
       {
-         Game::Registry::GetPanels().development();
+         CallDrawEvent(Game::Registry::GetEvents().on_draw_development, device_data);
          Widgets::EndSection();
       }
    }
@@ -463,15 +455,14 @@ void DrawCredits(std::span<const std::string_view> credits)
    }
 }
 
-void DrawAbout(bool default_open)
+void DrawAbout(bool default_open, DeviceData* device_data)
 {
    const Game::Info& info = Game::Registry::GetInfo();
-   const Game::Panels& panels = Game::Registry::GetPanels();
    if (!Widgets::Section("About", default_open))
       return;
    if (!info.description.empty())
       Widgets::Paragraph(info.description);
-   CallPanel(panels.about);
+   CallDrawEvent(Game::Registry::GetEvents().on_draw_about, device_data);
    if (!info.credits.empty())
       DrawCredits(info.credits);
    Widgets::Property("Development State", Game::GetName(info.state));
@@ -485,7 +476,6 @@ void DrawAbout(bool default_open)
    Widgets::EndSection();
 }
 
-// Compact single-row link padding so donation/project links stay unobtrusive on every tab
 float GetCompactLinkHeight()
 {
    return ImGui::GetTextLineHeight() + ImGui::GetStyle().FramePadding.y;
@@ -515,7 +505,6 @@ float GetStatusBarHeight()
    return ImGui::GetFrameHeight() + Style::Scale(Style::Sizes::UNIT);
 }
 
-// The links and the status bar, pinned under the scrolling content across all tabs
 float GetFooterHeight(std::span<const Game::Link> links)
 {
    const float spacing = ImGui::GetStyle().ItemSpacing.y;
@@ -541,7 +530,7 @@ void DrawLinks(std::span<const Game::Link> links)
 }
 
 #if DEVELOPMENT || TEST
-void DrawInfo(const Trace::Status& status)
+void DrawInfo(const Trace::Status& status, DeviceData* device_data)
 {
    // What's at each hooked target, read again while this is shown
    static uint64_t last_verify = 0;
@@ -550,7 +539,7 @@ void DrawInfo(const Trace::Status& status)
       last_verify = now;
       Hooks::Verify();
    }
-   CallPanel(Game::Registry::GetPanels().info);
+   CallDrawEvent(Game::Registry::GetEvents().on_draw_info, device_data);
    Widgets::BeginFlexLayout("Info");
 
    Widgets::BeginFlexItem();
@@ -635,14 +624,13 @@ void DrawInfo(const Trace::Status& status)
       Widgets::Button("Write D3D12 Stats", Widgets::ButtonKind::Secondary, "Writes Luma/Dump/D3D12Stats.json (also written with each frame capture): what the game does on D3D12, for porting research"))
       Trace::Stats::D3D12::Write();
 #endif
-   DrawAbout(true);
+   DrawAbout(true, device_data);
    Widgets::EndFlexItem();
 
    Widgets::EndFlexLayout();
 }
 #endif
 
-// The title bar is drawn by ImGui: a translucent gradient and the top highlight go over it, like the section headers' depth
 void DrawTitleBarDepth()
 {
    const ImVec2 position = ImGui::GetWindowPos();
@@ -690,11 +678,11 @@ bool IsTabVisible(Tab tab)
 {
    switch (tab)
    {
-   case Tab::Settings: return !CollectSettingsSections(SettingsTab::Settings).empty() || Game::Registry::GetPanels().settings != nullptr;
+   case Tab::Settings: return !CollectSettingsSections(SettingsTab::Settings).empty() || Game::Registry::GetEvents().on_draw_settings != nullptr;
    case Tab::Framework: return !CollectSettingsSections(SettingsTab::Framework).empty();
    case Tab::Overlay: return true;
 #if DEVELOPMENT
-   case Tab::Development: return !CollectSettingsSections(SettingsTab::Development).empty() || Game::Registry::GetPanels().development != nullptr;
+   case Tab::Development: return !CollectSettingsSections(SettingsTab::Development).empty() || Game::Registry::GetEvents().on_draw_development != nullptr;
    case Tab::Shaders: return Shaders::IsSupported();
    case Tab::Patches: return Shaders::Patching::IsSupported();
    case Tab::Resources: return Resources::Mirrors::IsSupported();
@@ -710,7 +698,6 @@ bool IsTabVisible(Tab tab)
    return false;
 }
 
-// Wrapping tab bar so narrow windows flow tabs onto a second row instead of squeezing labels to "..."
 void DrawTabBar()
 {
    struct TabItem
@@ -782,15 +769,15 @@ void DrawTabBar()
    ImGui::Separator();
 }
 
-void DrawContent(Api api)
+void DrawContent(Api api, DeviceData* device_data)
 {
    switch (current_tab)
    {
-   case Tab::Settings: DrawSettingsTab(SettingsTab::Settings, api); break;
-   case Tab::Framework: DrawSettingsTab(SettingsTab::Framework, api); break;
-   case Tab::Overlay: DrawSettingsTab(SettingsTab::Overlay, api); break;
+   case Tab::Settings: DrawSettingsTab(SettingsTab::Settings, api, device_data); break;
+   case Tab::Framework: DrawSettingsTab(SettingsTab::Framework, api, device_data); break;
+   case Tab::Overlay: DrawSettingsTab(SettingsTab::Overlay, api, device_data); break;
 #if DEVELOPMENT
-   case Tab::Development: DrawSettingsTab(SettingsTab::Development, api); break;
+   case Tab::Development: DrawSettingsTab(SettingsTab::Development, api, device_data); break;
    case Tab::Shaders: Panels::DrawShaders(); break;
    case Tab::Patches: Panels::DrawPatches(); break;
    case Tab::Resources: Panels::DrawResources(); break;
@@ -798,15 +785,15 @@ void DrawContent(Api api)
    case Tab::Profile: Panels::DrawProfile(); break;
 #endif
 #if DEVELOPMENT || TEST
-   case Tab::Info: DrawInfo(Trace::GetStatus()); break;
+   case Tab::Info: DrawInfo(Trace::GetStatus(IsOpen()), device_data); break;
 #else
    case Tab::About:
-      if (Game::Registry::GetPanels().info && Widgets::Section("Info", true))
+      if (Game::Registry::GetEvents().on_draw_info && Widgets::Section("Info", true))
       {
-         Game::Registry::GetPanels().info();
+         CallDrawEvent(Game::Registry::GetEvents().on_draw_info, device_data);
          Widgets::EndSection();
       }
-      DrawAbout(true);
+      DrawAbout(true, device_data);
       break;
 #endif
    }
@@ -903,8 +890,7 @@ std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab)
       return sections;
    }
 
-   // SettingsTab::Settings: Upscaling + Frame Generation + Display + Resolution + Game categories + user/game-exposed Recipes (expanded).
-   // Luma.Enabled and Luma.EnabledKey live in the header bar, so no General category is needed.
+   // Luma.Enabled and Luma.EnabledKey live in the header bar, so there is no General category
    SettingsSection upscaling = {"Upscaling", {}, Role::Settings, true};
    SettingsSection frame_generation = {"Frame Generation", {}, Role::Settings, true};
    SettingsSection display = {"Display", {}, Role::Settings, true};
@@ -951,7 +937,7 @@ void RequestResetWindowLayout()
    reset_window_layout.store(true, std::memory_order_relaxed);
 }
 
-void DrawWindow(Api api)
+void DrawWindow(Api api, DeviceData* device_data)
 {
    const Game::Info& info = Game::Registry::GetInfo();
    const std::vector<Game::Link> footer_links = CollectFooterLinks(info);
@@ -962,7 +948,6 @@ void DrawWindow(Api api)
 
    if (!detached)
    {
-      // Passthrough dockspace across the viewport, docked left 1/3 by default (persisted in Luma.toml)
       const ImGuiID root_space_id = ImGui::GetID("LumaViewportDockspace");
       if (reset || !ImGui::DockBuilderGetNode(root_space_id))
       {
@@ -996,7 +981,6 @@ void DrawWindow(Api api)
    }
 
    ImGui::SetNextWindowSizeConstraints(ImVec2(Style::Scale(420.f), Style::Scale(360.f)), ImVec2(FLT_MAX, FLT_MAX));
-   // Detached mode uses the native Windows title bar (no FontAwesome glyph, no duplicate inner title bar)
    const std::string title = detached
       ? std::format("Luma{}###Luma", info.name.empty() ? "" : std::format(": {}", info.name))
       : std::format("{} Luma{}###Luma", Icons::SETTINGS, info.name.empty() ? "" : std::format(": {}", info.name));
@@ -1004,7 +988,6 @@ void DrawWindow(Api api)
    if (detached)
       window_flags |= ImGuiWindowFlags_NoTitleBar;
    bool window_open = true;
-   // Only the content between the header and the footer scrolls
    if (ImGui::Begin(title.c_str(), detached ? &window_open : nullptr, window_flags))
    {
       if (!detached)
@@ -1012,7 +995,7 @@ void DrawWindow(Api api)
       DrawHeader(summary);
       DrawTabBar();
       if (ImGui::BeginChild("Content", ImVec2(0.f, -GetFooterHeight(footer_links))))
-         DrawContent(api);
+         DrawContent(api, device_data);
       ImGui::EndChild();
       DrawLinks(footer_links);
       const std::vector<Widgets::StatusItem> items = GetStatusItems(summary);

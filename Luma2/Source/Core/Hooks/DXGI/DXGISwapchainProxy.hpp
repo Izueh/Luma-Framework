@@ -25,12 +25,9 @@ HRESULT ResizeBuffers(IDXGISwapChain* swapchain, UINT count, UINT width, UINT he
 HRESULT SetColorSpace1(IDXGISwapChain3* swapchain, DXGI_COLOR_SPACE_TYPE color_space);
 HRESULT SetHDRMetaData(IDXGISwapChain4* swapchain, DXGI_HDR_METADATA_TYPE type, UINT size, void* metadata);
 
-// What ReShade's calls on the game's swapchain get. Its wrapper forwards the game's calls and its own reads from the same module, so a
-// call from it is ReShade's own read only inside a window on the thread that creates, resizes or presents the swapchain:
-// * the init window: from the proxy's creation, ResizeBuffers(1) or SetColorSpace1 returning to ReShade, to its init_effect_runtime event
-//   (its runtime reads the buffers, their count and the color space in between). It also closes at any other method of the proxy, at
-//   Present and at the next creation or resize, and a read in it counts only when the code calling ReShade's is ReShade's too;
-// * the present window: from its present event to Luma's Present (D3D12 reads the buffer index each frame).
+// What ReShade's calls on the game's swapchain get. Its wrapper forwards the game's calls and its own reads from the same module, so a call from it is ReShade's own read only inside a window on the thread that creates, resizes or presents the swapchain:
+// the init window, from the proxy's creation, ResizeBuffers(1) or SetColorSpace1 returning to ReShade to its init_effect_runtime event (any other proxy method, Present and the next creation or resize close it; a read in it counts only when the code calling ReShade's is ReShade's too);
+// the present window, from its present event to Luma's Present (D3D12 reads the buffer index each frame).
 enum class ReShadeSwapchainView : uint8_t
 {
    SameAsOverlay, // Not Mirror: ReShade's calls are an overlay's (the buffers it gets are the real ones anyway)
@@ -54,10 +51,9 @@ struct ResizeArguments
    UINT flags = 0;
 };
 
-// Luma's own resize (an output switch) through ReShade's wrapper, found in the real swapchain's private data: its runtime holds views on
-// the real buffers, which only its own ResizeBuffers lets go of. ReShade sees `game` (what the game's own resize would pass), the real
-// swapchain gets `real`, and once it's resized ReShade's runtime re-reads it, its color space answered as `color_space`. Empty when there
-// is no wrapper (logged once per swapchain).
+// Luma's own resize (an output switch) through ReShade's wrapper, found in the real swapchain's private data: its runtime holds views on the real buffers, which only its own ResizeBuffers lets go of.
+// ReShade sees `game` (what the game's own resize would pass), the real swapchain gets `real`, and ReShade's runtime re-reads it once resized, its color space answered as `color_space`.
+// Empty when there is no wrapper (logged once per swapchain).
 std::optional<HRESULT> ResizeBuffersThroughReShade(IDXGISwapChain* swapchain, const ResizeArguments& game, const ResizeArguments& real,
    DXGI_COLOR_SPACE_TYPE color_space);
 // The same for a color space change without a resize: ReShade's runtime reads the color space only when its own SetColorSpace1 or

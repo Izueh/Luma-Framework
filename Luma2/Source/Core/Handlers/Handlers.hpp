@@ -11,7 +11,7 @@
 #include "Hooks/DeviceProxy.hpp"
 #include "Resources/ResourceScaling.hpp"
 #include "Resources/SamplerMirrors.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "Shaders/ShaderStages.hpp"
 #if DEVELOPMENT
 #include "Trace/FrameCapture.hpp"
@@ -31,18 +31,20 @@ void HandlePostCreateDevice(Device* device, std::string_view details, StartValid
       Log::Info("{}: device {} created ({} live)", GetName(api), static_cast<void*>(device), Hooks::DeviceProxy::GetCount());
    else
       Log::Info("{}: device {} created ({}, {} live)", GetName(api), static_cast<void*>(device), details, Hooks::DeviceProxy::GetCount());
-   Devices::Create(device);
+   DeviceData* device_data = Devices::Create(device);
    Game::Registry::CreateDeviceData(device);
    Shaders::CreateStore(device, api);
    create_core_objects();
-   Game::Registry::Call(Game::Registry::GetEvents<api>().on_init_device, device);
+   if (device_data)
+      Game::Registry::Call(Game::Registry::GetEvents().on_init_device, *device_data);
 }
 
 template <Api api, typename Device, typename ReleaseCoreFn, typename StopValidationFn>
 void HandleOnDeviceDestroyed(Device* device, ReleaseCoreFn&& release_core_objects, StopValidationFn&& stop_validation)
 {
    Log::Info("{}: device {} released by the game ({} live)", GetName(api), static_cast<void*>(device), Hooks::DeviceProxy::GetCount());
-   Game::Registry::Call(Game::Registry::GetEvents<api>().on_destroy_device, device);
+   if (DeviceData* device_data = Devices::Find(device))
+      Game::Registry::Call(Game::Registry::GetEvents().on_destroy_device, *device_data);
    Game::Registry::DestroyDeviceData(device);
    if constexpr (api == Api::D3D11 || api == Api::D3D12)
    {

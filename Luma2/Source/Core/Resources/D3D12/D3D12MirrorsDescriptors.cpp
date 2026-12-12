@@ -80,9 +80,7 @@ DescriptorPoolState* GetOrCreatePoolState(ID3D12Device* device)
 {
    if (!device)
       return nullptr;
-   if (DescriptorPoolState* state = Hooks::Lifetime::GetState<DescriptorPoolState>(device))
-      return state;
-   return Hooks::Lifetime::SetState<DescriptorPoolState>(device);
+   return Hooks::Lifetime::GetOrCreateState<DescriptorPoolState>(device, [] { return new DescriptorPoolState(); });
 }
 
 std::array<std::atomic<uint32_t>, D3D12_DESCRIPTOR_HEAP_TYPE_NUM_TYPES> increments = {};
@@ -365,8 +363,7 @@ void RememberUnmirroredView(uint64_t handle, ViewKind kind, ID3D12Resource* reso
    auto& list = unmirrored_by_resource[resource];
    if (std::ranges::find(list, handle) == list.end())
       list.push_back(handle);
-   if (!Hooks::Lifetime::GetState<UnmirroredViewCleanup>(resource))
-      Hooks::Lifetime::SetState<UnmirroredViewCleanup>(resource, resource);
+   Hooks::Lifetime::GetOrCreateState<UnmirroredViewCleanup>(resource, [resource] { return new UnmirroredViewCleanup{resource}; });
 }
 
 void ForgetUnmirroredView(uint64_t handle)
@@ -488,7 +485,6 @@ void ReleaseDescriptorPools(ID3D12Device* device)
 
 void EraseDescriptorHandlesForOriginal(ID3D12Resource* original)
 {
-   // Erase stale descriptor mappings referencing this original so next creation/backfill refreshes them
    std::unique_lock lock(handles_mutex);
    for (auto it = handles.begin(); it != handles.end();)
    {
@@ -730,9 +726,9 @@ DXGI_FORMAT PrepareView(ID3D12Device*, D3D12_CPU_DESCRIPTOR_HANDLE destination, 
 }
 
 void TrackCopiedDescriptors(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination, D3D12_CPU_DESCRIPTOR_HANDLE source, UINT count, D3D12_DESCRIPTOR_HEAP_TYPE type,
-   DescriptorSwapOptions swap)
+   bool swap_views, bool swap_samplers)
 {
-   SwapCopiedDescriptors(device, destination, source, count, type, swap.views, swap.samplers);
+   SwapCopiedDescriptors(device, destination, source, count, type, swap_views, swap_samplers);
    CopyInPlaceTargets(device, destination, source, count, type);
 }
 } // namespace D3D12

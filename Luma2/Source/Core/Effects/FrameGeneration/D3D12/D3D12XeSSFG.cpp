@@ -128,7 +128,6 @@ std::optional<xefg_swapchain_debug_feature_t> GetDebugFeature(DebugView view)
    case DebugView::GeneratedOnly: return XEFG_SWAPCHAIN_DEBUG_FEATURE_SHOW_ONLY_INTERPOLATION;
    case DebugView::TagGenerated: return XEFG_SWAPCHAIN_DEBUG_FEATURE_TAG_INTERPOLATED_FRAMES;
    case DebugView::ShowFailures: return XEFG_SWAPCHAIN_DEBUG_FEATURE_PRESENT_FAILED_INTERPOLATION;
-   // FSR FG's
    case DebugView::Overlay:
    case DebugView::TearLines:
    case DebugView::ResetIndicators:
@@ -297,7 +296,7 @@ void TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const FrameInputs&
    if (const xefg_swapchain_result_t result = api->tag_constants(handle, present_id, &data); result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
       Warn(state, "xefgSwapChainTagFrameConstants", result);
 
-   const auto tag = [&](xefg_swapchain_resource_type_t type, ID3D12Resource* resource, bool clamp_to_render) {
+   const auto tag = [&](xefg_swapchain_resource_type_t type, ID3D12Resource* resource, D3D12_RESOURCE_STATES incoming_state, bool clamp_to_render) {
       if (!resource)
          return;
       const D3D12_RESOURCE_DESC desc = resource->GetDesc();
@@ -309,15 +308,15 @@ void TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const FrameInputs&
          .resourceBase = {0, 0},
          .resourceSize = {width, height},
          .pResource = resource,
-         .incomingState = D3D12_RESOURCE_STATE_COMMON,
+         .incomingState = incoming_state,
       };
       if (const xefg_swapchain_result_t result = api->tag_resource(handle, inputs.command_list, present_id, &resource_data); result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
          Warn(state, "xefgSwapChainD3D12TagFrameResource", result);
    };
-   tag(XEFG_SWAPCHAIN_RES_DEPTH, inputs.depth, true);
-   tag(XEFG_SWAPCHAIN_RES_MOTION_VECTOR, inputs.motion_vectors, true);
-   tag(XEFG_SWAPCHAIN_RES_HUDLESS_COLOR, inputs.hudless, false);
-   tag(XEFG_SWAPCHAIN_RES_UI, inputs.ui, false);
+   tag(XEFG_SWAPCHAIN_RES_DEPTH, inputs.depth, inputs.states.depth, true);
+   tag(XEFG_SWAPCHAIN_RES_MOTION_VECTOR, inputs.motion_vectors, inputs.states.motion_vectors, true);
+   tag(XEFG_SWAPCHAIN_RES_HUDLESS_COLOR, inputs.hudless, inputs.states.hudless, false);
+   tag(XEFG_SWAPCHAIN_RES_UI, inputs.ui, inputs.states.ui, false);
    api->set_present_id(handle, present_id);
 #endif
 }

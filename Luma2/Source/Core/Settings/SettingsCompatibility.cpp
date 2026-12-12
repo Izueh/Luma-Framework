@@ -1,4 +1,4 @@
-#include "Settings/Compatibility.hpp"
+#include "Settings/Settings.hpp"
 
 #include <algorithm>
 #include <shared_mutex>

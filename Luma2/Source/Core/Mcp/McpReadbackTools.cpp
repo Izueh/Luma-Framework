@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "Shaders/ShaderDatabase.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "Trace/CbufferTracker.hpp"
 #include "Trace/FrameCapture.hpp"
 #include "Trace/ResourceReadback.hpp"
@@ -26,7 +26,6 @@ namespace Luma {
 namespace Mcp {
 // In a named namespace: glaze can't reflect types with internal linkage
 namespace Replies {
-// The luma_read_resource reply: where the .bin is and how the bridge decodes it
 struct ReadResource
 {
    bool ok = true;
@@ -58,7 +57,6 @@ struct ReadResource
    std::vector<std::string> ignored_args;
 };
 
-// The luma_read_cbuffer reply: the bound range as hex dwords, or one entry per frame
 struct ReadCbuffer
 {
    bool ok = true;
@@ -245,8 +243,7 @@ std::string ReadResource(const Request& request)
    return Utils::Json::Write(reply);
 }
 
-// The luma_read_cbuffer tool, through Track: the slot is tracked for as many frames as asked, then the overlay's tracking (if any) is
-// put back
+// Restore the overlay's tracking target after the requested frames.
 std::string ReadCbuffer(const Request& request)
 {
    Replies::ReadCbuffer reply;

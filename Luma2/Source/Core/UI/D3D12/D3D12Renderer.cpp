@@ -20,7 +20,7 @@
 
 #include "Hooks/DXGI/DXGIHooks.hpp"
 #include "Log/Log.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "UI/Overlay.hpp"
 
@@ -59,8 +59,7 @@ struct Renderer
    uint64_t fence_value = 0;
    HANDLE event = nullptr;
 
-   // ImGui's pipeline with the encoding pixel shader, created once, over Luma's root signature: ImGui's with the encoding's
-   // constants added
+   // ImGui's pipeline with the encoding pixel shader, over ImGui's root signature plus the encoding's constants
    ComPtr<ID3D12RootSignature> encoding_signature;
    ComPtr<ID3D12PipelineState> encoding_pipeline;
    bool encoding_failed = false;
@@ -115,9 +114,7 @@ void FreeSrv(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D12_GP
    }
 }
 
-// ImGui's vertex shader and input layout, as its backend creates them, and its root signature with a third parameter: the encoding's
-// constants. Parameters 0 (the projection) and 1 (the texture) keep their places, so the backend's per command texture binds still
-// land; the projection is set again when the encoding's root signature is bound.
+// ImGui's vertex shader, input layout and root signature, plus a third parameter for the encoding's constants. Parameters 0 (projection) and 1 (texture) keep their places so the backend's per-command texture binds still land.
 constexpr const char* VERTEX_SHADER = R"(
 cbuffer vertexBuffer : register(b0)
 {
@@ -221,11 +218,9 @@ ComPtr<ID3D12PipelineState> CreateEncodingPipeline(ID3D12Device* device, ID3D12R
    return pipeline;
 }
 
-// What the encoding binds, set before the frame's commands are recorded
 std::array<float, 16> projection = {};
 Encoding::Constants encoding_constants;
 
-// ImGui's backend projection (its SetupRenderState)
 std::array<float, 16> GetProjection(const ImDrawData* data)
 {
    const float left = data->DisplayPos.x;
@@ -246,7 +241,6 @@ void BindEncodingPipeline(const ImDrawList*, const ImDrawCmd*)
    command_list->SetGraphicsRoot32BitConstants(2, sizeof(encoding_constants) / 4, &encoding_constants, 0);
 }
 
-// False if the pipeline isn't available
 bool PrepareEncoding(const ImDrawData* data, const Encoding::Output& output)
 {
    if (!renderer->encoding_pipeline && !renderer->encoding_failed)
@@ -368,8 +362,7 @@ void RenderSecondaryWindow(ImGuiViewport* viewport, void*)
    if (index >= vd->back_buffers.size() || !vd->back_buffers[index])
       return;
    const uint32_t slot = index % uint32_t(vd->allocators.size());
-   // Only stall on the full fence if the main viewport also drew this frame (sharing main_viewport's FrameRenderBuffers);
-   // otherwise wait only on this back-buffer slot's fence (2-3 frames old -> 0 ms stall).
+   // Stall on the full fence only if the main viewport also drew this frame (they share its FrameRenderBuffers); else wait only on this slot's fence
    Wait(renderer->main_viewport_drew ? renderer->fence_value : vd->frame_fences[slot]);
 
    ID3D12CommandAllocator* allocator = vd->allocators[slot].Get();

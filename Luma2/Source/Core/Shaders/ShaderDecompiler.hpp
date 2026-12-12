@@ -7,10 +7,8 @@
 #include <string>
 #include <string_view>
 
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 
-// Asynchronous HLSL decompilation for Development builds using 3DMigoto cmd_Decompiler.exe (DXBC)
-// and RenoDX decomp.exe --flatten --do-while (DXIL), cached in Luma/Cache/Decomp/.
 namespace Luma {
 namespace Shaders {
 namespace Decompiler {
@@ -33,7 +31,7 @@ struct Result
 
 // Returns current cached/in-progress result for (hash, tag) where tag is e.g. "original" or "patched"
 Result GetResult(uint32_t hash, std::string_view tag);
-// Starts async decompilation on System::Jobs if not already cached or running
+// Queues only if uncached and idle; persists results in Luma/Shaders/Cache/Decomp.
 void Request(uint32_t hash, std::string_view tag, Bytecode bytecode);
 // The source file as Luma resolves it, with the game's root taking precedence over Global's.
 std::filesystem::path FindSourceFile(std::string_view file);

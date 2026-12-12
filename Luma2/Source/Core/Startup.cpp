@@ -6,18 +6,18 @@
 #include <optional>
 #include <thread>
 
-#include "Compatibility/Middleware.hpp"
+#include "Compatibility/CompatibilityModule.hpp"
 #include "Compatibility/ReShade/ReShade.hpp"
-#include "Draw/Draw.hpp"
-#include "Effects/FrameGeneration/FrameGeneration.hpp"
-#include "Effects/SuperResolution/SuperResolution.hpp"
+#include "Draw/DrawModule.hpp"
+#include "Effects/FrameGeneration/FrameGenerationModule.hpp"
+#include "Effects/SuperResolution/SuperResolutionModule.hpp"
 #include "Game/GameRegistry.hpp"
 #include "Hooks/ThirdPartyModules.hpp"
 #include "Hooks/HookManager.hpp"
 #include "Hooks/InputHooks.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Luma.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "Settings/SettingsStorage.hpp"
 #include "Resources/LumaCBuffers.hpp"
@@ -30,7 +30,7 @@
 #include "Resources/SamplerMirrors.hpp"
 #include "Resources/TextureLoader.hpp"
 #include "Shaders/ShaderPatching.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "Display/DisplayComposition.hpp"
 #include "Display/DisplayMode.hpp"
 #include "Display/DXGI/DXGISpoofing.hpp"
@@ -50,7 +50,8 @@
 #include "UI/Overlay.hpp"
 #include "Utils/Debug.hpp"
 #include "Log/Log.hpp"
-#include "Notifications/Notifications.hpp"
+#include "Log/LogFile.hpp"
+#include "Notifications/NotificationsModule.hpp"
 #include "System/Modules.hpp"
 #include "Utils/Strings.hpp"
 
@@ -94,7 +95,6 @@ int32_t GetDefaultWorkerThreads()
    return std::clamp(int32_t(std::thread::hardware_concurrency() / 4), 1, 4);
 }
 
-// What Core's features and the game's draw events need hooked on D3D12 this run. The game has no native D3D12 callbacks.
 Hooks::D3D12::Functions GetCoreD3D12Functions()
 {
    Hooks::D3D12::Functions functions = Shaders::GetD3D12Functions();
@@ -112,13 +112,12 @@ Hooks::D3D12::Functions GetCoreD3D12Functions()
    return functions;
 }
 
-// The overlay, trace and the swapchain log
+// Core always hooks every DXGI function, including those requested by game events.
 Hooks::DXGI::Functions GetCoreDXGIFunctions()
 {
    return Hooks::DXGI::Functions().set();
 }
 
-// What Core's own features need hooked this run, each feature asked once
 Hooks::D3D11::Functions GetCoreFunctions()
 {
    Hooks::D3D11::Functions functions;
@@ -141,7 +140,7 @@ Hooks::Vulkan::Functions GetCoreVulkanFunctions()
    return Game::Registry::GetRequestedVulkanFunctions();
 }
 
-// After the game's Init and its saved settings, so what's declared and enabled can decide. Exactly the requested set.
+// Install after Init and settings load, when feature declarations and defaults are known.
 void InstallHooks()
 {
    const Hooks::D3D11::Functions functions = GetCoreFunctions() | Game::Registry::GetRequestedFunctions();
@@ -184,13 +183,13 @@ void Initialize()
    Resources::Pool::Register();
    Effects::SR::Register();
    Effects::FG::Register();
-   Compat::Middleware::Register();
+   Compatibility::Register();
    Display::Swapchain::Register();
    Display::DisplayMode::Register();
    Display::Composition::RegisterSettings();
    Display::Spoofing::DXGI::Register();
    Validation::Register();
-   ReShade::Register();
+   Compatibility::ReShade::Register();
    Game::Init();
    Game::Registry::LogDeclarations();
 #if !DEVELOPMENT && !TEST
@@ -205,9 +204,20 @@ void Initialize()
 #else
    System::Paths::ResolveRoots(Game::Registry::GetInfo().name);
 #endif
-   // Named from the shader files the game's name finds
    Resources::LumaCBuffers::Register();
    Resources::Database::RegisterRuntimeDefaults();
+   {
+      // A copy tag of Core's entries is made only while one of their readers runs
+      constexpr auto sr = [] { return Effects::SR::IsActive(); };
+      constexpr auto fg = [] { return Effects::FG::ShouldGenerate(); };
+      constexpr auto both = [] { return Effects::SR::IsActive() || Effects::FG::ShouldGenerate(); };
+      for (const uint64_t name_hash : {Resources::Database::Scene::DEPTH, Resources::Database::Scene::MOTION_VECTORS})
+         Resources::Database::SetReader(name_hash, both);
+      for (const uint64_t name_hash : {Resources::Database::Sr::COLOR, Resources::Database::Sr::OUTPUT, Resources::Database::Sr::EXPOSURE, Resources::Database::Sr::REACTIVE, Resources::Database::Sr::TRANSPARENCY})
+         Resources::Database::SetReader(name_hash, sr);
+      for (const uint64_t name_hash : {Resources::Database::Fg::HUDLESS, Resources::Database::Fg::UI})
+         Resources::Database::SetReader(name_hash, fg);
+   }
    Display::Composition::RegisterResources();
    // After Core's cbuffers, whose names a file can't take
    Resources::Textures::Register();
@@ -235,12 +245,12 @@ void Initialize()
    });
 
    Shaders::Start();
-   // Shipped in Global: missing, the install is broken (1.0 warned at the composition pass)
+   // A missing shared composition shader means the installation is broken.
    if (!Resources::Database::Find(Display::Composition::VERTEX_SHADER) || !Resources::Database::Find(Display::Composition::PIXEL_SHADER))
       Notifications::Post(Notifications::Kind::Error, "Some of the shader files are missing from the \"Luma\" folder, or failed to compile for some unknown reason, "
                                                       "please re-install the mod.");
    InstallHooks();
-   Compat::Middleware::Start();
+   Compatibility::Start();
 #if DEVELOPMENT
    Mcp::Start();
 #endif

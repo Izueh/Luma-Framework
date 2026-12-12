@@ -13,11 +13,8 @@
 #include <unordered_map>
 #include <vector>
 
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 
-// Luma's versions of game shaders. A game shader hash has a list of variants, each with a source (a replacement file or a patch)
-// and a priority: the one bound is the highest-priority variant that compiled (and the device took). Files and patches
-// behave the same from there: draw callbacks, requests and fulfil, trace. Each API creates the objects and swaps them in at bind.
 namespace Luma {
 namespace Shaders {
 struct Store;
@@ -35,7 +32,6 @@ inline constexpr int32_t FILE_PRIORITY = 100;
 // A patch's: below a file's, so a replacement file wins over a patch
 inline constexpr int32_t PATCH_PRIORITY = 50;
 
-// "file", "patch"
 std::string_view GetName(Source source);
 
 struct Variant
@@ -92,7 +88,7 @@ void Publish(Store& store, Source source, std::vector<Variant> variants);
 // Any thread, publishers serialized: some hashes' variants of one source, replacing only those hashes' (`removed` lose theirs).
 // For a source that changes a few hashes at a time (patches, as the game creates shaders).
 void Update(Store& store, Source source, std::vector<Variant> changed, std::span<const uint32_t> removed);
-// Any thread
+// Any thread.
 void Reject(Store& store, uint32_t hash, Source source, std::string_view reason);
 // Any thread: the hash's variants, highest priority first
 std::vector<Variant> GetVariants(const Store& store, uint32_t hash);
@@ -100,7 +96,9 @@ std::vector<Variant> GetVariants(const Store& store, uint32_t hash);
 std::shared_ptr<const CompiledShader> GetCompiledShader(const Store& store, uint32_t hash, Source source);
 // Any thread: the hash has a variant that compiled
 bool HasVariant(const Store& store, uint32_t hash);
-// Any thread: every hash's variants
+// Luma and variant binding are enabled, and the shown device's store has at least one published variant.
+bool HasActiveGameVariants();
+// Any thread.
 std::vector<Variant> GetAll(const Store& store);
 // Any thread: changes with every publication to the store, and with every choice forced in trace
 uint64_t GetGeneration(const Store& store);

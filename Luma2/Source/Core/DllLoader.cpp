@@ -6,7 +6,7 @@
 #include <winternl.h>
 
 #include "Startup.hpp"
-#include "Compatibility/Middleware.hpp"
+#include "Compatibility/CompatibilityModule.hpp"
 #include "Compatibility/ReShade/AddonEvents.hpp"
 #include "Compatibility/ReShade/ReShade.hpp"
 #include "Hooks/ThirdPartyModules.hpp"
@@ -68,20 +68,20 @@ VOID CALLBACK OnDllNotification(ULONG reason, const LdrDllNotificationData* data
    if (reason == LDR_DLL_NOTIFICATION_REASON_UNLOADED)
    {
       Hooks::ThirdPartyModules::OnModuleUnloaded(data->dll_base);
-      ReShade::AddonEvents::OnModuleUnloaded(data->dll_base);
+      Compatibility::ReShade::AddonEvents::OnModuleUnloaded(data->dll_base);
       return;
    }
    if (reason != LDR_DLL_NOTIFICATION_REASON_LOADED)
       return;
    const std::wstring_view name(data->base_dll_name->Buffer, data->base_dll_name->Length / sizeof(wchar_t));
    Hooks::ThirdPartyModules::OnModuleLoaded(name, data->dll_base, data->size_of_image);
-   ReShade::AddonEvents::OnModuleLoaded(name, data->dll_base, data->size_of_image);
+   Compatibility::ReShade::AddonEvents::OnModuleLoaded(name, data->dll_base, data->size_of_image);
    if (IsGraphicsModule(name))
       OnGraphicsModule(name, data->dll_base, false);
    if (Startup::IsInitialized())
    {
       Hooks::OnModuleLoaded(name);
-      Compat::Middleware::OnModuleLoaded(name, data->dll_base);
+      Compatibility::OnModuleLoaded(name, data->dll_base);
    }
 }
 
@@ -119,7 +119,7 @@ void Attach(HMODULE module)
 
    // Last, so ReShade's hooks and its loader notification go in after Luma's and it ends up on top. Still in DllMain, so the bridge
    // registers before ReShade loads its add-ons (at the first device), but never from the loader notification.
-   ReShade::Load();
+   Compatibility::ReShade::Load();
 }
 
 void Detach(bool is_process_terminating)

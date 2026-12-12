@@ -20,7 +20,7 @@
 #include "Resources/ResourceMirrors.hpp"
 #include "Resources/ResourceScaling.hpp"
 #include "Resources/ResourceUpgrades.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "Utils/DXGI/DXGIFormat.hpp"
 #include "Utils/Debug.hpp"
 #include "Utils/Format.hpp"
@@ -84,12 +84,9 @@ DeviceMirrorState* GetOrCreateDeviceState(ID3D11Device* device)
 {
    if (!device)
       return nullptr;
-   if (DeviceMirrorState* existing = Hooks::Lifetime::GetState<DeviceMirrorState>(device))
-      return existing;
-   return Hooks::Lifetime::SetState<DeviceMirrorState>(device);
+   return Hooks::Lifetime::GetOrCreateState<DeviceMirrorState>(device, [] { return new DeviceMirrorState(); });
 }
 
-// Attached to an original resource whose mirror is scaled; removes the pointer on resource destruction
 struct ScaledTracker
 {
    std::shared_ptr<DeviceMirrorRegistry> registry;
@@ -320,7 +317,6 @@ struct PendingInPlace
 
 thread_local PendingInPlace pending_in_place;
 
-// What changes in place: the format, and for a 2D texture its size and mips
 template <typename Desc>
 void WriteInPlaceDesc(Desc& desc, const Upgrade::TextureInfo& info)
 {
@@ -334,7 +330,6 @@ void WriteInPlaceDesc(Desc& desc, const Upgrade::TextureInfo& info)
 template <typename Desc>
 bool Prepare(ID3D11Device* device, Desc& desc, const D3D11_SUBRESOURCE_DATA*& initial_data)
 {
-   // A creation that failed left its own
    pending_in_place = {};
    // Opened or read by others in the game's format
    constexpr UINT SHARED = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX | D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_GDI_COMPATIBLE;
@@ -430,7 +425,6 @@ Upgrade::FrameState GetFrameState(ID3D11Device* device)
    return {.render = resolutions.render, .output = resolutions.output, .display = resolutions.display};
 }
 
-// Creates a chain/seed mirror for an existing 2D texture (immediate context or Present boundary)
 bool MaterializeChainMirror(ID3D11Device* device, ID3D11Resource* resource, const Upgrade::TextureInfo& original_info, const Upgrade::TextureInfo& mirror_info,
    Chains::Origin origin)
 {
@@ -546,7 +540,7 @@ void FlushFrame(ID3D11Device* device)
    if (!dev)
       return;
 
-   // Materialize deferred-context chain mirrors at the frame boundary before the next frame records
+   // Deferred-context chain mirrors are materialized at the frame boundary, before the next frame records.
    std::vector<PendingChainMirror> pending;
    {
       std::scoped_lock lock(dev->registry->mutex);
@@ -568,7 +562,6 @@ void FlushFrame(ID3D11Device* device)
       }
    }
 
-   // Advance retired mirrors into the recycle pool and evict expired pool entries
    const uint64_t frame = Shaders::GetFrame();
    std::vector<ComPtr<ID3D11Resource>> to_release;
    {

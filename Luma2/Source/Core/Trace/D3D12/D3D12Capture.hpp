@@ -7,21 +7,19 @@
 
 #include <d3d12.h>
 
-#include "Game/GameEvents.hpp"
+#include "Game/Game.hpp"
 #include "Shaders/ShaderStages.hpp"
 #include "Trace/FrameCapture.hpp"
 #include "Trace/CbufferTracker.hpp"
 #include "Trace/ResourceReadback.hpp"
 
-// Trace capture on D3D12. A command list records what the game sets on it (root signatures and arguments, render targets,
-// viewports, topology), and its calls' events while a capture runs; the events go into the frame when a queue executes the list,
-// in submission order. A call's state is read through the root layout: its tables' descriptors (Resources::Descriptors::D3D12),
-// its root descriptors by GPU address, its constants; the fixed-function state from the pipeline's desc. Development builds only.
 namespace Luma {
 namespace Trace {
 namespace Capture {
 namespace D3D12 {
-// Command-list state recording (from the game's calls; Luma's own aren't hooked)
+
+// ---- Command-list state recording ----
+
 void RecordReset(ID3D12GraphicsCommandList* command_list);
 void RecordClearState(ID3D12GraphicsCommandList* command_list);
 void RecordRootSignature(ID3D12GraphicsCommandList* command_list, bool compute, ID3D12RootSignature* root_signature);
@@ -38,7 +36,8 @@ void RecordStencilRef(ID3D12GraphicsCommandList* command_list, UINT stencil_ref)
 // The list's transitions, for the states a readback's barriers start from
 void RecordBarrier(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_RESOURCE_BARRIER* barriers);
 
-// Event capture
+// ---- Event capture ----
+
 struct Recording
 {
    Event event;
@@ -50,8 +49,9 @@ Recording BeginDraw(ID3D12GraphicsCommandList* command_list, const Game::D3D12::
 Recording BeginDispatch(ID3D12GraphicsCommandList* command_list, const Game::D3D12::DispatchCall& dispatch);
 // Kept by the list until a queue executes it
 void End(Recording recording, Outcome outcome = Outcome::Ran);
-// A fullscreen shader pair drawn with the game's existing graphics root bindings and a Luma render target.
-void AddFullscreenPass(ID3D12GraphicsCommandList* command_list, uint32_t vertex_entry, const Shaders::CompiledShader& vertex_shader, uint32_t pixel_entry,
+// Luma's fullscreen shader pair just drawn with the game's graphics root bindings and Luma's render targets (Draw::DrawFullscreen):
+// Capture::RecordLumaPass with the shaders, targets and what their Luma cbuffers held
+void RecordFullscreenPass(ID3D12GraphicsCommandList* command_list, std::string_view name, uint32_t vertex_entry, const Shaders::CompiledShader& vertex_shader, uint32_t pixel_entry,
    const Shaders::CompiledShader& pixel_shader, ID3D12Resource* target, DXGI_FORMAT format, const D3D12_VIEWPORT& viewport, const D3D12_RECT& scissor,
    ID3D12Resource* second_target = nullptr, DXGI_FORMAT second_format = DXGI_FORMAT_UNKNOWN);
 // While capturing, as the game made the call (before Luma redirects it to mirrors): a copy or a resolve, a view or resource cleared.
@@ -63,10 +63,11 @@ void AddSrPass(ID3D12GraphicsCommandList* command_list, const SrInfo& info, ID3D
    ID3D12Resource* exposure, ID3D12Resource* reactive, ID3D12Resource* transparency, ID3D12Resource* output);
 // The bundle's events go into the list where it runs
 void RecordExecuteBundle(ID3D12GraphicsCommandList* command_list, ID3D12GraphicsCommandList* bundle);
-// The lists' events go into the frame, in this order
+// Publishes events in queue submission order, rather than command-list recording order.
 void RecordExecute(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* command_lists);
 
-// Readback view queries
+// ---- Readback view queries ----
+
 struct BoundView
 {
    ID3D12Resource* resource = nullptr; // Alive: the game's call reads or writes it
@@ -80,7 +81,8 @@ std::optional<BoundView> FindBoundView(ID3D12GraphicsCommandList* command_list, 
 // The state `list` last moved `resource` to with a barrier, if it did
 std::optional<D3D12_RESOURCE_STATES> FindListState(ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource);
 
-// Cbuffer tracking and shader skipping
+// ---- Cbuffer tracking and shader skipping ----
+
 // The trace's action on a shader of the call's pipeline (at one of `stages`) skips the call
 bool IsSkipped(ID3D12GraphicsCommandList* command_list, Shaders::StageSet stages);
 // While Track is active, before the game's draw events: copies the tracked slot if this is the tracked call (from an upload heap)

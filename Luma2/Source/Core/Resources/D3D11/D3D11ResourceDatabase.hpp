@@ -8,49 +8,40 @@
 #include "Common/ShaderStage.hpp"
 #include "Resources/ResourceDatabase.hpp"
 #include "Shaders/D3D11/D3D11Shaders.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 
-// Resources::Database's objects on each D3D11 device, owned by the device's state and released when the game releases the
-// device. Binding them is the "fulfil" step: a compiled shader's requests are bound where it runs.
 namespace Luma {
 namespace Resources {
 namespace Database {
-// Device lifecycle
+
+// ---- Device lifecycle ----
+
 // An object for every entry: buffers, and the shaders published so far
 void CreateDeviceObjects(ID3D11Device* device);
 // The game released the device: every object is released
 void ReleaseDeviceObjects(ID3D11Device* device);
 
-// Runtime textures: zero-copy per-frame tags and persistent managed textures
-void TagResource(ID3D11Device* device, uint64_t name_hash, ID3D11Resource* resource);
-ID3D11Resource* TagBoundSRV(ID3D11DeviceContext* context, ShaderStage stage, UINT slot, uint64_t name_hash);
-ID3D11Resource* TagBoundRTV(ID3D11DeviceContext* context, UINT slot, uint64_t name_hash);
-ID3D11Resource* TagBoundDSV(ID3D11DeviceContext* context, uint64_t name_hash);
-ID3D11Texture2D* EnsureTexture(ID3D11Device* device, uint64_t name_hash, UINT width, UINT height, DXGI_FORMAT format, UINT bind_flags);
-ID3D11Resource* GetResource(ID3D11Device* device, uint64_t name_hash);
-ID3D11ShaderResourceView* GetSRV(ID3D11Device* device, uint64_t name_hash);
-ID3D11RenderTargetView* GetRTV(ID3D11Device* device, uint64_t name_hash);
-ID3D11UnorderedAccessView* GetUAV(ID3D11Device* device, uint64_t name_hash);
 void ClearFrameTags(ID3D11Device* device);
 
 namespace D3D11 {
 // Presenting thread, at the device's present: objects for the shaders published since, replaced ones released when unused
 void UpdateShaderObjects(ID3D11Device* device);
 
-// Static shader and texture lookups
+// ---- Static shader and texture lookups ----
+
 // Any thread: a shader entry's object and compiled shader, null until it compiled. Valid until the second present after a reload
 // replaces it: for a pass, not to keep.
 const Shaders::D3D11::Live* GetShader(ID3D11Device* device, uint64_t name_hash);
-// Any thread: a texture entry's view on the device, null if it couldn't be loaded (or there's no such entry). Lives as long as the device.
-ID3D11ShaderResourceView* GetTexture(ID3D11Device* device, uint64_t name_hash);
 
-// Runtime texture tags and copies
-ID3D11Resource* TagBoundUAV(ID3D11DeviceContext* context, UINT slot, uint64_t name_hash);
+// ---- Runtime texture tags and copies ----
+
+ID3D11Resource* TagBoundUAV(ID3D11DeviceContext* context, UINT slot, uint64_t name_hash, Tag tag = Tag::Reference);
 ID3D11Texture2D* CopyBoundSRV(ID3D11DeviceContext* context, ShaderStage stage, UINT slot, uint64_t name_hash, DXGI_FORMAT format_override = DXGI_FORMAT_UNKNOWN,
    UINT extra_bind_flags = 0);
 ID3D11Texture2D* CopyBoundRTV(ID3D11DeviceContext* context, UINT slot, uint64_t name_hash, DXGI_FORMAT format_override = DXGI_FORMAT_UNKNOWN, UINT extra_bind_flags = 0);
 
-// Luma bindings and upload tracking
+// ---- Luma bindings and upload tracking ----
+
 enum class BindError : uint8_t
 {
    MissingResource,

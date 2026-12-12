@@ -84,13 +84,11 @@ void RegisterViewResource(ID3D11Resource* resource, ID3D11View* view)
 {
    if (!resource || !view)
       return;
-   ResourceViewListOwner* owner = Hooks::Lifetime::GetState<ResourceViewListOwner>(resource);
-   if (!owner)
-   {
+   ResourceViewListOwner* owner = Hooks::Lifetime::GetOrCreateState<ResourceViewListOwner>(resource, [resource] {
       auto list = std::make_shared<ResourceViewList>();
       list->resource = resource;
-      owner = Hooks::Lifetime::SetState<ResourceViewListOwner>(resource, std::move(list));
-   }
+      return new ResourceViewListOwner(std::move(list));
+   });
    if (!owner || !owner->list)
       return;
    {

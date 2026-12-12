@@ -1,4 +1,4 @@
-#include "Effects/FrameGeneration/FrameGeneration.hpp"
+#include "Effects/FrameGeneration/FrameGenerationModule.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,11 +9,13 @@
 #include <mutex>
 #include <span>
 
-#include "Compatibility/Middleware.hpp"
-#include "Effects/SuperResolution/SuperResolution.hpp"
-#include "Settings/Compatibility.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Compatibility/CompatibilityModule.hpp"
+#include "Effects/SuperResolution/SuperResolutionModule.hpp"
+#include "Log/Log.hpp"
+#include "Notifications/Notifications.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
+#include "Utils/Debug.hpp"
 
 namespace Luma {
 namespace Effects {
@@ -100,7 +102,8 @@ constexpr bool IsBuilt(Type type)
    return false;
 }
 
-// Compatibility rules
+// ---- Compatibility rules ----
+
 // The real swapchain may be scRGB: no backend that can't present it runs or may start at the next swapchain creation
 std::optional<Type> GetScRgbBlocker()
 {
@@ -117,7 +120,7 @@ std::optional<Type> GetScRgbBlocker()
 
 std::optional<std::string> GetOffReason()
 {
-   if (IsNeeded() && Compat::Middleware::HasNativeFg())
+   if (IsNeeded() && Compatibility::HasNativeFg())
       return "The game's frame generation is running";
    if (GetProvider() == Provider::Off)
       return "Frame generation is off";
@@ -206,7 +209,7 @@ constexpr std::array SETTINGS = {
    Settings::Setting{
       .key = Settings::Core::FG_TYPE.key,
       .label = "Frame Generation",
-      .tooltip = "Luma's frame generation. Off stops it at once. Supported DX12 Mirror swapchains can switch providers during play.",
+      .tooltip = "Luma's frame generation. Off stops it at once. Mirror swapchains in a window or borderless can turn it on and switch providers during play (DX11 games present through a DX12 swapchain only while it's on).",
       .category = "Frame Generation",
       .default_value = Settings::EnumIndex{0},
       .enum_labels = PROVIDER_LABELS,
@@ -317,31 +320,25 @@ bool IsNeeded()
 
 bool IsSelected()
 {
-   return IsNeeded() && !Compat::Middleware::HasNativeFg() && GetProvider() != Provider::Off;
+   return IsNeeded() && !Compatibility::HasNativeFg() && GetProvider() != Provider::Off;
+}
+
+void ReportMissingInputs([[maybe_unused]] bool has_depth, [[maybe_unused]] bool has_motion_vectors)
+{
+#if DEVELOPMENT
+   static std::atomic<bool> reported = false;
+   if ((has_depth && has_motion_vectors) || reported.exchange(true))
+      return;
+   const std::string_view missing = !has_depth && !has_motion_vectors ? "depth and motion vectors" : (!has_depth ? "depth" : "motion vectors");
+   Log::Warning("FG: the game mod tagged no scene {} for frame generation, which generates frames without", missing);
+   Notifications::Post(Notifications::Kind::Warning, std::format("Frame generation has no scene {}: tag it in the game mod", missing));
+   ASSERT_ONCE_MSG(false, "frame generation is missing a required input");
+#endif
 }
 
 bool ShouldGenerate()
 {
    return IsSelected() && Settings::IsEnabled();
-}
-
-namespace {
-std::atomic<bool> hudless_drawn = false;
-} // namespace
-
-void MarkHudlessDrawn()
-{
-   hudless_drawn.store(true, std::memory_order_release);
-}
-
-bool TakeHudlessDrawn()
-{
-   return hudless_drawn.exchange(false, std::memory_order_acq_rel);
-}
-
-bool WantsD3D12Proxy()
-{
-   return IsSelected();
 }
 
 Provider GetProvider()
@@ -419,6 +416,7 @@ FrameConstants BuildFrameConstants(const Resolutions& resolutions, const Camera&
    FrameConstants out;
    out.render_size = resolutions.render;
    out.output_size = resolutions.output;
+   out.dynamic_resolution = resolutions.dynamic_resolution;
    out.vert_fov = camera.vert_fov;
    out.near_plane = camera.near_plane;
    out.far_plane = camera.far_plane;
@@ -451,7 +449,7 @@ RuntimeInfo GetBaseRuntimeInfo()
 {
    return {
       .provider = GetProvider(),
-      .deferred_to_native_fg = IsNeeded() && Compat::Middleware::HasNativeFg(),
+      .deferred_to_native_fg = IsNeeded() && Compatibility::HasNativeFg(),
       .enabled = ShouldGenerate(),
       .requested_multiplier = GetRequestedGeneratedFrames() + 1,
    };

@@ -16,7 +16,6 @@
 namespace Luma {
 namespace Resources {
 namespace Mirrors {
-// Core, resource creation and lifecycle (D3D12Mirrors.cpp)
 // GetDesc: the game's desc of a texture upgraded in place, when the rules spoof it
 void SpoofDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC& desc);
 void SpoofDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC1& desc);
@@ -32,7 +31,6 @@ void InvalidateScaledMirrors(ID3D12Device* device);
 // The game released the device: Luma's descriptor heaps and pools on it go
 void ReleaseDeviceObjects(ID3D12Device* device);
 
-// Barriers, scaling and draw hooks (D3D12MirrorsScaling.cpp)
 void BindViewports(ID3D12GraphicsCommandList* command_list, UINT& count, const D3D12_VIEWPORT*& viewports);
 void BindScissorRects(ID3D12GraphicsCommandList* command_list, UINT& count, const D3D12_RECT*& rects);
 void PrepareDrawOrDispatch(ID3D12GraphicsCommandList* command_list, bool is_dispatch);
@@ -79,12 +77,6 @@ struct Creation
    UINT64 offset = 0;
 };
 
-struct DescriptorSwapOptions
-{
-   bool views = false;
-   bool samplers = false;
-};
-
 struct CopyRegion
 {
    bool convertible = false;
@@ -117,7 +109,6 @@ struct Counters
    uint32_t in_place_unfit_placed = 0;
 };
 
-// Core, resource creation and lifecycle (D3D12Mirrors.cpp)
 // Before the game's creation: a texture the rules upgrade in place gets its desc (and its clear value's format) upgraded. A placed one only
 // with the upgrade GetResourceAllocationInfo reported to the game for its desc, and if the upgraded size fits its heap from its offset.
 bool PrepareResource(ID3D12Device* device, D3D12_RESOURCE_DESC& desc, D3D12_CLEAR_VALUE* clear, const Creation& creation);
@@ -129,7 +120,6 @@ void UpgradeResource(ID3D12Device* device, ID3D12Resource* resource, std::option
 bool UpgradeForAllocation(ID3D12Device* device, D3D12_RESOURCE_DESC& desc);
 Counters GetCounters();
 
-// Heaps, views and descriptors (D3D12MirrorsDescriptors.cpp)
 // A heap the game created: shader-visible ones are where copies are swapped
 void TrackHeap(ID3D12Device* device, ID3D12DescriptorHeap* heap, const D3D12_DESCRIPTOR_HEAP_DESC& desc);
 // A view the game creates: its format in an in-place resource's (UNKNOWN: unchanged). Render target and depth handles remember an in-place
@@ -144,13 +134,12 @@ void TrackSampler(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination,
 // After the game's copy of `count` descriptors (one run of CopyDescriptors): the destination handles hold what the sources did, and a
 // shader-visible destination gets the mirrors' views (`swap.views`, Mirrors::IsSwapping) and samplers (`swap.samplers`)
 void TrackCopiedDescriptors(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination, D3D12_CPU_DESCRIPTOR_HANDLE source, UINT count, D3D12_DESCRIPTOR_HEAP_TYPE type,
-   DescriptorSwapOptions swap);
+   bool swap_views, bool swap_samplers);
 D3D12_CPU_DESCRIPTOR_HANDLE FindMirrorHandle(D3D12_CPU_DESCRIPTOR_HANDLE handle);
 D3D12_CPU_DESCRIPTOR_HANDLE FindOriginalHandle(D3D12_CPU_DESCRIPTOR_HANDLE mirror_handle);
 ID3D12Resource* GetDescriptorResource(D3D12_CPU_DESCRIPTOR_HANDLE handle);
 std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> GetResourceDescriptors(ID3D12Resource* resource);
 
-// Copies, resolves and clears (D3D12MirrorsCopies.cpp)
 // Copies and resolves with an upgraded texture. True: Luma ran it (converted or scaled), or skipped one it couldn't; the game's doesn't run.
 // False: the game's runs, with `region` rescaled for a resized texture and on the mirrors while `swapping`.
 bool Copy(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& destination, ID3D12Resource*& source, CopyRegion& region, bool swapping);
@@ -163,7 +152,6 @@ void PrepareClear(D3D12_CPU_DESCRIPTOR_HANDLE& view, UINT rect_count, const D3D1
 void PrepareClearUnorderedAccess(ID3D12GraphicsCommandList* command_list, D3D12_GPU_DESCRIPTOR_HANDLE& gpu, D3D12_CPU_DESCRIPTOR_HANDLE& cpu, ID3D12Resource*& resource,
    UINT rect_count, bool swapping);
 
-// Barriers, scaling and draw hooks (D3D12MirrorsScaling.cpp)
 // The game's barriers with the mirrors' appended, and tracks per-list barrier transitions for submission-order state tracking
 std::span<const D3D12_RESOURCE_BARRIER> AddMirrorBarriers(ID3D12GraphicsCommandList* command_list, std::span<const D3D12_RESOURCE_BARRIER> barriers);
 // Commits each executed command list's final barrier states in submission order

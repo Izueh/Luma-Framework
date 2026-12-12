@@ -12,8 +12,9 @@
 
 #include "Game/GameRegistry.hpp"
 #include "Resources/LumaCBuffers.hpp"
-#include "Settings/SettingKeys.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Settings/Settings.hpp"
+#include "Settings/SettingsRegistry.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "Utils/Debug.hpp"
 #include "Log/Log.hpp"
 
@@ -21,7 +22,6 @@ namespace Luma {
 namespace Shaders {
 namespace Defines {
 namespace {
-using Settings::Range;
 using Settings::Setting;
 using Settings::Visibility;
 using Settings::Sources::Define;
@@ -43,7 +43,7 @@ const std::array SETTINGS = {
    },
 };
 
-// What AddDefine registers, copied: the registry keeps views. A deque, so they never move.
+// What Shaders::Defines::Add registers, copied: the registry keeps views. A deque, so they never move.
 struct GameDefine
 {
    std::string key; // "Defines.<NAME>"

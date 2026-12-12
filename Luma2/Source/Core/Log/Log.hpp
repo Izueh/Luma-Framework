@@ -1,8 +1,8 @@
 #pragma once
 
-#include <filesystem>
 #include <format>
 #include <string_view>
+#include <utility>
 
 namespace Luma {
 namespace Log {
@@ -14,16 +14,12 @@ enum class Level
    Error,
 };
 
-// Lower levels are dropped before anything is formatted: Verbose calls compile to nothing outside Development builds
+// Lower levels are dropped before formatting; Verbose compiles to nothing outside Development.
 #if DEVELOPMENT
 inline constexpr Level MIN_LEVEL = Level::Verbose;
 #else
 inline constexpr Level MIN_LEVEL = Level::Info;
 #endif
-
-// Truncates the file. Earlier lines are kept and flushed into it. Safe under the loader lock.
-void Open(const std::filesystem::path& path);
-void Close();
 
 // Each line is flushed to the OS (not written through to the disk), so it survives the game crashing
 void Write(Level level, std::string_view message);

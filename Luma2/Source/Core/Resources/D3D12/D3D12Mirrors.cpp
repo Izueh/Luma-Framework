@@ -22,7 +22,7 @@
 #include "Resources/ResourceMirrors.hpp"
 #include "Resources/ResourceScaling.hpp"
 #include "Resources/ResourceUpgrades.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "Utils/DXGI/DXGIFormat.hpp"
 #include "Utils/Debug.hpp"
 #include "Utils/Format.hpp"
@@ -88,9 +88,7 @@ DeviceState* GetOrCreateDeviceState(ID3D12Device* device)
 {
    if (!device)
       return nullptr;
-   if (DeviceState* state = Hooks::Lifetime::GetState<DeviceState>(device))
-      return state;
-   return Hooks::Lifetime::SetState<DeviceState>(device);
+   return Hooks::Lifetime::GetOrCreateState<DeviceState>(device, [] { return new DeviceState(); });
 }
 
 struct ScaledTracker
@@ -514,7 +512,6 @@ void FlushFrame(ID3D12Device* device)
       }
    }
 
-   // Advance retired mirrors into the recycle pool and evict expired entries
    const uint64_t frame = Shaders::GetFrame();
    std::vector<ComPtr<ID3D12Resource>> to_release;
    {
@@ -557,7 +554,6 @@ void FlushFrame(ID3D12Device* device)
 
 bool D3D12::PrepareResource(ID3D12Device* device, D3D12_RESOURCE_DESC& desc, D3D12_CLEAR_VALUE* clear, const Creation& creation)
 {
-   // A creation that failed left its own
    pending_in_place = {};
    if (!device || Upgrade::GetRules().method != Upgrade::Method::InPlace)
       return false;

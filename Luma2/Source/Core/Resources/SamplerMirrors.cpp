@@ -7,7 +7,7 @@
 #include "Common/DeviceTable.hpp"
 #include "Game/GameRegistry.hpp"
 #include "Hooks/DeviceProxy.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 
 namespace Luma {

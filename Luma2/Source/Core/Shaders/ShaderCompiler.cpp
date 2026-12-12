@@ -16,7 +16,7 @@
 #include <wrl/client.h>
 
 #include "Log/Log.hpp"
-#include "Notifications/Notifications.hpp"
+#include "Notifications/NotificationsModule.hpp"
 #include "Shaders/ShaderContainer.hpp"
 #include "System/Modules.hpp"
 #include "System/Paths.hpp"
@@ -200,7 +200,6 @@ std::optional<std::string> ReadFile(std::span<const std::filesystem::path> roots
    return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
 }
 
-// Every #include through the roots, by its name from the Shaders root
 struct Include final : ID3DInclude
 {
    std::span<const std::filesystem::path> roots;
@@ -263,7 +262,6 @@ std::string GetDxcText(IDxcResult* result, DXC_OUT_KIND kind)
    return std::string(text->GetStringPointer(), text->GetStringLength());
 }
 
-// Writable IDxcBlob wrapper over a Bytecode buffer so IDxcValidator::Validate can sign in place
 struct WritableDxcBlob final : IDxcBlob
 {
    Bytecode* bytes = nullptr;
@@ -290,7 +288,6 @@ struct WritableDxcBlob final : IDxcBlob
    SIZE_T STDMETHODCALLTYPE GetBufferSize() override { return bytes->size(); }
 };
 
-// Resolves DXC #include directives from the Shaders roots, matching FXC's Include
 struct DxcInclude final : IDxcIncludeHandler
 {
    IDxcUtils* utils = nullptr;

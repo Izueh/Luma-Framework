@@ -1,10 +1,12 @@
 #include "Display/D3D12/D3D12Swapchain.hpp"
 
+#include <optional>
 #include <string>
 
 #include <dxgi1_4.h>
 
 #include "Resources/D3D12/D3D12Mirrors.hpp"
+#include "Resources/D3D12/D3D12ResourceAllocator.hpp"
 #include "Resources/D3D12/D3D12ResourceDatabase.hpp"
 #include "Resources/ResourceMirrors.hpp"
 #if DEVELOPMENT
@@ -44,7 +46,6 @@ ComPtr<ID3D12Resource> CreateBuffer(ID3D12Device* device, const DXGI::BufferDesc
 #if DEVELOPMENT
    Resources::Descriptors::D3D12::TrackResource(buffer.Get());
 #endif
-   // Like any texture of the game's
    if (Resources::Mirrors::IsNeeded())
       Resources::Mirrors::D3D12::UpgradeResource(device, buffer.Get(), D3D12_RESOURCE_STATE_COMMON, nullptr, false);
    return buffer;
@@ -67,7 +68,7 @@ bool Compose(IDXGISwapChain* swapchain, Display::Composition::D3D12::Renderer& r
 }
 
 ID3D12Resource* ComposeHudless(IDXGISwapChain* swapchain, Display::Composition::D3D12::Renderer& renderer, UINT game_width, UINT game_height,
-   ComPtr<ID3D12Resource>& target, const Display::Composition::Pass& pass)
+   const Display::Composition::Pass& pass)
 {
    ComPtr<IDXGISwapChain3> swapchain3;
    ComPtr<ID3D12Resource> real;
@@ -76,43 +77,31 @@ ID3D12Resource* ComposeHudless(IDXGISwapChain* swapchain, Display::Composition::
    ComPtr<ID3D12Device> device;
    if (FAILED(real->GetDevice(IID_PPV_ARGS(&device))))
       return nullptr;
-   ID3D12Resource* const source = Resources::Database::GetResource(device.Get(), Resources::Database::Fg::HUDLESS);
+   // Written this frame, and not a game resource by reference: its state at present is unknown
+   const Resources::Database::D3D12::EntryResource found = Resources::Database::FindResource(device.Get(), Resources::Database::Fg::HUDLESS);
+   ID3D12Resource* const source = found.tagged && !found.reference ? found.resource : nullptr;
    if (!source)
       return nullptr;
-   // Scaled like the game's image: it must be its size
    const D3D12_RESOURCE_DESC source_desc = source->GetDesc();
    if (source_desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || source_desc.Width != game_width || source_desc.Height != game_height ||
       source_desc.SampleDesc.Count != 1)
       return nullptr;
    const D3D12_RESOURCE_DESC real_desc = real->GetDesc();
-   const D3D12_RESOURCE_DESC target_desc = target ? target->GetDesc() : D3D12_RESOURCE_DESC{};
-   if (target_desc.Width != real_desc.Width || target_desc.Height != real_desc.Height || target_desc.Format != real_desc.Format)
-   {
-      // The last frames' composition and FG may still read it
-      if (target)
-         Display::Composition::D3D12::WaitIdle(renderer);
-      target.Reset();
-      const D3D12_HEAP_PROPERTIES heap = {.Type = D3D12_HEAP_TYPE_DEFAULT};
-      const D3D12_RESOURCE_DESC desc = {
-         .Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-         .Width = real_desc.Width,
-         .Height = real_desc.Height,
-         .DepthOrArraySize = 1,
-         .MipLevels = 1,
-         .Format = real_desc.Format,
-         .SampleDesc = {1, 0},
-         .Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-      };
-      // Composition leaves its target in the present state, which is the common one: where FG reads it
-      if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&target))))
-         return nullptr;
-      target->SetName(L"Luma FG hudless");
-   }
-   // A texture the game mod made is in the state Luma tracked; one it tagged is the game's, in the common state at present
-   const D3D12_RESOURCE_STATES source_state = Resources::Database::D3D12::GetManagedState(device.Get(), Resources::Database::Fg::HUDLESS);
-   if (!Display::Composition::D3D12::Compose(renderer, source, target.Get(), pass, source_state))
+   // Composition leaves its target in the present state, which is the common one: where FG reads it. A replaced one is kept until the
+   // composition work that used it has executed.
+   const uint64_t key = Display::Composition::D3D12::GetHudlessKey(renderer);
+   const std::optional<Resources::Allocator::D3D12::Texture> target = Resources::Allocator::D3D12::Acquire(device.Get(), key,
+      {.name = "fg_composed_hudless",
+         .width = uint32_t(real_desc.Width),
+         .height = real_desc.Height,
+         .format = real_desc.Format,
+         .usage = Resources::Allocator::Usage::ShaderRead | Resources::Allocator::Usage::RenderTarget},
+      D3D12_RESOURCE_STATE_COMMON);
+   if (!target)
       return nullptr;
-   return target.Get();
+   if (!Display::Composition::D3D12::Compose(renderer, source, target->resource, pass, found.state, key))
+      return nullptr;
+   return target->resource;
 }
 } // namespace D3D12
 } // namespace Swapchain

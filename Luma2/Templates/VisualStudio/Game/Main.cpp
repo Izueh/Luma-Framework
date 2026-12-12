@@ -40,7 +40,7 @@ constexpr std::array<Game::Link, 1> LINKS = {{
    {"Contribute on Github", "https://github.com/Filoppi/Luma-Framework"},
 }};
 
-// Shader CRC32 hashes (from the overlay's Trace tab or "Luma/Dump"):
+// Shader CRC32 hashes (from Trace or Luma/Shaders/Dump); enable this declaration with its uses below.
 // constexpr std::array<uint32_t, 1> SHADER_HASHES_TONEMAP = {0x12345678};
 } // namespace
 
@@ -48,8 +48,8 @@ constexpr std::array<Game::Link, 1> LINKS = {{
 namespace Examples {
 #if LUMA_EXAMPLES
 namespace {
-using Game::cb_luma_global_settings;
 using Game::GameDeviceData;
+using Resources::LumaCBuffers::cb_luma_global_settings;
 using Settings::EnumIndex;
 using Settings::Key;
 using Settings::Range;
@@ -59,9 +59,10 @@ using Settings::Sources::Binding;
 
 constexpr std::array<uint32_t, 1> EXAMPLE_HASHES = {0xDEADBEEF};
 
-// Cbuffers & per-frame events
+// ---- Cbuffers and per-frame events ----
 
-// Called at every draw with a Luma shader: fills the game's part of LumaData ("Resources/<Game>/Shaders/Game/GameCBuffers.hlsl").
+
+// Called at every draw with a Luma shader: fills the game's part of LumaData ("Resources/<Game>/Shaders/Includes/GameCBuffers.hlsl").
 // LumaData is uploaded only when its bytes change. Any thread.
 void UpdateLumaInstanceData(CB::LumaInstanceData& data, const GameDeviceData* game_data, const Resolutions& resolutions)
 {
@@ -69,16 +70,23 @@ void UpdateLumaInstanceData(CB::LumaInstanceData& data, const GameDeviceData* ga
       data.GameData.dummy = float(resolutions.render.x) * game_data->resolution_scale;
 }
 
-void OnInitSwapchain(Device device)
+void OnInitDevice(DeviceData& /*device_data*/) {}
+
+void OnDestroyDevice(DeviceData& /*device_data*/) {}
+
+void OnCreateSwapchain(Game::SwapchainDesc& /*desc*/) {}
+
+void OnPresent(DeviceData& /*device_data*/, IDXGISwapChain* /*swapchain*/) {}
+
+void OnInitSwapchain(DeviceData& device_data, IDXGISwapChain* /*swapchain*/, bool /*resize*/)
 {
-   DeviceData* device_data = Game::GetDeviceData(device);
-   if (!device_data || !device_data->game)
+   if (!device_data.game)
       return;
-   const uint2 output = device_data->GetResolutions().output;
-   device_data->game->upscaled_render_resolution = {float(output.x), float(output.y)};
-   device_data->SetRenderResolution(output);
+   const uint2 output = device_data.GetResolutions().output;
+   device_data.game->upscaled_render_resolution = {float(output.x), float(output.y)};
+   device_data.SetRenderResolution(output);
    // Only a change made outside Present needs this so draws see it before the next Present
-   Game::MarkLumaSettingsDirty();
+   Resources::LumaCBuffers::MarkSettingsDirty();
 }
 
 // Settings (saved in "Luma/Luma.toml" by category; keys are unique and don't start with "Luma." or "Defines.")
@@ -90,8 +98,7 @@ bool IsExampleToggleOn()
    return Settings::Get<bool>("ExampleToggle");
 }
 
-// A setting that depends on another one says why it can't be changed (Settings::Compatibility;
-// for Luma's own)
+// A dependent setting states why it cannot be changed.
 const std::array RULES = {
    Settings::Compatibility::Rule{.id = "example.count-toggle",
       .setting = "ExampleCount",
@@ -185,26 +192,26 @@ void OnSettingChanged(const Setting& setting, const Settings::Value& /*value*/)
    }
 }
 
-// Custom overlay panels (plain settings go through the registry above)
+// Custom overlay content (plain settings go through the registry above)
 
-void DrawSettingsPanel()
+void DrawSettings(DeviceData& /*device_data*/)
 {
    UI::Widgets::Caption("A custom settings panel, drawn below the registry's settings.");
    if (UI::Widgets::Button("Example Button", UI::Widgets::ButtonKind::Secondary, "Shows a toast"))
       Notifications::Post(Notifications::Kind::Info, "Example Button clicked");
 }
 
-void DrawInfoPanel()
+void DrawInfo(DeviceData& /*device_data*/)
 {
    UI::Widgets::Property("Example Property", std::format("{}", Settings::Get<int32_t>("ExampleCount")));
 }
 
-void DrawAboutPanel()
+void DrawAbout(DeviceData& /*device_data*/)
 {
    UI::Widgets::Paragraph("Extra about text for the mod.");
 }
 
-void DrawDevelopmentPanel()
+void DrawDevelopment(DeviceData& /*device_data*/)
 {
    UI::Widgets::Caption("Development tools of the mod.");
 }
@@ -221,20 +228,20 @@ Game::DrawResult OnExampleDrawD3D11(const Game::D3D11::Call& call)
    if (pixel_hash == EXAMPLE_HASHES[0])
    {
       // Custom textures loaded from Resources/<Game>/Textures/ are looked up by filename hash:
-      // ID3D11ShaderResourceView* noise = Game::GetTexture(call.device, "fast_noise"_h);
-      if (call.device && call.device_data && !Game::Resources::Scaling::IsActive(call.device))
+      // ID3D11ShaderResourceView* noise = Resources::Database::GetTexture(call.device, "fast_noise"_h);
+      if (call.device && call.device_data && !Resources::Scaling::IsActive(call.device))
       {
-         Game::Resources::Scaling::SetTargetResolution(call.device, call.device_data->GetResolutions().output);
-         Game::Resources::Scaling::Begin(call.device);
+         Resources::Scaling::SetTargetResolution(call.device, call.device_data->GetResolutions().output);
+         Resources::Scaling::Begin(call.device);
       }
-      Game::BindLumaShader(call.context, "Luma_Example_PS"_h, {.custom_data_3 = 1.f});
-      Game::RunOriginal(call);
+      Resources::Database::BindShader(call.context, "Luma_Example_PS"_h, {.custom_data_3 = 1.f});
+      Draw::RunOriginal(call);
       if (call.device)
-         Game::Resources::Scaling::End(call.device);
+         Resources::Scaling::End(call.device);
       return Game::DrawResult::Replaced;
    }
-   Game::UseOriginal(call, ShaderStage::Pixel);
-   Game::Display::SetHdr(true);
+   Shaders::Variants::UseOriginal(call.context, ShaderStage::Pixel);
+   Display::DisplayMode::SetGameHdr(true);
    return Game::DrawResult::None;
 }
 
@@ -242,10 +249,9 @@ Game::DrawResult OnExampleDrawD3D12(const Game::D3D12::Call& call)
 {
    if (!RUN_EXAMPLE || call.draw == nullptr)
       return Game::DrawResult::None;
-   (void)Game::GetViewport(call.command_list);
-   Game::RunOriginal(call);
-   Game::UseOriginal(call);
-   return Game::DrawResult::Skip;
+   (void)Resources::Scaling::GetViewport(call.command_list);
+   Shaders::Variants::UseOriginal(call.command_list);
+   return Game::DrawResult::None;
 }
 
 template <typename Call>
@@ -260,17 +266,10 @@ Game::DrawResult OnDrawOrDispatch(const Call&)
    return Game::DrawResult::None;
 }
 
-// D3D11 events
+// ---- D3D11 events ----
+
 
 namespace D3D11Events {
-void OnInitDevice(ID3D11Device* /*device*/) {}
-
-void OnDestroyDevice(ID3D11Device* /*device*/) {}
-
-void OnCreateSwapchain(Game::SwapchainDesc& /*desc*/) {}
-
-void OnInitSwapchain(IDXGISwapChain*, ID3D11Device* device, bool /*resize*/) { ::Examples::OnInitSwapchain(device); }
-
 void OnCreateShader(ID3D11Device* /*device*/, ShaderStage /*stage*/, uint32_t /*hash*/, std::span<const uint8_t> /*bytecode*/, ID3D11DeviceChild* /*shader*/) {}
 
 void OnCreateBuffer(ID3D11Device*, D3D11_BUFFER_DESC& /*desc*/, const D3D11_SUBRESOURCE_DATA*& /*initial_data*/) {}
@@ -321,7 +320,10 @@ bool OnClearRenderTargetView(ID3D11DeviceContext*, ID3D11RenderTargetView* /*vie
 
 bool OnClearView(ID3D11DeviceContext*, ID3D11View* /*view*/, const FLOAT /*color*/[4], const D3D11_RECT* /*rects*/, UINT /*rect_count*/) { return false; }
 
-void OnBindConstantBuffers(ID3D11DeviceContext*, ShaderStage /*stage*/, UINT /*start*/, UINT /*count*/, ID3D11Buffer* const* /*buffers*/) {}
+void OnBindConstantBuffers(ID3D11DeviceContext*, ShaderStage /*stage*/, UINT /*start*/, UINT /*count*/, ID3D11Buffer** /*buffers*/, UINT* /*first_constant*/,
+   UINT* /*num_constants*/)
+{
+}
 
 void OnBindViewports(ID3D11DeviceContext*, UINT /*count*/, const D3D11_VIEWPORT* /*viewports*/) {}
 
@@ -338,24 +340,15 @@ void OnFinishCommandList(ID3D11DeviceContext*, BOOL /*restore*/, ID3D11CommandLi
 bool OnExecuteCommandList(ID3D11DeviceContext*, ID3D11CommandList* /*command_list*/, BOOL /*restore*/) { return false; }
 } // namespace D3D11Events
 
-// D3D12 events
+// ---- D3D12 events ----
+
 
 namespace D3D12Events {
-void OnInitDevice(ID3D12Device* /*device*/) {}
-
-void OnDestroyDevice(ID3D12Device* /*device*/) {}
-
-void OnCreateSwapchain(Game::SwapchainDesc& /*desc*/) {}
-
-void OnInitSwapchain(IDXGISwapChain*, ID3D12CommandQueue* queue, bool /*resize*/)
-{
-   Microsoft::WRL::ComPtr<ID3D12Device> device;
-   if (SUCCEEDED(queue->GetDevice(IID_PPV_ARGS(&device))))
-      ::Examples::OnInitSwapchain(device.Get());
-}
+void OnPresent(IDXGISwapChain* /*swapchain*/, ID3D12CommandQueue* /*queue*/) {}
 } // namespace D3D12Events
 
-// D3D11 events few mods need
+// ---- Optional D3D11 events ----
+
 
 namespace D3D11Events {
 void OnCreateBlendState(ID3D11Device*, D3D11_BLEND_DESC1& /*desc*/) {}
@@ -371,7 +364,8 @@ void OnInitDeferredContext(ID3D11Device*, ID3D11DeviceContext* /*context*/) {}
 void OnDeferredContextDestroyed(ID3D11Device*, const ID3D11DeviceContext* /*context*/) {}
 } // namespace D3D11Events
 
-// Bytecode patching
+// ---- Bytecode patching ----
+
 
 std::optional<std::vector<uint8_t>> PatchShader(ShaderStage /*stage*/, uint32_t /*hash*/, std::span<const uint8_t> /*code*/, std::span<const uint8_t> /*container*/)
 {
@@ -381,9 +375,9 @@ std::optional<std::vector<uint8_t>> PatchShader(ShaderStage /*stage*/, uint32_t 
 
 void Register(Game::Options& options)
 {
-   Game::Shaders::SetDebugName("Example", EXAMPLE_HASHES);
-   Game::Shaders::RedirectHashes("Example", EXAMPLE_HASHES);
-   Game::Shaders::AddDefine({
+   Shaders::Database::SetDebugName("Example", EXAMPLE_HASHES);
+   Shaders::Files::AddRedirect("Example", EXAMPLE_HASHES);
+   Shaders::Defines::Add({
       .name = "EXAMPLE_DEFINE",
       .label = "Example Define",
       .tooltip = "A shader define of the game.\n0 - Off\n1 - On",
@@ -401,11 +395,18 @@ void Register(Game::Options& options)
    options.patching.patch_sync = nullptr;
    options.patching.patch_async = &PatchShader;
 
-   Game::D3D11::Events d3d11_events = {
-      .on_init_device = &D3D11Events::OnInitDevice,
-      .on_destroy_device = &D3D11Events::OnDestroyDevice,
-      .on_create_swapchain = &D3D11Events::OnCreateSwapchain,
-      .on_init_swapchain = &D3D11Events::OnInitSwapchain,
+   Game::SetEvents(Game::Events{
+      .on_init_device = &OnInitDevice,
+      .on_destroy_device = &OnDestroyDevice,
+      .on_create_swapchain = &OnCreateSwapchain,
+      .on_init_swapchain = &OnInitSwapchain,
+      .on_present = &OnPresent,
+      .on_draw_settings = &DrawSettings,
+      .on_draw_info = &DrawInfo,
+      .on_draw_about = &DrawAbout,
+      .on_draw_development = &DrawDevelopment,
+   });
+   Game::SetEvents(Game::D3D11::Events{
       .on_create_shader = &D3D11Events::OnCreateShader,
       .on_create_buffer = &D3D11Events::OnCreateBuffer,
       .on_init_buffer = &D3D11Events::OnInitBuffer,
@@ -440,32 +441,18 @@ void Register(Game::Options& options)
       .on_clear_render_target_view = &D3D11Events::OnClearRenderTargetView,
       .on_clear_view = &D3D11Events::OnClearView,
       .on_variant_draw = &OnVariantDraw<Game::D3D11::Call>,
+      .on_shader_draw = {{EXAMPLE_HASHES, &OnExampleDrawD3D11}},
       .on_draw_or_dispatch = &OnDrawOrDispatch<Game::D3D11::Call>,
       .on_init_deferred_context = &D3D11Events::OnInitDeferredContext,
       .on_deferred_context_destroyed = &D3D11Events::OnDeferredContextDestroyed,
       .on_finish_command_list = &D3D11Events::OnFinishCommandList,
       .on_execute_command_list = &D3D11Events::OnExecuteCommandList,
-   };
-   Game::D3D12::Events d3d12_events = {
-      .on_init_device = &D3D12Events::OnInitDevice,
-      .on_destroy_device = &D3D12Events::OnDestroyDevice,
-      .on_create_swapchain = &D3D12Events::OnCreateSwapchain,
-      .on_init_swapchain = &D3D12Events::OnInitSwapchain,
+   });
+   Game::SetEvents(Game::D3D12::Events{
+      .on_present = &D3D12Events::OnPresent,
       .on_variant_draw = &OnVariantDraw<Game::D3D12::Call>,
+      .on_shader_draw = {{EXAMPLE_HASHES, &OnExampleDrawD3D12}},
       .on_draw_or_dispatch = &OnDrawOrDispatch<Game::D3D12::Call>,
-   };
-
-   Game::OnShaderDraw(EXAMPLE_HASHES, &OnExampleDrawD3D11);
-   Game::OnShaderDraw(EXAMPLE_HASHES, &OnExampleDrawD3D12);
-
-   Game::SetEvents(d3d11_events);
-   Game::SetEvents(d3d12_events);
-
-   Game::SetPanels({
-      .settings = &DrawSettingsPanel,
-      .info = &DrawInfoPanel,
-      .about = &DrawAboutPanel,
-      .development = &DrawDevelopmentPanel,
    });
 }
 #else
@@ -487,19 +474,19 @@ void Luma::Game::Init()
       .state = DevelopmentState::WorkInProgress,
    });
 
-   // Shaders::SetDebugName("Tonemap", SHADER_HASHES_TONEMAP);
-   // Shaders::RedirectHashes("Tonemap", SHADER_HASHES_TONEMAP);
+   // Shaders::Database::SetDebugName("Tonemap", SHADER_HASHES_TONEMAP);
+   // Shaders::Files::AddRedirect("Tonemap", SHADER_HASHES_TONEMAP);
 
-   // Shaders::AddDefine({.name = "TONEMAP_TYPE", .label = "Tonemap Type", .tooltip = "0 - Vanilla SDR\n1 - Luma HDR", .default_value = 1, .range = Settings::Range{0, 1}});
-   // Settings::Register(SETTINGS);
-   // Settings::AddChangeListener(&OnSettingChanged);
+   // Shaders::Defines::Add({.name = "TONEMAP_TYPE", .label = "Tonemap Type", .tooltip = "0 - Vanilla SDR\n1 - Luma HDR", .default_value = 1, .range = Settings::Range{0, 1}});
+   // With LUMA_EXAMPLES=1, these declarations are available as Examples::SETTINGS and Examples::OnSettingChanged.
+   // Settings::Register(Examples::SETTINGS);
+   // Settings::AddChangeListener(&Examples::OnSettingChanged);
 
    // Override Core defaults when the game needs non-default behavior:
    // Settings::SetDefault(Settings::Core::PAPER_WHITE, 250.f);
    // Settings::SetDefault(Settings::Core::UI_PAPER_WHITE, 250.f);
-   // Settings::SetDefault(Settings::Core::REPORT_HDR, true);
    // Settings::SetDefault(Settings::Core::HDR_METADATA, true);
-   // Settings::SetDefault(Settings::Core::OUTPUT_MODE, Settings::EnumIndex{1}); // 0 SDR, 1 HDR10, 2 scRGB
+   // Settings::SetDefault(Settings::Core::OUTPUT_MODE, Settings::EnumIndex{1}); // 0 Auto, 1 HDR10, 2 scRGB, 3 SDR
    // Settings::SetDefault(Settings::Core::SWAPCHAIN_FLIP_MODEL, true);
    // Settings::SetDefault(Settings::Core::SWAPCHAIN_TEARING, true);
    // Settings::SetDefault(Settings::Core::SUPPRESS_FOCUS_LOSS, false);
@@ -509,7 +496,7 @@ void Luma::Game::Init()
       .cbuffers = {
          .settings_slot = 13,
          .data_slot = 12,
-         // .update_luma_instance_data = &UpdateLumaInstanceData,
+         // .update_luma_instance_data = &Examples::UpdateLumaInstanceData, // Requires LUMA_EXAMPLES=1
          // .restore_after_draw = false,
       },
       // .draw = {.viewports = false, .blend = false, .depth = false},
@@ -517,7 +504,7 @@ void Luma::Game::Init()
       // .textures = {.load = false},
       // .samplers = {.upgrade = false, .upgrade_comparison = false, .force_upgrade_linear = false},
       // .chains = {.mode = Resources::Chains::Mode::None, .seeds = {}},
-      // .scaling = {.mode = Resources::Scaling::Mode::Off},
+      // .scaling = {.mode = Resources::Scaling::Mode::None}, // ResourcesAndViewports or ViewportsOnly to enable
       // .patching = {.patch_sync = nullptr, .patch_async = nullptr},
       .swapchain = {
          .mode = Display::Swapchain::Mode::Mirror, // Mirror, InPlace, or Native
@@ -526,7 +513,7 @@ void Luma::Game::Init()
       },
       // ### Update display composition defaults for the game ###
       .composition = {
-         .post_process_space = 0, // 0 Gamma, 1 Linear, 2 Linear until UI
+         .post_process_space = 0, // 0 Gamma, 1 Linear, 2 Linear until UI, 3 PQ
          .early_display_encoding = false,
          .vanilla_encoding = 0, // 0 sRGB, 1 Gamma 2.2
          .gamma_correction = 1, // 0 sRGB, 1 Gamma 2.2, 2..4 hybrid
@@ -535,9 +522,8 @@ void Luma::Game::Init()
       },
       // .sr = {.enable = false, .hdr = true, .inverted_depth = false}, // Luma's own SR
       // .fg = {.enable = false}, // Luma's own frame generation (reads Scene::DEPTH and Scene::MOTION_VECTORS, as SR does; optional Fg::HUDLESS and Fg::UI)
-      // .middleware = {.sr = {.force_hdr = true}, .mirror_resources = true}, // Game-shipped SR/FG compatibility
-      // .constant_capture = {.enable = false},
-      // .device_data = GameDeviceDataType::Of<GameDeviceData>(),
+      // .compatibility = {.sr = {.force_hdr = true}, .mirror_resources = true}, // Game-shipped SR/FG compatibility
+      // .device_data = GameDeviceDataType::Of<GameDeviceData>(), // Requires LUMA_EXAMPLES=1
       // .notifications = {.silent_asserts = true}, // Asserts as toasts, for a game that loses input when a message box shows
       // .supported_apis = {Api::D3D11}, // Only the APIs the game uses (both by default)
    };
@@ -546,7 +532,7 @@ void Luma::Game::Init()
    SetOptions(options);
 
    // Texture format upgrades (16-bit float mirrors):
-   // Resources::SetUpgrades({
+   // Resources::Upgrade::SetRules({
    //    // Mirror (default): Luma's copies swapped in, the game's textures untouched. InPlace: the game's textures themselves
    //    // upgraded, no copies; their GetDesc reports the game's desc unless spoof_description is false.
    //    // .method = Resources::Upgrade::Method::InPlace,
@@ -558,19 +544,18 @@ void Luma::Game::Init()
    //    },
    //    // .depth_formats = {},
    //    .size_filters = Resources::Upgrade::SizeFilters::SwapchainResolution | Resources::Upgrade::SizeFilters::SwapchainAspectRatio,
-   //    // Also available: RenderResolution, RenderAspectRatio, CustomAspectRatio, CustomDimensions, All
+   //    // Also available: RenderResolution, RenderAspectRatio, CustomAspectRatio, CustomSize, All
    //    // .custom_aspect_ratios = {16.f / 9.f},
-   //    // .custom_dimensions = {{1920, 1080}},
    //    // .aspect_ratio_pixel_threshold = 1,
    //    // .lut = {.size = UINT32_MAX, .dimensions = Resources::Upgrade::LutDimensions::_2D},
+   //    // .custom_dimensions = {{.filter = {1920, 1080}, .size = {3840, 2160}}}, // Resize matching 1920x1080 textures
    // });
 
-   // SetEvents(D3D11::Events{.on_init_swapchain = ..., .on_present = ...});
-   // SetEvents(D3D12::Events{.on_init_swapchain = ..., .on_present = ...});
-   // OnShaderDraw(SHADER_HASHES_TONEMAP, &OnTonemapDraw);
-   // OnShaderDraw(SHADER_HASHES_TONEMAP, &OnTonemapDraw);
-   // Settings::Compatibility::Register(RULES); // Why a setting can't be changed now
-   // SetPanels({.settings = ..., .info = ..., .about = ..., .development = ...});
+   // With LUMA_EXAMPLES=1 (replace Examples::Register rather than registering twice):
+   // SetEvents(Events{.on_init_swapchain = &Examples::OnInitSwapchain, .on_present = &Examples::OnPresent, .on_draw_settings = &Examples::DrawSettings});
+   // SetEvents(D3D11::Events{.on_shader_draw = {{Examples::EXAMPLE_HASHES, &Examples::OnExampleDrawD3D11}}});
+   // SetEvents(D3D12::Events{.on_shader_draw = {{Examples::EXAMPLE_HASHES, &Examples::OnExampleDrawD3D12}}});
+   // Settings::Compatibility::Register(Examples::RULES); // Why a setting cannot be changed
 }
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved)

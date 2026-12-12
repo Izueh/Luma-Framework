@@ -12,6 +12,7 @@
 #include "Compatibility/DXGI/DXGIFidelityFXSpoofing.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Hooks/ObjectLifetime.hpp"
+#include "Resources/D3D12/D3D12ResourceAllocator.hpp"
 #include "Log/Log.hpp"
 #include "System/Modules.hpp"
 #include "System/Paths.hpp"
@@ -150,10 +151,10 @@ bool Init([[maybe_unused]] State& state, [[maybe_unused]] ID3D12Device* device, 
    {
       Fsr4Provider::SetAdapter(state.model_support, upscaler, device, adapter_desc);
       if (!is_amd && adapter && state.model_support.forced_models == 0)
-         state.spoof_amd = DXGI::FidelityFXSpoofing::Init(adapter.Get());
+         state.spoof_amd = Compatibility::FidelityFX::Spoofing::Init(adapter.Get());
    }
 
-   const DXGI::FidelityFXSpoofing::Scope spoofing(state.spoof_amd ? upscaler : nullptr);
+   const Compatibility::FidelityFX::Spoofing::Scope spoofing(state.spoof_amd ? upscaler : nullptr);
    std::string version_name;
    uint64_t version_id = 0;
    if (!SelectVersion(state, version_name, version_id))
@@ -196,8 +197,6 @@ void Deinit([[maybe_unused]] State& state)
    }
 #endif
    state.device.Reset();
-   state.default_exposure.Reset();
-   state.default_exposure_rtv.Reset();
    state.fn_create_context = nullptr;
    state.fn_destroy_context = nullptr;
    state.fn_configure = nullptr;
@@ -261,7 +260,7 @@ bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D12Graphi
    auto create_fn = reinterpret_cast<PfnFfxCreateContext>(state.fn_create_context);
    auto query_fn = reinterpret_cast<PfnFfxQuery>(state.fn_query);
    const auto ret = [&] {
-      const DXGI::FidelityFXSpoofing::Scope spoofing(state.spoof_amd ? state.upscaler_module : nullptr);
+      const Compatibility::FidelityFX::Spoofing::Scope spoofing(state.spoof_amd ? state.upscaler_module : nullptr);
       const Fsr4Provider::ScopedModel model_scope(state.model_support, state.upscaler_module, selected.model);
       return create_fn(&state.context, &desc.header, nullptr);
    }();
@@ -328,38 +327,25 @@ bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsComm
    dispatch.depth = ffxApiGetResourceDX12(inputs.depth_buffer, FFX_API_RESOURCE_STATE_COMPUTE_READ);
    dispatch.motionVectors = ffxApiGetResourceDX12(inputs.motion_vectors, FFX_API_RESOURCE_STATE_COMPUTE_READ);
    ID3D12Resource* exposure_resource = inputs.exposure;
-   // FFX 4.x requires a non-null exposure texture when FFX_UPSCALE_ENABLE_AUTO_EXPOSURE is unset (returns error 6 otherwise).
-   // Provide a 1x1 R32_FLOAT texture containing 1.0f (neutral exposure) so games without an exposure texture work without forcing auto-exposure.
+   // FFX 4.x requires an exposure texture when auto-exposure is off; supply a neutral 1x1 R32_FLOAT for games without one.
    if (!exposure_resource && !state.settings.auto_exposure && state.device)
    {
-      if (!state.default_exposure)
+      // 1 (neutral), cleared when it's created, then in NON_PIXEL_SHADER_RESOURCE. Shared by FSR 3 and 4.
+      constexpr uint64_t NEUTRAL_EXPOSURE = "sr_neutral_exposure"_h;
+      using Resources::Allocator::Usage;
+      const std::optional<Resources::Allocator::D3D12::Texture> neutral = Resources::Allocator::D3D12::Acquire(state.device.Get(), NEUTRAL_EXPOSURE,
+         {.name = "SR neutral exposure", .width = 1, .height = 1, .format = DXGI_FORMAT_R32_FLOAT, .usage = Usage::ShaderRead | Usage::RenderTarget},
+         D3D12_RESOURCE_STATE_RENDER_TARGET);
+      if (neutral && neutral->created)
       {
-         const D3D12_HEAP_PROPERTIES heap = {D3D12_HEAP_TYPE_DEFAULT};
-         const D3D12_RESOURCE_DESC desc = {D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, 1, 1, 1, 1, DXGI_FORMAT_R32_FLOAT, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN,
-            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET};
-         const D3D12_CLEAR_VALUE clear_val = {.Format = DXGI_FORMAT_R32_FLOAT, .Color = {1.f, 1.f, 1.f, 1.f}};
-         const D3D12_DESCRIPTOR_HEAP_DESC rtv_desc = {D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
-         if (SUCCEEDED(state.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET, &clear_val,
-                IID_PPV_ARGS(&state.default_exposure))) &&
-            SUCCEEDED(state.device->CreateDescriptorHeap(&rtv_desc, IID_PPV_ARGS(&state.default_exposure_rtv))))
-         {
-            const D3D12_CPU_DESCRIPTOR_HANDLE rtv = state.default_exposure_rtv->GetCPUDescriptorHandleForHeapStart();
-            state.device->CreateRenderTargetView(state.default_exposure.Get(), nullptr, rtv);
-            const FLOAT one[4] = {1.f, 1.f, 1.f, 1.f};
-            command_list->ClearRenderTargetView(rtv, one, 0, nullptr);
-            D3D12_RESOURCE_BARRIER barrier = {};
-            barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-            barrier.Transition = {state.default_exposure.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_RENDER_TARGET,
-               D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
-            command_list->ResourceBarrier(1, &barrier);
-         }
-         else
-         {
-            state.default_exposure.Reset();
-            state.default_exposure_rtv.Reset();
-         }
+         const FLOAT one[4] = {1.f, 1.f, 1.f, 1.f};
+         command_list->ClearRenderTargetView(neutral->rtv, one, 0, nullptr);
+         D3D12_RESOURCE_BARRIER barrier = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION};
+         barrier.Transition = {neutral->resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
+         command_list->ResourceBarrier(1, &barrier);
+         Resources::Allocator::D3D12::SetState(state.device.Get(), NEUTRAL_EXPOSURE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
       }
-      exposure_resource = state.default_exposure.Get();
+      exposure_resource = neutral ? Resources::Allocator::D3D12::Reference(command_list, state.device.Get(), NEUTRAL_EXPOSURE) : nullptr;
    }
    if (exposure_resource)
       dispatch.exposure = ffxApiGetResourceDX12(exposure_resource, FFX_API_RESOURCE_STATE_COMPUTE_READ);

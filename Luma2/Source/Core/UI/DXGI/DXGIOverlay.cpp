@@ -7,10 +7,11 @@
 #include <dxgi.h>
 #include <imgui.h>
 
+#include "DeviceData/DeviceData.hpp"
 #include "Display/D3D11/D3D12SwapchainProxy.hpp"
 #include "Display/DXGI/DXGISwapchain.hpp"
 #include "Hooks/HookScope.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "UI/D3D11/D3D11Renderer.hpp"
 #include "UI/D3D12/D3D12Renderer.hpp"
@@ -33,7 +34,7 @@ struct Attachment
 {
    IDXGISwapChain* swapchain = nullptr;
    Display::Swapchain::DXGI::Presenter presenter;
-   const void* device = nullptr;
+   Device device;
    ULONGLONG last_present = 0;
    bool detached = false;
    bool frame_drawn = false;
@@ -57,8 +58,8 @@ bool IsEligible(const DXGI_SWAP_CHAIN_DESC& desc)
    return window && IsWindow(window) && desc.BufferDesc.Width >= MIN_SIZE && desc.BufferDesc.Height >= MIN_SIZE;
 }
 
-// With the lock held
-bool Attach(IDXGISwapChain* swapchain, Display::Swapchain::DXGI::Presenter presenter, const void* device)
+// With the UI lock held.
+bool Attach(IDXGISwapChain* swapchain, Display::Swapchain::DXGI::Presenter presenter, Device device)
 {
    DXGI_SWAP_CHAIN_DESC desc = {};
    const bool detached = WantsDetached();
@@ -86,7 +87,6 @@ void Detach()
    attached.reset();
 }
 
-// Each API's renderer, by what presents (Presenter's types)
 template <typename T>
 struct Renderer;
 
@@ -106,13 +106,11 @@ struct Renderer<ID3D12CommandQueue>
    static constexpr auto Render = &UI::D3D12::Render;
 };
 
-// How the overlay is written to the swapchain's buffer
 Encoding::Output GetOutput(IDXGISwapChain* swapchain, const DXGI_SWAP_CHAIN_DESC& desc)
 {
    return {Encoding::GetKind(desc.BufferDesc.Format, Display::Swapchain::DXGI::GetColorSpace(swapchain)), Settings::Get(Settings::Core::OVERLAY_HDR_PAPER_WHITE)};
 }
 
-// Whether a frame was drawn
 template <typename T>
 bool Draw(IDXGISwapChain* swapchain, T* presenter, const DXGI_SWAP_CHAIN_DESC& desc)
 {
@@ -120,20 +118,20 @@ bool Draw(IDXGISwapChain* swapchain, T* presenter, const DXGI_SWAP_CHAIN_DESC& d
    // A new format, buffer count, or detached mode needs new renderer objects, and with them a new context (see Detach)
    if (Traits::NeedsRecreation(desc) || attached->detached != WantsDetached())
    {
-      const void* device = attached->device;
+      const Device device = attached->device;
       Detach();
       if (!Attach(swapchain, presenter, device))
          return false;
    }
    if (!Traits::NewFrame(presenter, desc))
       return false;
-   BuildFrame({desc.BufferDesc.Width, desc.BufferDesc.Height}, Display::Swapchain::DXGI::GetApi(Display::Swapchain::DXGI::Presenter{presenter}));
+   BuildFrame({desc.BufferDesc.Width, desc.BufferDesc.Height}, Display::Swapchain::DXGI::GetApi(Display::Swapchain::DXGI::Presenter{presenter}), Devices::Find(attached->device));
    Traits::Render(presenter, swapchain, ImGui::GetDrawData(), GetOutput(swapchain, desc));
    return true;
 }
 } // namespace
 
-void AttachOverlay(IDXGISwapChain* swapchain, const Display::Swapchain::DXGI::Presenter& presenter, const void* device)
+void AttachOverlay(IDXGISwapChain* swapchain, const Display::Swapchain::DXGI::Presenter& presenter, Device device)
 {
    Hooks::Scope::Guard scope;
    const auto lock = Lock();
@@ -158,11 +156,11 @@ void DrawOverlay(IDXGISwapChain* swapchain)
    const auto lock = Lock();
    if (!attached || attached->swapchain != swapchain || !BeginPresent())
       return;
-   Input::ApplyCapturedKey();
+
    DXGI_SWAP_CHAIN_DESC desc = {};
    if (FAILED(swapchain->GetDesc(&desc)))
       return;
-   // A copy: drawing may attach again
+   // Copy the presenter: Draw can detach and replace the attachment.
    if (std::visit([&](auto* presenter) { return Draw(swapchain, presenter, desc); }, Display::Swapchain::DXGI::Presenter(attached->presenter)))
    {
       if (attached)
@@ -194,7 +192,7 @@ void DetachFromDevice(const void* device)
 {
    Hooks::Scope::Guard scope;
    const auto lock = Lock();
-   if (attached && device == attached->device)
+   if (attached && device == GetRawDeviceKey(attached->device))
       Detach();
 }
 

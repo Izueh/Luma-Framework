@@ -6,7 +6,7 @@
 
 #include "Game/GameRegistry.hpp"
 #include "Resources/ResourcePoolInternal.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 
 namespace Luma {

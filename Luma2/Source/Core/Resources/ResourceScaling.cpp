@@ -14,7 +14,7 @@
 #include "Game/GameRegistry.hpp"
 #include "Hooks/DeviceProxy.hpp"
 #include "Resources/ResourceChains.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "Utils/Debug.hpp"
 
@@ -33,7 +33,6 @@ std::atomic<uint32_t> copy_box_rescales = 0;
 std::atomic<uint32_t> clear_rect_rescales = 0;
 std::atomic<uint32_t> scaled_blits = 0;
 std::atomic<uint32_t> cross_thread_overlaps = 0;
-// Most recent device's active state for GetStats(nullptr)
 std::atomic<uint32_t> last_active_thread = 0;
 
 constexpr std::array SETTINGS = {
@@ -83,10 +82,6 @@ void Register()
 void SetOptions(const Options& value)
 {
    options = value;
-   if (options.stencil_stand_in)
-      LUMA_UNIMPLEMENTED("Resources::Scaling stencil stand-ins");
-   if (options.pool_by_frame)
-      LUMA_UNIMPLEMENTED("Resources::Scaling per-frame target pooling");
 }
 
 const Options& GetOptions()

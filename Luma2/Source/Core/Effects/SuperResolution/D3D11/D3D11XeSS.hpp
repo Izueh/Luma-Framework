@@ -5,12 +5,16 @@
 #include <Windows.h>
 #include <d3d11.h>
 
-#include "Effects/SuperResolution/SuperResolution.hpp"
+#include "Effects/SuperResolution/SuperResolutionModule.hpp"
 
 namespace Luma {
-namespace Display::D3D11::D3D12Interop {
+namespace Display {
+namespace D3D11 {
+namespace D3D12Interop {
 struct Context;
-}
+} // namespace D3D12Interop
+} // namespace D3D11
+} // namespace Display
 
 namespace Effects {
 namespace SR {

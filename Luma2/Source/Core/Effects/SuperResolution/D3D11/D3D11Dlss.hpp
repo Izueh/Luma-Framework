@@ -3,7 +3,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
-#include "Effects/SuperResolution/SuperResolution.hpp"
+#include "Effects/SuperResolution/SuperResolutionModule.hpp"
 
 struct NVSDK_NGX_Handle;
 struct NVSDK_NGX_Parameter;
@@ -22,6 +22,7 @@ struct State
    NVSDK_NGX_Parameter* capabilities_params = nullptr;
    NVSDK_NGX_Parameter* runtime_params = nullptr;
    NVSDK_NGX_Handle* feature = nullptr;
+   uint32_t logged_errors = 0;
 };
 
 bool Init(State& state, ID3D11Device* device);

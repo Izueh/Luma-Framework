@@ -1,4 +1,4 @@
-// Example custom Luma shader (bound via Game::D3D11::BindLumaShader).
+// Example custom Luma shader (bound via Resources::Database::BindShader).
 // Remove the leading "// " below to enable compilation:
 // // Luma: ps_5_0
 #include "Includes/Common.hlsl"

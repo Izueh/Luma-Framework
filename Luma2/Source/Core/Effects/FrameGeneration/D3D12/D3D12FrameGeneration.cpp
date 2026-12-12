@@ -1,20 +1,19 @@
-#include "Effects/FrameGeneration/D3D12/D3D12FrameGeneration.hpp"
+#include "Effects/FrameGeneration/D3D12/D3D12FrameGenerationModule.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <string_view>
 #include <variant>
 
 #include <dxgi1_6.h>
 
-#include "Common/Api.hpp"
 #include "DeviceData/DeviceData.hpp"
-#include "Effects/FrameGeneration/D3D12/D3D12DlssG.hpp"
-#include "Effects/FrameGeneration/D3D12/D3D12FfxFg.hpp"
-#include "Effects/FrameGeneration/D3D12/D3D12Reflex.hpp"
-#include "Effects/FrameGeneration/D3D12/D3D12XeLL.hpp"
-#include "Effects/FrameGeneration/D3D12/D3D12XeSSFG.hpp"
+#include "Effects/FrameGeneration/D3D12/D3D12FrameGenerationProviders.hpp"
 #include "Hooks/D3D12/D3D12Lifetime.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Hooks/ObjectLifetime.hpp"
@@ -28,20 +27,13 @@ namespace Luma {
 namespace Effects {
 namespace FG {
 namespace {
-namespace DlssG = D3D12::DlssG;
-namespace FfxFg = D3D12::FfxFg;
-namespace Reflex = D3D12::Reflex;
-namespace XeLL = D3D12::XeLL;
-namespace XeSSFG = D3D12::XeSSFG;
 using D3D12::FrameInputs;
 using D3D12::SwapchainRequest;
 
-// One alternative per backend and per low latency library, all with the same functions (Load, Unload...)
-using Backend = std::variant<std::monostate, XeSSFG::State, DlssG::State, FfxFg::State>;
-using LowLatency = std::variant<std::monostate, XeLL::State, Reflex::State>;
+namespace ProviderAdapters = D3D12::Providers;
+using Backend = ProviderAdapters::Backend;
 
-// Set on the swapchain a backend created. Its release only flags the session: the backend is unloaded outside the swapchain's own
-// release, at the next swapchain creation or with the device.
+// Swapchain release only flags the session. Unload outside that release, at EndReleasedSession, replacement, or device cleanup.
 struct SwapchainWatch
 {
    std::shared_ptr<std::atomic<bool>> released;
@@ -58,8 +50,7 @@ struct SwapchainWatch
 struct Session
 {
    Type type = Type::XeSSFG;
-   Backend backend;
-   LowLatency low_latency;
+   Backend provider;
    IDXGISwapChain* swapchain = nullptr;
    std::shared_ptr<std::atomic<bool>> swapchain_released = std::make_shared<std::atomic<bool>>(false);
    bool output_supported = true;
@@ -67,68 +58,48 @@ struct Session
    bool via_d3d11_proxy = false;
    uint64_t frame_id = 0;
    uint64_t frames_captured = 0;
+   // A provider switch drains this session first: presents counted here, the last that asked, and how many in a row didn't generate
+   uint64_t presents = 0;
+   std::optional<uint64_t> drain_asked_at;
+   uint32_t presents_not_generating = 0;
    RuntimeInfo info;
 };
 
-// Backends
-std::optional<LowLatencyType> GetLowLatencyType(const LowLatency& low_latency)
+// Presents the old provider makes without generating before its swapchain is replaced. XeSS-FG's interpolation of a frame still
+// generating finishes only through its next presents: replacing it then leaves that GPU work waiting forever (TDR).
+constexpr uint32_t DRAIN_PRESENTS = 2;
+
+// While a switch asks (it asks at each present it's retried), and one present after
+bool IsDraining(const Session& session)
 {
-   return std::visit(Overloaded{
-                        [](const std::monostate&) -> std::optional<LowLatencyType> { return std::nullopt; },
-                        [](const XeLL::State&) -> std::optional<LowLatencyType> { return LowLatencyType::XeLL; },
-                        [](const Reflex::State&) -> std::optional<LowLatencyType> { return LowLatencyType::Reflex; },
-                     },
-      low_latency);
+   return session.drain_asked_at && session.presents - *session.drain_asked_at <= 1;
 }
+
+// ---- Backends ----
 
 void Unload(Session& session)
 {
-   std::visit(Overloaded{[](std::monostate&) {}, [](XeSSFG::State& state) { XeSSFG::Unload(state); },
-                 [](DlssG::State& state) { DlssG::Unload(state); }, [](FfxFg::State& state) { FfxFg::Unload(state); }},
-      session.backend);
-   if (auto* state = std::get_if<XeLL::State>(&session.low_latency))
-      XeLL::Unload(*state);
-   else if (auto* reflex = std::get_if<Reflex::State>(&session.low_latency))
-      Reflex::Unload(*reflex);
+   std::visit([](auto& provider) { ProviderAdapters::Unload(provider); }, session.provider);
 }
 
-// The backend `type` on `device`, with the low latency library it requires, and its swapchain
-std::expected<ComPtr<IDXGISwapChain1>, HRESULT> StartSession(Session& session, Type type, ID3D12Device* device, const SwapchainRequest& request)
+// Construct and load only the selected provider and its required latency integration.
+ProviderAdapters::SwapchainResult StartSession(Session& session, Type type, ID3D12Device* device, const SwapchainRequest& request)
 {
    session.type = type;
    switch (type)
    {
-   case Type::XeSSFG:
-   {
-      XeLL::State& xell = session.low_latency.emplace<XeLL::State>();
-      XeSSFG::State& xess_fg = session.backend.emplace<XeSSFG::State>();
-      const std::optional<Capabilities> capabilities = XeSSFG::Load(xess_fg, device);
-      if (!capabilities || !XeLL::Load(xell, device))
-         return std::unexpected(E_NOINTERFACE);
-      session.info.capabilities = *capabilities;
-      return XeSSFG::CreateSwapchain(xess_fg, request, xell.context);
+   case Type::XeSSFG: session.provider.emplace<ProviderAdapters::XeSSProvider>(); break;
+   case Type::DlssG: session.provider.emplace<ProviderAdapters::DlssProvider>(); break;
+   case Type::FsrFg: session.provider.emplace<ProviderAdapters::FsrProvider>(); break;
+   case Type::Count: return std::unexpected(E_INVALIDARG);
    }
-   case Type::DlssG:
-   {
-      DlssG::State& dlss_g = session.backend.emplace<DlssG::State>();
-      if (!DlssG::Load(dlss_g, device) || !Reflex::Load(session.low_latency.emplace<Reflex::State>()))
+   return std::visit([&](auto& provider) -> ProviderAdapters::SwapchainResult {
+      if (!ProviderAdapters::Load(provider, device))
          return std::unexpected(E_NOINTERFACE);
-      auto swapchain = DlssG::CreateSwapchain(dlss_g, request);
-      session.info.capabilities = dlss_g.capabilities;
+      auto swapchain = ProviderAdapters::CreateSwapchain(provider, request);
+      session.info.capabilities = ProviderAdapters::GetCapabilities(provider);
       return swapchain;
-   }
-   case Type::FsrFg:
-   {
-      FfxFg::State& fsr_fg = session.backend.emplace<FfxFg::State>();
-      const std::optional<Capabilities> capabilities = FfxFg::Load(fsr_fg, device);
-      if (!capabilities)
-         return std::unexpected(E_NOINTERFACE);
-      session.info.capabilities = *capabilities;
-      return FfxFg::CreateSwapchain(fsr_fg, request);
-   }
-   case Type::Count: break;
-   }
-   return std::unexpected(E_INVALIDARG);
+   }, session.provider);
 }
 
 uint32_t GetVendorId(IDXGIFactory2* factory, ID3D12Device* device)
@@ -142,29 +113,26 @@ uint32_t GetVendorId(IDXGIFactory2* factory, ID3D12Device* device)
    return desc.VendorId;
 }
 
-struct SnapshotTexture
+// A present's inputs, held until the queue has passed that present: the provider's work reads them after the database lets them go
+struct HeldInputs
 {
-   Hooks::Lifetime::D3D12::RetainedObject object;
-   D3D12_RESOURCE_DESC desc = {};
+   std::array<ComPtr<ID3D12Resource>, 4> resources;
+   uint64_t fence_value = 0;
 };
 
 struct DeviceState
 {
    // Lock order: after the D3D11 FG state's (a D3D11 game's BeginPresent), never before another
    std::mutex mutex;
+   ID3D12Device* device = nullptr; // Its own: the state goes with it
    bool released = false;
-   SnapshotTexture depth;
-   SnapshotTexture motion_vectors;
-   SnapshotTexture hudless;
-   SnapshotTexture ui;
-   bool captured_depth = false;
-   bool captured_mvs = false;
-   bool captured_hudless = false;
-   bool captured_ui = false;
-   // Display composition's (SetComposedHudless), for one present
+   FrameInputs pending_inputs;
    ComPtr<ID3D12Resource> composed_hudless;
-   bool dynamic_resolution = false;
-   FrameConstants pending_constants;
+   bool use_composed_hudless = false;
+   std::deque<HeldInputs> held_inputs;
+   // Signaled after each present of the session's queue
+   ComPtr<ID3D12Fence> present_fence;
+   uint64_t present_value = 0;
    std::optional<Session> session;
 
    // The D3D11 proxy's device has no release handler: its session goes with it
@@ -175,62 +143,33 @@ struct DeviceState
    }
 };
 
-// Snapshots
-ID3D12Resource* EnsureSnapshot(ID3D12Device* device, ID3D12GraphicsCommandList* command_list, SnapshotTexture& slot, ID3D12Resource* source)
+// ---- Present inputs ----
+
+// What the database has for this present (FindResource), for a provider reading it at present: written this frame, and not a game
+// resource tagged by reference (its D3D12 state is known only on the list that tagged it). Held until the queue has passed the present.
+void TakeInputs(DeviceState& state)
 {
-   const D3D12_RESOURCE_DESC source_desc = source->GetDesc();
-   if (!slot.object.object || slot.desc.Width != source_desc.Width || slot.desc.Height != source_desc.Height || slot.desc.Format != source_desc.Format)
+   constexpr std::array keys = {Resources::Database::Scene::DEPTH, Resources::Database::Scene::MOTION_VECTORS, Resources::Database::Fg::HUDLESS,
+      Resources::Database::Fg::UI};
+   FrameInputs& inputs = state.pending_inputs;
+   const std::array<std::pair<ID3D12Resource**, D3D12_RESOURCE_STATES*>, keys.size()> outputs = {{{&inputs.depth, &inputs.states.depth},
+      {&inputs.motion_vectors, &inputs.states.motion_vectors}, {&inputs.hudless, &inputs.states.hudless}, {&inputs.ui, &inputs.states.ui}}};
+   const uint64_t completed = state.present_fence ? state.present_fence->GetCompletedValue() : UINT64_MAX;
+   while (!state.held_inputs.empty() && state.held_inputs.front().fence_value <= completed)
+      state.held_inputs.pop_front();
+   HeldInputs held = {.fence_value = state.present_value + 1};
+   for (size_t i = 0; i < keys.size(); i++)
    {
-      D3D12_RESOURCE_DESC desc = source_desc;
-      desc.MipLevels = 1;
-      desc.DepthOrArraySize = 1;
-      desc.Flags = D3D12_RESOURCE_FLAG_NONE;
-      const D3D12_HEAP_PROPERTIES heap = {D3D12_HEAP_TYPE_DEFAULT};
-      ComPtr<ID3D12Resource> created;
-      // COMMON between frames: the copy promotes it to COPY_DEST, and CopySnapshot puts it back (a texture doesn't decay from a write state)
-      if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&created))))
-         return nullptr;
-      slot.desc = desc;
-      Hooks::Lifetime::D3D12::Replace(slot.object, std::move(created));
+      const Resources::Database::D3D12::EntryResource found = Resources::Database::FindResource(state.device, keys[i]);
+      if (!found.resource || !found.tagged || found.reference)
+         continue;
+      *outputs[i].first = found.resource;
+      *outputs[i].second = found.state;
+      held.resources[i] = found.resource;
    }
-   return static_cast<ID3D12Resource*>(Hooks::Lifetime::D3D12::Reference(command_list, slot.object));
-}
-
-bool CopySnapshot(ID3D12Device* device, ID3D12GraphicsCommandList* command_list, SnapshotTexture& slot, ID3D12Resource* source, D3D12_RESOURCE_STATES state)
-{
-   if (!source)
-      return false;
-   Hooks::Scope::Guard scope;
-   ID3D12Resource* destination = EnsureSnapshot(device, command_list, slot, source);
-   if (!destination)
-      return false;
-   const bool transition = state != D3D12_RESOURCE_STATE_COPY_SOURCE;
-   D3D12_RESOURCE_BARRIER barrier = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION};
-   barrier.Transition = {source, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, state, D3D12_RESOURCE_STATE_COPY_SOURCE};
-   if (transition)
-      command_list->ResourceBarrier(1, &barrier);
-   command_list->CopyResource(destination, source);
-   std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-   // The backends are told the snapshot is in COMMON
-   D3D12_RESOURCE_BARRIER after[2] = {{.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION}, barrier};
-   after[0].Transition = {destination, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON};
-   command_list->ResourceBarrier(transition ? 2 : 1, after);
-   return true;
-}
-
-struct ListDevice
-{
-   ComPtr<ID3D12Device> device;
-   DeviceState* state = nullptr;
-};
-
-ListDevice FindState(ID3D12GraphicsCommandList* command_list)
-{
-   Hooks::Scope::Guard scope;
-   ListDevice found;
-   if (SUCCEEDED(command_list->GetDevice(IID_PPV_ARGS(&found.device))))
-      found.state = Hooks::Lifetime::GetState<DeviceState>(found.device.Get());
-   return found;
+   // Without a session nothing reads them after present
+   if (state.session && std::ranges::any_of(held.resources, [](const ComPtr<ID3D12Resource>& resource) { return resource != nullptr; }))
+      state.held_inputs.push_back(std::move(held));
 }
 
 DeviceState* FindState(ID3D12CommandQueue* queue)
@@ -242,14 +181,15 @@ DeviceState* FindState(ID3D12CommandQueue* queue)
    return Hooks::Lifetime::GetState<DeviceState>(device.Get());
 }
 
-// Present
+// ---- Present ----
+
 void PublishInfo(const DeviceState& state)
 {
    if (!state.session)
    {
       RuntimeInfo info = GetBaseRuntimeInfo();
-      info.has_depth = state.captured_depth;
-      info.has_motion_vectors = state.captured_mvs;
+      info.has_depth = state.pending_inputs.depth != nullptr;
+      info.has_motion_vectors = state.pending_inputs.motion_vectors != nullptr;
       PublishRuntimeInfo(info);
       return;
    }
@@ -259,68 +199,39 @@ void PublishInfo(const DeviceState& state)
 void BeginPresent(Session& session, const FrameInputs& inputs)
 {
    const bool has_inputs = inputs.depth && inputs.motion_vectors;
-   const bool enabled = ShouldGenerate();
+   const bool enabled = ShouldGenerate() && !IsDraining(session);
    if (std::exchange(session.refresh_output, false))
    {
       DXGI_SWAP_CHAIN_DESC desc = {};
       session.output_supported = SUCCEEDED(session.swapchain->GetDesc(&desc)) &&
          (desc.BufferDesc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT || session.info.capabilities.supports_scrgb);
    }
-   bool generate = enabled && has_inputs && session.output_supported;
+   const bool requested = enabled && has_inputs && session.output_supported;
    const LowLatencyMode requested_mode = enabled ? GetLowLatencyMode() : LowLatencyMode::Off;
-   const LowLatencyMode mode = generate ? std::max(requested_mode, LowLatencyMode::On) : requested_mode;
+   const LowLatencyMode mode = requested ? std::max(requested_mode, LowLatencyMode::On) : requested_mode;
    session.frame_id = inputs.constants.frame_index + 1;
-   if (auto* xell = std::get_if<XeLL::State>(&session.low_latency))
-      XeLL::SetMode(*xell, mode);
-   auto* reflex = std::get_if<Reflex::State>(&session.low_latency);
-   const bool reflex_failed = reflex && !Reflex::SetMode(*reflex, mode);
-   if (reflex_failed)
-      generate = false;
-   const Config config = {.generate = generate,
+   const Config config = {.generate = requested,
       .generated_frames = ClampGeneratedFrames(GetRequestedGeneratedFrames(), session.info.capabilities),
       .debug_view = GetDebugView(session.type)};
-   std::visit(Overloaded{[](std::monostate&) {},
-                 [&](XeSSFG::State& state) {
-                    XeSSFG::Configure(state, config);
-                    if (generate)
-                       XeSSFG::TagFrame(state, inputs, session.frame_id);
-                 },
-                 [&](DlssG::State& state) {
-                    FrameInputs tags = generate ? inputs : FrameInputs{};
-                    const bool tagged = DlssG::TagFrame(state, *reflex, tags, session.frame_id);
-                    // The first reason wins: TagFrame's only when nothing before it stopped generation
-                    if (!enabled)
-                       state.idle_reason = "frame generation is off";
-                    else if (!has_inputs)
-                       state.idle_reason = "no depth or motion vectors captured";
-                    else if (!session.output_supported)
-                       state.idle_reason = "the output format isn't supported";
-                    else if (reflex_failed)
-                       state.idle_reason = "Reflex couldn't be turned on";
-                    generate = tagged && generate;
-                    if (!DlssG::Configure(state, {.generate = generate, .generated_frames = config.generated_frames, .debug_view = config.debug_view}))
-                    {
-                       DlssG::Suspend(state);
-                       state.idle_reason = "slDLSSGSetOptions failed";
-                       generate = false;
-                    }
-                 },
-                 [&](FfxFg::State& state) { generate = FfxFg::TagFrame(state, config, inputs, session.frame_id); }},
-      session.backend);
-   std::visit(Overloaded{[](std::monostate&) {}, [&](XeLL::State& state) { XeLL::MarkPresentStart(state, session.frame_id); },
-                 [&](Reflex::State& state) { Reflex::MarkPresentStart(state, session.frame_id); }},
-      session.low_latency);
+   const ProviderAdapters::FrameRequest frame = {
+      .config = config,
+      .inputs = inputs,
+      .frame_id = session.frame_id,
+      .low_latency = mode,
+      .idle_reason = !enabled ? "frame generation is off" : !has_inputs ? "no depth or motion vectors captured"
+         : !session.output_supported ? "the output format isn't supported" : nullptr,
+   };
+   const bool generate = std::visit([&](auto& provider) { return ProviderAdapters::BeginFrame(provider, frame); }, session.provider);
 
    if (has_inputs)
       session.frames_captured++;
    RuntimeInfo& info = session.info;
-   const Capabilities capabilities = info.capabilities;
    info = GetBaseRuntimeInfo();
-   info.capabilities = capabilities;
-   if (const auto* state = std::get_if<FfxFg::State>(&session.backend))
-      info.capabilities = state->capabilities;
+   std::visit([&](const auto& provider) {
+      info.capabilities = ProviderAdapters::GetCapabilities(provider);
+      info.active_low_latency = provider.low_latency;
+   }, session.provider);
    info.active_type = session.type;
-   info.active_low_latency = GetLowLatencyType(session.low_latency);
    info.using_d3d12_proxy = session.via_d3d11_proxy;
    info.generating = generate;
    info.requested_multiplier = config.generated_frames + 1;
@@ -334,34 +245,20 @@ void BeginPresent(Session& session, const FrameInputs& inputs)
 
 void EndPresent(Session& session)
 {
-   std::visit(Overloaded{[](std::monostate&) {}, [&](XeLL::State& state) { XeLL::MarkPresentEnd(state, session.frame_id); },
-                 [&](Reflex::State& state) { Reflex::MarkPresentEnd(state, session.frame_id); }},
-      session.low_latency);
-   session.info.presented_frames = std::visit(
-      Overloaded{[](std::monostate&) { return 1u; }, [](XeSSFG::State& state) { return XeSSFG::GetPresentedFrames(state); },
-         [&](DlssG::State& state) {
-            const auto status = DlssG::GetPresentStatus(state);
-            DlssG::LogGenerating(state, status);
-            // False while the window isn't focused too: DLSS-G pauses then (Streamline's choice, not a failure)
-            session.info.generating = session.info.generating && status && status->frames > 1 && status->status == 0;
-            if (!status)
-               return 1u;
-            session.info.sdk_presented_frames = status->frames;
-            session.info.sdk_status = status->status;
-            return std::max(1u, status->frames);
-         },
-         [](FfxFg::State& state) { return FfxFg::GetPresentedFrames(state); }},
-      session.backend);
-   std::visit(Overloaded{[](std::monostate&) {}, [&](XeLL::State& state) { XeLL::Sleep(state, session.frame_id + 1); },
-                 [&](Reflex::State& state) { Reflex::Sleep(state, session.frame_id + 1); }},
-      session.low_latency);
+   session.presents++;
+   session.presents_not_generating = session.info.generating ? 0 : session.presents_not_generating + 1;
+   const ProviderAdapters::PresentResult result = std::visit([&](auto& provider) { return ProviderAdapters::EndFrame(provider, session.frame_id); }, session.provider);
+   session.info.presented_frames = result.frames;
+   session.info.generating = session.info.generating && result.generating;
+   session.info.sdk_presented_frames = result.sdk_frames;
+   session.info.sdk_status = result.sdk_status;
 }
 } // namespace
 
 void CreateDeviceObjects(ID3D12Device* device)
 {
    if (IsNeeded())
-      Hooks::Lifetime::SetState<DeviceState>(device);
+      Hooks::Lifetime::SetState<DeviceState>(device)->device = device;
 }
 
 void ReleaseDeviceObjects(ID3D12Device* device)
@@ -371,51 +268,14 @@ void ReleaseDeviceObjects(ID3D12Device* device)
       return;
    std::scoped_lock lock(state->mutex);
    state->released = true;
-   Hooks::Lifetime::D3D12::Replace(state->depth.object, nullptr);
-   Hooks::Lifetime::D3D12::Replace(state->motion_vectors.object, nullptr);
-   Hooks::Lifetime::D3D12::Replace(state->hudless.object, nullptr);
-   Hooks::Lifetime::D3D12::Replace(state->ui.object, nullptr);
    if (state->session)
       Unload(*state->session);
    state->session.reset();
-}
-
-void CaptureInputs(ID3D12GraphicsCommandList* command_list, bool dynamic_resolution)
-{
-   if (!ShouldGenerate() || !command_list)
-      return;
-   ID3D12Resource* const depth = Resources::Database::D3D12::ReferenceResource(command_list, Resources::Database::Scene::DEPTH);
-   ID3D12Resource* const motion_vectors = Resources::Database::D3D12::ReferenceResource(command_list, Resources::Database::Scene::MOTION_VECTORS);
-   if (!depth || !motion_vectors)
-      return;
-   constexpr D3D12_RESOURCE_STATES depth_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-   constexpr D3D12_RESOURCE_STATES mv_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-   const ListDevice found = FindState(command_list);
-   if (!found.state)
-      return;
-   DeviceState& state = *found.state;
-   std::scoped_lock lock(state.mutex);
-   if (state.released)
-      return;
-   state.captured_depth = CopySnapshot(found.device.Get(), command_list, state.depth, depth, depth_state);
-   state.captured_mvs = CopySnapshot(found.device.Get(), command_list, state.motion_vectors, motion_vectors, mv_state);
-   state.dynamic_resolution = dynamic_resolution;
-}
-
-void CaptureHudless(ID3D12GraphicsCommandList* command_list, ID3D12Resource* hudless, D3D12_RESOURCE_STATES hudless_state, ID3D12Resource* ui,
-   D3D12_RESOURCE_STATES ui_state)
-{
-   if (!ShouldGenerate() || !command_list)
-      return;
-   const ListDevice found = FindState(command_list);
-   if (!found.state)
-      return;
-   DeviceState& state = *found.state;
-   std::scoped_lock lock(state.mutex);
-   if (state.released)
-      return;
-   state.captured_hudless = CopySnapshot(found.device.Get(), command_list, state.hudless, hudless, hudless_state);
-   state.captured_ui = CopySnapshot(found.device.Get(), command_list, state.ui, ui, ui_state);
+   state->pending_inputs = {};
+   state->composed_hudless.Reset();
+   // The game released the device: no work of it runs any more
+   state->held_inputs.clear();
+   state->present_fence.Reset();
 }
 
 void SetComposedHudless(ID3D12Device* device, ID3D12Resource* hudless)
@@ -427,7 +287,10 @@ void SetComposedHudless(ID3D12Device* device, ID3D12Resource* hudless)
       return;
    std::scoped_lock lock(state->mutex);
    if (!state->released)
+   {
       state->composed_hudless = hudless;
+      state->use_composed_hudless = true;
+   }
 }
 
 std::expected<ComPtr<IDXGISwapChain1>, HRESULT> D3D12::CreateSwapchain(const SwapchainRequest& request)
@@ -444,7 +307,13 @@ std::expected<ComPtr<IDXGISwapChain1>, HRESULT> D3D12::CreateSwapchain(const Swa
    DeviceState* state = Hooks::Lifetime::GetState<DeviceState>(device.Get());
    const bool via_d3d11_proxy = !state;
    if (!state)
-      state = Hooks::Lifetime::SetState<DeviceState>(device.Get());
+   {
+      state = Hooks::Lifetime::GetOrCreateState<DeviceState>(device.Get(), [&device] {
+         auto* created = new DeviceState();
+         created->device = device.Get();
+         return created;
+      });
+   }
    if (!state)
       return std::unexpected(E_FAIL);
    std::scoped_lock lock(state->mutex);
@@ -513,21 +382,18 @@ void D3D12::BeginPresent(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain, b
    std::scoped_lock lock(state->mutex);
    if (state->released || !state->session || state->session->swapchain != swapchain)
       return;
-   const auto get = [](bool captured, SnapshotTexture& slot) { return captured ? static_cast<ID3D12Resource*>(slot.object.object.Get()) : nullptr; };
-   BeginPresent(*state->session, {
-                                    .constants = state->pending_constants,
-                                    .depth = get(state->captured_depth, state->depth),
-                                    .motion_vectors = get(state->captured_mvs, state->motion_vectors),
-                                    .hudless = state->captured_hudless ? get(true, state->hudless) : state->composed_hudless.Get(),
-                                    .ui = get(state->captured_ui, state->ui),
-                                    .hdr = hdr,
-                                 });
-   state->captured_depth = false;
-   state->captured_mvs = false;
-   state->captured_hudless = false;
-   state->captured_ui = false;
+   FrameInputs inputs = state->pending_inputs;
+   inputs.hdr = hdr;
+   // Display composition supplies the source tag in the actual swapchain's size and encoding.
+   if (state->use_composed_hudless)
+   {
+      inputs.hudless = state->composed_hudless.Get();
+      inputs.states.hudless = D3D12_RESOURCE_STATE_COMMON;
+   }
+   BeginPresent(*state->session, inputs);
+   state->pending_inputs = {};
    state->composed_hudless.Reset();
-   state->dynamic_resolution = false;
+   state->use_composed_hudless = false;
 }
 
 void D3D12::EndPresent(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain)
@@ -539,37 +405,46 @@ void D3D12::EndPresent(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain)
    if (state->released)
       return;
    if (state->session && state->session->swapchain == swapchain)
+   {
       EndPresent(*state->session);
+      // After the provider's work for the present: the inputs it read can go once the queue has passed it
+      Hooks::Scope::Guard scope;
+      if (!state->present_fence && FAILED(state->device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state->present_fence))))
+         state->present_fence.Reset();
+      if (state->present_fence && SUCCEEDED(queue->Signal(state->present_fence.Get(), state->present_value + 1)))
+         state->present_value++;
+   }
    if (!state->session || state->session->swapchain == swapchain)
       PublishInfo(*state);
 }
 
-void UpdateAtPresent(ID3D12Device* device, IDXGISwapChain* swapchain)
+void UpdateAtPresent(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain)
 {
-   DeviceState* state = Hooks::Lifetime::GetState<DeviceState>(device);
+   DeviceState* state = FindState(queue);
    if (!state)
       return;
    std::scoped_lock lock(state->mutex);
-   if (state->released)
+   if (state->released || (state->session && state->session->swapchain != swapchain))
       return;
-   if (state->session && state->session->swapchain == swapchain)
+   state->pending_inputs = {};
+   state->composed_hudless.Reset();
+   state->use_composed_hudless = false;
+   if (const DeviceData* data = Devices::Find(state->device))
    {
-      if (const DeviceData* data = Devices::Find(device))
-      {
-         const FrameInfo frame = data->GetFrameInfo();
-         state->pending_constants = BuildFrameConstants(frame.resolutions, frame.camera, frame.timing, GetMotionConventions());
-      }
-      state->pending_constants.dynamic_resolution = state->dynamic_resolution;
-      return;
+      const FrameInfo frame = data->GetFrameInfo();
+      state->pending_inputs.constants = BuildFrameConstants(frame.resolutions, frame.camera, frame.timing, GetMotionConventions());
+   }
+   if (ShouldGenerate())
+   {
+      TakeInputs(*state);
+      if (state->pending_inputs.depth || state->pending_inputs.motion_vectors)
+         ReportMissingInputs(state->pending_inputs.depth != nullptr, state->pending_inputs.motion_vectors != nullptr);
    }
    if (!state->session)
+   {
       PublishInfo(*state);
-   else
-      return;
-   state->captured_depth = false;
-   state->captured_mvs = false;
-   state->captured_hudless = false;
-   state->captured_ui = false;
+      state->pending_inputs = {};
+   }
 }
 
 void D3D12::SuspendSwapchain(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain)
@@ -580,15 +455,24 @@ void D3D12::SuspendSwapchain(ID3D12CommandQueue* queue, IDXGISwapChain* swapchai
    std::scoped_lock lock(state->mutex);
    if (!state->session || state->session->swapchain != swapchain)
       return;
-   std::visit(Overloaded{[](std::monostate&) {}, [](XeSSFG::State& backend) { XeSSFG::Configure(backend, {}); }, [](DlssG::State& backend) { DlssG::Suspend(backend); },
-                 [](FfxFg::State& backend) { FfxFg::Suspend(backend); }},
-      state->session->backend);
+   std::visit([](auto& provider) { ProviderAdapters::Suspend(provider); }, state->session->provider);
    state->session->refresh_output = true;
-   state->captured_depth = false;
-   state->captured_mvs = false;
-   state->captured_hudless = false;
-   state->captured_ui = false;
+   state->pending_inputs = {};
    state->composed_hudless.Reset();
+   state->use_composed_hudless = false;
+}
+
+bool D3D12::DrainForSwitch(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain)
+{
+   DeviceState* state = FindState(queue);
+   if (!state)
+      return true;
+   std::scoped_lock lock(state->mutex);
+   if (state->released || !state->session || state->session->swapchain != swapchain)
+      return true;
+   Session& session = *state->session;
+   session.drain_asked_at = session.presents;
+   return session.presents_not_generating >= DRAIN_PRESENTS;
 }
 
 bool D3D12::OwnsSwapchain(IDXGISwapChain* swapchain)
@@ -606,6 +490,19 @@ void D3D12::NotifyGameSwapchainReleased(IDXGISwapChain* swapchain)
 {
    if (const auto* watch = Hooks::Lifetime::GetState<SwapchainWatch>(swapchain); watch && watch->sdk_holds_reference)
       watch->released->store(true);
+}
+
+void D3D12::EndReleasedSession(ID3D12CommandQueue* queue)
+{
+   DeviceState* state = FindState(queue);
+   if (!state)
+      return;
+   Hooks::Scope::Guard scope;
+   std::scoped_lock lock(state->mutex);
+   if (!state->session || !state->session->swapchain_released->load())
+      return;
+   Unload(*state->session);
+   state->session.reset();
 }
 } // namespace FG
 } // namespace Effects

@@ -1,4 +1,4 @@
-#include "UI/Panels/ShadersPanel.hpp"
+#include "UI/Panels/Panels.hpp"
 
 #if DEVELOPMENT
 #include <algorithm>
@@ -16,11 +16,11 @@
 #include "Shaders/ShaderDecompiler.hpp"
 #include "Shaders/ShaderVariants.hpp"
 #include "Shaders/ShaderStore.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "System/JobQueue.hpp"
 #include "Trace/RuntimeStatus.hpp"
 #include "UI/Icons.hpp"
-#include "UI/Widgets.hpp"
+#include "UI/UI.hpp"
 
 namespace Luma {
 namespace UI {
@@ -28,14 +28,12 @@ namespace Panels {
 namespace {
 using Widgets::Tone;
 
-// One of Luma's shaders, as the database has it
 struct LumaShader
 {
    const Resources::Database::Entry* entry;
    Resources::Database::ShaderState state;
 };
 
-// One entry of the list: a replacement file with its hashes, or one of Luma's shaders
 struct Entry
 {
    std::string file;
@@ -51,7 +49,6 @@ std::string cached_source_text;
 std::string cached_disasm_key;
 std::string cached_disasm_text;
 
-// The stage a replacement's target names ("ps_5_0", "ms_6_5"), for a hash the game didn't create yet
 ShaderStage GetStage(std::string_view file)
 {
    const size_t dot = file.rfind(".hlsl");
@@ -177,7 +174,7 @@ void DrawToolbar()
    ImGui::SameLine();
    const bool loaded = Shaders::Variants::IsLoaded();
    if (Widgets::Button(loaded ? "Unload" : "Load", Widgets::ButtonKind::Secondary,
-          loaded ? "The game's own shaders, the replacements kept for Load" : "The replacements back in, and a reload"))
+          loaded ? "Runs the game's own shaders; the replacements are kept for Load" : "Puts the replacements back in and reloads"))
       loaded ? Shaders::Unload() : Shaders::Load();
    ImGui::SameLine();
    const Shaders::BuildInfo& build = Shaders::GetLastBuild();
@@ -195,7 +192,6 @@ void DrawShaders()
 {
    DrawToolbar();
 
-   // Replacements grouped by file, then the custom shaders, as the presenting device has them
    const std::shared_ptr<Shaders::Store> store = Shaders::GetShownStore();
    if (!store)
    {
@@ -267,7 +263,6 @@ void DrawShaders()
    }
    Widgets::EndFlexItem();
 
-   // What runs replaced now, by stage
    std::vector<const Shaders::Database::Shader*> replaced;
    for (const Shaders::Database::Shader* shader : Shaders::Database::GetShaders())
    {

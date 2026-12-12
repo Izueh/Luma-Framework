@@ -161,7 +161,6 @@ void OnDeviceReleased(IUnknown* device)
 
 void OnDeviceCreated(HRESULT result, REFIID riid, void** device_pointer)
 {
-   // Callers that only check support pass no device
    if (FAILED(result) || !device_pointer || !*device_pointer || Scope::IsActive())
       return;
    ComPtr<ID3D12Device> device;
@@ -218,6 +217,7 @@ ExecuteCommandListsFunction original_execute_command_lists = nullptr;
 // Luma's own submissions too: they may use objects released after use
 void STDMETHODCALLTYPE ExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* command_lists)
 {
+   Handlers::PreExecuteCommandLists(count, command_lists, _ReturnAddress());
    original_execute_command_lists(queue, count, command_lists);
    Handlers::PostExecuteCommandLists(queue, count, command_lists);
 }
@@ -246,7 +246,7 @@ void InstallD3D12(const D3D12::Functions& functions)
    }
    Declare(get_device_hooks);
 
-   // Always: the release-after-use of Luma's objects needs it (Hooks/D3D12Lifetime), and it runs once per submission
+   // Always: the release-after-use of Luma's objects needs it (Hooks/D3D12/D3D12Lifetime), and it runs once per submission.
    const std::array queue_hooks = {
       Hook{VtableTarget{Vtables::Interface::D3D12CommandQueue, LumaSlot_ID3D12CommandQueue_ExecuteCommandLists, "ID3D12CommandQueue::ExecuteCommandLists"},
          reinterpret_cast<void*>(&ExecuteCommandLists), reinterpret_cast<void**>(&original_execute_command_lists)},

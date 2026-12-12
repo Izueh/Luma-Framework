@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Effects/FrameGeneration/D3D12/D3D12FrameGeneration.hpp"
+#include "Effects/FrameGeneration/D3D12/D3D12FrameGenerationModule.hpp"
 #include "Effects/FrameGeneration/D3D12/D3D12Reflex.hpp"
 
 #include <string>

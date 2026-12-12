@@ -17,9 +17,9 @@
 #include "Common/Math.hpp"
 #include "DeviceData/DeviceData.hpp"
 #include "Game/GameRegistry.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "Resources/ResourceDatabase.hpp"
 #include "System/Paths.hpp"
 #include "Utils/Debug.hpp"
@@ -29,8 +29,7 @@
 namespace Luma {
 namespace Resources {
 namespace LumaCBuffers {
-// Display mode and white levels are defaults until Display::Levels sets them. Sizes and the frame index are the uploading device's
-// and frame's.
+// Display mode and white levels are defaults until Display::DisplayMode updates them. Sizes and the frame index are the uploading device's and frame's.
 CB::LumaGlobalSettings cb_luma_global_settings = {
    .DisplayMode = 1, // HDR
    .PeakWhiteNits = 1000.f,
@@ -46,16 +45,13 @@ namespace {
 constexpr uint32_t SLOT_COUNT = 14; // D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT
 constexpr size_t DEV_SETTING_COUNT = 10;
 
-// What the game set, written while Init runs
 Options options;
-// Their database entries, registered after Init
 uint32_t settings_entry = 0;
 uint32_t data_entry = 0;
 
 // cb_luma_global_settings as MarkSettingsDirty last published it, which uploads copy. Never held with another lock.
 std::mutex published_mutex;
 CB::LumaGlobalSettings published = cb_luma_global_settings;
-// Bumped after every publication
 std::atomic<uint64_t> settings_generation = 0;
 
 #if DEVELOPMENT
@@ -64,7 +60,7 @@ constexpr std::array<float CB::LumaGlobalSettings::*, DEV_SETTING_COUNT> DEV_SET
    &CB::LumaGlobalSettings::DevSetting02, &CB::LumaGlobalSettings::DevSetting03, &CB::LumaGlobalSettings::DevSetting04, &CB::LumaGlobalSettings::DevSetting05,
    &CB::LumaGlobalSettings::DevSetting06, &CB::LumaGlobalSettings::DevSetting07, &CB::LumaGlobalSettings::DevSetting08, &CB::LumaGlobalSettings::DevSetting09,
    &CB::LumaGlobalSettings::DevSetting10};
-// The registry keeps views of these
+// The settings registry retains string_views into these labels.
 std::array<std::string, DEV_SETTING_COUNT> dev_setting_labels;
 #endif
 
@@ -82,7 +78,6 @@ uint32_t FindFreeSlot(uint32_t value, const std::unordered_set<uint32_t>& exclud
    return value;
 }
 
-// Skips the spaces and commas, and returns the number the text starts with if it starts with a digit
 std::optional<float> ReadNumber(std::string_view& text)
 {
    while (!text.empty() && (text.front() == ' ' || text.front() == ','))
@@ -201,7 +196,7 @@ std::vector<Shaders::Compiler::Define> GetDefines(Api api)
    const uint32_t settings_slot = options.settings_slot;
    const uint32_t data_slot = options.data_slot;
    ASSERT_ONCE_MSG(settings_slot < SLOT_COUNT && data_slot < SLOT_COUNT && settings_slot != data_slot, "The Luma cbuffer slots must be two different ones of 0 to 13");
-   // The UI cbuffer (unused yet) gets a free slot too: the compiler fails on two cbuffers with the same one
+   // The UI cbuffer gets a free slot too: the compiler fails on two cbuffers with the same one
    const uint32_t ui_slot = FindFreeSlot(SLOT_COUNT / 2 - 2, {settings_slot, data_slot});
    // Display composition's own (Display::Composition), below the others
    const uint32_t composition_slot = FindFreeSlot(SLOT_COUNT / 2 - 3, {settings_slot, data_slot, ui_slot});

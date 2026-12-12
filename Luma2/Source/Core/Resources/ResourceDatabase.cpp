@@ -7,6 +7,7 @@
 #include <shared_mutex>
 
 #include "Shaders/ShaderStore.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "Utils/Debug.hpp"
 #include "Log/Log.hpp"
 
@@ -20,24 +21,28 @@ std::deque<Entry> entries;
 
 void RegisterRuntimeDefaults()
 {
-   constexpr Invalidation SR_INVALIDATION = Invalidation::SwapchainResize | Invalidation::RenderResolutionChange;
+   // Each texture is also made again when its size or format changes. What follows the output: a swapchain resize. What follows the
+   // render resolution: either.
+   constexpr Invalidation OUTPUT_SIZED = Invalidation::SwapchainResize;
+   constexpr Invalidation RENDER_SIZED = Invalidation::SwapchainResize | Invalidation::RenderResolutionChange;
 
    struct DefaultEntry
    {
       uint64_t hash;
       std::string_view name;
+      Invalidation invalidation;
    };
 
    constexpr std::array DEFAULTS = {
-      DefaultEntry{Scene::DEPTH, "scene_depth"},
-      DefaultEntry{Scene::MOTION_VECTORS, "scene_motion_vectors"},
-      DefaultEntry{Sr::COLOR, "sr_color"},
-      DefaultEntry{Sr::OUTPUT, "sr_output"},
-      DefaultEntry{Sr::EXPOSURE, "sr_exposure"},
-      DefaultEntry{Sr::REACTIVE, "sr_reactive"},
-      DefaultEntry{Sr::TRANSPARENCY, "sr_transparency"},
-      DefaultEntry{Fg::HUDLESS, "fg_hudless"},
-      DefaultEntry{Fg::UI, "fg_ui"},
+      DefaultEntry{Scene::DEPTH, "scene_depth", RENDER_SIZED},
+      DefaultEntry{Scene::MOTION_VECTORS, "scene_motion_vectors", OUTPUT_SIZED},
+      DefaultEntry{Sr::COLOR, "sr_color", RENDER_SIZED},
+      DefaultEntry{Sr::OUTPUT, "sr_output", OUTPUT_SIZED},
+      DefaultEntry{Sr::EXPOSURE, "sr_exposure", Invalidation::None},
+      DefaultEntry{Sr::REACTIVE, "sr_reactive", RENDER_SIZED},
+      DefaultEntry{Sr::TRANSPARENCY, "sr_transparency", RENDER_SIZED},
+      DefaultEntry{Fg::HUDLESS, "fg_hudless", OUTPUT_SIZED},
+      DefaultEntry{Fg::UI, "fg_ui", OUTPUT_SIZED},
    };
    for (const DefaultEntry& entry : DEFAULTS)
    {
@@ -46,9 +51,20 @@ void RegisterRuntimeDefaults()
          .name = std::string(entry.name),
          .kind = Kind::RuntimeTexture,
          .owner = Owner::Core,
-         .invalidation = SR_INVALIDATION,
+         .invalidation = entry.invalidation,
       });
    }
+}
+
+void SetReader(uint64_t name_hash, bool (*is_read)())
+{
+   if (const std::optional<uint32_t> index = Find(name_hash))
+      entries[*index].is_read = is_read;
+}
+
+bool IsRead(const Entry& entry)
+{
+   return !entry.is_read || entry.is_read();
 }
 
 std::optional<uint32_t> RegisterRuntimeTexture(std::string_view name, Invalidation invalidation)
@@ -131,8 +147,8 @@ void PublishShaders(Shaders::Store& store, std::vector<std::pair<uint32_t, Shade
             state.compiled = current.compiled;
          current = std::move(state);
       }
+      shaders.generation.fetch_add(1, std::memory_order_release);
    }
-   shaders.generation.fetch_add(1, std::memory_order_release);
 }
 
 ShaderState GetShader(const Shaders::Store& store, uint32_t index)
@@ -142,9 +158,26 @@ ShaderState GetShader(const Shaders::Store& store, uint32_t index)
    return index < shaders.by_entry.size() ? shaders.by_entry[index] : ShaderState();
 }
 
+ShaderPair GetShaderPair(const Shaders::Store& store, uint32_t vertex, uint32_t pixel)
+{
+   const ShaderStates& shaders = store.luma_shaders;
+   std::shared_lock lock(shaders.mutex);
+   const auto get = [&](uint32_t index) {
+      return index < shaders.by_entry.size() ? shaders.by_entry[index].compiled : nullptr;
+   };
+   return {get(vertex), get(pixel), shaders.generation.load(std::memory_order_relaxed)};
+}
+
 uint64_t GetGeneration(const Shaders::Store& store)
 {
    return store.luma_shaders.generation.load(std::memory_order_acquire);
+}
+
+std::optional<uint64_t> GetGeneration(Device device)
+{
+   if (const std::shared_ptr<Shaders::Store> store = Shaders::GetStore(device))
+      return GetGeneration(*store);
+   return std::nullopt;
 }
 
 void Invalidate(Device device, Invalidation reason)

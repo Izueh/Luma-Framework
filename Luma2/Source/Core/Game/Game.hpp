@@ -1,41 +1,338 @@
 #pragma once
 
+#include <Windows.h>
+#include <array>
 #include <concepts>
-#include <optional>
+#include <cstdint>
+#include <d3d11_4.h>
+#include <d3d12.h>
+#include <dxgi1_2.h>
 #include <span>
 #include <string_view>
-#include <utility>
 #include <vector>
 
-#include <Windows.h>
-
+#include "Common/ShaderStage.hpp"
+#include "Hooks/D3D11Functions.hpp"
+#include "Shaders/ShaderStages.hpp"
 #include "Common/Api.hpp"
 #include "Common/Device.hpp"
 #include "Common/Math.hpp"
-#include "Common/ShaderStage.hpp"
-#include "Compatibility/Middleware.hpp"
-#include "Display/DisplayComposition.hpp"
+#include "Compatibility/Compatibility.hpp"
+#include "Display/Display.hpp"
 #include "DeviceData/DeviceData.hpp"
 #include "Draw/Draw.hpp"
 #include "Effects/FrameGeneration/FrameGeneration.hpp"
 #include "Effects/SuperResolution/SuperResolution.hpp"
-#include "Game/GameEvents.hpp"
-#include "Resources/ResourceBindings.hpp"
-#include "Resources/ResourceChains.hpp"
-#include "Resources/LumaCBuffers.hpp"
-#include "Resources/ResourceDatabase.hpp"
-#include "Resources/ResourcePool.hpp"
-#include "Resources/ResourceScaling.hpp"
-#include "Resources/SamplerMirrors.hpp"
-#include "Resources/TextureLoader.hpp"
-#include "Resources/ResourceUpgrades.hpp"
+#include "Resources/Resources.hpp"
 #include "Notifications/Notifications.hpp"
-#include "Settings/SettingKeys.hpp"
-#include "Display/Swapchain.hpp"
-#include "Settings/SettingsRegistry.hpp"
-#include "Shaders/ShaderDefines.hpp"
-#include "Shaders/ShaderPatching.hpp"
+#include "Settings/Settings.hpp"
 #include "Shaders/Shaders.hpp"
+
+namespace Luma {
+struct DeviceData;
+
+namespace Game {
+enum class DrawResult : uint8_t
+{
+   None, // The game's call runs, with what the callback changed
+   Skip, // The game's call doesn't run
+   Replaced, // The callback drew in its place (RunOriginal draws the game's call with other bindings): the game's call doesn't run
+};
+
+struct SwapchainDesc
+{
+   Api api = Api::D3D11; // The device or queue that creates it
+   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+   UINT buffer_count = 0;
+   UINT flags = 0;
+   // Kept by a resize, which ignores changes to them
+   DXGI_SWAP_EFFECT swap_effect = DXGI_SWAP_EFFECT_DISCARD;
+   UINT sample_count = 1;
+   bool windowed = true;
+   // ResizeBuffers: the format and count are the swapchain's current ones where the game kept them (zero or unknown)
+   bool resize = false;
+};
+
+// Init only: registration requests hooks. Callbacks are untracked and observe-only unless documented otherwise.
+struct Events
+{
+   // After Core's objects on the device and the GameDeviceData are created
+   void (*on_init_device)(DeviceData& device_data) = nullptr;
+   // The game released its last reference. First, while Core's objects are still valid; the GameDeviceData is destroyed after.
+   void (*on_destroy_device)(DeviceData& device_data) = nullptr;
+   // At each creation and resize, before Core's own changes: may edit the desc. Not on Vulkan.
+   void (*on_create_swapchain)(SwapchainDesc& desc) = nullptr;
+   // At the end of a creation and of each resize, the device's output resolution already set. The swapchain is null on Vulkan.
+   void (*on_init_swapchain)(DeviceData& device_data, IDXGISwapChain* swapchain, bool resize) = nullptr;
+   // Before per-device present work, display update, composition, overlay and LumaSettings publication, so the callback can contribute to the frame being composed and reset per-frame state. The swapchain is null on Vulkan.
+   void (*on_present)(DeviceData& device_data, IDXGISwapChain* swapchain) = nullptr;
+   // After Core's own work on a present that succeeded, on the presenting thread. Not on Vulkan.
+   void (*on_post_present)(DeviceData& device_data, IDXGISwapChain* swapchain) = nullptr;
+   // Before Core forgets the swapchain. Not on Vulkan.
+   void (*on_destroy_swapchain)(IDXGISwapChain* swapchain) = nullptr;
+
+   // The overlay, on the presenting thread while the part is shown: drawn with UI::Widgets. Plain settings go through the registry instead.
+   void (*on_draw_settings)(DeviceData& device_data) = nullptr; // Below the registry's settings
+   void (*on_draw_info)(DeviceData& device_data) = nullptr; // In the Info tab (Development and Test) or above About
+   void (*on_draw_about)(DeviceData& device_data) = nullptr; // Above the credits
+   void (*on_draw_development)(DeviceData& device_data) = nullptr; // Development builds only
+};
+
+namespace D3D11 {
+// The arguments `function` doesn't take are zero
+struct DrawCall
+{
+   Hooks::D3D11::Function function;
+   UINT vertex_or_index_count = 0;
+   UINT instance_count = 0;
+   UINT start_vertex_or_index = 0;
+   INT base_vertex = 0;
+   UINT start_instance = 0;
+   ID3D11Buffer* arguments = nullptr; // Indirect draws
+   UINT arguments_offset = 0;
+};
+
+struct DispatchCall
+{
+   UINT x = 0;
+   UINT y = 0;
+   UINT z = 0;
+   ID3D11Buffer* arguments = nullptr;
+   UINT arguments_offset = 0;
+};
+
+struct Call
+{
+   ID3D11Device* device = nullptr;
+   ID3D11DeviceContext* context = nullptr;
+   DeviceData* device_data = nullptr;
+   const DrawCall* draw = nullptr; // Null for a dispatch
+   const DispatchCall* dispatch = nullptr; // Null for a draw
+   // The game's shader bound per stage (ShaderStage order), 0 where none is or for one Luma didn't see created
+   std::array<uint32_t, 6> hashes = {};
+   Shaders::StageSet variant_stages;
+};
+
+using DrawCallback = DrawResult (*)(const Call& call);
+
+// `callback` runs for a call with any of `hashes` bound. The hashes must outlive Luma (static arrays).
+struct ShaderDraw
+{
+   std::span<const uint32_t> hashes;
+   DrawCallback callback = nullptr;
+};
+
+// Callbacks receive real API objects, not Luma's proxies.
+struct Events
+{
+   // After Core tracked it. `hash` is the game's bytecode's: shaders are changed through variants, never here.
+   void (*on_create_shader)(ID3D11Device* device, ShaderStage stage, uint32_t hash, std::span<const uint8_t> bytecode, ID3D11DeviceChild* shader) = nullptr;
+
+   // Resources, views and state objects. An on_create_* runs before Core and may edit the desc (Core sees the edit), an on_init_*
+   // after Core with the effective object (Luma's mirror if Core replaced it while swapping, else the game's original)
+   void (*on_create_buffer)(ID3D11Device* device, D3D11_BUFFER_DESC& desc, const D3D11_SUBRESOURCE_DATA*& initial_data) = nullptr;
+   void (*on_init_buffer)(ID3D11Device* device, const D3D11_BUFFER_DESC& desc, const D3D11_SUBRESOURCE_DATA* initial_data, ID3D11Buffer* buffer) = nullptr;
+   void (*on_create_texture_2d)(ID3D11Device* device, D3D11_TEXTURE2D_DESC1& desc, const D3D11_SUBRESOURCE_DATA*& initial_data) = nullptr;
+   void (*on_init_texture_2d)(ID3D11Device* device, const D3D11_TEXTURE2D_DESC1& desc, const D3D11_SUBRESOURCE_DATA* initial_data, ID3D11Texture2D* texture) = nullptr;
+   // Buffers and textures of every dimension
+   void (*on_resource_destroyed)(ID3D11Device* device, const ID3D11Resource* resource) = nullptr;
+   // A null desc is the game's null one
+   void (*on_init_shader_resource_view)(ID3D11Device* device, ID3D11Resource* resource, const D3D11_SHADER_RESOURCE_VIEW_DESC1* desc, ID3D11ShaderResourceView* view) = nullptr;
+   void (*on_init_render_target_view)(ID3D11Device* device, ID3D11Resource* resource, const D3D11_RENDER_TARGET_VIEW_DESC1* desc, ID3D11RenderTargetView* view) = nullptr;
+   void (*on_init_unordered_access_view)(ID3D11Device* device, ID3D11Resource* resource, const D3D11_UNORDERED_ACCESS_VIEW_DESC1* desc, ID3D11UnorderedAccessView* view) = nullptr;
+   void (*on_init_depth_stencil_view)(ID3D11Device* device, ID3D11Resource* resource, const D3D11_DEPTH_STENCIL_VIEW_DESC* desc, ID3D11DepthStencilView* view) = nullptr;
+   void (*on_view_destroyed)(ID3D11Device* device, const ID3D11View* view) = nullptr;
+   // Before Core's sampler mirror: may edit the desc
+   void (*on_create_sampler_state)(ID3D11Device* device, D3D11_SAMPLER_DESC& desc) = nullptr;
+   // CreateBlendState is reported as a DESC1 with logic ops disabled
+   void (*on_create_blend_state)(ID3D11Device* device, D3D11_BLEND_DESC1& desc) = nullptr;
+
+   // Render target binds, after Core swaps in mirrors (so the event sees the effective views): may edit the arrays (copies of the game's;
+   // null when the game keeps the bound ones, D3D11_KEEP_*). True skips the bind.
+   bool (*on_bind_render_targets)(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView** views, ID3D11DepthStencilView*& depth_stencil) = nullptr;
+   bool (*on_bind_render_targets_and_unordered_access_views)(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView** views,
+      ID3D11DepthStencilView*& depth_stencil, UINT uav_start, UINT uav_count, ID3D11UnorderedAccessView** uavs, const UINT* initial_counts) = nullptr;
+   // Observe-only state binds (after Core records them, except constant buffers, reported first)
+   // Before Core records them. May edit the copies of the arrays; `first_constant` and `num_constants` are null for the non-1 functions
+   // (and for a game's null ranges), copies of the game's for *SetConstantBuffers1
+   void (*on_bind_constant_buffers)(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11Buffer** buffers, UINT* first_constant,
+      UINT* num_constants) = nullptr;
+   void (*on_bind_viewports)(ID3D11DeviceContext* context, UINT count, const D3D11_VIEWPORT* viewports) = nullptr;
+   void (*on_bind_scissor_rects)(ID3D11DeviceContext* context, UINT count, const D3D11_RECT* rects) = nullptr;
+   void (*on_bind_blend_state)(ID3D11DeviceContext* context, ID3D11BlendState* state, const FLOAT blend_factor[4], UINT sample_mask) = nullptr;
+   void (*on_bind_depth_stencil_state)(ID3D11DeviceContext* context, ID3D11DepthStencilState* state, UINT stencil_ref) = nullptr;
+   void (*on_bind_vertex_buffers)(ID3D11DeviceContext* context, UINT start, UINT count, ID3D11Buffer* const* buffers, const UINT* strides, const UINT* offsets) = nullptr;
+   void (*on_bind_index_buffer)(ID3D11DeviceContext* context, ID3D11Buffer* buffer, DXGI_FORMAT format, UINT offset) = nullptr;
+   // After Core forgot what it recorded
+   void (*on_clear_state)(ID3D11DeviceContext* context) = nullptr;
+
+   // CPU writes, copies and clears (on_map and on_unmapped after the call). Copies, resolves and clears receive the effective
+   // (mirror-resolved) resources/views while swapping, before Core issues its redirected call. True skips the call.
+   void (*on_map)(ID3D11DeviceContext* context, ID3D11Resource* resource, UINT subresource, D3D11_MAP type, UINT flags, D3D11_MAPPED_SUBRESOURCE& mapped) = nullptr;
+   bool (*on_unmap)(ID3D11DeviceContext* context, ID3D11Resource* resource, UINT subresource) = nullptr;
+   // After the original returned (the mapped memory is gone)
+   void (*on_unmapped)(ID3D11DeviceContext* context, ID3D11Resource* resource, UINT subresource) = nullptr;
+   // `copy_flags` is only set by UpdateSubresource1
+   bool (*on_update_subresource)(ID3D11DeviceContext* context, ID3D11Resource* resource, UINT subresource, const D3D11_BOX* box, const void* data,
+      UINT row_pitch, UINT depth_pitch, UINT copy_flags) = nullptr;
+   bool (*on_copy_resource)(ID3D11DeviceContext* context, ID3D11Resource* destination, ID3D11Resource* source) = nullptr;
+   // A whole-subresource copy has no box, as the game passed it
+   bool (*on_copy_subresource_region)(ID3D11DeviceContext* context, ID3D11Resource* destination, UINT destination_subresource, UINT x, UINT y, UINT z,
+      ID3D11Resource* source, UINT source_subresource, const D3D11_BOX* box, UINT copy_flags) = nullptr;
+   bool (*on_copy_structure_count)(ID3D11DeviceContext* context, ID3D11Buffer* destination, UINT destination_offset, ID3D11UnorderedAccessView* source) = nullptr;
+   bool (*on_resolve_subresource)(ID3D11DeviceContext* context, ID3D11Resource* destination, UINT destination_subresource, ID3D11Resource* source,
+      UINT source_subresource, DXGI_FORMAT format) = nullptr;
+   bool (*on_clear_render_target_view)(ID3D11DeviceContext* context, ID3D11RenderTargetView* view, const FLOAT color[4]) = nullptr;
+   // Not reported as a render target clear, even on a render target view
+   bool (*on_clear_view)(ID3D11DeviceContext* context, ID3D11View* view, const FLOAT color[4], const D3D11_RECT* rects, UINT rect_count) = nullptr;
+
+   // Draws and dispatches, before the game's call and before the variants' requests are bound (they're bound after the events, only when they all return None). A result can skip or replace the call. Their own calls aren't hooked or traced, so they restore what later draws would see. None while Luma is off.
+   // on_variant_draw runs first, only for a call with a variant bound (`variant_stages`): the other events run only if it returns None.
+   DrawResult (*on_variant_draw)(const Call& call) = nullptr;
+   // By the hash of a shader bound on any stage (pixel first, then vertex, geometry, hull, domain, compute). One callback per hash, the
+   // last one listed.
+   std::vector<ShaderDraw> on_shader_draw;
+   // For each call no on_shader_draw callback took
+   DrawResult (*on_draw_or_dispatch)(const Call& call) = nullptr;
+
+   void (*on_init_deferred_context)(ID3D11Device* device, ID3D11DeviceContext* context) = nullptr;
+   void (*on_deferred_context_destroyed)(ID3D11Device* device, const ID3D11DeviceContext* context) = nullptr;
+   // After Core's handling
+   void (*on_finish_command_list)(ID3D11DeviceContext* context, BOOL restore, ID3D11CommandList* command_list) = nullptr;
+   // Before Core's handling, so the game can run its own lists first. True skips the execution.
+   bool (*on_execute_command_list)(ID3D11DeviceContext* context, ID3D11CommandList* command_list, BOOL restore) = nullptr;
+};
+
+} // namespace D3D11
+
+namespace D3D12 {
+enum class DrawFunction : uint8_t
+{
+   DrawInstanced,
+   DrawIndexedInstanced,
+   DispatchMesh,
+   ExecuteIndirect, // Draws of a graphics pipeline
+};
+
+struct IndirectArguments
+{
+   ID3D12CommandSignature* signature = nullptr;
+   UINT max_count = 0;
+   ID3D12Resource* arguments = nullptr;
+   UINT64 arguments_offset = 0;
+   ID3D12Resource* count_buffer = nullptr;
+   UINT64 count_offset = 0;
+};
+
+struct DrawCall
+{
+   DrawFunction function = DrawFunction::DrawInstanced;
+   UINT vertex_or_index_count = 0;
+   UINT instance_count = 0;
+   UINT start_vertex_or_index = 0;
+   INT base_vertex = 0;
+   UINT start_instance = 0;
+   std::array<UINT, 3> mesh_groups = {}; // DispatchMesh
+   IndirectArguments indirect;
+};
+
+struct DispatchCall
+{
+   UINT x = 0;
+   UINT y = 0;
+   UINT z = 0;
+   bool indirect_call = false; // ExecuteIndirect with a compute pipeline bound
+   IndirectArguments indirect;
+};
+
+// A draw or a dispatch of the game, as its draw events get it. D3D12 bakes the shaders into a pipeline: `pipeline` is the game's
+// (bound by the game, the variant runs in its place), null for a state object or one Luma didn't see created.
+struct Call
+{
+   ID3D12Device* device = nullptr;
+   ID3D12GraphicsCommandList* command_list = nullptr;
+   DeviceData* device_data = nullptr;
+   const DrawCall* draw = nullptr; // Null for a dispatch
+   const DispatchCall* dispatch = nullptr; // Null for a draw
+   ID3D12PipelineState* pipeline = nullptr;
+   // The game's shader per stage (ShaderStage order), 0 where the pipeline has none
+   std::array<uint32_t, Shaders::STAGE_COUNT> hashes = {};
+   Shaders::StageSet variant_stages;
+};
+
+using DrawCallback = DrawResult (*)(const Call& call);
+
+// Matches any listed hash; the hash array must outlive Luma.
+struct ShaderDraw
+{
+   std::span<const uint32_t> hashes;
+   DrawCallback callback = nullptr;
+};
+
+enum class CopyFunction : uint8_t
+{
+   CopyResource,
+   CopyTextureRegion,
+   CopyBufferRegion,
+   ResolveSubresource,
+};
+
+// A copy of the game's with its function's arguments. The ones the function doesn't take are zero or null.
+struct CopyCall
+{
+   CopyFunction function = CopyFunction::CopyResource;
+   ID3D12Resource* destination = nullptr;
+   ID3D12Resource* source = nullptr;
+   const D3D12_TEXTURE_COPY_LOCATION* destination_location = nullptr; // CopyTextureRegion
+   const D3D12_TEXTURE_COPY_LOCATION* source_location = nullptr;
+   UINT x = 0;
+   UINT y = 0;
+   UINT z = 0;
+   const D3D12_BOX* box = nullptr;
+   UINT destination_subresource = 0; // ResolveSubresource
+   UINT source_subresource = 0;
+   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+   UINT64 destination_offset = 0; // CopyBufferRegion
+   UINT64 source_offset = 0;
+   UINT64 size = 0;
+};
+
+struct Events
+{
+   // Right after the shared on_present, for a game that submits work on the presenting queue
+   void (*on_present)(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue) = nullptr;
+
+   // Draws, dispatches and ExecuteIndirect on the game's command lists (bundles included), as D3D11's: before the game's call, the variants' requests bound after them when all return None. Their own list calls aren't hooked or traced. None while Luma is off.
+   DrawResult (*on_variant_draw)(const Call& call) = nullptr;
+   // By the hash of a shader of the bound pipeline (mesh and amplification after vertex)
+   std::vector<ShaderDraw> on_shader_draw;
+   DrawResult (*on_draw_or_dispatch)(const Call& call) = nullptr;
+
+   // After the original Map succeeds, with the pointer it returned. Not for middleware's calls.
+   void (*on_map)(ID3D12Resource* resource, UINT subresource, const D3D12_RANGE* read_range, void* data) = nullptr;
+   // Before the original Unmap
+   void (*on_unmap)(ID3D12Resource* resource, UINT subresource, const D3D12_RANGE* written_range) = nullptr;
+   // Before Core's mirrors and pool handling. True skips the game's copy or resolve.
+   bool (*on_copy)(ID3D12GraphicsCommandList* command_list, const CopyCall& call) = nullptr;
+   // The game's barriers, before Core adds its own
+   void (*on_resource_barrier)(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_RESOURCE_BARRIER* barriers) = nullptr;
+   // The game's root binds, before the call. `compute` is the compute root signature.
+   void (*on_set_root_cbv)(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address) = nullptr;
+   void (*on_set_root_srv)(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address) = nullptr;
+   void (*on_set_root_uav)(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address) = nullptr;
+   void (*on_set_root_constants)(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, UINT count, const void* values, UINT offset) = nullptr;
+   void (*on_set_root_descriptor_table)(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_DESCRIPTOR_HANDLE table) = nullptr;
+};
+
+} // namespace D3D12
+
+// Each call replaces the events of the same type set before
+void SetEvents(const Events& events);
+void SetEvents(const D3D11::Events& events);
+void SetEvents(const D3D12::Events& events);
+} // namespace Game
+} // namespace Luma
+
 // "name"_h, how Luma's resources and shaders are named in the calls below
 #include "Utils/Hash.hpp"
 
@@ -85,27 +382,6 @@ void Init();
 
 void SetInfo(const Info& info);
 
-// Shaders. The spans and strings must outlive Luma (static arrays, literals), but AddDefine's.
-namespace Shaders {
-namespace Defines = Luma::Shaders::Defines;
-
-// In the dev tools, and for a draw callback's hash list
-void SetDebugName(std::string_view name, std::span<const uint32_t> hashes);
-// The hashes a "<file_name>_0x########.ps_5_0.hlsl" replacement file stands for
-void RedirectHashes(std::string_view file_name, std::span<const uint32_t> hashes);
-
-// As the define's default, which users can still change. False, logged once, for a define this build doesn't have.
-template <typename T, typename U>
-   requires std::same_as<T, U>
-bool SetDefine(const Luma::Shaders::Defines::Id<T>& define, U value)
-{
-   return Luma::Shaders::Defines::SetDefault(define.key, define.name, Settings::Value(std::move(value)));
-}
-
-// A name already registered is refused. The strings are copied.
-void AddDefine(const Luma::Shaders::Defines::Definition& definition);
-} // namespace Shaders
-
 // For a game that defines `struct Luma::Game::GameDeviceData`. Created with each device before Core's objects, destroyed after
 // on_destroy_device.
 struct GameDeviceDataType
@@ -126,205 +402,40 @@ struct GameDeviceDataType
 struct Options
 {
    // The LumaData writer runs at every draw with a Luma shader; LumaData uploads only when its bytes changed
-   Luma::Resources::LumaCBuffers::Options cbuffers;
+   Resources::LumaCBuffers::Options cbuffers;
    // The bound-state cache's groups
    Draw::Options draw;
    // Where Luma's own bindings go (D3D12's register space), and its D3D12 static samplers
-   Luma::Resources::Bindings::Options bindings;
+   Resources::Bindings::Options bindings;
    // The .dds files of the Textures folders, as Resources::Database entries
-   Luma::Resources::Textures::Options textures;
+   Resources::Textures::Options textures;
    // The game's anisotropic samplers get Luma's mirrors (16x, SR's LOD bias)
-   Luma::Resources::Samplers::Options samplers;
+   Resources::Samplers::Options samplers;
    // Indirect mirror propagation across copies, draws and shader-hash seeds
-   Luma::Resources::Chains::Options chains;
+   Resources::Chains::Options chains;
    // Resolution scaling for mirrors, viewports, scissors and copies
-   Luma::Resources::Scaling::Options scaling;
+   Resources::Scaling::Options scaling;
    // D3D12 committed buffer pooling and time-budgeted deferred destruction (opt-in)
-   Luma::Resources::Pool::Options resource_pool;
+   Resources::Pool::Options resource_pool;
    // The game's own bytecode patches (recipes are files in the Recipes folder)
-   Luma::Shaders::Patching::Options patching;
+   Shaders::Patching::Options patching;
    // How Luma presents: Mirror (the game draws to Luma's buffers) or in place, the HDR output mode, borderless
-   Luma::Display::Swapchain::Options swapchain;
+   Display::Swapchain::Options swapchain;
    // Default display composition pipeline space and gamma/gamut/UI parameters (written to LumaSettings.DisplayComposition)
-   Luma::Display::Composition::Options composition;
-   // Luma's own Super Resolution (DLSS, FSR 3, FSR 4, XeSS)
-   Luma::Effects::SR::Options sr;
+   Display::Composition::Options composition;
+   Effects::SR::Options sr;
    // Luma's own Frame Generation (DLSS-G, XeSS-FG, FSR FG); reads the Scene inputs SR reads, optional HUDless
-   Luma::Effects::FG::Options fg;
+   Effects::FG::Options fg;
    // Compatibility with SR and FG that ship with the game (Direct NGX, Streamline, native FSR, native XeSS / XeSS-FG)
-   Luma::Compat::Middleware::Options middleware;
+   Compatibility::Options compatibility;
    GameDeviceDataType device_data;
-   // 1.0's AVOID_INPUT_LOSS: asserts as toasts, for a game that loses input or crashes when a message box takes the focus. The default
-   // of the Luma.Advanced.SilentAsserts setting.
-   Luma::Notifications::Options notifications;
+   // The default of the Luma.Advanced.SilentAsserts setting
+   Notifications::Options notifications;
    // Only these APIs are hooked: a device or swapchain of another is left to the game
    ApiSet supported_apis = {Api::D3D11, Api::D3D12};
 };
 
 // Once, in Init. A second call is ignored.
 void SetOptions(const Options& options);
-
-// The game's textures Luma upgrades through mirrors. Rules name DXGI formats shared by D3D11 and D3D12. Called in Init.
-namespace Resources {
-namespace Upgrade = Luma::Resources::Upgrade;
-namespace Chains = Luma::Resources::Chains;
-
-void SetUpgrades(const Luma::Resources::Upgrade::Rules& rules);
-
-namespace Scaling {
-using Mode = Luma::Resources::Scaling::Mode;
-using Options = Luma::Resources::Scaling::Options;
-
-using Luma::Resources::Scaling::Begin;
-using Luma::Resources::Scaling::End;
-using Luma::Resources::Scaling::IsActive;
-using Luma::Resources::Scaling::SetTargetResolution;
-} // namespace Scaling
-
-namespace Database {
-namespace Scene = Luma::Resources::Database::Scene;
-namespace Sr = Luma::Resources::Database::Sr;
-namespace Fg = Luma::Resources::Database::Fg;
-using Invalidation = Luma::Resources::Database::Invalidation;
-
-using Luma::Resources::Database::RegisterRuntimeTexture;
-} // namespace Database
-} // namespace Resources
-
-namespace Effects {
-namespace SR {
-using DrawOverrides = Luma::Effects::SR::DrawOverrides;
-using Type = Luma::Effects::SR::Type;
-
-bool IsActive();
-// At the game's TAA draw, once it tagged the Scene and Sr inputs: FG copies the scene's depth and motion vectors (when it runs), then SR
-// replaces the draw (true) when it's active
-bool Draw(const Game::D3D11::Call& call, const DrawOverrides& overrides = {});
-bool Draw(const Game::D3D12::Call& call, const DrawOverrides& overrides = {});
-Math::uint2 FindClosestIntegerResolutionForAspectRatio(double target_width, double target_height, double aspect_ratio);
-} // namespace SR
-
-namespace FG {
-using Luma::Effects::FG::ShouldGenerate;
-// After drawing Resources::Database::Fg::HUDLESS this frame, like the game's image (its encoding and size) without the UI: Core composes
-// it like the game's image at the present for FG. Not called in a frame, FG interpolates the whole image (UI included).
-using Luma::Effects::FG::MarkHudlessDrawn;
-} // namespace FG
-} // namespace Effects
-
-// Drawn with UI::Widgets. Plain settings go through the registry instead.
-struct Panels
-{
-   void (*settings)() = nullptr; // Below the registry's settings
-   void (*info)() = nullptr; // In the Info tab (Development) or the settings view
-   void (*about)() = nullptr; // Above the credits
-   void (*development)() = nullptr; // Development builds only
-};
-
-void SetPanels(const Panels& panels);
-
-// The game's part is its GameSettings member. Written on the presenting thread only; contexts upload what was last published.
-using Luma::Resources::LumaCBuffers::cb_luma_global_settings;
-
-// Core publishes at every present: this shows a change made elsewhere (on_init_swapchain) sooner. Presenting thread only.
-void MarkLumaSettingsDirty();
-
-// Per-device frame state (resolutions, camera, timing, passes) and GameDeviceData*. Null for an unknown device.
-DeviceData* GetDeviceData(Device device);
-// The game's own data for this device, if the game registered it.
-GameDeviceData* GetGameDeviceData(Device device);
-
-// What the game's image is: its own HDR option. Any thread, applied at the next present:
-// LumaSettings' display mode and white levels follow (SDR at 80 nits), the output mode doesn't.
-namespace Display {
-namespace Swapchain = Luma::Display::Swapchain;
-void SetHdr(bool hdr);
-} // namespace Display
-
-// For the draw events (Events::on_variant_draw, on_draw_or_dispatch, OnShaderDraw), inside a Luma scope. Overloads per API: the
-// argument types pick D3D11's or D3D12's.
-
-// D3D11's
-// The game's call, with the bindings now on the context
-void RunOriginal(const D3D11::Call& call);
-// Until the game binds another shader on `stage`. Nothing on a stage without a variant.
-void UseOriginal(const D3D11::Call& call, ShaderStage stage);
-// With the resources the shader requests. From a draw event, Core then binds no variant's requests for that call.
-void BindLumaShader(ID3D11DeviceContext* context, uint64_t name_hash, const Luma::Resources::Database::CustomData& custom = {});
-bool HasLumaShader(ID3D11Device* device, uint64_t name_hash);
-// A texture of the Textures folders (Options::textures), by its file's name: "fast_noise"_h. Null if it didn't load. Lives as long
-// as the device.
-ID3D11ShaderResourceView* GetTexture(ID3D11Device* device, uint64_t name_hash);
-// RuntimeTexture Resource Database helpers
-ID3D11Resource* TagBoundSRV(const D3D11::Call& call, ShaderStage stage, UINT slot, uint64_t name_hash);
-ID3D11Resource* TagBoundRTV(const D3D11::Call& call, UINT slot, uint64_t name_hash);
-ID3D11Resource* TagBoundDSV(const D3D11::Call& call, uint64_t name_hash);
-ID3D11Resource* TagBoundUAV(const D3D11::Call& call, UINT slot, uint64_t name_hash);
-ID3D11Texture2D* CopyBoundSRV(const D3D11::Call& call, ShaderStage stage, UINT slot, uint64_t name_hash, DXGI_FORMAT format_override = DXGI_FORMAT_UNKNOWN,
-   UINT extra_bind_flags = 0);
-ID3D11Texture2D* CopyBoundRTV(const D3D11::Call& call, UINT slot, uint64_t name_hash, DXGI_FORMAT format_override = DXGI_FORMAT_UNKNOWN,
-   UINT extra_bind_flags = 0);
-ID3D11Texture2D* EnsureTexture(ID3D11Device* device, uint64_t name_hash, UINT width, UINT height, DXGI_FORMAT format, UINT bind_flags);
-ID3D11Resource* GetResource(ID3D11Device* device, uint64_t name_hash);
-ID3D11RenderTargetView* GetRTV(ID3D11Device* device, uint64_t name_hash);
-ID3D11ShaderResourceView* GetSRV(ID3D11Device* device, uint64_t name_hash);
-ID3D11UnorderedAccessView* GetUAV(ID3D11Device* device, uint64_t name_hash);
-// Mirror/original and view/resource helpers (null if the object has no mirror or is not a mirror)
-ID3D11Resource* FindMirror(ID3D11Resource* resource);
-ID3D11Resource* FindOriginal(ID3D11Resource* mirror);
-ID3D11View* FindMirrorView(ID3D11View* view);
-ID3D11View* FindOriginalView(ID3D11View* mirror_view);
-
-template <typename View>
-   requires std::derived_from<View, ID3D11View>
-View* FindMirror(View* view)
-{
-   return static_cast<View*>(FindMirrorView(view));
-}
-
-template <typename View>
-   requires std::derived_from<View, ID3D11View>
-View* FindOriginal(View* mirror_view)
-{
-   return static_cast<View*>(FindOriginalView(mirror_view));
-}
-
-ID3D11Resource* GetViewResource(ID3D11View* view);
-std::vector<ID3D11View*> GetResourceViews(ID3D11Resource* resource);
-
-// D3D12's
-// The game's call on its list, with what the list has bound now (Luma's cbuffers for the variant bound included)
-void RunOriginal(const D3D12::Call& call);
-// D3D12 can't put one stage back: the game's whole pipeline is bound, every stage of the call runs the game's shader, until the
-// game binds another pipeline
-void UseOriginal(const D3D12::Call& call);
-// The viewport the game last bound at `index` on `list` (requires RSSetViewports hook, e.g. Scaling enabled)
-std::optional<D3D12_VIEWPORT> GetViewport(ID3D12GraphicsCommandList* command_list, UINT index = 0);
-// RuntimeTexture Resource Database helpers
-ID3D12Resource* TagBoundSRV(const D3D12::Call& call, ShaderStage stage, UINT slot, uint64_t name_hash);
-ID3D12Resource* TagBoundRTV(const D3D12::Call& call, UINT slot, uint64_t name_hash);
-ID3D12Resource* TagBoundDSV(const D3D12::Call& call, uint64_t name_hash);
-ID3D12Resource* EnsureTexture(ID3D12Device* device, uint64_t name_hash, UINT width, UINT height, DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags);
-ID3D12Resource* GetResource(ID3D12Device* device, uint64_t name_hash);
-D3D12_CPU_DESCRIPTOR_HANDLE GetRTV(ID3D12Device* device, uint64_t name_hash);
-// Reads a constant buffer bound at `slot` (space 0) of `stage` directly from its mapped upload heap
-bool ReadBoundCBuffer(const D3D12::Call& call, ShaderStage stage, UINT slot, std::span<std::byte> destination);
-
-struct FullscreenTarget
-{
-   uint64_t entry = 0;
-   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
-};
-
-// Draws a fullscreen quad into the managed render targets using the game's extended root signature and bindings.
-bool DrawFullscreenToEntry(const D3D12::Call& call, uint64_t vertex_shader_hash, uint64_t pixel_shader_hash, uint64_t target_entry_hash, DXGI_FORMAT target_format,
-   Math::uint2 viewport_size, const Luma::Resources::Database::CustomData& custom = {}, FullscreenTarget second_target = {});
-// Mirror/original and descriptor/resource helpers (null / {0} if the object has no mirror or is not tracked)
-ID3D12Resource* FindMirror(ID3D12Resource* resource);
-ID3D12Resource* FindOriginal(ID3D12Resource* mirror);
-D3D12_CPU_DESCRIPTOR_HANDLE FindMirrorHandle(D3D12_CPU_DESCRIPTOR_HANDLE handle);
-D3D12_CPU_DESCRIPTOR_HANDLE FindOriginalHandle(D3D12_CPU_DESCRIPTOR_HANDLE mirror_handle);
-ID3D12Resource* GetDescriptorResource(D3D12_CPU_DESCRIPTOR_HANDLE handle);
-std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> GetResourceDescriptors(ID3D12Resource* resource);
 } // namespace Game
 } // namespace Luma

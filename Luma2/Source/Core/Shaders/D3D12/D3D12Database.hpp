@@ -16,8 +16,6 @@
 #include "Shaders/ShaderDatabase.hpp"
 #include "Shaders/ShaderStages.hpp"
 
-// The game's pipelines and root signatures on D3D12, each in its object's private data: a pipeline's shaders are the same
-// Database::Shader as D3D11's (by hash), a root signature's layout is what its extension and trace read.
 namespace Luma {
 namespace Shaders {
 namespace Database {
@@ -26,11 +24,9 @@ struct RootParameter
 {
    D3D12_ROOT_PARAMETER_TYPE type = D3D12_ROOT_PARAMETER_TYPE_CBV;
    D3D12_SHADER_VISIBILITY visibility = D3D12_SHADER_VISIBILITY_ALL;
-   // Root descriptors and constants
    uint32_t shader_register = 0;
    uint32_t space = 0;
    uint32_t constant_count = 0;
-   // Table offsets are resolved when the signature is read.
    std::vector<D3D12_DESCRIPTOR_RANGE> ranges;
 };
 
@@ -94,14 +90,12 @@ struct Pipeline
    uint64_t pipeline_hash = 0;
 };
 
-// The bytecode of each stage of a pipeline desc, the root signature it names
 struct PipelineDesc
 {
    PipelineKind kind = PipelineKind::Graphics;
    std::array<std::span<const uint8_t>, STAGE_COUNT> stages;
    ID3D12RootSignature* root_signature = nullptr;
-   // A stream desc with a subobject type this build doesn't know: what came before it was read
-   bool unknown_subobject = false;
+   bool unknown_subobject = false; // Stream parsing stopped here; preceding subobjects were read
    bool mesh_shaders = false;
 };
 
@@ -113,7 +107,8 @@ struct SubobjectLayout
    size_t size = 0;
 };
 
-// Pipeline description, deep copy and graphics state
+// ---- Pipeline description, deep copy and graphics state ----
+
 std::optional<SubobjectLayout> GetSubobjectLayout(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type);
 PipelineDesc DescribePipeline(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc);
 PipelineDesc DescribePipeline(const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc);
@@ -135,10 +130,11 @@ struct GraphicsState
    UINT sample_count = 1;
 };
 
-// None for a compute pipeline
+// None for a compute pipeline.
 std::optional<GraphicsState> GetGraphicsState(const DescCopy& desc);
 
-// Root signature and pipeline tracking
+// ---- Root signature and pipeline tracking ----
+
 // Any thread; `luma_parameter` is UINT32_MAX when unextended
 const RootLayout* TrackRootSignature(std::span<const uint8_t> blob, ID3D12RootSignature* root_signature, uint32_t luma_parameter, bool luma_table,
    bool luma_samplers = false);
@@ -149,7 +145,8 @@ const Pipeline* FindPipeline(ID3D12PipelineState* pipeline);
 // Any thread: tracks DXIL libraries inside a DXR/Work Graphs state object without building state-object variants
 void TrackStateObject(ID3D12Device* device, const D3D12_STATE_OBJECT_DESC* desc, ID3D12StateObject* state_object);
 
-// Stats
+// ---- Stats ----
+
 
 struct Stats
 {
@@ -162,7 +159,7 @@ struct Stats
    std::vector<uint32_t> unextended_dwords; // First 64
 };
 
-// Any thread
+// Any thread.
 Stats GetStats();
 } // namespace D3D12
 } // namespace Database

@@ -8,20 +8,22 @@
 #include <d3d12.h>
 #include <intrin.h>
 
-#include "Game/GameEvents.hpp"
+#include "Game/Game.hpp"
 #include "Handlers/D3D12/D3D12Handlers.hpp"
+#if DEVELOPMENT
+#include "Trace/D3D12/D3D12Capture.hpp"
+#endif
 #include "Hooks/Detours.hpp"
 #include "Hooks/VtableSlots.h"
 
-// One vtable for every command list version and kind (direct, compute, bundles): the hooks cover them all. Luma's own lists
-// pass through untouched (Luma scope).
 namespace Luma {
 namespace Hooks {
 namespace {
 using Detours::original;
 using Game::D3D12::DrawFunction;
 
-// Command list lifecycle and pipeline binds
+// ---- Command list lifecycle and pipeline binds ----
+
 HRESULT STDMETHODCALLTYPE Reset(ID3D12GraphicsCommandList* command_list, ID3D12CommandAllocator* allocator, ID3D12PipelineState* pipeline)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
@@ -97,15 +99,16 @@ void STDMETHODCALLTYPE SetRoot32BitConstants(ID3D12GraphicsCommandList* command_
 }
 
 // Root CBVs, SRVs and UAVs: the address alone (the parameter's type says which)
-template <bool Compute, int Kind>
+template <bool Compute, Handlers::RootDescriptorKind Kind>
 void STDMETHODCALLTYPE SetRootDescriptor(ID3D12GraphicsCommandList* command_list, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address)
 {
    if (Detours::IsGameCall(_ReturnAddress()))
-      Detours::Report(&Handlers::PreSetRootDescriptor, command_list, Compute, index, address);
+      Detours::Report(&Handlers::PreSetRootDescriptor, command_list, Compute, index, address, Kind);
    original<&SetRootDescriptor<Compute, Kind>>(command_list, index, address);
 }
 
-// Render targets and rasterizer/OM state
+// ---- Render targets and rasterizer/OM state ----
+
 void STDMETHODCALLTYPE OMSetRenderTargets(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* render_targets, BOOL single_range,
    const D3D12_CPU_DESCRIPTOR_HANDLE* depth_stencil)
 {
@@ -149,7 +152,9 @@ void STDMETHODCALLTYPE OMSetStencilRef(ID3D12GraphicsCommandList* command_list, 
    original<&OMSetStencilRef>(command_list, stencil_ref);
 }
 
-// Barriers, copies and clears (handlers may change resources/handles for mirrors or skip the call)
+// ---- Barriers, copies and clears ----
+
+// Handlers may change resources/handles for mirrors or skip the call.
 void STDMETHODCALLTYPE ResourceBarrier(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_RESOURCE_BARRIER* barriers)
 {
    std::span<const D3D12_RESOURCE_BARRIER> final_barriers(barriers, barriers ? count : 0);
@@ -231,13 +236,16 @@ void STDMETHODCALLTYPE ClearUnorderedAccessViewFloat(ID3D12GraphicsCommandList* 
    original<&ClearUnorderedAccessViewFloat>(command_list, gpu, cpu, resource, values, rect_count, rects);
 }
 
-// Draws, dispatches and bundles (the handler may skip the game's call)
+// ---- Draws, dispatches and bundles ----
+
+// The handler may skip the game's call.
 void STDMETHODCALLTYPE DrawInstanced(ID3D12GraphicsCommandList* command_list, UINT vertex_count, UINT instance_count, UINT start_vertex, UINT start_instance)
 {
    const bool game_call = Detours::IsGameCall(_ReturnAddress());
+   const auto draw = Game::D3D12::DrawCall{.function = DrawFunction::DrawInstanced, .vertex_or_index_count = vertex_count, .instance_count = instance_count, .start_vertex_or_index = start_vertex, .start_instance = start_instance};
    const bool handled = game_call &&
       Detours::Report(&Handlers::PreDraw, command_list,
-         Game::D3D12::DrawCall{.function = DrawFunction::DrawInstanced, .vertex_or_index_count = vertex_count, .instance_count = instance_count, .start_vertex_or_index = start_vertex, .start_instance = start_instance});
+         draw);
    if (!handled)
       original<&DrawInstanced>(command_list, vertex_count, instance_count, start_vertex, start_instance);
    if (game_call)
@@ -248,9 +256,10 @@ void STDMETHODCALLTYPE DrawIndexedInstanced(ID3D12GraphicsCommandList* command_l
    UINT start_instance)
 {
    const bool game_call = Detours::IsGameCall(_ReturnAddress());
+   const auto draw = Game::D3D12::DrawCall{.function = DrawFunction::DrawIndexedInstanced, .vertex_or_index_count = index_count, .instance_count = instance_count, .start_vertex_or_index = start_index, .base_vertex = base_vertex, .start_instance = start_instance};
    const bool handled = game_call &&
       Detours::Report(&Handlers::PreDraw, command_list,
-         Game::D3D12::DrawCall{.function = DrawFunction::DrawIndexedInstanced, .vertex_or_index_count = index_count, .instance_count = instance_count, .start_vertex_or_index = start_index, .base_vertex = base_vertex, .start_instance = start_instance});
+         draw);
    if (!handled)
       original<&DrawIndexedInstanced>(command_list, index_count, instance_count, start_index, base_vertex, start_instance);
    if (game_call)
@@ -260,8 +269,9 @@ void STDMETHODCALLTYPE DrawIndexedInstanced(ID3D12GraphicsCommandList* command_l
 void STDMETHODCALLTYPE DispatchMesh(ID3D12GraphicsCommandList6* command_list, UINT x, UINT y, UINT z)
 {
    const bool game_call = Detours::IsGameCall(_ReturnAddress());
+   const auto draw = Game::D3D12::DrawCall{.function = DrawFunction::DispatchMesh, .mesh_groups = {x, y, z}};
    const bool handled = game_call &&
-      Detours::Report(&Handlers::PreDraw, static_cast<ID3D12GraphicsCommandList*>(command_list), Game::D3D12::DrawCall{.function = DrawFunction::DispatchMesh, .mesh_groups = {x, y, z}});
+      Detours::Report(&Handlers::PreDraw, static_cast<ID3D12GraphicsCommandList*>(command_list), draw);
    if (!handled)
       original<&DispatchMesh>(command_list, x, y, z);
    if (game_call)
@@ -282,8 +292,9 @@ void STDMETHODCALLTYPE ExecuteIndirect(ID3D12GraphicsCommandList* command_list, 
    UINT64 arguments_offset, ID3D12Resource* count_buffer, UINT64 count_offset)
 {
    const bool game_call = Detours::IsGameCall(_ReturnAddress());
+   const Game::D3D12::IndirectArguments indirect{signature, max_count, arguments, arguments_offset, count_buffer, count_offset};
    const bool handled = game_call &&
-      Detours::Report(&Handlers::PreExecuteIndirect, command_list, Game::D3D12::IndirectArguments{signature, max_count, arguments, arguments_offset, count_buffer, count_offset});
+      Detours::Report(&Handlers::PreExecuteIndirect, command_list, indirect);
    if (!handled)
       original<&ExecuteIndirect>(command_list, signature, max_count, arguments, arguments_offset, count_buffer, count_offset);
    if (game_call)
@@ -312,7 +323,6 @@ void InstallD3D12CommandList(const D3D12::Functions& functions)
       if (functions.test(size_t(function)))
          hooks.insert(hooks.end(), function_hooks);
    };
-   // Command list lifecycle and pipeline binds
    add(Function::Reset, {ListHook<&Reset>(LumaSlot_ID3D12GraphicsCommandList_Reset, "ID3D12GraphicsCommandList::Reset")});
    add(Function::ClearState, {ListHook<&ClearState>(LumaSlot_ID3D12GraphicsCommandList_ClearState, "ID3D12GraphicsCommandList::ClearState")});
    add(Function::SetPipelineState, {
@@ -332,15 +342,14 @@ void InstallD3D12CommandList(const D3D12::Functions& functions)
          ListHook<&SetRoot32BitConstant<true>>(LumaSlot_ID3D12GraphicsCommandList_SetComputeRoot32BitConstant, "ID3D12GraphicsCommandList::SetComputeRoot32BitConstant"),
          ListHook<&SetRoot32BitConstants<false>>(LumaSlot_ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants, "ID3D12GraphicsCommandList::SetGraphicsRoot32BitConstants"),
          ListHook<&SetRoot32BitConstants<true>>(LumaSlot_ID3D12GraphicsCommandList_SetComputeRoot32BitConstants, "ID3D12GraphicsCommandList::SetComputeRoot32BitConstants"),
-         ListHook<&SetRootDescriptor<false, 0>>(LumaSlot_ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView, "ID3D12GraphicsCommandList::SetGraphicsRootConstantBufferView"),
-         ListHook<&SetRootDescriptor<true, 0>>(LumaSlot_ID3D12GraphicsCommandList_SetComputeRootConstantBufferView, "ID3D12GraphicsCommandList::SetComputeRootConstantBufferView"),
-         ListHook<&SetRootDescriptor<false, 1>>(LumaSlot_ID3D12GraphicsCommandList_SetGraphicsRootShaderResourceView, "ID3D12GraphicsCommandList::SetGraphicsRootShaderResourceView"),
-         ListHook<&SetRootDescriptor<true, 1>>(LumaSlot_ID3D12GraphicsCommandList_SetComputeRootShaderResourceView, "ID3D12GraphicsCommandList::SetComputeRootShaderResourceView"),
-         ListHook<&SetRootDescriptor<false, 2>>(LumaSlot_ID3D12GraphicsCommandList_SetGraphicsRootUnorderedAccessView, "ID3D12GraphicsCommandList::SetGraphicsRootUnorderedAccessView"),
-         ListHook<&SetRootDescriptor<true, 2>>(LumaSlot_ID3D12GraphicsCommandList_SetComputeRootUnorderedAccessView, "ID3D12GraphicsCommandList::SetComputeRootUnorderedAccessView"),
+         ListHook<&SetRootDescriptor<false, Handlers::RootDescriptorKind::ConstantBuffer>>(LumaSlot_ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView, "ID3D12GraphicsCommandList::SetGraphicsRootConstantBufferView"),
+         ListHook<&SetRootDescriptor<true, Handlers::RootDescriptorKind::ConstantBuffer>>(LumaSlot_ID3D12GraphicsCommandList_SetComputeRootConstantBufferView, "ID3D12GraphicsCommandList::SetComputeRootConstantBufferView"),
+         ListHook<&SetRootDescriptor<false, Handlers::RootDescriptorKind::ShaderResource>>(LumaSlot_ID3D12GraphicsCommandList_SetGraphicsRootShaderResourceView, "ID3D12GraphicsCommandList::SetGraphicsRootShaderResourceView"),
+         ListHook<&SetRootDescriptor<true, Handlers::RootDescriptorKind::ShaderResource>>(LumaSlot_ID3D12GraphicsCommandList_SetComputeRootShaderResourceView, "ID3D12GraphicsCommandList::SetComputeRootShaderResourceView"),
+         ListHook<&SetRootDescriptor<false, Handlers::RootDescriptorKind::UnorderedAccess>>(LumaSlot_ID3D12GraphicsCommandList_SetGraphicsRootUnorderedAccessView, "ID3D12GraphicsCommandList::SetGraphicsRootUnorderedAccessView"),
+         ListHook<&SetRootDescriptor<true, Handlers::RootDescriptorKind::UnorderedAccess>>(LumaSlot_ID3D12GraphicsCommandList_SetComputeRootUnorderedAccessView, "ID3D12GraphicsCommandList::SetComputeRootUnorderedAccessView"),
       });
 
-   // Render targets and rasterizer/OM state
    add(Function::OMSetRenderTargets, {ListHook<&OMSetRenderTargets>(LumaSlot_ID3D12GraphicsCommandList_OMSetRenderTargets, "ID3D12GraphicsCommandList::OMSetRenderTargets")});
    add(Function::SetFixedState, {
                                    ListHook<&RSSetViewports>(LumaSlot_ID3D12GraphicsCommandList_RSSetViewports, "ID3D12GraphicsCommandList::RSSetViewports"),
@@ -350,7 +359,6 @@ void InstallD3D12CommandList(const D3D12::Functions& functions)
                                    ListHook<&OMSetStencilRef>(LumaSlot_ID3D12GraphicsCommandList_OMSetStencilRef, "ID3D12GraphicsCommandList::OMSetStencilRef"),
                                 });
 
-   // Barriers, copies and clears
    add(Function::ResourceBarrier, {ListHook<&ResourceBarrier>(LumaSlot_ID3D12GraphicsCommandList_ResourceBarrier, "ID3D12GraphicsCommandList::ResourceBarrier")});
    add(Function::Copy, {
                           ListHook<&CopyResource>(LumaSlot_ID3D12GraphicsCommandList_CopyResource, "ID3D12GraphicsCommandList::CopyResource"),
@@ -365,7 +373,6 @@ void InstallD3D12CommandList(const D3D12::Functions& functions)
                            ListHook<&ClearUnorderedAccessViewFloat>(LumaSlot_ID3D12GraphicsCommandList_ClearUnorderedAccessViewFloat, "ID3D12GraphicsCommandList::ClearUnorderedAccessViewFloat"),
                         });
 
-   // Draws, dispatches and bundles
    add(Function::Draw, {
                           ListHook<&DrawInstanced>(LumaSlot_ID3D12GraphicsCommandList_DrawInstanced, "ID3D12GraphicsCommandList::DrawInstanced"),
                           ListHook<&DrawIndexedInstanced>(LumaSlot_ID3D12GraphicsCommandList_DrawIndexedInstanced, "ID3D12GraphicsCommandList::DrawIndexedInstanced"),

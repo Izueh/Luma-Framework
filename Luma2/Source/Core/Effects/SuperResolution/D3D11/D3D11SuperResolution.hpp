@@ -2,7 +2,7 @@
 
 #include <d3d11.h>
 
-#include "Effects/SuperResolution/SuperResolution.hpp"
+#include "Effects/SuperResolution/SuperResolutionModule.hpp"
 
 namespace Luma {
 namespace Effects {
@@ -11,9 +11,6 @@ void CreateDeviceObjects(ID3D11Device* device);
 void ReleaseDeviceObjects(ID3D11Device* device);
 void UpdateAtPresent(ID3D11Device* device);
 
-// Runs the active SR backend using inputs/output tagged in Resources::Database (Sr::*) and camera/resolutions in Frame.
-// Saves/restores graphics+compute state, handles UAV temp output + copy-back automatically, and marks DeviceData::passes.sr.
-bool Draw(ID3D11DeviceContext* context, const DrawOverrides& overrides = {});
 Type GetActiveType(ID3D11Device* device);
 int GetJitterPhases(ID3D11Device* device);
 

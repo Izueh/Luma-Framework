@@ -1,4 +1,4 @@
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -15,7 +15,7 @@
 #include "Hooks/DeviceProxy.hpp"
 #include "Resources/LumaCBuffers.hpp"
 #include "Resources/ResourceDatabase.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "Shaders/ShaderCache.hpp"
 #include "Shaders/ShaderCompiler.hpp"
@@ -31,7 +31,7 @@
 #include "Utils/Debug.hpp"
 #include "Utils/Hash.hpp"
 #include "Log/Log.hpp"
-#include "Notifications/Notifications.hpp"
+#include "Notifications/NotificationsModule.hpp"
 
 namespace Luma {
 namespace Shaders {
@@ -46,7 +46,6 @@ bool builds = false;
 std::mutex replaced_mutex;
 std::unordered_set<uint32_t> replaced;
 
-// Per-device shader stores keyed by normalized device pointer
 DeviceTable<std::shared_ptr<Store>> device_stores;
 
 // Live devices' stores, for what applies to all of them (a define change) and for the dev tools. Never held with another lock.
@@ -131,12 +130,6 @@ struct Result
    std::string messages;
    bool failed = false;
 };
-
-std::string_view GetTargetPrefix(ShaderStage stage)
-{
-   constexpr std::string_view PREFIXES[] = {"vs", "hs", "ds", "gs", "ps", "cs", "as", "ms"};
-   return PREFIXES[size_t(stage)];
-}
 
 // "ps_5_0": the pixel stage
 ShaderStage GetStage(std::string_view target)
@@ -256,7 +249,7 @@ void AddMessages(BuildInfo& info, std::string_view file, const Result& result)
       info.errors += std::format("{}: {}\n", file, result.messages);
 }
 
-// Two files replacing one hash: usually a renamed file left from an older version of the mod. One of them wins at random.
+// Two files replacing one hash: usually a renamed file left from an older version of the mod. The first by path wins.
 void WarnAboutDuplicates(const std::vector<Files::File>& files)
 {
    std::unordered_map<uint32_t, const Files::File*> by_hash;
@@ -366,7 +359,6 @@ Build Run(std::vector<Compiler::Define> defines, Api build_api, const std::weak_
       }
    }
 
-   // Queue custom Luma shaders and currently loaded game shaders first
    std::ranges::stable_sort(tasks, std::greater<>{}, &Task::priority);
 
    const uint32_t total = uint32_t(tasks.size());
@@ -424,7 +416,7 @@ Build Run(std::vector<Compiler::Define> defines, Api build_api, const std::weak_
 enum class BuildMode
 {
    Async, // Full build on a worker thread (live reloads)
-   Synchronous, // All shaders synchronously on device creation (Luma 1.0 behavior)
+   Synchronous, // All shaders synchronously on device creation
 };
 
 // Per-process in-memory cache of compiled bytecode (immutable CompiledShader shared_ptrs) keyed by (api, defines).

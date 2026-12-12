@@ -1,6 +1,7 @@
 #include "System/Modules.hpp"
 
 #include <atomic>
+#include <charconv>
 #include <cstdint>
 #include <cstring>
 
@@ -128,7 +129,14 @@ ExportLookup LookupExport(HMODULE module, const char* name)
       if (!forwarded)
          return {.address = nullptr, .waits_for_dll = true};
       if (target.starts_with('#'))
-         return LookupExport(forwarded, MAKEINTRESOURCEA(std::stoi(target.substr(1))));
+      {
+         unsigned int ordinal = 0;
+         const char* digits = target.data() + 1;
+         const auto parsed = std::from_chars(digits, target.data() + target.size(), ordinal);
+         if (parsed.ec != std::errc() || ordinal > 0xFFFF)
+            return {};
+         return LookupExport(forwarded, MAKEINTRESOURCEA(ordinal));
+      }
       return LookupExport(forwarded, target.c_str());
    }
    return {.address = const_cast<uint8_t*>(base + rva), .waits_for_dll = false};

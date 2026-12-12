@@ -9,13 +9,14 @@
 #include "Common/Api.hpp"
 
 namespace Luma {
+struct DeviceData;
+
 namespace UI {
-// Registers the overlay's settings. Once at startup, before the settings are loaded.
+// Once at startup, before saved settings are loaded.
 void Initialize();
-// Saves the settings to the path when one changes. Once at startup, after they're loaded.
+// Once after settings load; subsequent edits are saved to this path.
 void SaveSettingsTo(const std::filesystem::path& path);
 
-// What the overlay is drawn into, in pixels
 struct Extent
 {
    uint32_t width = 0;
@@ -26,17 +27,18 @@ struct Extent
 [[nodiscard]] std::unique_lock<std::recursive_mutex> Lock();
 // With the lock held. False if another window has the context.
 bool AttachWindow(HWND hwnd, bool detached = false);
+// With the UI lock held.
 void DetachWindow();
-// Presenting thread, before a present's overlay: false when there's nothing to draw (closed, no toast, no secondary viewports)
+// Presenting thread, before drawing; false if closed with no toasts or secondary viewports.
 bool BeginPresent();
-// With the lock held, between the renderer's NewFrame and Render
-void BuildFrame(Extent extent, Api api);
-// With the lock held, during the renderer's Render: updates and renders any detached OS platform windows
+// With the UI lock held, between renderer NewFrame and Render; device_data supplies game overlay events.
+void BuildFrame(Extent extent, Api api, DeviceData* device_data);
+// With the UI lock held, during renderer Render.
 void RenderPlatformWindows();
-// With the lock held, after a drawn frame: the layout and the settings saved once an edit is done
+// With the UI lock held, after drawing; saves layout/settings once editing finishes.
 void EndFrame();
 
-// From the window's thread
+// Window thread.
 void OnWindowMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
 // The mouse's clicks and wheel from raw input ("usButtonFlags" and "usButtonData"), which the backend ignores
 void OnRawMouse(USHORT button_flags, USHORT button_data);
@@ -44,7 +46,6 @@ void OnRawMouse(USHORT button_flags, USHORT button_data);
 bool IsOpen();
 bool IsDetached();
 void SetOpen(bool open);
-// Clears the saved ImGui layout from Luma.toml and restores default window position/size
 void ResetLayout();
 } // namespace UI
 } // namespace Luma

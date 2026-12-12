@@ -6,7 +6,7 @@
 #include <variant>
 #include <vector>
 
-#include "Settings/Compatibility.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "Utils/Json.hpp"
 

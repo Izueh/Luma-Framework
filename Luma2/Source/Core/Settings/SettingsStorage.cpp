@@ -5,7 +5,7 @@
 #include <string_view>
 #include <vector>
 
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "Log/Log.hpp"
 #include "Utils/Toml.hpp"
@@ -133,11 +133,8 @@ std::vector<std::string_view> SplitKey(std::string_view dotted)
 }
 
 // Where a setting is in the file, by its kind and module hierarchy:
-// - Game settings in [Game.<Category>] (and any further dot-separated sub-tables)
-// - Luma settings by dotted key path: "Luma.Enabled" -> [Luma] Enabled, "Luma.FG.Type" -> [Luma.FG] Type
-// - Defines in [Defines] by their name
-// - Recipes in [Recipes."<identity>"]
-// - Development settings by dotted module path under [Development]: "Luma.Development.FG.XeSSFG.DebugView" -> [Development.FG.XeSSFG] DebugView
+// game settings in [Game.<Category>]; Luma settings by dotted path ("Luma.FG.Type" -> [Luma.FG] Type); defines in [Defines]; recipes in [Recipes."<identity>"];
+// development settings by dotted module path under [Development] ("Luma.Development.FG.XeSSFG.DebugView" -> [Development.FG.XeSSFG] DebugView).
 struct Place
 {
    std::vector<std::string_view> tables;

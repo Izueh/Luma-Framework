@@ -21,7 +21,7 @@
 #include "Hooks/HookManager.hpp"
 #include "Hooks/InputHooks.hpp"
 #include "Hooks/ThirdPartyModules.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "Startup.hpp"
 #include "Display/DXGI/DXGISwapchain.hpp"
@@ -31,6 +31,7 @@
 #include "Utils/Strings.hpp"
 
 namespace Luma {
+namespace Compatibility {
 namespace ReShade {
 namespace {
 #ifdef _WIN64
@@ -79,7 +80,6 @@ struct CreationExport
    const char* name;
 };
 
-// The ones Luma hooks and injected ReShade hooks too
 constexpr std::array CREATION_EXPORTS = {
    CreationExport{L"d3d11.dll", "D3D11CreateDevice"},
    CreationExport{L"d3d11.dll", "D3D11CreateDeviceAndSwapChain"},
@@ -532,4 +532,5 @@ std::string DescribeBridge()
       reshade_overlay_open.load(std::memory_order_relaxed) ? "open" : "closed", AddonEvents::Describe());
 }
 } // namespace ReShade
+} // namespace Compatibility
 } // namespace Luma

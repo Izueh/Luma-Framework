@@ -27,12 +27,13 @@ constexpr uint16_t NO_SOURCE = 0xF;
 
 std::atomic<uint32_t> stream_output_variants = 0;
 
-// A hash's variant objects, one per source
 struct Variant
 {
    const Database::Shader* shader;
    // An object of the hash was made with stream output, which a replacement can't have
    bool stream_output = false;
+   // The linkage of the game's object the variant was made for (held: released with the device by ReleaseVariants)
+   Microsoft::WRL::ComPtr<ID3D11ClassLinkage> linkage;
    std::array<Shaders::D3D11::Published, SOURCE_COUNT> published;
    // The sources with a compiled shader, highest priority first, 4 bits each and NO_SOURCE after the last: read at bind
    std::atomic<uint16_t> order = NO_SOURCE;
@@ -53,14 +54,13 @@ struct Store
    bool released = false;
 };
 
-// In the private data of each of the game's shader objects
 struct Binding
 {
    Variant* variant;
    bool stream_output; // Made with stream output: never replaced
 };
 
-// With the store locked: the objects of the hash's variants as published now, and their order
+// Caller holds store.mutex.
 void PublishVariant(ID3D11Device* device, Store& store, Variant& variant)
 {
    const uint32_t hash = variant.shader->hash;
@@ -75,7 +75,7 @@ void PublishVariant(ID3D11Device* device, Store& store, Variant& variant)
       }
       Shaders::D3D11::Published& published = variant.published[index];
       const bool had_object = published.live != nullptr;
-      if (!Shaders::D3D11::Publish(device, variant.shader->stage, published, std::move(compiled), store.retired))
+      if (!Shaders::D3D11::Publish(device, variant.shader->stage, published, std::move(compiled), store.retired, variant.linkage.Get()))
          Log::Error("Shaders: the device refused the {} variant of 0x{:08X}", GetName(source), hash);
       else if (had_object != (published.live != nullptr))
          Log::Verbose("Shaders: 0x{:08X} {} its {} variant", hash, had_object ? "no longer has" : "has", GetName(source));
@@ -112,14 +112,15 @@ const Shaders::D3D11::Live* Choose(const Variant& variant, Choice forced, Source
    return nullptr;
 }
 
-// With the store locked: the hash's variant, its objects made the first time
-Variant& FindOrCreate(ID3D11Device* device, Store& store, const Database::Shader& shader, bool& created)
+// Caller holds store.mutex.
+Variant& FindOrCreate(ID3D11Device* device, Store& store, const Database::Shader& shader, ID3D11ClassLinkage* linkage, bool& created)
 {
    std::unique_ptr<Variant>& variant = store.variants[shader.hash];
    created = !variant;
    if (created)
    {
       variant = std::make_unique<Variant>(&shader);
+      variant->linkage = linkage;
       PublishVariant(device, store, *variant);
    }
    return *variant;
@@ -135,7 +136,7 @@ void CreateVariantStore(ID3D11Device* device)
       store->shaders = std::move(shaders);
 }
 
-void CreateVariant(ID3D11Device* device, const Database::Shader& shader)
+void CreateVariant(ID3D11Device* device, const Database::Shader& shader, ID3D11ClassLinkage* linkage)
 {
    Store* store = Hooks::Lifetime::GetState<Store>(device);
    if (!store)
@@ -143,7 +144,7 @@ void CreateVariant(ID3D11Device* device, const Database::Shader& shader)
    std::scoped_lock lock(store->mutex);
    bool created = false;
    if (!store->released)
-      FindOrCreate(device, *store, shader, created);
+      FindOrCreate(device, *store, shader, linkage, created);
 }
 
 void AttachVariant(ID3D11Device* device, ID3D11DeviceChild* object, bool stream_output)
@@ -156,7 +157,7 @@ void AttachVariant(ID3D11Device* device, ID3D11DeviceChild* object, bool stream_
    if (store->released)
       return;
    bool created = false;
-   Variant* variant = &FindOrCreate(device, *store, *shader, created);
+   Variant* variant = &FindOrCreate(device, *store, *shader, nullptr, created);
    if (stream_output && !variant->stream_output)
    {
       variant->stream_output = true;
@@ -208,18 +209,6 @@ void SwapInVariant(ID3D11DeviceContext* context, ShaderStage stage, ID3D11Device
    }
    if (replacement)
       shader = replacement->object.Get();
-}
-
-void UseOriginal(ID3D11DeviceContext* context, ShaderStage stage)
-{
-   BoundShaders* state = Hooks::Lifetime::GetOrCreateStateCached<BoundShaders>(context);
-   if (!state || !state->variant_stages.Has(stage))
-      return;
-   Hooks::Scope::Guard scope;
-   Shaders::D3D11::Bind(context, stage, state->originals[size_t(stage)].Get());
-   state->originals[size_t(stage)].Reset();
-   state->compiled[size_t(stage)] = nullptr;
-   state->variant_stages.Remove(stage);
 }
 
 void ForgetBoundShaders(ID3D11DeviceContext* context)
@@ -302,6 +291,7 @@ void ReleaseVariants(ID3D11Device* device)
    {
       for (Shaders::D3D11::Published& published : variant->published)
          Shaders::D3D11::Release(published);
+      variant->linkage.Reset();
       variant->order.store(NO_SOURCE, std::memory_order_release);
    }
    store->retired.lives.clear();
@@ -309,6 +299,18 @@ void ReleaseVariants(ID3D11Device* device)
    store->released = true;
 }
 } // namespace D3D11
+
+void UseOriginal(ID3D11DeviceContext* context, ShaderStage stage)
+{
+   D3D11::BoundShaders* state = Hooks::Lifetime::GetOrCreateStateCached<D3D11::BoundShaders>(context);
+   if (!state || !state->variant_stages.Has(stage))
+      return;
+   Hooks::Scope::Guard scope;
+   Shaders::D3D11::Bind(context, stage, state->originals[size_t(stage)].Get());
+   state->originals[size_t(stage)].Reset();
+   state->compiled[size_t(stage)] = nullptr;
+   state->variant_stages.Remove(stage);
+}
 } // namespace Variants
 } // namespace Shaders
 } // namespace Luma

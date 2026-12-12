@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <shared_mutex>
 #include <vector>
 
@@ -18,9 +19,10 @@ struct Resolutions
 {
    uint2 output = {1, 1}; // The back buffer the game asked for, what upscaling targets
    uint2 render = {1, 1}; // What the game renders the scene at, the output until something sets it
-   uint2 previous_render = {1, 1}; // The render resolution before the last change
+   uint2 previous_render = {1, 1};
    uint2 swapchain = {1, 1}; // The real buffers Luma presents
    uint2 display = {1, 1}; // The mode of the monitor the window is on
+   bool dynamic_resolution = false;
 };
 
 struct Camera
@@ -84,15 +86,12 @@ struct DeviceData
    bool HasPass(PassMarker marker) const;
    bool HasPass(uint64_t hash) const;
 
-   // The game's back buffer size: render, previous_render, and swapchain follow it until changed.
-   // Marks LumaSettings dirty and invalidates SwapchainResize runtime textures when changed.
+   // The game's back buffer size: render, previous_render and swapchain follow it until changed. Marks LumaSettings dirty and invalidates SwapchainResize runtime textures when changed.
    void SetOutputResolution(uint2 size);
-   // The real buffers' and the monitor's, after the output's. Marks LumaSettings dirty when changed.
+   // Marks LumaSettings dirty when changed.
    void SetSwapchainResolution(uint2 swapchain, uint2 display);
-   // What the game renders the scene at (from SR or TAA): marks LumaSettings dirty and invalidates
-   // RenderResolutionChange runtime textures when changed.
-   // A camera sample supplied with its size is published in the same update.
-   void SetRenderResolution(uint2 size, const Camera* camera = nullptr);
+   // From SR or TAA. Marks LumaSettings dirty and invalidates RenderResolutionChange runtime textures when changed. Camera and optional dynamic-resolution metadata are published in the same frame update.
+   void SetRenderResolution(uint2 size, const Camera* camera = nullptr, std::optional<bool> dynamic_resolution = std::nullopt);
 
    // Presenting thread: advances frame_index/time_delta and resets per-frame pass flags and camera_cut
    void AdvanceFrame();
@@ -107,12 +106,12 @@ private:
 };
 
 namespace Devices {
-// With each device, before Core's objects: the screen's size until a swapchain says otherwise
+// Before Core's objects; resolutions start at the screen size until a swapchain supplies them.
 DeviceData* Create(Device device);
 void Destroy(Device device);
 // Any thread, the device or the game's proxy of it. Null for a device Luma doesn't know.
 DeviceData* Find(Device device);
-// Screen-size fallback when no DeviceData exists (e.g. unknown device or unit test without Create)
+// Screen-sized fallback for a device whose resolutions are unknown.
 Resolutions DefaultResolutions();
 } // namespace Devices
 } // namespace Luma

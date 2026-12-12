@@ -239,7 +239,7 @@ struct TrackedEntry
    std::vector<FenceMark> fences;
 };
 
-// Command-list private data tracking pooled resources referenced by copy commands before submission.
+// Command-list private data: the pooled resources the list uses, tracked before submission.
 struct ListPoolUse
 {
    std::shared_ptr<TrackedEntry> entry;
@@ -278,10 +278,9 @@ struct DevicePool
    std::atomic<uint32_t> active_texture_count{0};
    ComPtr<IDXGIAdapter3> adapter;
    bool adapter_probed = false;
-   bool under_pressure = false;
-   bool hard_pressure = false;
+   std::atomic<bool> under_pressure = false;
+   std::atomic<bool> hard_pressure = false;
 
-   // Stats snapshots updated cleanly
    std::atomic<uint64_t> upload_hits{0};
    std::atomic<uint64_t> upload_misses{0};
    std::atomic<uint64_t> readback_hits{0};
@@ -841,7 +840,7 @@ void DrainReaperForDevice(const void* device_key, std::vector<std::shared_ptr<Tr
    gs.reaper_idle_cv.wait(lock, [&] { return gs.reaper_active_device != device_key; });
 }
 
-// Caller holds `pool.mutex`.
+// Caller holds pool.mutex.
 void AddToFreeListLocked(DevicePool& pool, const std::shared_ptr<TrackedEntry>& entry)
 {
    const uint64_t bytes = entry->allocated_bytes;
@@ -859,7 +858,7 @@ void AddToFreeListLocked(DevicePool& pool, const std::shared_ptr<TrackedEntry>& 
    pool.pooled_buffers.fetch_add(1, std::memory_order_relaxed);
 }
 
-// Caller holds `pool.mutex`.
+// Caller holds pool.mutex.
 void RetireReadyLocked(DevicePool& pool, std::vector<std::shared_ptr<TrackedEntry>>& retired_placed)
 {
    while (!pool.retiring.empty())
@@ -1331,7 +1330,6 @@ bool OnRelease(ID3D12Resource* resource, ReleaseFn orig_release, ULONG& out_rema
       return true;
    }
 
-   // Refcount hit 1 (only Luma's pool reference remains).
    if (!entry->checked_out.exchange(false, std::memory_order_acq_rel))
    {
       out_remaining = 0;
@@ -1619,9 +1617,7 @@ std::span<const D3D12_RESOURCE_BARRIER> PreResourceBarrier([[maybe_unused]] ID3D
 
 void AddListUse(ID3D12GraphicsCommandList* command_list, ID3D12Resource* resource, const std::shared_ptr<TrackedEntry>& entry)
 {
-   ListPoolUses* list_uses = Hooks::Lifetime::GetState<ListPoolUses>(command_list);
-   if (!list_uses)
-      list_uses = Hooks::Lifetime::SetState<ListPoolUses>(command_list);
+   ListPoolUses* list_uses = Hooks::Lifetime::GetOrCreateState<ListPoolUses>(command_list, [] { return new ListPoolUses(); });
    if (!list_uses)
       return;
    const size_t slot = (reinterpret_cast<uintptr_t>(resource) >> 4) % list_uses->recent.size();
@@ -1727,7 +1723,7 @@ void OnExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12CommandL
       const std::shared_ptr<DevicePool> pool = FindDevicePool(dev.Get());
       if (!pool)
          return;
-      q_state = Hooks::Lifetime::SetState<QueuePoolState>(queue);
+      q_state = Hooks::Lifetime::GetOrCreateState<QueuePoolState>(queue, [] { return new QueuePoolState(); });
       if (!q_state)
          return;
       q_state->device_pool = pool;
@@ -1993,7 +1989,6 @@ void ReleaseDeviceObjects(ID3D12Device* device)
 
    DrainReaperForDevice(key, to_release, heaps_to_release);
 
-   // Drop remaining Luma refs on any still-checked-out tracked resources for this device too.
    std::vector<std::shared_ptr<TrackedEntry>> checked_out;
    for (Shard& shard : State().shards)
    {
@@ -2016,7 +2011,6 @@ void ReleaseDeviceObjects(ID3D12Device* device)
       DestroyPooledResource(e);
    for (const std::shared_ptr<TrackedEntry>& e : checked_out)
    {
-      // Only release entries not already released above (if EraseTracked didn't already drop them)
       if (!e->checked_out.load(std::memory_order_acquire))
          continue;
       DestroyPooledResource(e);

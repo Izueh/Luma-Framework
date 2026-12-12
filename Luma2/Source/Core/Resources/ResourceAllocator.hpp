@@ -7,7 +7,7 @@
 
 #include <dxgiformat.h>
 
-#include "Resources/ResourceDatabase.hpp"
+#include "Resources/Resources.hpp"
 
 namespace Luma {
 namespace Resources {

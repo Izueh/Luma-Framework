@@ -6,14 +6,13 @@
 #include <d3d12.h>
 #include <wrl/client.h>
 
-#include "Effects/SuperResolution/SuperResolution.hpp"
+#include "Effects/SuperResolution/SuperResolutionModule.hpp"
 #include "Hooks/D3D12/D3D12Lifetime.hpp"
 
 namespace Luma {
 namespace Effects {
 namespace SR {
 namespace D3D12 {
-// Native D3D12 FidelityFX API backend supporting both FSR 4.x and FSR 3.1.x via ffxOverrideVersion.
 namespace FfxFsr {
 struct State
 {
@@ -31,8 +30,6 @@ struct State
    void* fn_dispatch = nullptr;
    void* context = nullptr;
    Hooks::Lifetime::D3D12::RetainedObject context_lifetime;
-   Microsoft::WRL::ComPtr<ID3D12Resource> default_exposure;
-   Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> default_exposure_rtv;
    int phase_count = 16;
    bool spoof_amd = false;
    ::FidelityFX::Fsr4ModelSupport model_support;

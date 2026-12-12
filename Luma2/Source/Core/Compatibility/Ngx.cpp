@@ -1,4 +1,4 @@
-#include "Compatibility/NgxHooks.hpp"
+#include "Compatibility/CompatibilityInternal.hpp"
 
 #include <array>
 #include <atomic>
@@ -7,9 +7,6 @@
 
 #include <Windows.h>
 
-#include "Compatibility/D3D11/D3D11Middleware.hpp"
-#include "Compatibility/D3D12/D3D12Middleware.hpp"
-#include "Compatibility/Middleware.hpp"
 #include "Hooks/HookManager.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
@@ -17,10 +14,32 @@
 #include "Utils/Strings.hpp"
 
 namespace Luma {
-namespace Compat {
-namespace Middleware {
+namespace Compatibility {
 namespace Ngx {
 namespace {
+// DLSS create flags from nvsdk_ngx_defs.h.
+constexpr int NGX_DLSS_FLAG_IS_HDR = 1 << 0;
+constexpr int NGX_DLSS_FLAG_AUTO_EXPOSURE = 1 << 6;
+
+int ApplyNgxDlssCreateFlags(int flags, const SrOptions& opts)
+{
+   if (opts.force_hdr.has_value())
+   {
+      if (*opts.force_hdr)
+         flags |= NGX_DLSS_FLAG_IS_HDR;
+      else
+         flags &= ~NGX_DLSS_FLAG_IS_HDR;
+   }
+   if (opts.force_auto_exposure.has_value())
+   {
+      if (*opts.force_auto_exposure)
+         flags |= NGX_DLSS_FLAG_AUTO_EXPOSURE;
+      else
+         flags &= ~NGX_DLSS_FLAG_AUTO_EXPOSURE;
+   }
+   return flags;
+}
+
 using NgxResult = uint32_t;
 constexpr NgxResult NGX_RESULT_SUCCESS = 0x1;
 constexpr int NGX_FEATURE_SUPER_SAMPLING = 1;
@@ -47,7 +66,7 @@ constexpr std::array<const char*, 9> RESOURCE_PARAMS = {
    "UIColor",
 };
 
-// ABI-exact NVSDK_NGX_Parameter vtable (nvsdk_ngx_params.h) so Compat::Middleware works without LUMA_USE_NGX
+// ABI-exact NVSDK_NGX_Parameter vtable (nvsdk_ngx_params.h) so the shim works without LUMA_USE_NGX
 struct NgxParameter
 {
    virtual void Set(const char* name, unsigned long long value) = 0;
@@ -113,7 +132,7 @@ void ApplyCreateOverrides(int feature_id, NgxParameter* params)
          {
             RecordHdrOverride();
             if (!logged_hdr_override.exchange(true, std::memory_order_relaxed))
-               Log::Info("Middleware NGX: overrode DLSS create flags 0x{:X} -> 0x{:X} (force_hdr={})", flags, updated, *effective.force_hdr);
+               Log::Info("Compatibility NGX: overrode DLSS create flags 0x{:X} -> 0x{:X} (force_hdr={})", flags, updated, *effective.force_hdr);
          }
       }
    }
@@ -285,10 +304,9 @@ void OnModuleLoaded(std::wstring_view name, void* base)
    {
       Hooks::Declare(hooks);
       MarkNgxHooked();
-      Log::Info("Middleware: hooked {} NGX exports in _nvngx.dll", hooks.size());
+      Log::Info("Compatibility: hooked {} NGX exports in _nvngx.dll", hooks.size());
    }
 }
 } // namespace Ngx
-} // namespace Middleware
-} // namespace Compat
+} // namespace Compatibility
 } // namespace Luma

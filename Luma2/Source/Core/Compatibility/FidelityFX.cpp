@@ -1,4 +1,4 @@
-#include "Compatibility/FfxHooks.hpp"
+#include "Compatibility/CompatibilityInternal.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -6,8 +6,6 @@
 
 #include <Windows.h>
 
-#include "Compatibility/D3D12/D3D12Middleware.hpp"
-#include "Compatibility/Middleware.hpp"
 #include "Hooks/HookManager.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
@@ -15,10 +13,32 @@
 #include "Utils/Strings.hpp"
 
 namespace Luma {
-namespace Compat {
-namespace Middleware {
-namespace Ffx {
+namespace Compatibility {
+namespace FidelityFX {
 namespace {
+// Create flags from ffx_upscale.h.
+constexpr uint32_t FFX_UPSCALE_FLAG_HDR = 1u << 0;
+constexpr uint32_t FFX_UPSCALE_FLAG_AUTO_EXPOSURE = 1u << 5;
+
+uint32_t ApplyFfxUpscaleCreateFlags(uint32_t flags, const SrOptions& opts)
+{
+   if (opts.force_hdr.has_value())
+   {
+      if (*opts.force_hdr)
+         flags |= FFX_UPSCALE_FLAG_HDR;
+      else
+         flags &= ~FFX_UPSCALE_FLAG_HDR;
+   }
+   if (opts.force_auto_exposure.has_value())
+   {
+      if (*opts.force_auto_exposure)
+         flags |= FFX_UPSCALE_FLAG_AUTO_EXPOSURE;
+      else
+         flags &= ~FFX_UPSCALE_FLAG_AUTO_EXPOSURE;
+   }
+   return flags;
+}
+
 using FfxReturnCode = uint32_t;
 using FfxContext = void*;
 using FfxStructType = uint64_t;
@@ -190,7 +210,7 @@ FfxReturnCode __cdecl DetourCreateContext(FfxContext* context, FfxApiHeader* des
                {
                   RecordHdrOverride();
                   if (!logged_hdr_override.exchange(true, std::memory_order_relaxed))
-                     Log::Info("Middleware FFX: overrode upscale create flags 0x{:X} -> 0x{:X} (force_hdr={})", saved_flags.back().original, updated,
+                     Log::Info("Compatibility FFX: overrode upscale create flags 0x{:X} -> 0x{:X} (force_hdr={})", saved_flags.back().original, updated,
                         *effective.force_hdr);
                }
             }
@@ -325,10 +345,9 @@ void OnModuleLoaded(std::wstring_view name, void* base)
    {
       Hooks::Declare(hooks);
       MarkFfxHooked();
-      Log::Info("Middleware: hooked {} FidelityFX exports in amd_fidelityfx_loader_dx12.dll", hooks.size());
+      Log::Info("Compatibility: hooked {} FidelityFX exports in amd_fidelityfx_loader_dx12.dll", hooks.size());
    }
 }
-} // namespace Ffx
-} // namespace Middleware
-} // namespace Compat
+} // namespace FidelityFX
+} // namespace Compatibility
 } // namespace Luma

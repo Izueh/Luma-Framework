@@ -13,6 +13,7 @@
 #include "Log/Log.hpp"
 #include "Mcp/McpTools.hpp"
 #include "Trace/RuntimeStatus.hpp"
+#include "UI/Overlay.hpp"
 #include "Utils/Json.hpp"
 #include "Utils/Strings.hpp"
 
@@ -130,7 +131,7 @@ void ServerThread()
 
 Trace::Status GetStatusReply(const Request& request)
 {
-   Trace::Status status = Trace::GetStatus();
+   Trace::Status status = Trace::GetStatus(UI::IsOpen());
    // The bridge adds a timeout to every call
    for (const auto& [key, value] : request.args)
    {
@@ -168,7 +169,6 @@ std::string Answer(const Request& request)
 {
    if (request.tool == "status")
    {
-      // What's at each hooked target now
       Hooks::Verify();
       return Utils::Json::Write(GetStatusReply(request));
    }
@@ -176,8 +176,6 @@ std::string Answer(const Request& request)
       return RunOnRenderThread([request] { return Tools::GetSettings(request); }, GetTimeout(request));
    if (request.tool == "set_setting")
       return RunOnRenderThread([request] { return Tools::SetSetting(request); }, GetTimeout(request));
-#if DEVELOPMENT
-   // What these read is locked or atomic: they answer while the game isn't presenting too, but reload_shaders
    if (request.tool == "shader_list")
       return Tools::ShaderList(request);
    if (request.tool == "shader_state")
@@ -223,7 +221,6 @@ std::string Answer(const Request& request)
       return Tools::HitchList(request);
    if (request.tool == "hitch_get")
       return Tools::HitchGet(request);
-#endif
    return Error(std::format("unknown tool '{}' (Luma 2 serves status, get_settings, set_setting, shader_list, shader_state, dump_shader, reload_shaders, dump_stats, "
                             "patch_state, set_recipe, reload_patches, trace_capture, trace_list, trace_get, read_resource, read_cbuffer, profile, hitch_list and hitch_get so far; luma_log, luma_compare"
                             " and luma_golden are the bridge's)",

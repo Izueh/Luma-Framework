@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Effects/FrameGeneration/FrameGeneration.hpp"
+#include "Effects/FrameGeneration/FrameGenerationModule.hpp"
 
 #if defined(LUMA_USE_STREAMLINE) && LUMA_USE_STREAMLINE
 #include <sl.h>

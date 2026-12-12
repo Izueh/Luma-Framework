@@ -1,4 +1,4 @@
-// Example shader replacement: rename to "<Name>_0x<HASH>.<target>.hlsl" (or call Shaders::RedirectHashes).
+// Example shader replacement: rename to "<Name>_0x<HASH>.<target>.hlsl" (or call Shaders::Files::AddRedirect).
 #include "Includes/Common.hlsl"
 // D3D12 with `.bindings = {.static_samplers = true}`: Luma's static samplers (LUMA_HAS_STATIC_SAMPLERS)
 #include "Includes/Core/Samplers.hlsl"

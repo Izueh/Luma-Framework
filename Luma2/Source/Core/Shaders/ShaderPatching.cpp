@@ -26,7 +26,7 @@
 #include "Resources/ResourceBindings.hpp"
 #include "Resources/LumaCBuffers.hpp"
 #include "Resources/ResourceDatabase.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "Settings/SettingsStorage.hpp"
 #include "Shaders/ShaderCache.hpp"
@@ -34,7 +34,7 @@
 #include "Shaders/ShaderContainer.hpp"
 #include "Shaders/ShaderDatabase.hpp"
 #include "Shaders/ShaderInvariants.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "Shaders/ShaderStore.hpp"
 #include "Shaders/ShaderVariants.hpp"
 #include "System/JobQueue.hpp"
@@ -67,9 +67,7 @@ struct IndexEntry
 namespace {
 // The env variable a recipe takes Luma's space from (DXP's docs/sm51_upgrade.md)
 constexpr std::string_view LUMA_SPACE = "LUMA_SPACE";
-// Written in Init, read without a lock after
 Options options;
-// Decided by Register
 bool needed = false;
 std::atomic<bool> loaded = true;
 
@@ -84,7 +82,7 @@ void Dump(const Database::Shader& shader, std::span<const uint8_t> bytecode)
 {
    if (!Settings::Get(Settings::Core::DUMP_SHADERS))
       return;
-   const std::filesystem::path directory = System::Paths::GetDump();
+   const std::filesystem::path directory = System::Paths::GetShaderDump();
    std::error_code error;
    std::filesystem::create_directories(directory, error);
    std::ofstream stream(directory / GetDumpName(shader), std::ios::binary | std::ios::trunc);
@@ -482,6 +480,9 @@ std::string_view GetKindName(dxp::BindingClass kind)
    case dxp::BindingClass::CBuffer: return "cbuffer";
    case dxp::BindingClass::Sampler: return "sampler";
    case dxp::BindingClass::Uav: return "uav";
+   case dxp::BindingClass::Temp: return "temp";
+   case dxp::BindingClass::Input: return "input";
+   case dxp::BindingClass::Output: return "output";
    default: return "other";
    }
 }
@@ -639,7 +640,6 @@ ChainResult RunChain(const Database::Shader& shader, const Chain& chain, bool dx
 }
 #endif
 
-// A job's answer for one shader
 struct Outcome
 {
    PatchInfo info;
@@ -682,12 +682,24 @@ std::string CheckD3D12Register(const BindingInfo& binding, uint32_t entry)
       binding.handle, binding.slot, binding.space, first, last, space);
 }
 
+// Temps and signature inputs/outputs a recipe adds live in the shader: nothing for Luma to bind. ("other" is how older cache
+// entries named them.)
+bool IsInShader(std::string_view kind)
+{
+   return kind == "temp" || kind == "input" || kind == "output" || kind == "other";
+}
+
 // The requests of a patch's bindings, by Resources::Database name. False, with `info.error`, when one can't be had.
 bool ResolveBindings(PatchInfo& info, std::vector<Request>& requests, bool d3d12)
 {
    bool usable = true;
    for (BindingInfo& binding : info.bindings)
    {
+      if (IsInShader(binding.kind))
+      {
+         binding.resolved = true;
+         continue;
+      }
       const std::optional<uint32_t> entry = Resources::Database::Find(Utils::Hash::Name(binding.handle));
       const auto kind_matches = [&](Resources::Database::Kind kind) {
          return (binding.kind == "cbuffer" && kind == Resources::Database::Kind::ConstantBuffer) ||
@@ -926,7 +938,7 @@ void Register()
 
 bool IsSupported()
 {
-#ifdef LUMA_USE_DXP
+#if LUMA_USE_DXP
    return Shaders::IsSupported();
 #else
    return Shaders::IsSupported() && IsNeeded();

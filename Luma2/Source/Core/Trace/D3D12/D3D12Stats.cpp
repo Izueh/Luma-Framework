@@ -131,9 +131,6 @@ std::array<uint64_t, size_t(Counter::Count)> maxima = {};
 uint64_t frames = 0;
 // Presenting thread: the last frame capture written with the report
 uint64_t written_capture = 0;
-// Any thread
-std::atomic<bool> write_requested = false;
-
 // Lock order: never held with another
 std::shared_mutex heaps_mutex;
 std::vector<HeapRange> heaps; // By begin
@@ -324,10 +321,10 @@ std::string DescribeShaders()
    return text;
 }
 
-// Under `mutex`, presenting thread. `shaders` is DescribeShaders'.
 // Where the shader lists go in a report, filled on the job
-constexpr std::string_view SHADERS_MARKER = "shaders";
+constexpr std::string_view SHADERS_MARKER = "\x01shaders\x01";
 
+// Under `mutex`. Shader descriptions are gathered separately without this lock.
 std::string BuildReport(const std::string& shaders)
 {
    std::string text = std::format("{{\n  \"frames\": {},\n  \"device\": {},\n", frames, Quote(device_info));
@@ -563,8 +560,8 @@ void RecordExecute(UINT count)
 
 void CountFrame()
 {
-   // Written when asked and with each frame capture, the shaders described on the job: walking every shader at a present stalls it
-   bool write = write_requested.exchange(false);
+   // Describe shaders on the job: walking every shader at a present stalls it.
+   bool write = false;
    if (const std::shared_ptr<const Capture::Frame> capture = Capture::GetLast(); capture && capture->id != written_capture)
    {
       written_capture = capture->id;

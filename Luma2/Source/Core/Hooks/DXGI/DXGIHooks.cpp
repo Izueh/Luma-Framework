@@ -116,15 +116,11 @@ const std::array SWAPCHAIN_VERSIONS = {
    Vtables::GetVersion<IDXGISwapChain4>("IDXGISwapChain4", LumaMethodCount_IDXGISwapChain4),
 };
 
-// What the game asked for when it created or resized a swapchain. Luma changes it (flip model, more buffers, flags, a float format,
-// no refresh rate, samples, windowed), and the game keeps seeing all of what it asked for through "GetDesc" and "GetDesc1", as with
-// ReShade (inside a Luma scope, Luma sees the real swapchain). A game that compares it with what it wants recreates its swapchain on
-// any difference (dgVoodoo does, every frame, over the refresh rate), and one that passes it back to "ResizeBuffers" would resize
-// the swapchain to Luma's own format.
+// What the game asked for when it created or resized a swapchain. Luma changes it (flip model, more buffers, flags, a float format, no refresh rate, samples, windowed), but the game keeps seeing what it asked for through GetDesc and GetDesc1 (inside a Luma scope, Luma sees the real swapchain).
+// A game that compares it with what it wants recreates its swapchain on any difference (dgVoodoo does, every frame, over the refresh rate), and one that passes it back to ResizeBuffers would resize to Luma's own format.
 struct GameSwapchainDesc
 {
    DXGI_SWAP_CHAIN_DESC desc = {}; // As "CreateSwapChain" takes it. A zero width or height stands for the swapchain's real one.
-   // Only in "DXGI_SWAP_CHAIN_DESC1"
    DXGI_SCALING scaling = DXGI_SCALING_STRETCH;
    DXGI_ALPHA_MODE alpha_mode = DXGI_ALPHA_MODE_UNSPECIFIED;
    BOOL stereo = FALSE;
@@ -146,10 +142,8 @@ void RecordPresentResult(IDXGISwapChain* swapchain, HRESULT result)
 {
    Scope::Guard scope;
    const bool still_drawing = result == DXGI_ERROR_WAS_STILL_DRAWING;
-   if (PresentRetryState* state = Lifetime::GetState<PresentRetryState>(swapchain))
+   if (PresentRetryState* state = Lifetime::GetOrCreateState<PresentRetryState>(swapchain, [] { return new PresentRetryState(); }))
       state->was_still_drawing = still_drawing;
-   else if (still_drawing)
-      Lifetime::SetState<PresentRetryState>(swapchain, true);
 }
 
 // A call is the game's when its proxy forwards it, or on a swapchain the game holds itself (no proxy). Anyone else calling a proxied
@@ -172,9 +166,7 @@ std::optional<GameSwapchainDesc> GetGameDesc(IDXGISwapChain* swapchain)
    return desc ? std::optional(*desc) : std::nullopt;
 }
 
-// Resolves a game resize the way DXGI would against what the game asked for before (zero keeps the buffer count, unknown the format), and records it.
-// Returns the previous desc, to restore if the resize fails. Empty if the swapchain isn't tracked, the arguments are left as they are.
-// Resizes run on the thread presenting, which is the only writer
+// Zero keeps the count, UNKNOWN keeps the format. Returns the previous desc for rollback, or empty for an untracked swapchain.
 std::optional<GameSwapchainDesc> TrackGameResize(IDXGISwapChain* swapchain, UINT& count, UINT width, UINT height, DXGI_FORMAT& format, UINT flags)
 {
    Scope::Guard scope;
@@ -200,7 +192,6 @@ GameSwapchainDesc ToGameDesc(const DXGI_SWAP_CHAIN_DESC& desc)
    return {.desc = desc, .scaling = desc.BufferDesc.Scaling == DXGI_MODE_SCALING_CENTERED ? DXGI_SCALING_ASPECT_RATIO_STRETCH : DXGI_SCALING_STRETCH};
 }
 
-// A null fullscreen desc is a windowed swapchain
 GameSwapchainDesc ToGameDesc(const DXGI_SWAP_CHAIN_DESC1& desc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen_desc, HWND window)
 {
    const DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen = fullscreen_desc ? *fullscreen_desc : DXGI_SWAP_CHAIN_FULLSCREEN_DESC{.Windowed = TRUE};
@@ -270,7 +261,7 @@ void OnSwapchainReleased(IUnknown* creator, const IUnknown* swapchain)
 {
    (void)creator;
    Scope::Guard scope;
-   Handlers::OnSwapChainDestroyed(static_cast<const IDXGISwapChain*>(swapchain));
+   Handlers::OnSwapChainDestroyed(const_cast<IDXGISwapChain*>(static_cast<const IDXGISwapChain*>(swapchain)));
 }
 
 void ObserveNativeSwapchain(IDXGISwapChain* swapchain)
@@ -324,7 +315,6 @@ bool IsCreatedByGame()
    return false;
 }
 
-// The game gets a proxy of a swapchain Luma owns (SwapchainProxy), unless an overlay created it
 bool ShouldWrap(IDXGISwapChain* swapchain)
 {
    if (!IsCreatedByGame())
@@ -392,7 +382,6 @@ HRESULT STDMETHODCALLTYPE CreateSwapChainForHwnd(IDXGIFactory2* factory, IUnknow
          Handlers::PreCreateSwapChainForHwnd(device, game_desc, game_fullscreen_desc, hwnd);
       }
       desc = &game_desc;
-      // A null fullscreen desc creates a windowed swapchain
       if (fullscreen_desc || !game_fullscreen_desc.Windowed)
          fullscreen_desc = &game_fullscreen_desc;
    }
@@ -451,10 +440,7 @@ HRESULT STDMETHODCALLTYPE GetDevice(IDXGISwapChain* swapchain, REFIID riid, void
    return result;
 }
 
-// D3D11 may switch the immediate context to other instances of its methods while the game runs, and a present is the call every frame makes.
-// D3D12 swapchains have no device. The device's own QueryInterface says whether it's D3D11: a wrapper's GetDevice may ignore the IID
-// (XeSS-FG's hands back its D3D12 device for any), and a D3D11 method called on that runs another D3D12 one (GetImmediateContext's slot
-// is ID3D12Device::SetStablePowerState, which removes the device outside developer mode).
+// D3D11 may switch the immediate context to other instances of its methods while the game runs, and a present is the call every frame makes. D3D12 swapchains have no device: the device's own QueryInterface says whether it's D3D11, because a wrapper's GetDevice may ignore the IID (XeSS-FG's hands back its D3D12 device for any, and GetImmediateContext's slot on it is ID3D12Device::SetStablePowerState, which removes the device outside developer mode).
 void ObserveImmediateContext(IDXGISwapChain* swapchain)
 {
    ComPtr<IUnknown> unknown;
@@ -479,7 +465,6 @@ std::string present_caller;
 // Its dll's base, so a frame that finds the same overlay again takes no lock
 std::atomic<uintptr_t> present_caller_base = 0;
 
-// One relaxed load while no overlay is loaded
 void NoteCaller(const void* return_address)
 {
    const uintptr_t base = ThirdPartyModules::FindBase(return_address);
@@ -525,6 +510,11 @@ HRESULT STDMETHODCALLTYPE Present(IDXGISwapChain* swapchain, UINT sync_interval,
    const HRESULT result = CallRuntime(original_present, swapchain, sync_interval, flags);
    if (is_game)
       RecordPresentResult(swapchain, result);
+   if (is_game && FAILED(result) && result != DXGI_ERROR_WAS_STILL_DRAWING)
+   {
+      Scope::Guard scope;
+      Handlers::PresentFailed(swapchain, result);
+   }
    if (is_game && SUCCEEDED(result))
    {
       Scope::Guard scope;
@@ -555,6 +545,11 @@ HRESULT STDMETHODCALLTYPE Present1(IDXGISwapChain1* swapchain, UINT sync_interva
    const HRESULT result = CallRuntime(original_present1, swapchain, sync_interval, flags, parameters);
    if (is_game)
       RecordPresentResult(swapchain, result);
+   if (is_game && FAILED(result) && result != DXGI_ERROR_WAS_STILL_DRAWING)
+   {
+      Scope::Guard scope;
+      Handlers::PresentFailed(swapchain, result);
+   }
    if (is_game && SUCCEEDED(result))
    {
       Scope::Guard scope;
@@ -701,6 +696,23 @@ HRESULT STDMETHODCALLTYPE SetHDRMetaData(IDXGISwapChain4* swapchain, DXGI_HDR_ME
 } // namespace
 
 namespace DXGI {
+bool IsLastPresentDone(IDXGISwapChain* swapchain)
+{
+   return !WasStillDrawing(swapchain);
+}
+
+bool IsPresentWorkDone(IDXGISwapChain* swapchain)
+{
+   return present_work_swapchain == swapchain;
+}
+
+void ComposeReplacement(IDXGISwapChain* replacement)
+{
+   present_work_swapchain = replacement;
+   Scope::Guard scope;
+   Handlers::ComposeReplacement(replacement);
+}
+
 bool IsPresentIdle(IDXGISwapChain* swapchain)
 {
    return !WasStillDrawing(swapchain) && present_work_swapchain != swapchain;
@@ -722,11 +734,11 @@ ComPtr<IUnknown> RetainGameView(IDXGISwapChain* swapchain)
    return holder;
 }
 
-bool AdoptReplacement(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue, IUnknown* game_view, bool frame_generation)
+bool AdoptReplacement(IDXGISwapChain* swapchain, IUnknown* creator, IUnknown* game_view, bool frame_generation)
 {
    Scope::Guard scope;
    if (FAILED(swapchain->SetPrivateDataInterface(Lifetime::GetStateGuid<GameSwapchainDesc>(), game_view)) ||
-      !Lifetime::Track(swapchain, queue, &OnSwapchainReleased))
+      !Lifetime::Track(swapchain, creator, &OnSwapchainReleased))
       return false;
    // The Luma proxy handles hosted FG swapchains. DXGI's original methods must belong to a native swapchain.
    if (!frame_generation)
@@ -937,6 +949,11 @@ HRESULT PresentForGame(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags
    }
    if (is_game)
       RecordPresentResult(swapchain, result);
+   if (is_game && FAILED(result) && result != DXGI_ERROR_WAS_STILL_DRAWING)
+   {
+      Scope::Guard scope;
+      Handlers::PresentFailed(swapchain, result);
+   }
    if (is_game && SUCCEEDED(result))
    {
       Scope::Guard scope;
@@ -1004,7 +1021,6 @@ void InstallDXGI(const DXGI::Functions& functions)
          reinterpret_cast<void*>(&GetFullscreenState), reinterpret_cast<void**>(&original_get_fullscreen_state)},
       Hook{VtableTarget{Vtables::Interface::DXGISwapChain, LumaSlot_IDXGISwapChain4_SetHDRMetaData, "IDXGISwapChain4::SetHDRMetaData", __uuidof(IDXGISwapChain4)},
          reinterpret_cast<void*>(&SetHDRMetaData), reinterpret_cast<void**>(&original_set_hdr_metadata)},
-      // Display spoofing
       Hook{VtableTarget{Vtables::Interface::DXGISwapChain, LumaSlot_IDXGISwapChain3_CheckColorSpaceSupport, "IDXGISwapChain3::CheckColorSpaceSupport",
               __uuidof(IDXGISwapChain3)},
          reinterpret_cast<void*>(&CheckColorSpaceSupport), reinterpret_cast<void**>(&original_check_color_space_support)},

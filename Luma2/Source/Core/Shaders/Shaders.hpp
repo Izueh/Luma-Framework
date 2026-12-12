@@ -1,100 +1,95 @@
 #pragma once
 
+#include <concepts>
 #include <cstdint>
-#include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
-#include <string>
+#include <utility>
 #include <vector>
 
-#include "Common/Api.hpp"
-#include "Common/Device.hpp"
-#include "Hooks/HookFunctions.hpp"
+#include "Settings/Settings.hpp"
+#include "Common/ShaderStage.hpp"
 
-// Game shaders replaced by files, Luma's own shaders, their defines. One feature with one need decision: Core asks
-// GetD3D11Functions once.
+struct ID3D11DeviceContext;
+struct ID3D12GraphicsCommandList;
+
 namespace Luma {
 namespace Shaders {
-using Bytecode = std::vector<uint8_t>;
-
-struct Store;
-
-// A resource a compiled shader reads from Luma: a Resources::Database entry, at a register of its stage. Known from its
-// reflection (a cbuffer named like an entry); patches add theirs from their recipe.
-struct Request
+namespace Defines {
+// A game's own define. Its key ("Defines.<name>"), category and source are generated.
+struct Definition
 {
-   uint32_t entry = 0;
-   uint32_t slot = 0;
-
-   friend bool operator==(const Request&, const Request&) = default;
+   std::string_view name; // As the shaders read it, global to the compiler: a name registered twice is refused
+   std::string_view label; // The name when empty
+   std::string_view tooltip;
+   Settings::Value default_value = 0; // An int32_t or a bool
+   std::optional<Settings::Range> range;
+   Settings::Visibility visibility = Settings::Visibility::Release;
 };
 
-// What a build makes of a replacement or a Luma shader
-struct CompiledShader
+// Init only. False, registering nothing, for a value that isn't an int or a bool, or a name already registered. The strings are
+// copied.
+bool Add(const Definition& definition);
+// Init only: a define's default, which users can still change. False, with a warning once per name, for a define this build doesn't
+// have (a Development one in another build) or a value of another type.
+bool SetDefault(std::string_view key, std::string_view name, const Settings::Value& value);
+
+template <typename T, typename U>
+   requires std::same_as<T, U>
+bool SetDefault(const Id<T>& define, U value)
 {
-   Bytecode bytecode;
-   std::vector<Request> requests;
-};
+   return SetDefault(define.key, define.name, Settings::Value(std::move(value)));
+}
+} // namespace Defines
+} // namespace Shaders
+} // namespace Luma
 
-// Before the game's Init: registers Luma's defines and the dump setting, which the game's settings can change the defaults of
-void Register();
-// After the settings load, before the hooks install: scans the shader files (registering Luma's shaders in Resources::Database),
-// decides whether the feature is needed and queues the first build
-void Start();
-// Decided by Start: always in Development and Test builds (files can be added while the game runs, dumping), otherwise when
-// there are replacement files, patches or draw callbacks (which find the game's shaders by the binds this tracks)
-bool IsSupported();
-bool IsNeeded();
-// The native functions to hook: creations (the database), binds (the variants), draws (the resources variants request) and
-// what resets a context's state. None if it isn't needed.
-Hooks::D3D11::Functions GetD3D11Functions();
-// Pipeline and root signature creation (the database, the extended signatures, the variants), the binds and draws (the variants
-// and their requests). None if it isn't needed.
-Hooks::D3D12::Functions GetD3D12Functions();
+namespace Luma {
+namespace Shaders {
+namespace Database {
+// Init only: names game shaders in the dev tools. The span and string must outlive Luma (static arrays, literals).
+void SetDebugName(std::string_view name, std::span<const uint32_t> hashes);
+} // namespace Database
+} // namespace Shaders
+} // namespace Luma
 
-// Any thread, at each device's creation, before its first shader: its store, built for its API (D3D12: SM5.1, Luma's cbuffers in
-// their own register space) from now on
-void CreateStore(Device device, Api api);
-// Any thread, when the game releases the device: detaches the store so in-flight jobs stop even if another ref keeps the device alive
-void DestroyStore(Device device);
-// Null for a device created inside Luma's scope
-std::shared_ptr<Store> GetStore(Device device);
-// Any thread: every live device's
-std::vector<std::shared_ptr<Store>> GetStores();
-// Any thread, for the dev tools: the store of the device that presented last, else of a live one. Null before any device.
-std::shared_ptr<Store> GetShownStore();
-// On D3D12 upgrades DXBC <5.1 to 5.1 and keeps 6.x (DXIL); on D3D11 keeps DXBC and returns empty for 6.x
-std::string GetTarget(std::string_view target, Api api);
-// Hashes with a replacement file, from the scans so far
-bool HasReplacementFile(uint32_t hash);
+namespace Luma {
+namespace Shaders {
+namespace Files {
+// Init only: the hashes a "<name>_0x########.ps_5_0.hlsl" replacement file stands for. The span and string must outlive Luma.
+void AddRedirect(std::string_view name, std::span<const uint32_t> hashes);
+} // namespace Files
+} // namespace Shaders
+} // namespace Luma
 
-// Presenting thread: every device's store compiles what changed (from the cache when it can) and publishes at a later present
-void Reload();
-// Any thread: true while an async shader build/reload is currently running
-bool IsCompiling();
-// Presenting thread: replaced shaders back to the game's, their objects kept for Load()
-void Unload();
-// Presenting thread: replaced shaders on again, and a reload
-void Load();
+namespace Luma {
+namespace Shaders {
+namespace Variants {
+// The game's shader back on `stage` in place of its variant, until the game binds another. Nothing on a stage without a variant.
+void UseOriginal(ID3D11DeviceContext* context, ShaderStage stage);
+// D3D12 can't put one stage back: the game's whole pipeline is bound, until the game binds another
+void UseOriginal(ID3D12GraphicsCommandList* command_list);
+} // namespace Variants
+} // namespace Shaders
+} // namespace Luma
 
-// Presenting thread, at the present boundary of `device`'s swapchain
-void CountFrame(Device device);
-// Presents so far
-uint64_t GetFrame();
+namespace Luma {
+namespace Shaders {
+namespace Patching {
+// A game's bytecode patch: `code` is the program's instructions
+// (Container::GetProgramCode), `container` the whole shader. The new instructions, or nothing to leave the shader as it is.
+// Luma puts them back in the container and signs it.
+using BytecodePatcher = std::optional<std::vector<uint8_t>> (*)(ShaderStage stage, uint32_t hash, std::span<const uint8_t> code, std::span<const uint8_t> container);
 
-struct BuildInfo
+// Game::Options::patching: fixed for the process
+struct Options
 {
-   uint64_t id = 0; // Of the last finished build, 0 before the first one
-   uint32_t compiled = 0;
-   uint32_t cached = 0;
-   uint32_t failed = 0;
-   // Each failed file's errors (and warnings in Development and Test builds)
-   std::string errors;
+   // In the game's creation call, so the patch is there before the shader's first bind
+   BytecodePatcher patch_sync = nullptr;
+   // On a job, after the creation
+   BytecodePatcher patch_async = nullptr;
 };
-
-// Any thread
-BuildInfo GetLastBuild(const Store& store);
-// The shown store's, empty before any device
-BuildInfo GetLastBuild();
+} // namespace Patching
 } // namespace Shaders
 } // namespace Luma

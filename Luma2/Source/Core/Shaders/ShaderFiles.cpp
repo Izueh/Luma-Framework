@@ -47,7 +47,6 @@ bool IsValidTarget(std::string_view target)
 // Written while Init runs, read without a lock after
 std::vector<Redirect> redirects;
 
-// The hex digits the text starts with
 std::optional<uint32_t> ParseHash(std::string_view text)
 {
    uint32_t value = 0;
@@ -180,9 +179,16 @@ std::vector<File> Scan(std::span<const std::filesystem::path> roots, std::vector
       for (std::filesystem::recursive_directory_iterator it(root, std::filesystem::directory_options::skip_permission_denied, error), end;
          !error && it != end; it.increment(error))
       {
+         const auto relative_path = it->path().lexically_relative(root);
+         if (it.depth() == 0 && it->is_directory(error) &&
+            (_wcsicmp(relative_path.c_str(), L"Cache") == 0 || _wcsicmp(relative_path.c_str(), L"Dump") == 0))
+         {
+            it.disable_recursion_pending();
+            continue;
+         }
          if (!it->is_regular_file(error))
             continue;
-         std::wstring relative = it->path().lexically_relative(root).generic_wstring();
+         std::wstring relative = relative_path.generic_wstring();
          std::wstring key = relative;
          std::ranges::transform(key, key.begin(), [](wchar_t c) { return wchar_t(std::towlower(c)); });
          if (!seen.insert(std::move(key)).second)

@@ -7,7 +7,7 @@
 #include <unordered_map>
 
 #include "Game/GameRegistry.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "Log/Log.hpp"
 
@@ -33,6 +33,17 @@ const std::array SETTINGS = {
       .category = "Validation",
       .visibility = Settings::Visibility::Development,
       .default_value = GPU_VALIDATION,
+      .requires_restart = &Settings::ChangedSinceLaunch,
+      .is_visible = [] { return Game::Registry::HasSupportedApi({Api::D3D12}); },
+   },
+   Settings::Setting{
+      .key = Settings::Core::DRED.key,
+      .label = "Device Removed Data",
+      .tooltip = "D3D12: records what the GPU was running (DRED breadcrumbs and page faults) and logs it when the device is lost. Cheap, and "
+                 "without the debug layer, which can hide a hang that depends on timing.",
+      .category = "Validation",
+      .visibility = Settings::Visibility::Development,
+      .default_value = false,
       .requires_restart = &Settings::ChangedSinceLaunch,
       .is_visible = [] { return Game::Registry::HasSupportedApi({Api::D3D12}); },
    },
@@ -67,6 +78,15 @@ bool WantsGpuValidation()
 #endif
 }
 
+bool WantsDred()
+{
+#if DEVELOPMENT
+   return Settings::Find(Settings::Core::DRED.key) && Settings::Get(Settings::Core::DRED);
+#else
+   return false;
+#endif
+}
+
 bool IsDebugLayerOn()
 {
    return active_debug_layer.load(std::memory_order_relaxed);
@@ -77,10 +97,10 @@ bool IsGpuValidationOn()
    return active_gpu_validation.load(std::memory_order_relaxed);
 }
 
-void SetActiveLayers(ActiveLayers layers)
+void SetActiveLayers(bool debug_layer, bool gpu_validation)
 {
-   active_debug_layer = layers.debug_layer;
-   active_gpu_validation = layers.gpu_validation;
+   active_debug_layer = debug_layer;
+   active_gpu_validation = gpu_validation;
 }
 
 namespace {

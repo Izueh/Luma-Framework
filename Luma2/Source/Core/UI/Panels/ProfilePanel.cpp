@@ -1,4 +1,4 @@
-#include "UI/Panels/ProfilePanel.hpp"
+#include "UI/Panels/Panels.hpp"
 
 #if DEVELOPMENT
 #include <algorithm>
@@ -12,7 +12,7 @@
 
 #include "Profile/HitchRecorder.hpp"
 #include "UI/Icons.hpp"
-#include "UI/Widgets.hpp"
+#include "UI/UI.hpp"
 
 namespace Luma {
 namespace UI {

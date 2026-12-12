@@ -4,15 +4,14 @@
 #include <dxgi.h>
 
 namespace Luma {
-namespace Effects {
-namespace SR {
-namespace DXGI {
-// Scoped AMD RDNA3 spoofing for FidelityFX API DLLs so FSR 4 INT8 is offered on non-AMD GPUs.
-namespace FidelityFXSpoofing {
+namespace Compatibility {
+namespace FidelityFX {
+namespace Spoofing {
 bool Init(IDXGIAdapter* adapter);
 
 struct Scope
 {
+   // RDNA3 spoofing lets FidelityFX offer FSR 4 INT8 on non-AMD GPUs.
    // A null module keeps the adapter queries unmodified.
    explicit Scope(HMODULE ffx_module);
    ~Scope();
@@ -23,8 +22,7 @@ struct Scope
 private:
    bool active = false;
 };
-} // namespace FidelityFXSpoofing
-} // namespace DXGI
-} // namespace SR
-} // namespace Effects
+} // namespace Spoofing
+} // namespace FidelityFX
+} // namespace Compatibility
 } // namespace Luma

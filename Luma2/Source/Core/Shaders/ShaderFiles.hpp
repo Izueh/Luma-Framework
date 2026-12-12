@@ -8,10 +8,8 @@
 #include <string_view>
 #include <vector>
 
-#include <cstdint>
+#include "Shaders/Shaders.hpp"
 
-// The shader files in the Shaders roots, and what each is from its place and name. Nothing under Includes/ is compiled on
-// its own.
 namespace Luma {
 namespace Shaders {
 namespace Files {
@@ -54,22 +52,17 @@ struct File
    std::vector<Declaration> declarations; // Custom: none for a file without declarations (an include, a sample)
 };
 
-// The hashes a "<name>_0x########" file stands for
 struct Redirect
 {
    std::string_view name;
    std::span<const uint32_t> hashes;
 };
 
-// Init only (Game::Shaders::RedirectHashes). The span and string must outlive Luma.
-void AddRedirect(std::string_view name, std::span<const uint32_t> hashes);
-
 // What `path` (from the Shaders root) is. A "0x########" hash stands for the `redirects` of the name before it.
 std::optional<File> Parse(std::string_view path, std::span<const Redirect> redirects);
 // The declaration lines of a custom shader file's `text`, `name` being the file's name without ".hlsl"
 std::vector<Declaration> ParseDeclarations(std::string_view text, std::string_view name);
-// Every shader file of the roots, a path in an earlier root hiding the same path in a later one (the game's file wins over Global's,
-// listed in `overridden`), with the declared redirects
+// Earlier roots override later ones; reports overridden paths. Includes/ files are not compiled on their own.
 std::vector<File> Scan(std::span<const std::filesystem::path> roots, std::vector<std::string>* overridden = nullptr);
 } // namespace Files
 } // namespace Shaders

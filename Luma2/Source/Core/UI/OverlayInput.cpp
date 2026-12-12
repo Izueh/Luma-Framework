@@ -15,7 +15,7 @@
 
 #include "Hooks/InputHooks.hpp"
 #include "Hooks/HookScope.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "UI/Overlay.hpp"
 #include "Log/Log.hpp"
@@ -49,7 +49,7 @@ HWND attached_window = nullptr;
 
 std::atomic<uint32_t> toggle_key = VK_INSERT;
 std::atomic<bool> capturing = false;
-std::atomic<bool> capturing_toggle_key = false;
+
 std::atomic<uint32_t> captured_key = 0;
 
 bool IsInputMessage(UINT message)
@@ -70,7 +70,6 @@ std::atomic<bool> blocked_keys[256] = {};
 // Raw input has no repeat flag
 std::atomic<bool> raw_keys_down[256] = {};
 
-// The overlay's keys, and ImGui's input. True if the game must not see the message.
 bool HandleWindowMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
 {
    const bool key_down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
@@ -126,9 +125,7 @@ bool HandleWindowMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam
    return block;
 }
 
-// "WM_INPUT" sent to `target`. The mouse's clicks and wheel, and the keyboard's keys, only reach the overlay from here when the game
-// registered the device without legacy messages ("RIDEV_NOLEGACY", e.g. Need for Speed 2016): otherwise the legacy messages give them,
-// and each click would count twice.
+// Feed raw clicks/keys only with RIDEV_NOLEGACY (e.g. Need for Speed 2016), otherwise legacy messages would count them twice.
 bool HandleRawInput(HWND window, HWND target, WPARAM wparam, LPARAM lparam)
 {
    const bool open = IsOpen() && !IsDetached();
@@ -236,15 +233,9 @@ void Detach(HWND window)
 
 void CaptureKey()
 {
-   capturing_toggle_key = false;
    capturing = true;
 }
 
-void CaptureToggleKey()
-{
-   capturing_toggle_key = true;
-   capturing = true;
-}
 
 bool IsCapturingKey()
 {
@@ -256,19 +247,11 @@ uint32_t TakeCapturedKey()
    return capturing ? 0 : captured_key.exchange(0);
 }
 
-void ApplyCapturedKey()
-{
-   if (!capturing_toggle_key || capturing)
-      return;
-   capturing_toggle_key = false;
-   if (const uint32_t key = captured_key.exchange(0))
-      Settings::Set(Settings::Core::OVERLAY_KEY, Settings::Key{key});
-}
 
 std::string GetKeyName(uint32_t virtual_key)
 {
-   // Extended keys share scan codes with the numeric keypad unless flagged
    LONG scan_code = LONG(MapVirtualKeyW(virtual_key, MAPVK_VK_TO_VSC)) << 16;
+   // Extended keys share keypad scan codes unless the extended flag is set.
    switch (virtual_key)
    {
    case VK_INSERT:

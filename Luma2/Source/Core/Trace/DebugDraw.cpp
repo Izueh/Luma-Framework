@@ -11,7 +11,7 @@
 namespace Luma {
 namespace Trace {
 namespace DebugDraw {
-namespace Detail {
+namespace Internal {
 std::atomic<bool> active = false;
 std::atomic<bool> pass_active = false;
 std::atomic<uintptr_t> target_address = 0;
@@ -105,7 +105,7 @@ uintptr_t ParseAddress(std::string_view text)
    const auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value, 16);
    return ec == std::errc() && ptr == text.data() + text.size() ? value : 0;
 }
-} // namespace Detail
+} // namespace Internal
 
 namespace {
 std::string_view GetStageName(ShaderStage stage)
@@ -133,74 +133,74 @@ bool IsDepthOrStencilMode(ViewMode mode)
 }
 } // namespace
 
-// Targeting and lifecycle
+// ---- Targeting and lifecycle ----
+
 bool IsActive()
 {
-   return Detail::active.load(std::memory_order_relaxed);
+   return Internal::active.load(std::memory_order_relaxed);
 }
 
 void SetTarget(std::string resource_id)
 {
-   const uintptr_t address = Detail::ParseAddress(resource_id);
-   std::scoped_lock lock(Detail::mutex);
-   if (Detail::pass_target && IsDepthOrStencilMode(Detail::pass_target->mode))
-      Detail::current_options.red_only = false;
-   Detail::current_options.freeze_inputs = false;
-   Detail::pass_target.reset();
-   Detail::pass_active.store(false, std::memory_order_release);
-   Detail::frame_instance_counter.store(0, std::memory_order_relaxed);
-   Detail::target_generation.fetch_add(1, std::memory_order_release);
-   Detail::target_id = address ? std::move(resource_id) : std::string();
-   Detail::target_address.store(address, std::memory_order_release);
-   Detail::active.store(address != 0, std::memory_order_release);
-   Detail::ClearD3D11StateLocked(true);
-   Detail::ClearD3D12StateLocked();
-   Detail::snapshot_info = {};
-   Detail::captured_this_frame = false;
-   Detail::captured_prev_frame = false;
+   const uintptr_t address = Internal::ParseAddress(resource_id);
+   std::scoped_lock lock(Internal::mutex);
+   if (Internal::pass_target && IsDepthOrStencilMode(Internal::pass_target->mode))
+      Internal::current_options.red_only = false;
+   Internal::current_options.freeze_inputs = false;
+   Internal::pass_target.reset();
+   Internal::pass_active.store(false, std::memory_order_release);
+   Internal::frame_instance_counter.store(0, std::memory_order_relaxed);
+   Internal::target_generation.fetch_add(1, std::memory_order_release);
+   Internal::target_id = address ? std::move(resource_id) : std::string();
+   Internal::target_address.store(address, std::memory_order_release);
+   Internal::active.store(address != 0, std::memory_order_release);
+   Internal::ClearD3D11StateLocked(true);
+   Internal::ClearD3D12StateLocked();
+   Internal::snapshot_info = {};
+   Internal::captured_this_frame = false;
+   Internal::captured_prev_frame = false;
 }
 
 std::string GetTarget()
 {
-   std::scoped_lock lock(Detail::mutex);
-   return Detail::target_id;
+   std::scoped_lock lock(Internal::mutex);
+   return Internal::target_id;
 }
 
 void SetPassTarget(PassTarget target)
 {
-   std::scoped_lock lock(Detail::mutex);
-   const bool prev_depth_stencil = Detail::pass_target && IsDepthOrStencilMode(Detail::pass_target->mode);
+   std::scoped_lock lock(Internal::mutex);
+   const bool prev_depth_stencil = Internal::pass_target && IsDepthOrStencilMode(Internal::pass_target->mode);
    const bool next_depth_stencil = IsDepthOrStencilMode(target.mode);
    if (next_depth_stencil)
    {
-      Detail::current_options.red_only = true;
-      Detail::current_options.mip_level = 0;
+      Internal::current_options.red_only = true;
+      Internal::current_options.mip_level = 0;
       target.slot = 0;
       target.mip = 0;
    }
    else
    {
       if (prev_depth_stencil)
-         Detail::current_options.red_only = false;
-      Detail::current_options.mip_level = int32_t(target.mip);
+         Internal::current_options.red_only = false;
+      Internal::current_options.mip_level = int32_t(target.mip);
    }
-   // Unfreeze inputs automatically every time we swap the target pass (matching Luma 1.0)
-   Detail::current_options.freeze_inputs = false;
-   Detail::last_view_mode = target.mode;
-   Detail::last_view_slot = target.slot;
-   Detail::target_id.clear();
-   Detail::target_address.store(0, std::memory_order_release);
-   Detail::pass_target = std::move(target);
-   Detail::frame_instance_counter.store(0, std::memory_order_relaxed);
-   Detail::expected_local_offset.store(Detail::pass_target->instance, std::memory_order_relaxed);
-   Detail::target_generation.fetch_add(1, std::memory_order_release);
-   Detail::pass_active.store(true, std::memory_order_release);
-   Detail::active.store(true, std::memory_order_release);
-   Detail::ClearD3D11StateLocked(true);
-   Detail::ClearD3D12StateLocked();
-   Detail::snapshot_info = {};
-   Detail::captured_this_frame = false;
-   Detail::captured_prev_frame = false;
+   Internal::current_options.freeze_inputs = false;
+   Internal::last_view_mode = target.mode;
+   Internal::last_view_slot = target.slot;
+   Internal::target_id.clear();
+   Internal::target_address.store(0, std::memory_order_release);
+   Internal::pass_target = std::move(target);
+   Internal::frame_instance_counter.store(0, std::memory_order_relaxed);
+   Internal::expected_local_offset.store(Internal::pass_target->instance, std::memory_order_relaxed);
+   Internal::target_generation.fetch_add(1, std::memory_order_release);
+   Internal::pass_active.store(true, std::memory_order_release);
+   Internal::active.store(true, std::memory_order_release);
+   Internal::ClearD3D11StateLocked(true);
+   Internal::ClearD3D12StateLocked();
+   Internal::snapshot_info = {};
+   Internal::captured_this_frame = false;
+   Internal::captured_prev_frame = false;
 }
 
 void SetShaderHashTarget(uint32_t shader_hash, ShaderStage stage)
@@ -211,7 +211,7 @@ void SetShaderHashTarget(uint32_t shader_hash, ShaderStage stage)
       return;
    }
    PassTarget target;
-   // Manual shader-hash entry clears pipeline_hash & native_object so it matches any PSO/object with that shader hash (matching 1.0)
+   // A manually entered shader hash matches every PSO/object with that hash.
    target.hash = 0;
    target.shader_hash = shader_hash;
    target.native_object = 0;
@@ -223,44 +223,44 @@ void SetShaderHashTarget(uint32_t shader_hash, ShaderStage stage)
 
 std::optional<PassTarget> GetPassTarget()
 {
-   std::scoped_lock lock(Detail::mutex);
-   return Detail::pass_target;
+   std::scoped_lock lock(Internal::mutex);
+   return Internal::pass_target;
 }
 
 bool IsPassTarget(const PassTarget& target)
 {
-   if (!Detail::pass_active.load(std::memory_order_relaxed))
+   if (!Internal::pass_active.load(std::memory_order_relaxed))
       return false;
-   std::scoped_lock lock(Detail::mutex);
-   return Detail::pass_target && *Detail::pass_target == target;
+   std::scoped_lock lock(Internal::mutex);
+   return Internal::pass_target && *Internal::pass_target == target;
 }
 
 bool IsSamePass(const PassTarget& target)
 {
-   if (!Detail::pass_active.load(std::memory_order_relaxed))
+   if (!Internal::pass_active.load(std::memory_order_relaxed))
       return false;
-   std::scoped_lock lock(Detail::mutex);
-   return Detail::pass_target && Detail::pass_target->SamePass(target);
+   std::scoped_lock lock(Internal::mutex);
+   return Internal::pass_target && Internal::pass_target->SamePass(target);
 }
 
 ViewMode GetLastViewMode()
 {
-   std::scoped_lock lock(Detail::mutex);
-   return Detail::last_view_mode;
+   std::scoped_lock lock(Internal::mutex);
+   return Internal::last_view_mode;
 }
 
 uint32_t GetLastViewSlot()
 {
-   std::scoped_lock lock(Detail::mutex);
-   return Detail::last_view_slot;
+   std::scoped_lock lock(Internal::mutex);
+   return Internal::last_view_slot;
 }
 
 std::string DescribeTarget()
 {
-   std::scoped_lock lock(Detail::mutex);
-   if (Detail::pass_target)
+   std::scoped_lock lock(Internal::mutex);
+   if (Internal::pass_target)
    {
-      const PassTarget& t = *Detail::pass_target;
+      const PassTarget& t = *Internal::pass_target;
       const std::string view = IsDepthOrStencilMode(t.mode) ? std::string(GetModeName(t.mode)) : std::format("{}{}", GetModeName(t.mode), t.slot);
       const std::string inst = t.instance < 0 ? "last" : std::format("#{}", t.instance);
       if (!t.luma_pass.empty())
@@ -270,72 +270,68 @@ std::string DescribeTarget()
       const uint64_t id = t.shader_hash != 0 ? uint64_t(t.shader_hash) : t.hash;
       return std::format("{} 0x{:08X} {} ({})", GetStageName(t.stage), id, inst, view);
    }
-   if (!Detail::target_id.empty())
-      return std::format("texture {}", Detail::target_id);
+   if (!Internal::target_id.empty())
+      return std::format("texture {}", Internal::target_id);
    return {};
 }
 
 SnapshotInfo GetSnapshotInfo()
 {
-   std::scoped_lock lock(Detail::mutex);
-   return Detail::snapshot_info;
+   std::scoped_lock lock(Internal::mutex);
+   return Internal::snapshot_info;
 }
 
 void Clear()
 {
-   std::scoped_lock lock(Detail::mutex);
-   if (Detail::pass_target && IsDepthOrStencilMode(Detail::pass_target->mode))
-      Detail::current_options.red_only = false;
-   Detail::current_options.freeze_inputs = false;
-   Detail::target_id.clear();
-   Detail::target_address.store(0, std::memory_order_release);
-   Detail::pass_target.reset();
-   Detail::pass_active.store(false, std::memory_order_release);
-   Detail::frame_instance_counter.store(0, std::memory_order_relaxed);
-   Detail::target_generation.fetch_add(1, std::memory_order_release);
-   Detail::active.store(false, std::memory_order_release);
-   Detail::ClearD3D11StateLocked(true);
-   Detail::ClearD3D12StateLocked();
-   Detail::snapshot_info = {};
-   Detail::captured_this_frame = false;
-   Detail::captured_prev_frame = false;
+   std::scoped_lock lock(Internal::mutex);
+   if (Internal::pass_target && IsDepthOrStencilMode(Internal::pass_target->mode))
+      Internal::current_options.red_only = false;
+   Internal::current_options.freeze_inputs = false;
+   Internal::target_id.clear();
+   Internal::target_address.store(0, std::memory_order_release);
+   Internal::pass_target.reset();
+   Internal::pass_active.store(false, std::memory_order_release);
+   Internal::frame_instance_counter.store(0, std::memory_order_relaxed);
+   Internal::target_generation.fetch_add(1, std::memory_order_release);
+   Internal::active.store(false, std::memory_order_release);
+   Internal::ClearD3D11StateLocked(true);
+   Internal::ClearD3D12StateLocked();
+   Internal::snapshot_info = {};
+   Internal::captured_this_frame = false;
+   Internal::captured_prev_frame = false;
 }
 
 void ResetFrame()
 {
-   Detail::frame_instance_counter.store(0, std::memory_order_relaxed);
+   Internal::frame_instance_counter.store(0, std::memory_order_relaxed);
    if (!IsActive())
       return;
-   std::scoped_lock lock(Detail::mutex);
-   Detail::captured_prev_frame = Detail::captured_this_frame;
-   // Clear at the end of every frame if auto_clear_texture is enabled and re-capture it in the next frame if it's still available (matching 1.0)
-   if (Detail::current_options.auto_clear_texture && !Detail::captured_this_frame)
+   std::scoped_lock lock(Internal::mutex);
+   Internal::captured_prev_frame = Internal::captured_this_frame;
+   if (Internal::current_options.auto_clear_texture && !Internal::captured_this_frame)
    {
-      Detail::ClearD3D11StateLocked(false);
-      Detail::ClearD3D12StateLocked();
-      Detail::snapshot_info.valid = false;
+      Internal::ClearD3D11StateLocked(false);
+      Internal::ClearD3D12StateLocked();
+      Internal::snapshot_info.valid = false;
    }
-   Detail::captured_this_frame = false;
+   Internal::captured_this_frame = false;
 }
 
-// Display options
+// ---- Display options ----
+
 Options GetOptions()
 {
-   std::scoped_lock lock(Detail::mutex);
-   return Detail::current_options;
+   std::scoped_lock lock(Internal::mutex);
+   return Internal::current_options;
 }
 
 void SetOptions(const Options& options)
 {
-   std::scoped_lock lock(Detail::mutex);
-   const bool freeze_changed = Detail::current_options.freeze_inputs != options.freeze_inputs;
-   if (Detail::current_options.auto_clear_texture != options.auto_clear_texture && !options.auto_clear_texture)
-   {
-      // Keep snapshot_info if valid
-   }
-   Detail::current_options = options;
+   std::scoped_lock lock(Internal::mutex);
+   const bool freeze_changed = Internal::current_options.freeze_inputs != options.freeze_inputs;
+   Internal::current_options = options;
    if (freeze_changed)
-      Detail::ResetD3D11FrozenInputsLocked();
+      Internal::ResetD3D11FrozenInputsLocked();
 }
 
 uint32_t PackFlags(const Options& options, uint32_t dimension_bits)
@@ -365,10 +361,10 @@ uint32_t PackFlags(const Options& options, uint32_t dimension_bits)
 Options ResolveBindOptions(const Options& options, DXGI_FORMAT view_format)
 {
    Options effective = options;
-   // Match Luma 1.0 auto_gamma logic (applied non-destructively so user settings aren't overwritten)
+   // Apply AutoGamma without overwriting the user's options.
    if (effective.auto_gamma && view_format != DXGI_FORMAT_UNKNOWN)
    {
-      if (!Detail::IsLinearFormat(view_format))
+      if (!Internal::IsLinearFormat(view_format))
       {
          effective.gamma_to_linear = true;
          effective.linear_to_gamma = false;
@@ -379,8 +375,7 @@ Options ResolveBindOptions(const Options& options, DXGI_FORMAT view_format)
          effective.gamma_to_linear = false;
       }
    }
-   // Match Luma 1.0: disable tonemapping when saturating or viewing non-float formats
-   if (effective.do_saturate || !Detail::IsFloatFormat(view_format))
+   if (effective.do_saturate || !Internal::IsFloatFormat(view_format))
       effective.tonemap = false;
    return effective;
 }

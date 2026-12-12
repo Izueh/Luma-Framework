@@ -1,4 +1,4 @@
-#include "UI/Panels/ResourcesPanel.hpp"
+#include "UI/Panels/Panels.hpp"
 
 #if DEVELOPMENT
 #include <algorithm>
@@ -12,6 +12,7 @@
 #include "Resources/ResourceChains.hpp"
 #include "Resources/ResourceDatabase.hpp"
 #include "Resources/ResourceMirrors.hpp"
+#include "Resources/ResourceAllocator.hpp"
 #include "Resources/ResourcePool.hpp"
 #include "Resources/ResourceScaling.hpp"
 #include "Resources/ResourceUpgrades.hpp"
@@ -20,7 +21,7 @@
 #include "Trace/FrameCapture.hpp"
 #include "UI/Icons.hpp"
 #include "UI/Style.hpp"
-#include "UI/Widgets.hpp"
+#include "UI/UI.hpp"
 #include "Utils/Format.hpp"
 
 namespace Luma {
@@ -28,7 +29,6 @@ namespace UI {
 namespace Panels {
 namespace {
 using Widgets::PropertyRow;
-using Widgets::TableCell;
 using Widgets::TableColumn;
 using Widgets::TableRow;
 using Widgets::Tone;
@@ -187,6 +187,17 @@ void DrawResources()
          {"Deferred releases", std::format("{} queued / {} drained (worst {:.2f} ms)", pool.deferred_queued, pool.deferred_drained, pool.worst_drain_ms)},
       }};
       Widgets::PropertyGrid("ResourcePool", rows);
+      Widgets::EndSection();
+   }
+   if (Widgets::Section("Luma's Textures"))
+   {
+      const Resources::Allocator::Stats allocator = Resources::Allocator::GetStats();
+      const std::array<PropertyRow, 3> rows = {{
+         {"Kept", std::format("{} textures ({}) | {} created", allocator.textures, FormatBytes(allocator.bytes), allocator.created)},
+         {"Temporaries", std::format("{} textures ({})", allocator.transient_textures, FormatBytes(allocator.transient_bytes))},
+         {"Temporary reuse", std::format("{} hits / {} misses", allocator.transient_hits, allocator.transient_misses)},
+      }};
+      Widgets::PropertyGrid("ResourceAllocator", rows);
       Widgets::EndSection();
    }
    Widgets::EndFlexItem();

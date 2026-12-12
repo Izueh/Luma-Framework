@@ -7,7 +7,7 @@
 #include <cmath>
 
 #include "Log/Log.hpp"
-#include "Notifications/Notifications.hpp"
+#include "Notifications/NotificationsModule.hpp"
 #include "Utils/Debug.hpp"
 #include "Utils/DXGI/DXGIFormat.hpp"
 
@@ -18,14 +18,15 @@ namespace {
 Rules rules;
 bool set = false;
 
-// `width` x `height` is one of the mips of `base_width` x `base_height`
 bool IsMipOf(uint32_t base_width, uint32_t base_height, uint32_t width, uint32_t height)
 {
    if (width == 0 || height == 0 || base_width == 0 || base_height == 0 || base_width < width || base_height < height)
       return false;
-   const bool valid_width = (base_width >> (std::countr_zero(base_width) - std::countr_zero(width))) == width;
-   const bool valid_height = (base_height >> (std::countr_zero(base_height) - std::countr_zero(height))) == height;
-   return valid_width && valid_height;
+   const int width_shift = std::countr_zero(base_width) - std::countr_zero(width);
+   const int height_shift = std::countr_zero(base_height) - std::countr_zero(height);
+   if (width_shift < 0 || height_shift < 0)
+      return false;
+   return (base_width >> width_shift) == width && (base_height >> height_shift) == height;
 }
 
 bool Contains(const std::vector<DXGI_FORMAT>& formats, DXGI_FORMAT format)
@@ -50,7 +51,6 @@ void WarnAboutSquareOutput(SizeFilters filters, Math::uint2 output)
                                                         "textures.");
 }
 
-// The 2D size filters, in their bit order
 bool MatchesSize(const TextureInfo& desc, const FrameState& state)
 {
    const SizeFilters filters = rules.size_filters;
@@ -121,7 +121,6 @@ bool IsLut(const TextureInfo& desc)
       return desc.dimension == Dimension::Texture3D && desc.width == size && desc.height == size && desc.depth_or_layers == size && desc.levels == 1;
    default:
    {
-      // 2D: the slices side by side, width = size squared
       const bool lut_2d = desc.dimension == Dimension::Texture2D && desc.width == size * size && desc.height == size && desc.depth_or_layers == 1 && desc.levels == 1 &&
          desc.samples == 1;
       const bool lut_3d = rules.lut.dimensions == LutDimensions::_2DAnd3D && desc.dimension == Dimension::Texture3D && desc.width == size && desc.height == size &&
@@ -285,7 +284,6 @@ std::optional<UpgradeInfo> GetUpgradeInfo(const TextureInfo& game, const FrameSt
    {
       if (info.upgraded.depth_stencil)
       {
-         // A stencil is kept
          switch (info.upgraded.format)
          {
          case DXGI_FORMAT_R24G8_TYPELESS:

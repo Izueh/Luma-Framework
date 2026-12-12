@@ -13,7 +13,7 @@
 #include "Resources/ResourceChains.hpp"
 #include "Resources/ResourceScaling.hpp"
 #include "Resources/ResourceUpgrades.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "Utils/DXGI/DXGIFormat.hpp"
 
 namespace Luma {
@@ -52,7 +52,6 @@ Stats GetStats();
 void CountMirror(int32_t count, int64_t bytes);
 void CountInPlace(int32_t count, int64_t saved_bytes, bool resized);
 bool HasAnyInPlace();
-// Draws, copies and clears of these are rescaled
 bool HasAnyResizedInPlace();
 void CountView(int32_t count);
 void LogCreationFailure(std::string_view what, HRESULT result);
@@ -137,7 +136,6 @@ inline Math::float2 GetInPlaceScale(const InPlaceState* state)
       float(state->info.height) / float(std::max(state->original_info.height, 1u))};
 }
 
-// What the game asked for, when the rules spoof GetDesc
 template <typename Resource>
 const Upgrade::TextureInfo* FindSpoofedDesc(Resource* resource)
 {
@@ -160,7 +158,7 @@ void AttachMirror(Resource* original, OwnedResource mirror, const Upgrade::Textu
    const int64_t bytes = int64_t(EstimateBytes(mirror_info));
    const bool scaled = mirror_info.width != original_info.width || mirror_info.height != original_info.height;
    Hooks::Lifetime::SetState<OriginalState<Resource>>(mirror.Get(), original);
-   // Counted before SetState so a failed attach uncounts on destruction
+   // Count before attachment: a failed SetState destroys the state and rolls these counters back.
    CountMirror(1, bytes);
    if (scaled)
       Scaling::CountScaledMirror(1);

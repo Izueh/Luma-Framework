@@ -29,7 +29,7 @@ int64_t GetQpcNow()
    return value.QuadPart;
 }
 
-// The screen's size, a better guess than a fixed 1920x1080, until the swapchain is created
+// Better than a fixed 1920x1080 until the swapchain is created.
 uint2 GetScreenSize()
 {
    return {uint32_t(GetSystemMetrics(SM_CXSCREEN)), uint32_t(GetSystemMetrics(SM_CYSCREEN))};
@@ -127,11 +127,13 @@ void DeviceData::SetSwapchainResolution(uint2 swapchain, uint2 display)
    Resources::LumaCBuffers::BumpSettingsStamp();
 }
 
-void DeviceData::SetRenderResolution(uint2 size, const Camera* camera)
+void DeviceData::SetRenderResolution(uint2 size, const Camera* camera, std::optional<bool> dynamic_resolution)
 {
    {
       const std::unique_lock lock(frame_mutex);
       Resolutions& resolutions = frame.resolutions;
+      if (dynamic_resolution)
+         resolutions.dynamic_resolution = *dynamic_resolution;
       if (camera)
          frame.camera = *camera;
       if (resolutions.render == size)

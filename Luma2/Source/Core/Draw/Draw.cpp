@@ -1,11 +1,10 @@
-#include "Draw/Draw.hpp"
+#include "Draw/DrawModule.hpp"
 
 #include <initializer_list>
 
 namespace Luma {
 namespace Draw {
 namespace {
-// Written while Init runs
 Options recorded;
 } // namespace
 

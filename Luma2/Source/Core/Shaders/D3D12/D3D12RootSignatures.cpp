@@ -209,7 +209,6 @@ Extended Append(const Desc& desc, D3D_ROOT_SIGNATURE_VERSION version, Desc D3D12
    Desc extended_desc = desc;
    extended_desc.NumParameters = UINT(parameters.size());
    extended_desc.pParameters = parameters.data();
-   // After the game's, which keep their order
    using Sampler = std::remove_cvref_t<decltype(*desc.pStaticSamplers)>;
    std::vector<Sampler> samplers(desc.pStaticSamplers, desc.pStaticSamplers + desc.NumStaticSamplers);
    const bool wanted = space != 0 && Resources::Bindings::GetOptions().static_samplers;
@@ -246,12 +245,9 @@ struct Created
    std::unordered_map<uint32_t, ComPtr<ID3D12RootSignature>> by_blob; // By the game blob's CRC32
 };
 
-// The extended signature for a game blob that came with a pipeline, created once per device and blob
 ID3D12RootSignature* GetForBlob(ID3D12Device* device, std::span<const uint8_t> blob)
 {
-   Created* created = Hooks::Lifetime::GetState<Created>(device);
-   if (!created)
-      created = Hooks::Lifetime::SetState<Created>(device);
+   Created* created = Hooks::Lifetime::GetOrCreateState<Created>(device, [] { return new Created(); });
    if (!created)
       return nullptr;
    const uint32_t key = Utils::Hash::CRC32(blob);
@@ -274,7 +270,6 @@ ID3D12RootSignature* GetForBlob(ID3D12Device* device, std::span<const uint8_t> b
    return created->by_blob.emplace(key, std::move(root_signature)).first->second.Get();
 }
 
-// The first root signature chunk of a desc's shaders
 std::span<const uint8_t> FindEmbedded(std::span<const D3D12_SHADER_BYTECODE> shaders)
 {
    for (const D3D12_SHADER_BYTECODE& shader : shaders)

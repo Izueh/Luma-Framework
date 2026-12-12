@@ -5,7 +5,7 @@
 #include "Common/Api.hpp"
 #include "Resources/ResourceDatabase.hpp"
 #include "Shaders/ShaderPatching.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "Shaders/ShaderVariants.hpp"
 
 namespace Luma {

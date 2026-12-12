@@ -2,7 +2,7 @@
 
 #include <array>
 
-#include "Effects/FrameGeneration/D3D12/D3D12FrameGeneration.hpp"
+#include "Effects/FrameGeneration/D3D12/D3D12FrameGenerationModule.hpp"
 
 namespace Luma {
 namespace Effects {

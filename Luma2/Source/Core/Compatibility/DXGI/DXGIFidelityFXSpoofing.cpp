@@ -15,10 +15,9 @@
 using Microsoft::WRL::ComPtr;
 
 namespace Luma {
-namespace Effects {
-namespace SR {
-namespace DXGI {
-namespace FidelityFXSpoofing {
+namespace Compatibility {
+namespace FidelityFX {
+namespace Spoofing {
 namespace {
 constexpr UINT VENDOR_ID_AMD = 0x1002;
 constexpr UINT AMD_PRIVATE_DATA_SIZE = 608;
@@ -249,8 +248,7 @@ Scope::~Scope()
    target_end.store(0, std::memory_order_relaxed);
    active_mutex.unlock();
 }
-} // namespace FidelityFXSpoofing
-} // namespace DXGI
-} // namespace SR
-} // namespace Effects
+} // namespace Spoofing
+} // namespace FidelityFX
+} // namespace Compatibility
 } // namespace Luma

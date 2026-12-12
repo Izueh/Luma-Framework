@@ -13,6 +13,9 @@
 #include <wrl/client.h>
 
 #include "Handlers/D3D11/D3D11Handlers.hpp"
+#if DEVELOPMENT
+#include "Trace/D3D11/D3D11Capture.hpp"
+#endif
 #include "Hooks/D3D11/D3D11Stages.hpp"
 #include "Hooks/Detours.hpp"
 #include "Hooks/ObjectLifetime.hpp"
@@ -71,7 +74,6 @@ void SetArray(const void* caller, Context* context, UINT start, UINT count, T* c
    original<Detour>(context, start, count, game_items.data(), extra...);
 }
 
-// The same for the per-stage functions, whose handlers take the stage
 template <auto Detour, auto Pre, ShaderStage Stage, size_t Max, typename Context, typename T, typename... Extra>
 void SetStageArray(const void* caller, Context* context, UINT start, UINT count, T* const* items, Extra... extra)
 {
@@ -85,12 +87,34 @@ void SetStageArray(const void* caller, Context* context, UINT start, UINT count,
    original<Detour>(context, start, count, game_items.data(), extra...);
 }
 
+// The *SetConstantBuffers1 ranges are copied too, so the event can edit them as the buffers
+template <auto Detour, ShaderStage Stage, size_t Max, typename Context>
+void SetStageConstantBuffers1(const void* caller, Context* context, UINT start, UINT count, ID3D11Buffer* const* buffers, const UINT* first_constant,
+   const UINT* num_constants)
+{
+   DepthGuard guard(context_depth);
+   if (!Detours::IsGameCall(guard, caller) || !buffers || count > Max)
+      return original<Detour>(context, start, count, buffers, first_constant, num_constants);
+   std::array<ID3D11Buffer*, Max> game_buffers;
+   std::array<UINT, Max> game_first = {};
+   std::array<UINT, Max> game_num = {};
+   std::copy_n(buffers, count, game_buffers.begin());
+   if (first_constant)
+      std::copy_n(first_constant, count, game_first.begin());
+   if (num_constants)
+      std::copy_n(num_constants, count, game_num.begin());
+   UINT* first = first_constant ? game_first.data() : nullptr;
+   UINT* num = num_constants ? game_num.data() : nullptr;
+   if (Detours::Report(&Handlers::PreSetConstantBuffers, context, Stage, start, count, game_buffers.data(), first, num))
+      return;
+   original<Detour>(context, start, count, game_buffers.data(), first, num);
+}
+
 bool PreSetConstantBuffers(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11Buffer** buffers)
 {
    return Handlers::PreSetConstantBuffers(context, stage, start, count, buffers, nullptr, nullptr);
 }
 
-// One detour per method kind, instanced per stage (D3D11::StageTraits) and per vtable
 template <ShaderStage Stage, size_t V>
 void STDMETHODCALLTYPE StageSetShader(ID3D11DeviceContext* context, typename D3D11::StageTraits<Stage>::Shader* shader, ID3D11ClassInstance* const* instances,
    UINT count)
@@ -116,8 +140,8 @@ template <ShaderStage Stage, size_t V>
 void STDMETHODCALLTYPE StageSetConstantBuffers1(ID3D11DeviceContext1* context, UINT start, UINT count, ID3D11Buffer* const* buffers,
    const UINT* first_constant, const UINT* num_constants)
 {
-   SetStageArray<&StageSetConstantBuffers1<Stage, V>, &Handlers::PreSetConstantBuffers, Stage, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT>(_ReturnAddress(), context,
-      start, count, buffers, first_constant, num_constants);
+   SetStageConstantBuffers1<&StageSetConstantBuffers1<Stage, V>, Stage, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT>(_ReturnAddress(), context, start, count,
+      buffers, first_constant, num_constants);
 }
 
 template <ShaderStage Stage, size_t V>
@@ -449,7 +473,6 @@ void STDMETHODCALLTYPE Flush(ID3D11DeviceContext* context)
    ReportBefore<&Flush<V>, &Handlers::PreFlush>(_ReturnAddress(), context);
 }
 
-// Names for the log, alive as long as the hooks
 const char* GetHookName(std::string_view interface_name, std::string_view method, std::string_view vtable)
 {
    static std::deque<std::string> names;
@@ -465,14 +488,12 @@ struct ContextInterface
 const ContextInterface BASE = {"ID3D11DeviceContext", GUID_NULL};
 const ContextInterface CONTEXT1 = {"ID3D11DeviceContext1", __uuidof(ID3D11DeviceContext1)};
 
-// The methods recorded for a context vtable, and its name in the log
 struct ContextVtable
 {
    Vtables::Interface interface_type;
    std::string_view name;
 };
 
-// A method's hook on a context vtable, `Detour` being its detour's instance for that vtable
 template <auto Detour>
 void AddContextHook(std::vector<Hook>& hooks, const ContextVtable& vtable, uint32_t slot, const ContextInterface& interface_type, std::string_view method)
 {
@@ -480,7 +501,6 @@ void AddContextHook(std::vector<Hook>& hooks, const ContextVtable& vtable, uint3
       reinterpret_cast<void*>(Detour), reinterpret_cast<void**>(&original<Detour>), true});
 }
 
-// The stage's methods: the functions of a stage follow ShaderStage's order in Function
 template <ShaderStage Stage, size_t V>
 void AddStageHooks(std::vector<Hook>& hooks, const D3D11::Functions& functions, const ContextVtable& vtable)
 {
@@ -516,7 +536,6 @@ void DeclareContextHooks(const D3D11::Functions& functions, const ContextVtable&
    AddStageHooks<ShaderStage::Pixel, V>(hooks, functions, vtable);
    AddStageHooks<ShaderStage::Compute, V>(hooks, functions, vtable);
    const auto wants = [&](Function function) { return functions.test(size_t(function)); };
-   // The others, in Function's order
    if (wants(Function::CSSetUnorderedAccessViews))
       AddContextHook<&CSSetUnorderedAccessViews<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_CSSetUnorderedAccessViews, BASE,
          "CSSetUnorderedAccessViews");
@@ -540,7 +559,6 @@ void DeclareContextHooks(const D3D11::Functions& functions, const ContextVtable&
       AddContextHook<&IASetIndexBuffer<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_IASetIndexBuffer, BASE, "IASetIndexBuffer");
    if (wants(Function::ClearState))
       AddContextHook<&ClearState<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_ClearState, BASE, "ClearState");
-   // CPU writes
    if (wants(Function::Map))
       AddContextHook<&Map<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_Map, BASE, "Map");
    if (wants(Function::Unmap))
@@ -551,7 +569,6 @@ void DeclareContextHooks(const D3D11::Functions& functions, const ContextVtable&
       AddContextHook<&UpdateSubresource1<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext1_UpdateSubresource1, CONTEXT1, "UpdateSubresource1");
    }
 
-   // Copies and resolves
    if (wants(Function::CopyResource))
       AddContextHook<&CopyResource<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_CopyResource, BASE, "CopyResource");
    if (wants(Function::CopySubresourceRegion))
@@ -566,7 +583,6 @@ void DeclareContextHooks(const D3D11::Functions& functions, const ContextVtable&
    if (wants(Function::ResolveSubresource))
       AddContextHook<&ResolveSubresource<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_ResolveSubresource, BASE, "ResolveSubresource");
 
-   // Clears
    if (wants(Function::ClearRenderTargetView))
       AddContextHook<&ClearRenderTargetView<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_ClearRenderTargetView, BASE,
          "ClearRenderTargetView");
@@ -582,7 +598,6 @@ void DeclareContextHooks(const D3D11::Functions& functions, const ContextVtable&
    if (wants(Function::ClearView))
       AddContextHook<&ClearView<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext1_ClearView, CONTEXT1, "ClearView");
 
-   // Draws and dispatches
    if (wants(Function::Draw))
       AddContextHook<&Draw<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_Draw, BASE, "Draw");
    if (wants(Function::DrawInstanced))
@@ -605,7 +620,6 @@ void DeclareContextHooks(const D3D11::Functions& functions, const ContextVtable&
    if (wants(Function::DispatchIndirect))
       AddContextHook<&DispatchIndirect<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_DispatchIndirect, BASE, "DispatchIndirect");
 
-   // Command lists and flush
    if (wants(Function::FinishCommandList))
       AddContextHook<&FinishCommandList<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_FinishCommandList, BASE, "FinishCommandList");
    if (wants(Function::ExecuteCommandList))

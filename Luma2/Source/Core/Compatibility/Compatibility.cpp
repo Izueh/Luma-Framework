@@ -1,4 +1,4 @@
-#include "Compatibility/Middleware.hpp"
+#include "Compatibility/CompatibilityModule.hpp"
 
 #include <array>
 #include <atomic>
@@ -8,52 +8,36 @@
 #include <Windows.h>
 #include <Psapi.h>
 
-#include "Compatibility/FfxHooks.hpp"
-#include "Compatibility/NgxHooks.hpp"
-#include "Compatibility/StreamlineHooks.hpp"
-#include "Compatibility/XeSSHooks.hpp"
+#include "Compatibility/CompatibilityInternal.hpp"
 #include "Log/Log.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "Utils/Strings.hpp"
 
 namespace Luma {
-namespace Compat {
-namespace Middleware {
+namespace Compatibility {
 namespace {
 constexpr std::array<std::string_view, 3> FORCE_HDR_LABELS = {"Game Default", "Force Off", "Force On"};
 
 constexpr std::array SETTINGS = {
    Settings::Setting{
-      .key = Settings::Core::MIDDLEWARE_MIRROR_RESOURCES.key,
-      .label = "Mirror Middleware Resources",
+      .key = Settings::Core::COMPATIBILITY_MIRROR_RESOURCES.key,
+      .label = "Mirror Resources for Game SR and FG",
       .tooltip = "Substitute Luma's upgraded mirrors for resources passed to game-shipped DLSS, FSR, XeSS, and Streamline.",
-      .category = "Middleware",
+      .category = "Compatibility",
       .visibility = Settings::Visibility::Test,
       .default_value = true,
    },
    Settings::Setting{
-      .key = Settings::Core::MIDDLEWARE_FORCE_HDR.key,
+      .key = Settings::Core::COMPATIBILITY_FORCE_HDR.key,
       .label = "Force Native SR HDR Flag",
       .tooltip = "Override the HDR input flag passed to game-shipped SR (DLSS, FSR, XeSS). Game Default uses the mod's option.",
-      .category = "Middleware",
+      .category = "Compatibility",
       .visibility = Settings::Visibility::Test,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = FORCE_HDR_LABELS,
    },
 };
-
-// NGX DLSS create flags (nvsdk_ngx_defs.h)
-constexpr int NGX_DLSS_FLAG_IS_HDR = 1 << 0;
-constexpr int NGX_DLSS_FLAG_AUTO_EXPOSURE = 1 << 6;
-
-// FFX upscale create flags (ffx_upscale.h)
-constexpr uint32_t FFX_UPSCALE_FLAG_HDR = 1u << 0;
-constexpr uint32_t FFX_UPSCALE_FLAG_AUTO_EXPOSURE = 1u << 5;
-
-// XeSS init flags (xess.h)
-constexpr uint32_t XESS_FLAG_LDR_INPUT_COLOR = 1u << 6;
-constexpr uint32_t XESS_FLAG_ENABLE_AUTOEXPOSURE = 1u << 8;
 
 Options options;
 std::atomic<bool> started = false;
@@ -77,11 +61,6 @@ void SetOptions(const Options& value)
    options = value;
 }
 
-const Options& GetOptions()
-{
-   return options;
-}
-
 void Register()
 {
    Settings::Register(SETTINGS, Settings::Kind::Luma);
@@ -93,7 +72,7 @@ void OnModuleLoaded(std::wstring_view name, void* base)
       return;
    Ngx::OnModuleLoaded(name, base);
    Streamline::OnModuleLoaded(name, base);
-   Ffx::OnModuleLoaded(name, base);
+   FidelityFX::OnModuleLoaded(name, base);
    XeSS::OnModuleLoaded(name, base);
 }
 
@@ -128,7 +107,7 @@ void RecordNativeFgActive(std::string_view provider)
    if (first || native_fg_provider != provider)
    {
       native_fg_provider = std::string(provider);
-      Log::Info("Middleware: native game frame generation active ({})", native_fg_provider);
+      Log::Info("Compatibility: the game's own frame generation runs ({})", native_fg_provider);
    }
 }
 
@@ -136,14 +115,14 @@ bool ShouldMirrorResources()
 {
    if (!Settings::IsEnabled() || !options.mirror_resources)
       return false;
-   return Settings::Get(Settings::Core::MIDDLEWARE_MIRROR_RESOURCES);
+   return Settings::Get(Settings::Core::COMPATIBILITY_MIRROR_RESOURCES);
 }
 
 std::optional<bool> GetForceHdr()
 {
    if (!Settings::IsEnabled())
       return std::nullopt;
-   const uint32_t setting = Settings::Get(Settings::Core::MIDDLEWARE_FORCE_HDR).value;
+   const uint32_t setting = Settings::Get(Settings::Core::COMPATIBILITY_FORCE_HDR).value;
    if (setting == 1)
       return false;
    if (setting == 2)
@@ -230,63 +209,5 @@ Status GetStatus()
    result.hdr_overrides = hdr_overrides.load(std::memory_order_relaxed);
    return result;
 }
-
-int ApplyNgxDlssCreateFlags(int flags, const SrOptions& opts)
-{
-   if (opts.force_hdr.has_value())
-   {
-      if (*opts.force_hdr)
-         flags |= NGX_DLSS_FLAG_IS_HDR;
-      else
-         flags &= ~NGX_DLSS_FLAG_IS_HDR;
-   }
-   if (opts.force_auto_exposure.has_value())
-   {
-      if (*opts.force_auto_exposure)
-         flags |= NGX_DLSS_FLAG_AUTO_EXPOSURE;
-      else
-         flags &= ~NGX_DLSS_FLAG_AUTO_EXPOSURE;
-   }
-   return flags;
-}
-
-uint32_t ApplyFfxUpscaleCreateFlags(uint32_t flags, const SrOptions& opts)
-{
-   if (opts.force_hdr.has_value())
-   {
-      if (*opts.force_hdr)
-         flags |= FFX_UPSCALE_FLAG_HDR;
-      else
-         flags &= ~FFX_UPSCALE_FLAG_HDR;
-   }
-   if (opts.force_auto_exposure.has_value())
-   {
-      if (*opts.force_auto_exposure)
-         flags |= FFX_UPSCALE_FLAG_AUTO_EXPOSURE;
-      else
-         flags &= ~FFX_UPSCALE_FLAG_AUTO_EXPOSURE;
-   }
-   return flags;
-}
-
-uint32_t ApplyXeSSInitFlags(uint32_t flags, const SrOptions& opts)
-{
-   if (opts.force_hdr.has_value())
-   {
-      if (*opts.force_hdr)
-         flags &= ~XESS_FLAG_LDR_INPUT_COLOR;
-      else
-         flags |= XESS_FLAG_LDR_INPUT_COLOR;
-   }
-   if (opts.force_auto_exposure.has_value())
-   {
-      if (*opts.force_auto_exposure)
-         flags |= XESS_FLAG_ENABLE_AUTOEXPOSURE;
-      else
-         flags &= ~XESS_FLAG_ENABLE_AUTOEXPOSURE;
-   }
-   return flags;
-}
-} // namespace Middleware
-} // namespace Compat
+} // namespace Compatibility
 } // namespace Luma

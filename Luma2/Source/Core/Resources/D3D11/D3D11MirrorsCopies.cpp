@@ -11,6 +11,7 @@
 
 #include "Draw/D3D11/D3D11Draw.hpp"
 #include "Hooks/ObjectLifetime.hpp"
+#include "Resources/D3D11/D3D11ResourceAllocator.hpp"
 #include "Resources/ResourceMirrors.hpp"
 #include "Resources/ResourceScaling.hpp"
 #include "Resources/ResourceUpgrades.hpp"
@@ -45,9 +46,7 @@ std::optional<Converted> ConvertUpload(const Upgrade::TextureInfo& original_info
    return ConvertToRgba16Float(data, row_pitch, depth_pitch, original_info.format, width, height, depth);
 }
 
-// A native CopyResource/CopySubresourceRegion reinterprets raw bits within a compatible typeless format family,
-// whereas a shader blit converts values or scales pixels. We use non-sRGB views here so the shader performs a
-// raw-value copy without applying hardware sRGB decode/encode.
+// A native copy reinterprets raw bits within a compatible typeless family, whereas a shader blit converts values or scales: non-sRGB views make the shader copy raw values, without sRGB decode/encode.
 DXGI_FORMAT GetRawFormat(DXGI_FORMAT format)
 {
    switch (format)
@@ -59,7 +58,7 @@ DXGI_FORMAT GetRawFormat(DXGI_FORMAT format)
    }
 }
 
-ComPtr<ID3D11Texture2D> CreateProxy(ID3D11Device* device, const D3D11_TEXTURE2D_DESC& desc, UINT bind, UINT width = 0, UINT height = 0)
+Allocator::D3D11::Transient AcquireProxy(ID3D11Device* device, const D3D11_TEXTURE2D_DESC& desc, UINT bind, UINT width = 0, UINT height = 0)
 {
    D3D11_TEXTURE2D_DESC proxy = desc;
    if (width > 0)
@@ -73,16 +72,13 @@ ComPtr<ID3D11Texture2D> CreateProxy(ID3D11Device* device, const D3D11_TEXTURE2D_
    proxy.BindFlags = bind;
    proxy.CPUAccessFlags = 0;
    proxy.MiscFlags = 0;
-   ComPtr<ID3D11Texture2D> texture;
-   device->CreateTexture2D(&proxy, nullptr, &texture);
-   return texture;
+   return Allocator::D3D11::AcquireTransient(device, proxy);
 }
 
 struct ConvertingCopyOptions
 {
    DXGI_FORMAT resolve_format = DXGI_FORMAT_UNKNOWN;
    bool while_off = false;
-   // Written at another size (an in-place texture of another size), at x, y
    Math::uint2 target_size = {};
 };
 
@@ -134,36 +130,40 @@ bool ConvertingCopySubresourceRegion(ID3D11DeviceContext* context, ID3D11Resourc
 
    ComPtr<ID3D11Device> device;
    context->GetDevice(&device);
+   Allocator::D3D11::Transient read_proxy;
+   Allocator::D3D11::Transient cropped_proxy;
+   Allocator::D3D11::Transient write_proxy;
    ComPtr<ID3D11Texture2D> read = source_texture;
    UINT read_mip = src_mip;
    UINT read_slice = src_slice;
    UINT read_array_size = source_desc.ArraySize;
    if (source_desc.SampleDesc.Count > 1)
    {
-      // Resolve MSAA source first (must be a non-typeless format compatible with the source texture's family)
       D3D11_TEXTURE2D_DESC resolved_desc = source_desc;
       resolved_desc.Format = options.resolve_format != DXGI_FORMAT_UNKNOWN ? options.resolve_format : GetRawFormat(source_desc.Format);
-      read = CreateProxy(device.Get(), resolved_desc, D3D11_BIND_SHADER_RESOURCE, src_w, src_h);
-      if (!read)
+      read_proxy = AcquireProxy(device.Get(), resolved_desc, D3D11_BIND_SHADER_RESOURCE, src_w, src_h);
+      if (!read_proxy)
          return false;
+      read = read_proxy.Get();
       context->ResolveSubresource(read.Get(), 0, source_texture.Get(), source_subresource, resolved_desc.Format);
       read_mip = 0;
       read_slice = 0;
       read_array_size = 1;
       if (!full_src_box)
       {
-         ComPtr<ID3D11Texture2D> cropped = CreateProxy(device.Get(), resolved_desc, D3D11_BIND_SHADER_RESOURCE, copy_w, copy_h);
-         if (!cropped)
+         cropped_proxy = AcquireProxy(device.Get(), resolved_desc, D3D11_BIND_SHADER_RESOURCE, copy_w, copy_h);
+         if (!cropped_proxy)
             return false;
-         context->CopySubresourceRegion(cropped.Get(), 0, 0, 0, 0, read.Get(), 0, &src_box);
-         read = std::move(cropped);
+         context->CopySubresourceRegion(cropped_proxy.Get(), 0, 0, 0, 0, read.Get(), 0, &src_box);
+         read = cropped_proxy.Get();
       }
    }
    else if (!full_src_box || !(source_desc.BindFlags & D3D11_BIND_SHADER_RESOURCE))
    {
-      read = CreateProxy(device.Get(), source_desc, D3D11_BIND_SHADER_RESOURCE, copy_w, copy_h);
-      if (!read)
+      read_proxy = AcquireProxy(device.Get(), source_desc, D3D11_BIND_SHADER_RESOURCE, copy_w, copy_h);
+      if (!read_proxy)
          return false;
+      read = read_proxy.Get();
       context->CopySubresourceRegion(read.Get(), 0, 0, 0, 0, source_texture.Get(), source_subresource, &src_box);
       read_mip = 0;
       read_slice = 0;
@@ -179,9 +179,10 @@ bool ConvertingCopySubresourceRegion(ID3D11DeviceContext* context, ID3D11Resourc
    UINT write_array_size = destination_desc.ArraySize;
    if (!direct_rtv)
    {
-      write = CreateProxy(device.Get(), destination_desc, D3D11_BIND_RENDER_TARGET, target_w, target_h);
-      if (!write)
+      write_proxy = AcquireProxy(device.Get(), destination_desc, D3D11_BIND_RENDER_TARGET, target_w, target_h);
+      if (!write_proxy)
          return false;
+      write = write_proxy.Get();
       write_mip = 0;
       write_slice = 0;
       write_array_size = 1;
@@ -303,7 +304,6 @@ bool IsInPlaceMismatch(ID3D11Resource* destination, ID3D11Resource* source)
    return resized && (!SameDimensions2D(destination, source) || GetSubresourceCount(destination) != GetSubresourceCount(source));
 }
 
-// Game subresource index (in original_info.levels) remapped to the upgraded texture's mip count
 UINT RemapInPlaceSubresource(const InPlaceState* state, UINT subresource)
 {
    if (!state || !state->resized || state->info.levels == state->original_info.levels)
@@ -370,7 +370,6 @@ bool RedirectInPlaceCopyRegion(ID3D11DeviceContext* context, ID3D11Resource* des
    const uint32_t src_mip_h = Upgrade::GetMipSize(real_source.height, source_level);
    const uint32_t dst_mip_w = Upgrade::GetMipSize(real_destination.width, destination_level);
    const uint32_t dst_mip_h = Upgrade::GetMipSize(real_destination.height, destination_level);
-   // The game's box and offset are in its sizes
    std::optional<D3D11_BOX> source_box;
    if (box)
    {
@@ -385,7 +384,6 @@ bool RedirectInPlaceCopyRegion(ID3D11DeviceContext* context, ID3D11Resource* des
          source_box ? &*source_box : nullptr);
       return true;
    }
-   // The region the game copies, in its sizes, at the destination's
    const uint32_t game_w = box ? box->right - box->left : Upgrade::GetMipSize(game_source.width, source_level);
    const uint32_t game_h = box ? box->bottom - box->top : Upgrade::GetMipSize(game_source.height, source_level);
    const uint32_t max_target_w = dst_mip_w > destination_x ? dst_mip_w - destination_x : 1u;
@@ -480,9 +478,10 @@ bool WriteResizedInPlace(ID3D11DeviceContext* context, ID3D11Resource* resource,
       .BindFlags = D3D11_BIND_SHADER_RESOURCE};
    const D3D11_SUBRESOURCE_DATA upload_data =
       converted ? D3D11_SUBRESOURCE_DATA{converted->bytes.data(), converted->row_pitch, converted->depth_pitch} : D3D11_SUBRESOURCE_DATA{data, row_pitch, depth_pitch};
-   ComPtr<ID3D11Texture2D> upload;
-   if (!device || FAILED(device->CreateTexture2D(&upload_desc, &upload_data, &upload)))
+   const Allocator::D3D11::Transient upload = device ? Allocator::D3D11::AcquireTransient(device.Get(), upload_desc) : Allocator::D3D11::Transient{};
+   if (!upload)
       return false;
+   context->UpdateSubresource(upload.Get(), 0, nullptr, upload_data.pSysMem, upload_data.SysMemPitch, upload_data.SysMemSlicePitch);
    const Math::float2 scale = GetInPlaceScale(&state);
    const uint32_t dst_mip_w = Upgrade::GetMipSize(state.info.width, level);
    const uint32_t dst_mip_h = Upgrade::GetMipSize(state.info.height, level);
@@ -673,7 +672,6 @@ bool RedirectClear(ID3D11DeviceContext* context, ID3D11UnorderedAccessView* view
 
 bool RedirectClearView(ID3D11DeviceContext* context, ID3D11View* view, const FLOAT color[4], const D3D11_RECT* rects, UINT rect_count)
 {
-   // The game's rects are in its size
    if (rects && rect_count > 0 && view && HasAnyResizedInPlace())
    {
       ComPtr<ID3D11Resource> resource;
@@ -773,7 +771,7 @@ void CommitMappedMirror(ID3D11DeviceContext* context, ID3D11Resource* resource, 
    }
 }
 
-// Discards a tracked mapping without reading mapped.pData (used when a game event took ownership of Unmap).
+// A game-owned Unmap may have invalidated pData; discard bookkeeping without reading it.
 void DiscardMappedMirror(ID3D11DeviceContext* context, ID3D11Resource* resource, UINT subresource)
 {
    MappedMirrors* state = Hooks::Lifetime::GetState<MappedMirrors>(context);

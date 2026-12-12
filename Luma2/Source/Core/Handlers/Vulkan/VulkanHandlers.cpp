@@ -13,7 +13,7 @@
 #endif
 #include "Resources/LumaCBuffers.hpp"
 #include "Settings/SettingsRegistry.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "System/JobQueue.hpp"
 #include "Trace/RuntimeStatus.hpp"
 #include "UI/Vulkan/VulkanOverlay.hpp"
@@ -78,7 +78,8 @@ void PostCreateSwapchain(const Hooks::Vulkan::DeviceDispatch& dispatch, const Di
    else
       LUMA_UNIMPLEMENTED("Display::Vulkan::Swapchain");
 
-   Game::Registry::Call(Game::Registry::GetVulkanEvents().on_init_swapchain, info.swapchain, info.device, resize);
+   if (DeviceData* data = Devices::Find(info.device))
+      Game::Registry::Call(Game::Registry::GetEvents().on_init_swapchain, *data, nullptr, resize);
 }
 
 void OnDestroySwapchain(VkSwapchainKHR swapchain)
@@ -103,9 +104,11 @@ VkSemaphore PrePresent(const Hooks::Vulkan::DeviceDispatch& dispatch, VkQueue qu
 #endif
    System::Jobs::RunFinished();
    Shaders::CountFrame(info->device);
-   Game::Registry::Call(Game::Registry::GetVulkanEvents().on_present, swapchain, queue);
    if (DeviceData* data = Devices::Find(info->device))
+   {
+      Game::Registry::Call(Game::Registry::GetEvents().on_present, *data, nullptr);
       data->AdvanceFrame();
+   }
 
    VkSemaphore overlay_semaphore = UI::Vulkan::DrawOverlay(dispatch, *info, queue, image_index, wait_semaphore_count, wait_semaphores);
 

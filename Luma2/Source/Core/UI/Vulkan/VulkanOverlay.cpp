@@ -10,6 +10,7 @@
 #define IMGUI_IMPL_VULKAN_NO_PROTOTYPES
 #include <backends/imgui_impl_vulkan.h>
 
+#include "DeviceData/DeviceData.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
 #include "UI/Overlay.hpp"
@@ -424,7 +425,7 @@ VkSemaphore DrawOverlay(const Hooks::Vulkan::DeviceDispatch& dispatch, const Dis
       state->reset_command_pool(state->device, frame.command_pool, 0);
 
    ImGui_ImplVulkan_NewFrame();
-   BuildFrame({state->width, state->height}, Api::Vulkan);
+   BuildFrame({state->width, state->height}, Api::Vulkan, Devices::Find(state->device));
 
    const VkCommandBufferBeginInfo begin_info = {
       .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,

@@ -7,15 +7,15 @@
 
 #include "Game/GameRegistry.hpp"
 #include "Resources/SamplerMirrors.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "Log/Log.hpp"
+#include "Utils/DXGI/DXGIFormat.hpp"
 
 namespace Luma {
 namespace Resources {
 namespace Mirrors {
 namespace {
-// The runtime switch's value, read at every bind
 std::atomic<bool> upgrades = true;
 std::atomic<uint32_t> mirrors = 0;
 std::atomic<int64_t> bytes = 0;
@@ -44,28 +44,6 @@ constexpr std::array SETTINGS = {
 std::mutex infos_mutex;
 std::unordered_map<const void*, Info> infos;
 #endif
-
-uint32_t GetBitsPerTexel(DXGI_FORMAT format)
-{
-   switch (format)
-   {
-   case DXGI_FORMAT_R32G32B32A32_TYPELESS:
-   case DXGI_FORMAT_R32G32B32A32_FLOAT:
-   case DXGI_FORMAT_R32G32B32A32_UINT:
-   case DXGI_FORMAT_R32G32B32A32_SINT: return 128;
-   case DXGI_FORMAT_R16G16B16A16_TYPELESS:
-   case DXGI_FORMAT_R16G16B16A16_FLOAT:
-   case DXGI_FORMAT_R16G16B16A16_UNORM:
-   case DXGI_FORMAT_R16G16B16A16_UINT:
-   case DXGI_FORMAT_R16G16B16A16_SNORM:
-   case DXGI_FORMAT_R16G16B16A16_SINT:
-   case DXGI_FORMAT_R32G32_TYPELESS:
-   case DXGI_FORMAT_R32G32_FLOAT:
-   case DXGI_FORMAT_R32G8X24_TYPELESS:
-   case DXGI_FORMAT_D32_FLOAT_S8X24_UINT: return 64;
-   default: return 32;
-   }
-}
 } // namespace
 
 bool IsSupported()
@@ -191,7 +169,7 @@ void LogCreationFailure(std::string_view what, HRESULT result)
 
 uint64_t EstimateBytes(const Upgrade::TextureInfo& info)
 {
-   const uint64_t texel_bytes = GetBitsPerTexel(info.format) / 8;
+   const uint64_t bits = Utils::Format::DXGI::GetBitsPerPixel(info.format);
    uint64_t total = 0;
    const bool volume = info.dimension == Upgrade::Dimension::Texture3D;
    for (uint32_t level = 0; level < std::max(info.levels, 1u); level++)
@@ -199,7 +177,7 @@ uint64_t EstimateBytes(const Upgrade::TextureInfo& info)
       const uint64_t width = std::max(info.width >> level, 1u);
       const uint64_t height = std::max(info.height >> level, 1u);
       const uint64_t depth = volume ? std::max(info.depth_or_layers >> level, 1u) : info.depth_or_layers;
-      total += width * height * depth * texel_bytes;
+      total += width * height * depth * bits / 8;
    }
    return total * std::max(info.samples, 1u);
 }

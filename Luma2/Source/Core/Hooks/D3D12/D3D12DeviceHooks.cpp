@@ -175,7 +175,6 @@ D3D12_DESCRIPTOR_HEAP_DESC* STDMETHODCALLTYPE GetDescriptorHeapDesc(ID3D12Descri
 using Resources::Descriptors::D3D12::Descriptor;
 using Resources::Descriptors::D3D12::Kind;
 
-// Views and samplers, with what they describe
 void ReportView(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination, Kind kind, ID3D12Resource* resource, const void* desc, size_t desc_size, const void* caller)
 {
    if (!Detours::IsGameCall(caller))
@@ -350,14 +349,20 @@ HRESULT STDMETHODCALLTYPE MapResource(ID3D12Resource* resource, UINT subresource
 {
    const HRESULT result = original<&MapResource>(resource, subresource, read_range, data);
    if (SUCCEEDED(result) && Detours::IsGameCall(_ReturnAddress()) && !ThirdPartyModules::IsMiddleware(_ReturnAddress()))
+   {
       Resources::Pool::D3D12::OnMap(resource, subresource);
+      Detours::Report(&Handlers::PostMapResource, resource, subresource, read_range, data ? *data : nullptr);
+   }
    return result;
 }
 
 void STDMETHODCALLTYPE UnmapResource(ID3D12Resource* resource, UINT subresource, const D3D12_RANGE* written_range)
 {
    if (Detours::IsGameCall(_ReturnAddress()) && !ThirdPartyModules::IsMiddleware(_ReturnAddress()))
+   {
+      Detours::Report(&Handlers::PreUnmapResource, resource, subresource, written_range);
       Resources::Pool::D3D12::OnUnmap(resource, subresource);
+   }
    original<&UnmapResource>(resource, subresource, written_range);
 }
 

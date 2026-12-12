@@ -40,28 +40,21 @@ struct Counts
    uint64_t warnings = 0;
 };
 
-// The debug layer and GPU validation settings (Development builds)
 void Register();
 // Whether the debug layer / GPU validation is requested for new devices (build prop or setting)
 bool WantsDebugLayer();
 bool WantsGpuValidation();
-// Whether the debug layer, and its GPU-based validation, are active for this run's devices
+// D3D12's Device Removed Extended Data, for new devices (Development setting)
+bool WantsDred();
 bool IsDebugLayerOn();
 bool IsGpuValidationOn();
 
-struct ActiveLayers
-{
-   bool debug_layer = false;
-   bool gpu_validation = false;
-};
-
 // Records what this run actually activated on device creation
-void SetActiveLayers(ActiveLayers layers);
+void SetActiveLayers(bool debug_layer, bool gpu_validation);
 
 // Each message id is logged a few times, then only counted
 void Report(Api api, Severity severity, int32_t id, std::string_view text);
 Counts GetCounts();
-// Forgets the counts (tests)
 void Reset();
 
 // Reports what an ID3D11InfoQueue or ID3D12InfoQueue stored since `next`, clearing it before it fills and drops messages

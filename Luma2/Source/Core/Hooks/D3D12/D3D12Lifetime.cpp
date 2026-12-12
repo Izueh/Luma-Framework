@@ -74,9 +74,7 @@ IUnknown* Reference(ID3D12GraphicsCommandList* command_list, RetainedObject& ret
    IUnknown* current = retained.current.load(std::memory_order_acquire);
    if (!current)
       return nullptr;
-   ListReferences* references = GetState<ListReferences>(command_list);
-   if (!references)
-      references = SetState<ListReferences>(command_list);
+   ListReferences* references = GetOrCreateState<ListReferences>(command_list, [] { return new ListReferences(); });
    if (!references)
       return nullptr;
    // The list holds a reference to it, so it's alive and it's this object, even if it was replaced since
@@ -121,7 +119,7 @@ void MoveReferencesToQueue(ID3D12CommandQueue* queue, UINT count, ID3D12CommandL
    {
       if (executed.empty())
          return;
-      queue_references = SetState<QueueReferences>(queue);
+      queue_references = GetOrCreateState<QueueReferences>(queue, [] { return new QueueReferences(); });
       if (!queue_references)
          return;
    }

@@ -1,4 +1,4 @@
-#include "UI/Panels/PatchesPanel.hpp"
+#include "UI/Panels/Panels.hpp"
 
 #if DEVELOPMENT
 #include <algorithm>
@@ -15,7 +15,7 @@
 #include "Shaders/ShaderPatching.hpp"
 #include "Shaders/ShaderStore.hpp"
 #include "System/Paths.hpp"
-#include "UI/Widgets.hpp"
+#include "UI/UI.hpp"
 
 namespace Luma {
 namespace UI {
@@ -36,7 +36,7 @@ void DrawToolbar(const Shaders::Patching::Status& status)
    }
    ImGui::SameLine();
    if (Widgets::Button(status.loaded ? "Unload" : "Load", Widgets::ButtonKind::Secondary,
-          status.loaded ? "The game's shaders where they were patched" : "Patches every shader the game created again"))
+          status.loaded ? "Runs the game's shaders unpatched; the recipes are kept for Load" : "Patches every shader the game created again"))
       Shaders::Patching::SetLoaded(!status.loaded);
    ImGui::SameLine();
    Widgets::Text(std::format("{} patched, {} unchanged, {} failed{}", status.patched, status.unmatched, status.failed, status.running ? ", patching" : ""),
@@ -57,7 +57,6 @@ void DrawRecipe(const Shaders::Patching::RecipeInfo& recipe)
       Widgets::TextDim("No `meta: name` in the recipe: shown in Development builds only");
    if (!recipe.error.empty())
       Widgets::Code(recipe.error);
-   // Its switch and environment values, as in the settings view
    if (const Settings::Setting* setting = Settings::Find(recipe.key))
       Widgets::SettingRow(*setting);
    for (const Shaders::Patching::EnvValue& env : recipe.env)

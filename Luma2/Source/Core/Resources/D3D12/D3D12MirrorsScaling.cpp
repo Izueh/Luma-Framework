@@ -650,5 +650,13 @@ void FinishDrawOrDispatch(ID3D12GraphicsCommandList* command_list, bool is_dispa
    }
 }
 } // namespace Mirrors
+
+std::optional<D3D12_VIEWPORT> Scaling::GetViewport(ID3D12GraphicsCommandList* command_list, UINT index)
+{
+   const std::optional<Mirrors::D3D12::ListScalingSnapshot> snapshot = Mirrors::D3D12::GetListScalingSnapshot(command_list);
+   if (!snapshot || index >= snapshot->game_viewport_count)
+      return std::nullopt;
+   return snapshot->game_viewports[index];
+}
 } // namespace Resources
 } // namespace Luma

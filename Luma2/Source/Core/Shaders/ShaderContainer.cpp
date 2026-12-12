@@ -35,7 +35,6 @@ enum class Layout
 
 std::vector<Element> ReadElements(std::span<const uint8_t> chunk, Layout layout)
 {
-   // The element count and where the elements start; names are offsets from the chunk's start too
    const uint32_t count = Read32(chunk, 0);
    const size_t start = Read32(chunk, 4);
    const size_t size = layout == Layout::Base ? 24 : layout == Layout::Stream ? 28
@@ -136,7 +135,6 @@ void UpdateMd5(Md5State& md5, const uint8_t* data, size_t size)
 
 std::array<uint32_t, 4> GetChecksum(std::span<const uint8_t> container)
 {
-   // After "DXBC" and the checksum itself
    constexpr size_t START = 20;
    const uint8_t* bytes = container.data() + START;
    const size_t size = container.size() - START;
@@ -231,6 +229,8 @@ std::optional<Binding> ReadDeclaration(std::span<const uint32_t> instruction, Bi
    Binding binding = {.type = type};
    if (dimensions == 3)
    {
+      if (indices[2] != UINT32_MAX && indices[2] < indices[1])
+         return std::nullopt;
       binding.base = indices[1];
       binding.count = indices[2] == UINT32_MAX ? UINT32_MAX : indices[2] - indices[1] + 1;
       if (type == BindingType::ConstantBuffer && position + 1 < instruction.size())
@@ -309,6 +309,8 @@ bool ReadValidationBindings(std::span<const uint8_t> chunk, std::vector<Binding>
       binding.space = Read32(chunk, offset + 4);
       binding.base = Read32(chunk, offset + 8);
       const uint32_t last = Read32(chunk, offset + 12);
+      if (last != UINT32_MAX && last < binding.base)
+         continue;
       binding.count = last == UINT32_MAX ? UINT32_MAX : last - binding.base + 1;
       bindings.push_back(binding);
    }

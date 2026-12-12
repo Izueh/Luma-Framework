@@ -1,27 +1,34 @@
 #pragma once
 
+#include <cstdint>
+
 #include <d3d11.h>
 #include <wrl/client.h>
 
 #include "Display/DisplayComposition.hpp"
 #include "Display/DXGI/DXGISwapchain.hpp"
 
-// The swapchain's D3D11 part: the game's back buffer, and composition on the immediate context. Inside Luma's scope.
 namespace Luma {
 namespace Display {
 namespace Swapchain {
 namespace D3D11 {
-// What composition keeps between presents: the view it reads, and the texture it reads through when the source can't be read
-// directly (in place, or a multisampled buffer)
+// What composition keeps between presents: the view of the game's buffer it reads, and the allocator's keys of the texture it reads
+// through when the source can't be read directly (in place, or a multisampled buffer) and of frame generation's composed hudless image.
+// Its textures are released with it.
 struct Composition
 {
-   Microsoft::WRL::ComPtr<ID3D11Texture2D> copy;
+   Composition() = default;
+   Composition(const Composition&) = delete;
+   Composition& operator=(const Composition&) = delete;
+   ~Composition();
+
    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
    Microsoft::WRL::ComPtr<ID3D11Resource> viewed;
-   // Frame generation's hudless image composed (ComposeHudless), and the view of the "fg_hudless" it's composed from
-   Microsoft::WRL::ComPtr<ID3D11Texture2D> hudless;
    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> hudless_view;
    Microsoft::WRL::ComPtr<ID3D11Resource> hudless_viewed;
+   ID3D11Device* device = nullptr; // Borrowed; the swapchain keeps it alive
+   uint64_t copy_key = 0;
+   uint64_t hudless_key = 0;
 };
 
 // The game's back buffer (D3D11 swapchains have one the game writes, whatever their count), with a mirror when the upgrade rules match it

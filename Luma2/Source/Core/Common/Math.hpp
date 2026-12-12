@@ -57,6 +57,8 @@ struct float4
 
    friend constexpr bool operator==(const float4&, const float4&) = default;
 };
+
+uint2 FindClosestIntegerResolutionForAspectRatio(double width, double height, double aspect_ratio);
 } // namespace Math
 
 using Math::uint2;

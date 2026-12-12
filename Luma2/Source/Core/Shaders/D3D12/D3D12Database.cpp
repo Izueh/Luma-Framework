@@ -45,7 +45,6 @@ void ForEachPipelineShader(const Pipeline& pipeline, Callback callback)
    }
 }
 
-// In the private data of each of the game's pipelines
 struct PipelineState
 {
    Pipeline pipeline;
@@ -239,7 +238,6 @@ bool ReadLayout(std::span<const uint8_t> blob, RootLayout& layout)
 constexpr uint64_t FNV_OFFSET = 0xCBF29CE484222325ull;
 constexpr uint64_t FNV_PRIME = 0x100000001B3ull;
 
-// Helpers filling a DescCopy: pointed-to data moved into its storage so the desc stays valid after creation
 template <typename T>
 T& DescAt(DescCopy& copy, size_t offset)
 {
@@ -333,7 +331,6 @@ void HashString(uint64_t& hash, const char* text)
    text ? HashBytes(hash, text, std::strlen(text) + 1) : HashValue(hash, uint8_t(0));
 }
 
-// A struct of 32 bit members only, which has no padding
 template <typename T>
 void HashPacked(uint64_t& hash, const T& value)
 {
@@ -519,7 +516,8 @@ void CopyBytes(DescCopy& copy, const Desc& desc)
 }
 } // namespace
 
-// Pipeline description, deep copy and graphics state
+// ---- Pipeline description, deep copy and graphics state ----
+
 std::optional<SubobjectLayout> GetSubobjectLayout(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type)
 {
    switch (type)
@@ -691,7 +689,6 @@ PipelineDesc DescribePipeline(const D3D12_PIPELINE_STATE_STREAM_DESC& desc)
 std::optional<GraphicsState> GetGraphicsState(const DescCopy& desc)
 {
    GraphicsState state;
-   // d3dx12's defaults, which a stream without the subobject gets
    for (D3D12_RENDER_TARGET_BLEND_DESC& target : state.blend.RenderTarget)
       target = {FALSE, FALSE, D3D12_BLEND_ONE, D3D12_BLEND_ZERO, D3D12_BLEND_OP_ADD, D3D12_BLEND_ONE, D3D12_BLEND_ZERO, D3D12_BLEND_OP_ADD, D3D12_LOGIC_OP_NOOP,
          D3D12_COLOR_WRITE_ENABLE_ALL};
@@ -798,26 +795,33 @@ bool TargetFormats::Any() const
    return depth != DXGI_FORMAT_UNKNOWN || std::ranges::any_of(render_targets, [](DXGI_FORMAT format) { return format != DXGI_FORMAT_UNKNOWN; });
 }
 
-// Root signature and pipeline tracking
+// ---- Root signature and pipeline tracking ----
+
 const RootLayout* TrackRootSignature(std::span<const uint8_t> blob, ID3D12RootSignature* root_signature, uint32_t luma_parameter, bool luma_table,
    bool luma_samplers)
 {
    // The driver returns the same object for the same blob
    if (const RootLayout* existing = FindRootLayout(root_signature))
       return existing;
-   auto* layout = Hooks::Lifetime::SetState<RootLayout>(root_signature);
-   if (!layout)
-      return nullptr;
-   layout->blob.assign(blob.begin(), blob.end());
-   layout->luma_parameter = luma_parameter;
-   layout->luma_table = luma_parameter != UINT32_MAX && luma_table;
-   if (!ReadLayout(blob, *layout))
+   // Filled before it's attached: another thread tracking the same object meanwhile sees a whole layout or none
+   auto filled = std::make_unique<RootLayout>();
+   filled->blob.assign(blob.begin(), blob.end());
+   filled->luma_parameter = luma_parameter;
+   filled->luma_table = luma_parameter != UINT32_MAX && luma_table;
+   if (!ReadLayout(blob, *filled))
    {
       Log::Warning("D3D12: root signature {} ({} bytes) couldn't be read", static_cast<void*>(root_signature), blob.size());
       return nullptr;
    }
    if (luma_parameter != UINT32_MAX && luma_samplers)
-      layout->static_sampler_descs.append_range(RootSignatures::D3D12::GetStaticSamplers());
+      filled->static_sampler_descs.append_range(RootSignatures::D3D12::GetStaticSamplers());
+   bool created = false;
+   RootLayout* layout = Hooks::Lifetime::GetOrCreateState<RootLayout>(root_signature, [&] {
+      created = true;
+      return filled.release();
+   });
+   if (!layout || !created)
+      return layout;
    if (luma_parameter != UINT32_MAX)
    {
       extended_signatures++;
@@ -852,7 +856,6 @@ const Pipeline* TrackPipeline(ID3D12Device* device, const PipelineDesc& desc, st
       if (!desc.stages[i].empty())
          tracked.shaders[i] = &Track(store.get(), ShaderStage(i), desc.stages[i]);
    }
-   // Deterministic 64-bit PSO hash: fixed-function state (content_hash) + all stage shader hashes (and root layout blob if desc wasn't copied)
    uint64_t hash = 0xCBF29CE484222325ull;
    const auto mix = [&](uint64_t value) {
       hash ^= value;
@@ -900,7 +903,8 @@ void TrackStateObject(ID3D12Device* device, const D3D12_STATE_OBJECT_DESC* desc,
    Hooks::Lifetime::SetState<StateObjectState>(state_object, std::move(libraries));
 }
 
-// Stats
+// ---- Stats ----
+
 Stats GetStats()
 {
    Stats stats = {live_pipelines.load(), live_mesh_pipelines.load(), live_state_objects.load(), extended_signatures.load(), game_signatures.load(),

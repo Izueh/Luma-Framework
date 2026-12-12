@@ -4,7 +4,7 @@
 
 #include <d3d12.h>
 
-#include "Effects/FrameGeneration/FrameGeneration.hpp"
+#include "Effects/FrameGeneration/FrameGenerationModule.hpp"
 
 namespace Luma {
 namespace Effects {

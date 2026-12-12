@@ -3,7 +3,7 @@
 #include <d3d12.h>
 #include <wrl/client.h>
 
-#include "Effects/SuperResolution/SuperResolution.hpp"
+#include "Effects/SuperResolution/SuperResolutionModule.hpp"
 #include "Hooks/D3D12/D3D12Lifetime.hpp"
 
 struct NVSDK_NGX_Handle;
@@ -23,6 +23,7 @@ struct State
    NVSDK_NGX_Parameter* runtime_params = nullptr;
    NVSDK_NGX_Handle* feature = nullptr;
    Hooks::Lifetime::D3D12::RetainedObject feature_lifetime;
+   uint32_t logged_errors = 0;
 };
 
 bool Init(State& state, ID3D12Device* device);

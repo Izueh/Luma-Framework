@@ -14,7 +14,6 @@ namespace Luma {
 namespace Resources {
 namespace Textures {
 namespace {
-// Written in Init, read without a lock after
 Options options;
 
 bool IsDds(const std::filesystem::path& path)
@@ -56,7 +55,11 @@ void Register()
                Log::Info("Resources: {} is overridden by the game's", Utils::Strings::ToUtf8(it->path()));
             continue;
          }
-         const std::string relative = Utils::Strings::ToUtf8(std::filesystem::path(std::filesystem::relative(it->path(), root, error).generic_wstring()));
+         std::error_code relative_error;
+         const std::filesystem::path relative_path = std::filesystem::relative(it->path(), root, relative_error);
+         if (relative_error)
+            continue;
+         const std::string relative = Utils::Strings::ToUtf8(std::filesystem::path(relative_path.generic_wstring()));
          if (Database::Register({.name_hash = name_hash, .name = name, .kind = Database::Kind::Texture, .file = relative}))
             count++;
       }

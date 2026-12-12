@@ -8,16 +8,17 @@
 #include "Settings/SettingsRegistry.hpp"
 
 namespace Luma {
+struct DeviceData;
+
 namespace UI {
 enum class SettingsTab : uint8_t
 {
    Settings, // Upscaling, Frame Generation, Display, Resolution, Game categories, and non-dev Recipes
    Framework, // Development: "Framework" tab; Test/Release: "Advanced Settings" tab (Swapchain, ReShade, Shader Defines, etc.)
    Overlay, // Overlay appearance, keybind, and layout reset
-   Development, // Development builds: dev-only settings and game development panel
+   Development, // Development settings and the game's on_draw_development event
 };
 
-// A section of a settings tab
 struct SettingsSection
 {
    enum class Role : uint8_t
@@ -34,13 +35,11 @@ struct SettingsSection
    bool default_open = true;
 };
 
-// The sections shown on `tab`, in registration order. Empty sections are left out.
+// Registration order, excluding empty sections.
 std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab = SettingsTab::Settings);
 
-// Requests default window position and size on the next frame (used by UI::ResetLayout)
 void RequestResetWindowLayout();
 
-// The overlay's window: pinned header, tabs, scrolling content, pinned footer (links + status bar)
-void DrawWindow(Api api);
+void DrawWindow(Api api, DeviceData* device_data);
 } // namespace UI
 } // namespace Luma

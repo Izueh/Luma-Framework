@@ -83,7 +83,6 @@ void LoadFormats()
 
 int64_t Now();
 
-// Worker thread
 void WriteAtomically(const std::filesystem::path& path, std::span<const char> bytes)
 {
    std::error_code error;
@@ -93,13 +92,18 @@ void WriteAtomically(const std::filesystem::path& path, std::span<const char> by
    {
       std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
       file.write(bytes.data(), std::streamsize(bytes.size()));
+      if (!file)
+      {
+         Log::Error("D3D12: {} couldn't be written", path.filename().string());
+         return;
+      }
    }
    std::filesystem::rename(temporary, path, error);
    if (error)
       Log::Error("D3D12: {} couldn't be written ({})", path.filename().string(), error.message());
 }
 
-// Under the unique lock
+// Caller holds library.mutex exclusively.
 void Open(ID3D12Device* device)
 {
    library.opened = true;

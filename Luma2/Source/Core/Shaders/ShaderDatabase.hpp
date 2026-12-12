@@ -14,11 +14,9 @@
 #include "Common/ShaderStage.hpp"
 #include "Shaders/ShaderContainer.hpp"
 #include "Shaders/ShaderCompiler.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "Shaders/ShaderVariants.hpp"
 
-// Every shader the game creates, by hash (CRC32 of its bytecode). A shader is never forgotten, so pointers to it stay
-// valid; each API attaches its objects' state to them, destroyed with the object.
 namespace Luma {
 namespace Shaders {
 namespace Database {
@@ -50,9 +48,8 @@ struct Shader
    Container::Bindings bindings;
 #endif
    uint32_t size = 0;
-   std::string_view name; // Game::Shaders::SetDebugName
-   bool draw_callback = false; // Game::OnDraw named it
-   // The game's objects with this bytecode now
+   std::string_view name; // SetDebugName
+   bool draw_callback = false; // A game's on_shader_draw named it
    std::atomic<uint32_t> objects = 0;
    // Kept for dumping (Development and Test builds) and patching (Shaders::Patching, which patches again after a change)
    Bytecode bytecode;
@@ -67,28 +64,26 @@ struct Shader
 
 // The dump setting (Development and Test builds)
 void Register();
-// Init only: names game shaders in the dev tools (Game::Shaders::SetDebugName). The span and string must outlive Luma.
-void Name(std::string_view name, std::span<const uint32_t> hashes);
-// Empty for a shader the game didn't name
+// Empty when the game did not name this shader.
 std::string_view GetName(uint32_t hash);
 // Any thread: the trace's name for a shader, kept for the session. An empty one clears it.
 void SetCustomName(uint32_t hash, std::string name);
 // Any thread: the custom name if set, else the game's (GetName)
 std::string GetDisplayName(uint32_t hash);
-// Any thread: the shader of a hash, null if the game never created it
+// Any thread; null if unseen. Shader records are retained for process lifetime.
 Shader* Find(uint32_t hash);
 // Any thread: adds `shader` unless another thread added its hash first, and returns the one kept
 Shader& Add(std::unique_ptr<Shader> shader);
 // Any thread: the shader of `bytecode`, added (and reflected in Development) the first time its hash is seen, and patched for the
 // device of `store` the first time it creates it. Each API attaches its objects to it.
 Shader& Track(Store* store, ShaderStage stage, std::span<const uint8_t> bytecode);
-// Any thread
+// Any thread.
 std::vector<const Shader*> GetShaders();
 
 #if DEVELOPMENT || TEST
-// Presenting thread: dumps the shaders created since the last present to Luma/Dump, once each, on the job queue
+// Presenting thread: dumps the shaders created since the last present to Luma/Shaders/Dump, once each, on the job queue
 void QueueDumps();
-// Writes "0x<hash>.<target>.cso" to Luma/Dump now, and returns its path. Empty if it couldn't.
+// Writes "0x<hash>.<target>.cso" to Luma/Shaders/Dump now, and returns its path. Empty if it couldn't.
 std::filesystem::path Dump(const Shader& shader);
 #endif
 } // namespace Database

@@ -136,7 +136,8 @@ bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D11Device
    if (NVSDK_NGX_FAILED(result) || !feature)
    {
       NVSDK_NGX_D3D11_DestroyParameters(runtime_params);
-      Log::Error("SR: D3D11 DLSS create feature failed (0x{:08X})", uint32_t(result));
+      if (state.logged_errors++ < 10)
+         Log::Error("SR: D3D11 DLSS create feature failed (0x{:08X})", uint32_t(result));
       return false;
    }
    state.feature = feature;

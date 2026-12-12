@@ -18,7 +18,7 @@
 
 #include "Game/GameRegistry.hpp"
 #include "Resources/ResourceBindings.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Shaders/ShaderCache.hpp"
 #include "Shaders/ShaderCompiler.hpp"
 #include "Settings/SettingsRegistry.hpp"
@@ -26,7 +26,7 @@
 #include "Shaders/ShaderPatching.hpp"
 #include "Shaders/ShaderSignatures.hpp"
 #include "Shaders/ShaderStore.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "System/JobQueue.hpp"
 #include "System/Paths.hpp"
 #include "Utils/Debug.hpp"
@@ -75,7 +75,7 @@ const std::array SETTINGS = {
    Settings::Setting{
       .key = Settings::Core::DUMP_SHADERS.key,
       .label = "Dump Shaders",
-      .tooltip = "Writes every shader the game creates to Luma/Dump, once (\"0x<hash>.<target>.cso\")",
+      .tooltip = "Writes every shader the game creates to Luma/Shaders/Dump, once (\"0x<hash>.<target>.cso\")",
       .category = "Development",
       .visibility = Settings::Visibility::Development,
       .default_value = true,
@@ -85,9 +85,7 @@ const std::array SETTINGS = {
 
 // Lock order: never held with another lock
 std::mutex dump_mutex;
-// Created since the last present
 std::vector<const Shader*> created;
-// Presenting thread
 std::unordered_set<uint32_t> dumped;
 bool dumped_scanned = false;
 bool dumping = false;
@@ -95,13 +93,16 @@ bool dumping = false;
 // A hash isn't dumped again across boots: what's in the folder is done
 void ScanDumped()
 {
-   std::error_code error;
-   for (std::filesystem::directory_iterator it(System::Paths::GetDump(), error), end; !error && it != end; it.increment(error))
+   for (const auto& directory : {System::Paths::GetShaderDump(), System::Paths::GetDump()})
    {
-      const std::wstring name = it->path().filename().wstring();
-      uint32_t hash = 0;
-      if (it->path().extension() == L".cso" && name.starts_with(L"0x") && swscanf_s(name.c_str() + 2, L"%8x", &hash) == 1)
-         dumped.insert(hash);
+      std::error_code error;
+      for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end; it.increment(error))
+      {
+         const std::wstring name = it->path().filename().wstring();
+         uint32_t hash = 0;
+         if (it->path().extension() == L".cso" && name.starts_with(L"0x") && swscanf_s(name.c_str() + 2, L"%8x", &hash) == 1)
+            dumped.insert(hash);
+      }
    }
 }
 #endif
@@ -351,7 +352,7 @@ void Register()
 #endif
 }
 
-void Name(std::string_view name, std::span<const uint32_t> hashes)
+void SetDebugName(std::string_view name, std::span<const uint32_t> hashes)
 {
    names.push_back({name, hashes});
 }
@@ -520,7 +521,7 @@ void QueueDumps()
 
 std::filesystem::path Dump(const Shader& shader)
 {
-   const std::filesystem::path directory = System::Paths::GetDump();
+   const std::filesystem::path directory = System::Paths::GetShaderDump();
    std::error_code error;
    std::filesystem::create_directories(directory, error);
    const std::filesystem::path path = directory / std::format(L"0x{:08X}{}{}.cso", shader.hash, shader.target.empty() ? L"" : L".", std::wstring(shader.target.begin(), shader.target.end()));

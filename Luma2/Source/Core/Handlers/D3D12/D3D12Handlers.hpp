@@ -8,22 +8,26 @@
 
 #include <d3d12.h>
 
-#include "Game/GameEvents.hpp"
+#include "Game/Game.hpp"
 #include "Resources/D3D12/D3D12Descriptors.hpp"
 #include "Resources/D3D12/D3D12Mirrors.hpp"
 
 namespace Luma {
 namespace Handlers {
-// Device and queue lifecycle
+
+// ---- Device and queue lifecycle ----
+
 // Enables the debug layer for the device about to be created, when this build asks for it
 void PreCreateDevice();
 void PostCreateDevice(ID3D12Device* device);
 // The game released its last reference. The device is still valid.
 void OnDeviceDestroyed(ID3D12Device* device);
-// Every submission, Luma's own included
+// Every submission, Luma's own included; `caller` is its return address.
+void PreExecuteCommandLists(UINT count, ID3D12CommandList* const* command_lists, const void* caller);
 void PostExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* command_lists);
 
-// Pipelines and root signatures
+// ---- Pipelines and root signatures ----
+
 // Pipelines created on the device or loaded from the game's pipeline library: rewrites an embedded root signature to its extended one,
 // invokes `call_original`, and tracks/attaches variants on the created pipeline.
 HRESULT CreateGraphicsPipelineState(ID3D12Device* device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc, bool from_library, void** pipeline,
@@ -40,7 +44,8 @@ HRESULT CreateRootSignatureFromSubobjectInLibrary(std::span<const uint8_t> libra
    const std::function<HRESULT(std::span<const uint8_t>)>& create_from_blob, const std::function<HRESULT()>& call_original);
 void PostCreateStateObject(ID3D12Device* device, const D3D12_STATE_OBJECT_DESC* desc, void* state_object);
 
-// Descriptor heaps and views
+// ---- Descriptor heaps and views ----
+
 // Extends shader-visible heaps with Luma's tail (retrying smaller sizes before falling back to the game's desc) and tracks the heap.
 HRESULT CreateDescriptorHeap(ID3D12Device* device, const D3D12_DESCRIPTOR_HEAP_DESC& game_desc, void** heap,
    const std::function<HRESULT(const D3D12_DESCRIPTOR_HEAP_DESC&)>& call_original);
@@ -55,11 +60,12 @@ void PostCreateView(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destinatio
 void PostCopyDescriptors(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination, D3D12_CPU_DESCRIPTOR_HANDLE source, UINT count,
    D3D12_DESCRIPTOR_HEAP_TYPE type);
 
-// Resources and GetDesc
+// ---- Resources and GetDesc ----
+
 // Before a committed or placed resource's creation: true when its desc (and clear value's format) were upgraded in place
 bool PreCreateCommittedResource(ID3D12Device* device, D3D12_RESOURCE_DESC& desc, D3D12_CLEAR_VALUE* clear, const D3D12_HEAP_PROPERTIES* heap, D3D12_HEAP_FLAGS flags);
 bool PreCreatePlacedResource(ID3D12Device* device, D3D12_RESOURCE_DESC& desc, D3D12_CLEAR_VALUE* clear, ID3D12Heap* heap, UINT64 offset);
-// GetResourceAllocationInfo, per desc: true when it was upgraded in place
+// True when desc was upgraded in place.
 bool PreGetResourceAllocationInfo(ID3D12Device* device, D3D12_RESOURCE_DESC& desc);
 // Committed, placed and reserved resources: `state` is the initial one, none for a creation with an enhanced barrier layout. A null
 // `resource`: an upgraded creation failed, the game's is made next.
@@ -68,21 +74,30 @@ void PostCreateResource(ID3D12Device* device, ID3D12Resource* resource, std::opt
 void PostGetDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC& desc);
 void PostGetDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC1& desc);
 
-// Command list lifecycle and pipeline binds (a pipeline argument can be replaced by its variant)
+// ---- Command list lifecycle and pipeline binds ----
+
+// A pipeline argument can be replaced by its variant.
 void PreReset(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState*& pipeline);
 void PreClearState(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState*& pipeline);
 void PreSetPipelineState(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState*& pipeline);
-// SetPipelineState1
 void PreSetStateObject(ID3D12GraphicsCommandList* command_list);
 void PreSetRootSignature(ID3D12GraphicsCommandList* command_list, bool compute, ID3D12RootSignature* root_signature);
 // The heaps Luma's table is read from
 void PreSetDescriptorHeaps(ID3D12GraphicsCommandList* command_list, UINT count, ID3D12DescriptorHeap* const* heaps);
+enum class RootDescriptorKind : uint8_t
+{
+   ConstantBuffer,
+   ShaderResource,
+   UnorderedAccess,
+};
+
 // What trace reads a call's state from (Development builds hook them)
 void PreSetRootTable(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_DESCRIPTOR_HANDLE table);
-void PreSetRootDescriptor(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address);
+void PreSetRootDescriptor(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address, RootDescriptorKind kind);
 void PreSetRootConstants(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, UINT count, const void* values, UINT offset);
 
-// Render targets and rasterizer/OM state
+// ---- Render targets and rasterizer/OM state ----
+
 // The handles can be replaced (mirrors' render targets)
 void PreOMSetRenderTargets(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE*& render_targets, BOOL& single_range,
    const D3D12_CPU_DESCRIPTOR_HANDLE*& depth_stencil);
@@ -92,9 +107,14 @@ void PreSetTopology(ID3D12GraphicsCommandList* command_list, D3D12_PRIMITIVE_TOP
 void PreSetBlendFactor(ID3D12GraphicsCommandList* command_list, const FLOAT factor[4]);
 void PreSetStencilRef(ID3D12GraphicsCommandList* command_list, UINT stencil_ref);
 
-// Barriers, copies and clears (true skips the call; locations are copies of the game's, which can be edited)
+// ---- Barriers, copies and clears ----
+
+// True skips the call; locations are copies of the game's, which can be edited.
 // The barriers to issue: the game's, with the mirrors' appended
 std::span<const D3D12_RESOURCE_BARRIER> PreResourceBarrier(ID3D12GraphicsCommandList* command_list, std::span<const D3D12_RESOURCE_BARRIER> barriers);
+// The game's Map (after the original) and Unmap (before it)
+void PostMapResource(ID3D12Resource* resource, UINT subresource, const D3D12_RANGE* read_range, void* data);
+void PreUnmapResource(ID3D12Resource* resource, UINT subresource, const D3D12_RANGE* written_range);
 bool PreCopyResource(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& destination, ID3D12Resource*& source);
 bool PreCopyTextureRegion(ID3D12GraphicsCommandList* command_list, D3D12_TEXTURE_COPY_LOCATION& destination, UINT& x, UINT& y, UINT& z, D3D12_TEXTURE_COPY_LOCATION& source,
    const D3D12_BOX*& box);
@@ -116,7 +136,9 @@ struct ClearValues
 bool PreClearUnorderedAccessView(ID3D12GraphicsCommandList* command_list, D3D12_GPU_DESCRIPTOR_HANDLE& gpu, D3D12_CPU_DESCRIPTOR_HANDLE& cpu, ID3D12Resource*& resource,
    ClearValues values, UINT rect_count, const D3D12_RECT* rects);
 
-// Draws, dispatches and bundles (true when the game's call doesn't run)
+// ---- Draws, dispatches and bundles ----
+
+// True when the game's call doesn't run.
 bool PreDraw(ID3D12GraphicsCommandList* command_list, const Game::D3D12::DrawCall& draw);
 void PostDraw(ID3D12GraphicsCommandList* command_list);
 bool PreDispatch(ID3D12GraphicsCommandList* command_list, const Game::D3D12::DispatchCall& dispatch);
@@ -126,7 +148,9 @@ bool PreExecuteIndirect(ID3D12GraphicsCommandList* command_list, const Game::D3D
 void PostExecuteIndirect(ID3D12GraphicsCommandList* command_list);
 void PreExecuteBundle(ID3D12GraphicsCommandList* command_list, ID3D12GraphicsCommandList* bundle);
 
-// Present (presenting thread, at a D3D12 present)
+// ---- Present ----
+
+// Presenting thread, at a D3D12 present.
 void PresentD3D12(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain);
 } // namespace Handlers
 } // namespace Luma

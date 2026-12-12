@@ -1,4 +1,4 @@
-#include "Compatibility/D3D12/D3D12Middleware.hpp"
+#include "Compatibility/CompatibilityInternal.hpp"
 
 #include <d3d12.h>
 #include <wrl/client.h>
@@ -8,8 +8,7 @@
 #include "Resources/ResourceMirrors.hpp"
 
 namespace Luma {
-namespace Compat {
-namespace Middleware {
+namespace Compatibility {
 namespace D3D12 {
 void* FindMirrorResource(void* resource)
 {
@@ -30,6 +29,5 @@ void* TryFindMirrorFromUnknown(void* unknown)
    return Resources::Mirrors::FindMirror(resource.Get());
 }
 } // namespace D3D12
-} // namespace Middleware
-} // namespace Compat
+} // namespace Compatibility
 } // namespace Luma

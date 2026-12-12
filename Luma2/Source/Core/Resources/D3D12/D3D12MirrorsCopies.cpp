@@ -14,6 +14,7 @@
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
 #include "Resources/D3D12/D3D12HeapTail.hpp"
+#include "Resources/D3D12/D3D12ResourceAllocator.hpp"
 #include "Resources/D3D12/D3D12ResourceDatabase.hpp"
 #include "Resources/ResourceMirrors.hpp"
 #include "Resources/ResourceScaling.hpp"
@@ -54,6 +55,22 @@ D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource, UINT subresource, D3
    D3D12_RESOURCE_BARRIER barrier = {D3D12_RESOURCE_BARRIER_TYPE_TRANSITION};
    barrier.Transition = {resource, subresource, before, after};
    return barrier;
+}
+
+Allocator::D3D12::Transient AcquireTemporary2D(ID3D12GraphicsCommandList* command_list, DXGI_FORMAT format, uint32_t width, uint32_t height, D3D12_RESOURCE_FLAGS flags,
+   D3D12_RESOURCE_STATES state)
+{
+   const D3D12_RESOURCE_DESC desc = {
+      .Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+      .Width = width,
+      .Height = height,
+      .DepthOrArraySize = 1,
+      .MipLevels = 1,
+      .Format = format,
+      .SampleDesc = {1, 0},
+      .Flags = flags,
+   };
+   return Allocator::D3D12::AcquireTransient(command_list, desc, state);
 }
 
 bool ConvertingCopy(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source, const CopyRegion& region)
@@ -103,14 +120,13 @@ bool ConvertInto(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destin
       (destination_desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))
       return false;
    const uint32_t level = destination_subresource % std::max<UINT16>(destination_desc.MipLevels, 1);
-   ID3D12Resource* target = Draw::D3D12::CreateTemporary2D(command_list, destination_desc.Format, Upgrade::GetMipSize(uint32_t(destination_desc.Width), level),
+   Allocator::D3D12::Transient target = AcquireTemporary2D(command_list, destination_desc.Format, Upgrade::GetMipSize(uint32_t(destination_desc.Width), level),
       Upgrade::GetMipSize(destination_desc.Height, level), D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST);
-   if (!target || !ConvertingCopy(command_list, target, source, {.convertible = true, .source_subresource = source_subresource}))
+   if (!target || !ConvertingCopy(command_list, target.Get(), source, {.convertible = true, .source_subresource = source_subresource}))
       return false;
-   const D3D12_RESOURCE_BARRIER to_source = Transition(target, 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
-   command_list->ResourceBarrier(1, &to_source);
+   target.Transition(command_list, D3D12_RESOURCE_STATE_COPY_SOURCE);
    const D3D12_TEXTURE_COPY_LOCATION to = {.pResource = destination, .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = destination_subresource};
-   const D3D12_TEXTURE_COPY_LOCATION from = {.pResource = target, .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = 0};
+   const D3D12_TEXTURE_COPY_LOCATION from = {.pResource = target.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = 0};
    command_list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
    return true;
 }
@@ -223,21 +239,22 @@ bool SwapResolve(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& desti
    const DXGI_FORMAT resolve_format = GetResolveFormat(format, GetFormat(source), src_format);
    if (resolve_format == DXGI_FORMAT_UNKNOWN)
       return false;
-   ID3D12Resource* resolved = Draw::D3D12::CreateTemporary2D(command_list, resolve_format, UINT(std::max<UINT64>(src_desc.Width >> source_subresource, 1)),
+   Allocator::D3D12::Transient resolved = AcquireTemporary2D(command_list, resolve_format, UINT(std::max<UINT64>(src_desc.Width >> source_subresource, 1)),
       std::max<UINT>(src_desc.Height >> source_subresource, 1), D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_RESOLVE_DEST);
    if (!resolved)
       return false;
    {
       Hooks::Scope::Guard scope;
-      command_list->ResolveSubresource(resolved, 0, plan.source, source_subresource, resolve_format);
+      command_list->ResolveSubresource(resolved.Get(), 0, plan.source, source_subresource, resolve_format);
       const D3D12_RESOURCE_BARRIER to_copy[] = {
-         Transition(resolved, 0, D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE),
+         Transition(resolved.Get(), 0, D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE),
          Transition(plan.destination, destination_subresource, D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_RESOURCE_STATE_COPY_DEST),
       };
       command_list->ResourceBarrier(UINT(std::size(to_copy)), to_copy);
+      resolved.SetState(D3D12_RESOURCE_STATE_COPY_SOURCE);
    }
    const CopyRegion region = {.convertible = true, .destination_subresource = destination_subresource, .source_subresource = 0};
-   const bool ok = ConvertingCopy(command_list, plan.destination, resolved, region);
+   const bool ok = ConvertingCopy(command_list, plan.destination, resolved.Get(), region);
    {
       Hooks::Scope::Guard scope;
       const D3D12_RESOURCE_BARRIER back = Transition(plan.destination, destination_subresource, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RESOLVE_DEST);
@@ -349,7 +366,6 @@ bool CopyInPlace(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destin
       }
       else if (region.offset == std::array<UINT, 3>{})
       {
-         // Only a whole subresource, in the game's size
          const uint32_t level = region.source_subresource % std::max<UINT16>(source_desc.MipLevels, 1);
          const Upgrade::TextureInfo game = source_state ? source_state->original_info : Internal::Describe(source_desc, true);
          const bool whole = !region.box ||
@@ -397,28 +413,26 @@ bool CopyInPlaceFootprint(ID3D12GraphicsCommandList* command_list, const D3D12_T
          const uint32_t height = box ? box->bottom - box->top : footprint.Height;
          if (x == 0 && y == 0 && z == 0 && width == game_width && height == game_height)
          {
-            if (ID3D12Resource* temporary =
-                   Draw::D3D12::CreateTemporary2D(command_list, footprint.Format, game_width, game_height, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST))
+            if (Allocator::D3D12::Transient temporary =
+                   AcquireTemporary2D(command_list, footprint.Format, game_width, game_height, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST))
             {
                D3D12_TEXTURE_COPY_LOCATION into = temporary_location;
-               into.pResource = temporary;
+               into.pResource = temporary.Get();
                command_list->CopyTextureRegion(&into, 0, 0, 0, &source, box);
-               const D3D12_RESOURCE_BARRIER to_source = Transition(temporary, 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
-               command_list->ResourceBarrier(1, &to_source);
-               converted = ConvertInto(command_list, destination.pResource, destination.SubresourceIndex, temporary, 0);
+               temporary.Transition(command_list, D3D12_RESOURCE_STATE_COPY_SOURCE);
+               converted = ConvertInto(command_list, destination.pResource, destination.SubresourceIndex, temporary.Get(), 0);
             }
          }
       }
-      else if (ID3D12Resource* temporary = Draw::D3D12::CreateTemporary2D(command_list, footprint.Format, game_width, game_height, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+      else if (Allocator::D3D12::Transient temporary = AcquireTemporary2D(command_list, footprint.Format, game_width, game_height, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
                   D3D12_RESOURCE_STATE_COPY_DEST))
       {
          // The subresource converted and scaled into a texture of the game's format and size, which the game's copy reads (its box is in its size)
-         if (ConvertingCopy(command_list, temporary, source.pResource, {.convertible = true, .source_subresource = source.SubresourceIndex}))
+         if (ConvertingCopy(command_list, temporary.Get(), source.pResource, {.convertible = true, .source_subresource = source.SubresourceIndex}))
          {
-            const D3D12_RESOURCE_BARRIER to_source = Transition(temporary, 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
-            command_list->ResourceBarrier(1, &to_source);
+            temporary.Transition(command_list, D3D12_RESOURCE_STATE_COPY_SOURCE);
             D3D12_TEXTURE_COPY_LOCATION from = temporary_location;
-            from.pResource = temporary;
+            from.pResource = temporary.Get();
             command_list->CopyTextureRegion(&destination, x, y, z, &from, box);
             converted = true;
          }

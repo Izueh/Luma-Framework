@@ -9,10 +9,10 @@ namespace Shaders {
 namespace D3D11 {
 namespace {
 template <typename Shader, typename Method>
-ComPtr<ID3D11DeviceChild> Create(ID3D11Device* device, Method create, std::span<const uint8_t> bytecode)
+ComPtr<ID3D11DeviceChild> Create(ID3D11Device* device, Method create, std::span<const uint8_t> bytecode, ID3D11ClassLinkage* linkage)
 {
    ComPtr<Shader> shader;
-   if (FAILED((device->*create)(bytecode.data(), bytecode.size(), nullptr, &shader)))
+   if (FAILED((device->*create)(bytecode.data(), bytecode.size(), linkage, &shader)))
       return nullptr;
    return shader;
 }
@@ -21,17 +21,17 @@ ComPtr<ID3D11DeviceChild> Create(ID3D11Device* device, Method create, std::span<
 constexpr uint64_t RETIRED_PRESENTS = 2;
 } // namespace
 
-ComPtr<ID3D11DeviceChild> CreateShader(ID3D11Device* device, ShaderStage stage, std::span<const uint8_t> bytecode)
+ComPtr<ID3D11DeviceChild> CreateShader(ID3D11Device* device, ShaderStage stage, std::span<const uint8_t> bytecode, ID3D11ClassLinkage* linkage)
 {
    Hooks::Scope::Guard scope;
    switch (stage)
    {
-   case ShaderStage::Vertex: return Create<ID3D11VertexShader>(device, &ID3D11Device::CreateVertexShader, bytecode);
-   case ShaderStage::Hull: return Create<ID3D11HullShader>(device, &ID3D11Device::CreateHullShader, bytecode);
-   case ShaderStage::Domain: return Create<ID3D11DomainShader>(device, &ID3D11Device::CreateDomainShader, bytecode);
-   case ShaderStage::Geometry: return Create<ID3D11GeometryShader>(device, &ID3D11Device::CreateGeometryShader, bytecode);
-   case ShaderStage::Pixel: return Create<ID3D11PixelShader>(device, &ID3D11Device::CreatePixelShader, bytecode);
-   case ShaderStage::Compute: return Create<ID3D11ComputeShader>(device, &ID3D11Device::CreateComputeShader, bytecode);
+   case ShaderStage::Vertex: return Create<ID3D11VertexShader>(device, &ID3D11Device::CreateVertexShader, bytecode, linkage);
+   case ShaderStage::Hull: return Create<ID3D11HullShader>(device, &ID3D11Device::CreateHullShader, bytecode, linkage);
+   case ShaderStage::Domain: return Create<ID3D11DomainShader>(device, &ID3D11Device::CreateDomainShader, bytecode, linkage);
+   case ShaderStage::Geometry: return Create<ID3D11GeometryShader>(device, &ID3D11Device::CreateGeometryShader, bytecode, linkage);
+   case ShaderStage::Pixel: return Create<ID3D11PixelShader>(device, &ID3D11Device::CreatePixelShader, bytecode, linkage);
+   case ShaderStage::Compute: return Create<ID3D11ComputeShader>(device, &ID3D11Device::CreateComputeShader, bytecode, linkage);
    }
    return nullptr;
 }
@@ -50,7 +50,8 @@ void Bind(ID3D11DeviceContext* context, ShaderStage stage, ID3D11DeviceChild* sh
    }
 }
 
-bool Publish(ID3D11Device* device, ShaderStage stage, Published& published, std::shared_ptr<const CompiledShader> compiled, Retired& retired)
+bool Publish(ID3D11Device* device, ShaderStage stage, Published& published, std::shared_ptr<const CompiledShader> compiled, Retired& retired,
+   ID3D11ClassLinkage* linkage)
 {
    const bool same = published.compiled == compiled || (published.compiled && compiled && published.compiled->bytecode == compiled->bytecode);
    if (same)
@@ -59,7 +60,7 @@ bool Publish(ID3D11Device* device, ShaderStage stage, Published& published, std:
       return true;
    }
    // Refused bytecode is kept too, so it isn't tried again before it changes
-   ComPtr<ID3D11DeviceChild> object = compiled ? CreateShader(device, stage, compiled->bytecode) : nullptr;
+   ComPtr<ID3D11DeviceChild> object = compiled ? CreateShader(device, stage, compiled->bytecode, linkage) : nullptr;
    std::unique_ptr<Live> live = object ? std::make_unique<Live>(std::move(object), compiled) : nullptr;
    published.current.store(live.get(), std::memory_order_release);
    if (published.live)

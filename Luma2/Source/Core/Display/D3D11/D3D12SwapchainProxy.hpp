@@ -10,8 +10,6 @@
 namespace Luma {
 namespace Display {
 namespace D3D11 {
-// Presents a D3D11 game's composed back buffer through a real OS-visible D3D12 flip-model swapchain
-// backed by the shared D3D12Interop device/queue, enabling DX12-only Frame Generation (XeSS-FG, DLSS-G, FSR FG) on D3D11 games.
 namespace D3D12SwapchainProxy {
 // Frame generation's part (Effects stays above Display): creating the D3D12 swapchain in place of DXGI, and the work around its Present
 // An error (S_FALSE when FG isn't selected) lets DXGI create the swapchain.
@@ -27,17 +25,24 @@ void SetSwapchainCreateHook(SwapchainCreateHook hook);
 void SetPresentHooks(PrePresentHook pre_hook, PostPresentHook post_hook);
 void SetLifetimeHooks(SuspendHook suspend, ReleaseHook release);
 
-// If `window` is a hidden proxy window created by Luma, returns the real game HWND; otherwise returns `window`.
+// Resolves a hidden proxy window to its game window; otherwise returns window unchanged.
 HWND GetGameWindow(HWND window);
 
-// Creates a hidden offscreen window for the game's D3D11 swapchain when D3D12 proxying is requested; returns nullptr on failure.
 HWND CreateHiddenWindow(HWND game_window);
+// One Attach didn't take: the attached swapchain's goes with its state
+void DestroyHiddenWindow(HWND hidden_window);
 
-// Attaches a real OS-visible D3D12 swapchain on `game_window` to `game_swapchain`.
 bool Attach(IDXGISwapChain* game_swapchain, ID3D11Device* device, HWND game_window, HWND hidden_window, UINT width, UINT height, UINT buffer_count,
    DXGI_FORMAT format, DXGI_COLOR_SPACE_TYPE color_space, bool tearing);
 
+// The D3D12 swapchain goes (the provider stopped first): the game's window is free for another. The hidden one stays with the D3D11 swapchain.
 void Detach(IDXGISwapChain* game_swapchain);
+bool IsAttached();
+// Frame generation's provider changed: the D3D12 swapchain is created again on the game's window, by the selected provider. The game's
+// D3D11 swapchain stays. Whether frame generation took the new one.
+std::expected<bool, HRESULT> Recreate(IDXGISwapChain* game_swapchain);
+ID3D12CommandQueue* GetQueue(IDXGISwapChain* game_swapchain);
+IDXGISwapChain* GetFrameGenerationSwapchain(IDXGISwapChain* game_swapchain);
 bool IsProxied(IDXGISwapChain* game_swapchain);
 IDXGISwapChain3* GetD3D12Swapchain(IDXGISwapChain* game_swapchain);
 
@@ -45,7 +50,6 @@ bool Resize(IDXGISwapChain* game_swapchain, UINT buffer_count, UINT width, UINT 
 bool SetColorSpace(IDXGISwapChain* game_swapchain, DXGI_COLOR_SPACE_TYPE color_space);
 bool SetHdrMetadata(IDXGISwapChain* game_swapchain, DXGI_HDR_METADATA_TYPE type, UINT size, void* metadata);
 
-// Copies `composed_back_buffer` to the shared D3D11<->D3D12 texture, blits to the D3D12 swapchain back buffer, and presents it.
 bool Present(IDXGISwapChain* game_swapchain, ID3D11DeviceContext* context, ID3D11Resource* composed_back_buffer, UINT sync_interval, UINT flags);
 } // namespace D3D12SwapchainProxy
 } // namespace D3D11

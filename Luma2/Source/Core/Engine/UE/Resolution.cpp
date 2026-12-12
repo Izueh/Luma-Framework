@@ -12,7 +12,7 @@
 #include "Engine/UE/ConsoleManager.hpp"
 #include "Log/Log.hpp"
 #include "System/MonitorDisplay.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 
 namespace Luma {
@@ -21,7 +21,7 @@ namespace UE {
 namespace {
 constexpr std::array<std::string_view, 3> DYNAMIC_RES_MODE_LABELS = {"Game Default", "Force Off", "Force On"};
 
-// Lock order: never held with another lock
+// Lock order: state_mutex before Console's mutex / tracked_mutex.
 std::mutex state_mutex;
 std::optional<int32_t> original_operation_mode;
 bool overrode_operation_mode = false;
@@ -307,7 +307,7 @@ ResolutionResult ApplyResolutionControls()
       set(L"r.DynamicRes.MaxConsecutiveOverbudgetGPUFrameCount", result.tuning.max_consecutive_overbudget_frames);
       set(L"r.DynamicRes.ChangePercentageThreshold", result.tuning.change_percentage_threshold);
       set(L"r.DynamicRes.FrameWeightExponent", result.tuning.frame_weight_exponent);
-      // Smooth scale-up blend factor (cleanly ignored on engine versions where the cvar doesn't exist)
+      // Engine versions without this cvar ignore it.
       set(L"r.DynamicRes.IncreaseAmortizationBlendFactor", result.tuning.increase_amortization_blend_factor);
    }
 

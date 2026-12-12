@@ -1,4 +1,4 @@
-#include "UI/Widgets.hpp"
+#include "UI/OverlayWidgets.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -16,9 +16,10 @@
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
 
-#include "Notifications/Notifications.hpp"
+#include "Notifications/NotificationsModule.hpp"
 #include "Shaders/ShaderDefines.hpp"
-#include "Settings/Compatibility.hpp"
+#include "Settings/Settings.hpp"
+#include "Settings/SettingsRegistry.hpp"
 #include "UI/Icons.hpp"
 #include "UI/OverlayInput.hpp"
 #include "UI/Style.hpp"
@@ -30,10 +31,8 @@ namespace Widgets {
 namespace {
 
 ImGuiID capturing_key_id = 0;
-// The row being dragged or typed in, and its value meanwhile
 ImGuiID editing_id = 0;
 Settings::Value editing_value;
-// ListDetail's filters, by list
 std::unordered_map<ImGuiID, std::string> list_filters;
 
 struct FlexState
@@ -81,22 +80,22 @@ ImVec4 GetStageTint(ShaderStage stage)
 
 std::string_view GetStageName(ShaderStage stage)
 {
-   constexpr std::string_view NAMES[] = {"vertex", "hull", "domain", "geometry", "pixel", "compute", "amplification", "mesh"};
-   return NAMES[size_t(stage)];
+   return STAGE_NAMES[size_t(stage)].name;
 }
 
-// Text inputs and define/recipe sliders apply when the edit ends (avoids recompiling or re-patching per drag step);
-// numeric sliders apply live while dragging, and Overlay.cpp writes Luma.toml only once editing finishes (!IsAnyItemActive).
+// Text inputs apply when the edit ends, as do numeric sliders and define/recipe values unless the setting is live (a cheap preview).
+// No recompile or re-patch per drag step, and Overlay.cpp writes Luma.toml once editing finishes.
 bool IsAppliedOnRelease(const Settings::Setting& setting)
 {
    if (std::holds_alternative<std::string>(setting.default_value))
       return true;
+   if (setting.live)
+      return false;
    if (std::holds_alternative<Settings::Sources::Define>(setting.source) || std::holds_alternative<Settings::Sources::Recipe>(setting.source))
       return std::holds_alternative<float>(setting.default_value) || (std::holds_alternative<int32_t>(setting.default_value) && setting.range);
-   return false;
+   return setting.range && (std::holds_alternative<float>(setting.default_value) || std::holds_alternative<int32_t>(setting.default_value));
 }
 
-// ImGui wants null terminated strings
 std::string Terminated(std::string_view text)
 {
    return std::string(text);
@@ -130,7 +129,6 @@ const char* GetIcon(Tone tone)
    }
 }
 
-// The shadow of the current popup, tooltip or toast window
 void WindowShadow(float rounding)
 {
    const ImVec2 position = ImGui::GetWindowPos();
@@ -138,7 +136,6 @@ void WindowShadow(float rounding)
    Style::DrawShadow(ImGui::GetWindowDrawList(), position, ImVec2(position.x + size.x, position.y + size.y), rounding);
 }
 
-// Truncates `text` with "..." so it fits within `max_width` pixels without splitting UTF-8 codepoints
 std::string FitWithEllipsis(std::string_view text, float max_width, bool& truncated)
 {
    truncated = false;
@@ -173,7 +170,6 @@ void CombinedTooltip(std::string_view full_text, bool truncated, std::string_vie
       Tooltip(extra_tooltip);
 }
 
-// Fits the visible portion of an ImGui label (before "##"/"###") to the available width while keeping the original ImGui ID
 std::string FitControlLabel(std::string_view label, float max_width, std::string_view& visible_out, bool& truncated)
 {
    const size_t hash_pos = label.find("##");
@@ -217,7 +213,6 @@ void DrawIcon(ImVec2 position, const char* icon, ImVec4 tint)
    ImGui::GetWindowDrawList()->AddText(position, ImGui::GetColorU32(ImGui::GetStyle().Alpha < 1.f ? Style::Colors::ICON_DISABLED : tint), icon);
 }
 
-// A button whose label starts with a tinted icon
 bool IconTextButton(const char* icon, ImVec4 tint, std::string_view label, std::string_view& visible_out, bool& truncated)
 {
    const std::string room = IconRoom(icon);
@@ -315,7 +310,8 @@ bool DrawControl(const Settings::Setting& setting, Settings::Value& value, float
 }
 } // namespace
 
-// Sections and tabs
+// ---- Sections and layout ----
+
 bool Section(std::string_view label, bool default_open, const char* icon)
 {
    const Style::Category category = Style::GetCategory(label);
@@ -330,7 +326,6 @@ bool Section(std::string_view label, bool default_open, const char* icon)
    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, Style::Colors::HOVER_OVERLAY);
    ImGui::PushStyleColor(ImGuiCol_HeaderActive, Style::Colors::HIGHLIGHT);
 
-   // The header on top, its raised background and subtle accent bar under it once its rectangle is known
    ImDrawList* draw_list = ImGui::GetWindowDrawList();
    draw_list->ChannelsSplit(2);
    draw_list->ChannelsSetCurrent(1);
@@ -497,34 +492,9 @@ void EndFlexLayout()
    state.initialized = true;
 }
 
-bool Tab(std::string_view label, const char* icon)
-{
-   const Style::Category category = Style::GetCategory(label);
-   if (!icon)
-      icon = category.icon;
-   const std::string text = std::format("{}{}###{}", IconRoom(icon), label, label);
-   const bool selected = ImGui::BeginTabItem(text.c_str());
-   const ImVec2 min = ImGui::GetItemRectMin();
-   const ImVec2 max = ImGui::GetItemRectMax();
-   const ImVec2 padding = ImGui::GetStyle().FramePadding;
-   ImDrawList* draw_list = ImGui::GetWindowDrawList();
-   draw_list->PushClipRectFullScreen();
-   draw_list->AddText(ImVec2(min.x + padding.x, min.y + padding.y), ImGui::GetColorU32(selected ? Style::Colors::ACCENT : Style::Colors::ICON_DISABLED), icon);
-   if (selected)
-   {
-      const float thickness = Style::Scale(2.f);
-      draw_list->AddRectFilled(ImVec2(min.x, max.y - thickness), max, ImGui::GetColorU32(Style::Colors::ACCENT));
-   }
-   draw_list->PopClipRect();
-   return selected;
-}
 
-void EndTab()
-{
-   ImGui::EndTabItem();
-}
+// ---- Properties, prose and links ----
 
-// Properties, prose and links
 void Property(std::string_view name, std::string_view value)
 {
    RowLabel(name);
@@ -609,7 +579,8 @@ float WrapSameLine(float line_used, float width)
    return width;
 }
 
-// Settings rows and input controls
+// ---- Settings rows and input controls ----
+
 void RowLabel(std::string_view label, std::string_view tooltip, bool emphasized)
 {
    ImGui::AlignTextToFramePadding();
@@ -621,7 +592,6 @@ void RowLabel(std::string_view label, std::string_view tooltip, bool emphasized)
 }
 
 namespace {
-// What the game runs with until it restarts
 std::string GetRestartTooltip(const Settings::Setting& setting)
 {
    const std::optional<Settings::Value> launch = Settings::GetLaunchValue(setting.key);
@@ -653,7 +623,6 @@ bool SettingRow(const Settings::Setting& setting)
    const ImGuiID row_id = ImGui::GetID("Row");
    const bool is_default = *current == Settings::Clamp(setting, setting.default_value);
    const bool is_pending = Shaders::Defines::IsPending(setting);
-   // Only once a change is waiting for it
    const bool restart_pending = Settings::IsRestartPending(setting);
    const std::string restart_label = restart_pending ? std::format("{} Restart", Icons::RESTART) : std::string();
    RowLabel(setting.label.empty() ? setting.key : setting.label, setting.tooltip, !is_default);
@@ -667,7 +636,6 @@ bool SettingRow(const Settings::Setting& setting)
       right_gutter += CalcTagWidth("pending") + style.ItemSpacing.x;
    const std::optional<std::string> disabled_reason = Settings::Compatibility::GetDisabledReason(setting.key);
    ImGui::BeginDisabled(disabled_reason.has_value());
-   // A drag or a typed edit shows its own value until it ends, and only then reaches the registry
    Settings::Value edited = editing_id == row_id ? editing_value : *current;
    const bool control_changed = DrawControl(setting, edited, GetControlWidth(right_gutter));
    const bool deferred = IsAppliedOnRelease(setting);
@@ -715,7 +683,6 @@ bool SettingRow(const Settings::Setting& setting)
             Tone::Warning, *reason);
       }
    }
-   // A define the shaders weren't built with yet
    if (is_pending)
    {
       ImGui::SameLine();
@@ -729,7 +696,6 @@ bool SettingRow(const Settings::Setting& setting)
 
 bool Toggle(std::string_view id, bool& value)
 {
-   // A switch: a pill with a knob, the accent color when on
    const std::string label = HiddenLabel(id);
    const float height = ImGui::GetFrameHeight();
    const float width = height * 1.8f;
@@ -907,7 +873,6 @@ bool Banner(Tone tone, std::string_view text, std::string_view action, std::stri
    const ImVec4 color = GetColor(tone);
    const float unit = Style::Scale(Style::Sizes::UNIT);
    ImDrawList* draw_list = ImGui::GetWindowDrawList();
-   // The tinted background goes under the contents once their height is known
    draw_list->ChannelsSplit(2);
    draw_list->ChannelsSetCurrent(1);
    const ImVec2 start = ImGui::GetCursorScreenPos();
@@ -970,7 +935,6 @@ bool KeyBind(std::string_view id, uint32_t& key)
    if (truncated)
       Tooltip(text);
    const ImVec2 min = ImGui::GetItemRectMin();
-   // Centered, like the button's text
    const float text_width = ImGui::CalcTextSize(label.c_str(), nullptr, true).x;
    const float left = min.x + std::max((ImGui::GetItemRectSize().x - text_width) * 0.5f, ImGui::GetStyle().FramePadding.x);
    DrawIcon(ImVec2(left, min.y + ImGui::GetStyle().FramePadding.y), Icons::KEYBOARD, capturing_key_id == item_id ? Style::Colors::ACCENT : Style::Colors::TEXT_DIM);
@@ -1056,7 +1020,8 @@ void ProgressBar(float fraction, std::string_view label)
       ImGui::ProgressBar(std::clamp(fraction, 0.f, 1.f), ImVec2(-1.f, 0.f), text.empty() ? nullptr : text.c_str());
 }
 
-// Lists, grids and tables
+// ---- Lists, grids and tables ----
+
 void ListDetail(std::string_view id, std::span<const ListEntry> entries, size_t& selected, const std::function<void(size_t index)>& detail, float height,
    const std::function<bool(size_t index)>& visible, const std::function<void(size_t index)>& row_action)
 {
@@ -1076,7 +1041,6 @@ void ListDetail(std::string_view id, std::span<const ListEntry> entries, size_t&
          if (visible ? visible(i) : filter.empty() || ContainsIgnoreCase(entries[i].label, filter))
             shown.push_back(i);
       }
-      // Only the visible rows are drawn: a trace has thousands
       ImGuiListClipper clipper;
       clipper.Begin(int(shown.size()));
       while (clipper.Step())
@@ -1185,7 +1149,6 @@ void DataTable(std::string_view id, std::span<const TableColumn> columns, std::s
          Tooltip(columns[column].name);
    }
    ImGui::PopStyleColor();
-   // Only the visible rows are drawn: a cbuffer can have thousands
    ImGuiListClipper clipper;
    clipper.Begin(int(rows.size()));
    while (clipper.Step())
@@ -1222,7 +1185,8 @@ void DataTable(std::string_view id, std::span<const TableColumn> columns, std::s
    ImGui::EndTable();
 }
 
-// Text, code and chips
+// ---- Text, code and chips ----
+
 void HashChip(uint32_t hash, ShaderStage stage, std::string_view name)
 {
    const std::string text = std::format("0x{:08X}", hash);
@@ -1293,7 +1257,8 @@ Tone GetTone(Notifications::Kind kind)
 }
 } // namespace
 
-// Overlay chrome
+// ---- Overlay chrome ----
+
 void DrawToasts()
 {
    const std::vector<Notifications::Toast> toasts = Notifications::GetToasts();
@@ -1308,7 +1273,6 @@ void DrawToasts()
       ImGui::SetNextWindowViewport(viewport->ID);
       ImGui::SetNextWindowBgAlpha(0.92f);
       ImGui::PushStyleColor(ImGuiCol_Border, GetColor(tone));
-      // By id, so a toast keeps its window (and its hover) while older ones expire
       const std::string name = std::format("##Toast{}", toast.id);
       if (ImGui::Begin(name.c_str(), nullptr,
              ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
@@ -1360,7 +1324,6 @@ ImVec4 GetChipColor(Chip chip)
    return Style::Colors::TEXT_DIM;
 }
 
-// A tag on the status bar's text line: its background grows around the text instead of moving it
 bool DrawStatusChip(std::string_view text, ImVec4 color)
 {
    const ImVec2 padding(Style::Scale(Style::Sizes::UNIT * 1.5f), Style::Scale(1.f));
@@ -1404,7 +1367,6 @@ void StatusBar(std::span<const StatusItem> items)
             CombinedTooltip(item.text, truncated, item.tooltip);
             continue;
          }
-         // Status icon: muted neutral for info, semantic tint for warnings/errors
          if (item.icon)
          {
             ImGui::PushStyleColor(ImGuiCol_Text, item.tone == Tone::Info ? Style::Colors::TEXT_DIM : GetColor(item.tone));

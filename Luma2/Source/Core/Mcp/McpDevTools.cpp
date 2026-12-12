@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "Utils/Json.hpp"
 

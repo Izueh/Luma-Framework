@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include <framegeneration/include/ffx_framegeneration.h>
@@ -122,7 +123,34 @@ ffxReturnCode_t DispatchGeneration(ffxDispatchDescFrameGeneration* desc, void* u
    return api.dispatch(&user_context, &desc->header);
 }
 
-bool Configure(State& state, uint64_t frame_id, bool generate, ID3D12Resource* hudless = nullptr)
+// FFX names fewer states than D3D12: none for one it can't name
+std::optional<uint32_t> FindFfxState(D3D12_RESOURCE_STATES state)
+{
+   constexpr D3D12_RESOURCE_STATES SHADER_READ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+   switch (state)
+   {
+   case D3D12_RESOURCE_STATE_COMMON: return FFX_API_RESOURCE_STATE_COMMON;
+   case D3D12_RESOURCE_STATE_UNORDERED_ACCESS: return FFX_API_RESOURCE_STATE_UNORDERED_ACCESS;
+   case D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE: return FFX_API_RESOURCE_STATE_COMPUTE_READ;
+   case D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE: return FFX_API_RESOURCE_STATE_PIXEL_READ;
+   case SHADER_READ: return FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ;
+   case D3D12_RESOURCE_STATE_COPY_SOURCE: return FFX_API_RESOURCE_STATE_COPY_SRC;
+   case D3D12_RESOURCE_STATE_COPY_DEST: return FFX_API_RESOURCE_STATE_COPY_DEST;
+   case D3D12_RESOURCE_STATE_RENDER_TARGET: return FFX_API_RESOURCE_STATE_RENDER_TARGET;
+   case D3D12_RESOURCE_STATE_DEPTH_WRITE: return FFX_API_RESOURCE_STATE_DEPTH_ATTACHMENT;
+   default: return std::nullopt;
+   }
+}
+
+// The resource with its state, null for a state FFX can't name
+FfxApiResource FindFfxResource(ID3D12Resource* resource, D3D12_RESOURCE_STATES state)
+{
+   const std::optional<uint32_t> ffx_state = resource ? FindFfxState(state) : std::nullopt;
+   ASSERT_ONCE_MSG(!resource || ffx_state, "An FSR-FG input is in a state FFX can't name: it's left out");
+   return ffxApiGetResourceDX12(ffx_state ? resource : nullptr, ffx_state.value_or(FFX_API_RESOURCE_STATE_COMMON));
+}
+
+bool Configure(State& state, uint64_t frame_id, bool generate, ID3D12Resource* hudless = nullptr, D3D12_RESOURCE_STATES hudless_state = D3D12_RESOURCE_STATE_COMMON)
 {
    if (!state.generation_context)
       return !generate;
@@ -132,7 +160,7 @@ bool Configure(State& state, uint64_t frame_id, bool generate, ID3D12Resource* h
    config.frameGenerationEnabled = generate;
    config.frameGenerationCallback = generate ? &DispatchGeneration : nullptr;
    config.frameGenerationCallbackUserContext = generate ? state.generation_context : nullptr;
-   config.HUDLessColor = ffxApiGetResourceDX12(hudless, FFX_API_RESOURCE_STATE_COMMON);
+   config.HUDLessColor = FindFfxResource(hudless, hudless_state);
    config.generationRect = {0, 0, int32_t(state.desc.Width), int32_t(state.desc.Height)};
    config.frameID = frame_id;
    config.onlyPresentGenerated = generate && state.debug_view == DebugView::GeneratedOnly;
@@ -227,13 +255,13 @@ ID3D12Resource* FindHudless(const State& state, const FrameInputs& inputs)
    return desc.Width == state.desc.Width && desc.Height == state.desc.Height && desc.Format == state.desc.Format ? inputs.hudless : nullptr;
 }
 
-bool RegisterUi(State& state, ID3D12Resource* ui)
+bool RegisterUi(State& state, ID3D12Resource* ui, D3D12_RESOURCE_STATES ui_state = D3D12_RESOURCE_STATE_COMMON)
 {
    if (!ui && !state.ui)
       return true;
    ffxConfigureDescFrameGenerationSwapChainRegisterUiResourceDX12 config = {};
    config.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_REGISTERUIRESOURCE_DX12;
-   config.uiResource = ffxApiGetResourceDX12(ui, FFX_API_RESOURCE_STATE_COMMON);
+   config.uiResource = FindFfxResource(ui, ui_state);
    config.flags = FFX_FRAMEGENERATION_UI_COMPOSITION_FLAG_ENABLE_INTERNAL_UI_DOUBLE_BUFFERING;
    if (GetOptions().ui_premultiplied_alpha)
       config.flags |= FFX_FRAMEGENERATION_UI_COMPOSITION_FLAG_USE_PREMUL_ALPHA;
@@ -392,10 +420,10 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const Config& conf
    prepare.cameraFar = frame.far_plane;
    prepare.cameraFovAngleVertical = frame.vert_fov > 0.f ? frame.vert_fov : 1.0472f;
    prepare.viewSpaceToMetersFactor = 1.f;
-   prepare.depth = ffxApiGetResourceDX12(inputs.depth, FFX_API_RESOURCE_STATE_COMMON);
-   prepare.motionVectors = ffxApiGetResourceDX12(inputs.motion_vectors, FFX_API_RESOURCE_STATE_COMMON);
+   prepare.depth = FindFfxResource(inputs.depth, inputs.states.depth);
+   prepare.motionVectors = FindFfxResource(inputs.motion_vectors, inputs.states.motion_vectors);
    SetCamera(prepare, frame);
-   const bool prepared = RegisterUi(state, ui) && Configure(state, frame_id, true, hudless) &&
+   const bool prepared = RegisterUi(state, ui, inputs.states.ui) && Configure(state, frame_id, true, hudless, inputs.states.hudless) &&
       Check(state, "preparing frame", api.dispatch(&state.generation_context, &prepare.header));
    bool submitted = true;
    if (native_frame)

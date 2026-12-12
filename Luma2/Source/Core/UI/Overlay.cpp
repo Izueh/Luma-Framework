@@ -14,17 +14,16 @@
 #include "Compatibility/ReShade/ReShade.hpp"
 #include "Hooks/InputHooks.hpp"
 #include "Hooks/HookScope.hpp"
-#include "Settings/Compatibility.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "Settings/SettingsStorage.hpp"
 #include "UI/OverlayInput.hpp"
 #include "UI/Icons.hpp"
 #include "UI/OverlayWindow.hpp"
 #include "UI/Style.hpp"
-#include "UI/Widgets.hpp"
+#include "UI/OverlayWidgets.hpp"
 #include "Log/Log.hpp"
-#include "Notifications/Notifications.hpp"
+#include "Notifications/NotificationsModule.hpp"
 #include "Utils/Strings.hpp"
 
 // Declared by ImGui's Win32 backend only in a comment, to keep <Windows.h> out of its header
@@ -81,7 +80,8 @@ constexpr std::array SETTINGS = {
    },
 };
 
-// Compatibility rules
+// ---- Compatibility rules ----
+
 constexpr std::array RULES = {
    Settings::Compatibility::Rule{.id = "overlay.detached-exclusive",
       .setting = Settings::Core::OVERLAY_DETACHED.key,
@@ -92,8 +92,7 @@ constexpr std::array RULES = {
       }},
 };
 
-// Guards the window and every ImGui call. Recursive: releasing the mouse capture in ImGui's message handler sends
-// WM_CAPTURECHANGED back into the window procedure.
+// Guards the window and every ImGui call. Recursive: releasing the mouse capture in ImGui's handler sends WM_CAPTURECHANGED back into the window procedure.
 std::recursive_mutex mutex;
 // ImGui has a context exactly while this is set
 std::optional<Window> window;
@@ -103,7 +102,7 @@ std::atomic<bool> detached_active = false;
 std::atomic<bool> has_secondary_viewports = false;
 HWND last_detached_hwnd = nullptr;
 
-// Render thread only, like the settings
+// Presenting thread only, like the settings.
 std::filesystem::path settings_path;
 bool settings_changed = false;
 
@@ -138,8 +137,7 @@ HWND SyncDetachedWindowHandle()
    return secondary;
 }
 
-// Secondary OS viewports are created on the presenting thread (often a dedicated RHI thread with no message loop).
-// Drain pending Win32 messages for ImGui's secondary HWNDs only (never nullptr) so detached windows stay responsive.
+// Secondary OS viewports are created on the presenting thread (often an RHI thread with no message loop): pump only their HWNDs' messages so detached windows stay responsive.
 void PumpPlatformWindowMessages()
 {
    if (!window || !window->detached || !ImGui::GetCurrentContext())
@@ -167,7 +165,7 @@ void SaveSettings()
       Log::Warning("UI: settings couldn't be saved to {}", Utils::Strings::ToUtf8(settings_path));
 }
 
-// With the lock held
+// With the UI lock held.
 void SaveLayout()
 {
    size_t size = 0;
@@ -208,11 +206,9 @@ bool AttachWindow(HWND hwnd, bool detached)
       io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
       io.ConfigViewportsNoAutoMerge = true;
       io.ConfigViewportsNoTaskBarIcon = false;
-      // Native WS_OVERLAPPEDWINDOW chrome: minimize, maximize, Aero Snap, and smooth DWM dragging
       io.ConfigViewportsNoDecoration = false;
-      // Resize platform window on WM_DPICHANGED; Style::Apply handles font/layout DPI scaling
       io.ConfigDpiScaleViewports = true;
-      // Independent top-level OS window: avoids cross-thread owner HWND coupling with the game's window
+      // Avoid coupling detached windows to the game window's thread through an owner HWND.
       io.ConfigViewportsNoDefaultParent = true;
    }
    if (const std::string layout = Settings::Storage::GetOverlayLayout(); !layout.empty())
@@ -252,7 +248,7 @@ bool BeginPresent()
    return false;
 }
 
-void BuildFrame(Extent extent, Api api)
+void BuildFrame(Extent extent, Api api, DeviceData* device_data)
 {
    PumpPlatformWindowMessages();
    ImGui_ImplWin32_NewFrame();
@@ -269,7 +265,7 @@ void BuildFrame(Extent extent, Api api)
    Style::Apply(Settings::Get(Settings::Core::OVERLAY_FONT_SIZE), dpi_scale, Settings::Get(Settings::Core::OVERLAY_OPACITY) / 100.f);
    ImGui::NewFrame();
    if (open)
-      DrawWindow(api);
+      DrawWindow(api, device_data);
    Widgets::DrawToasts();
    ImGui::Render();
 }
@@ -334,7 +330,6 @@ void OnRawMouse(USHORT button_flags, USHORT button_data)
       USHORT up;
    };
 
-   // In ImGui's order: left, right, middle, X1, X2
    ButtonFlags buttons[] = {
       {RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_LEFT_BUTTON_UP},
       {RI_MOUSE_RIGHT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_UP},
@@ -374,7 +369,7 @@ bool IsDetached()
 void SetOpen(bool value)
 {
    // One overlay open at a time, ReShade's or Luma's
-   if (value && !open && ReShade::IsOverlayOpen())
+   if (value && !open && Compatibility::ReShade::IsOverlayOpen())
    {
       Log::Info("UI: overlay kept closed, ReShade's is open");
       return;

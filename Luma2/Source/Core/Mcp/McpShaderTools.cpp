@@ -15,7 +15,7 @@
 #include "Shaders/ShaderDatabase.hpp"
 #include "Shaders/ShaderVariants.hpp"
 #include "Shaders/ShaderStore.hpp"
-#include "Shaders/Shaders.hpp"
+#include "Shaders/ShadersModule.hpp"
 #include "System/JobQueue.hpp"
 #include "System/Paths.hpp"
 #include "Trace/D3D12/D3D12Stats.hpp"
@@ -283,15 +283,13 @@ std::string DumpShader(const Request& request)
       return Error(std::format("shader {} was never created by the game", FormatHash(*hash)));
    const std::filesystem::path file = Shaders::Database::Dump(*shader);
    if (file.empty())
-      return Error(std::format("couldn't write {} to {}", FormatHash(*hash), Utils::Strings::ToUtf8(System::Paths::GetDump())));
+      return Error(std::format("couldn't write {} to {}", FormatHash(*hash), Utils::Strings::ToUtf8(System::Paths::GetShaderDump())));
    Replies::DumpShader reply;
    reply.file = Utils::Strings::ToUtf8(file);
    reply.ignored_args = GetIgnoredArgs(request, {"hash"});
    return Utils::Json::Write(reply);
 }
 
-// Waits on the pipe thread for the build the reload starts
-// D3D12Stats.json, written now on a job (it's also written with each frame capture)
 std::string DumpStats(const Request& request)
 {
    if (!Trace::Stats::D3D12::HasData())
@@ -304,6 +302,7 @@ std::string DumpStats(const Request& request)
       GetTimeout(request));
 }
 
+// Waits on the pipe thread for the requested reload's build.
 std::string ReloadShaders(const Request& request)
 {
    const bool unload = GetBool(request, "unload");

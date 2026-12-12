@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -10,11 +11,14 @@
 
 #include "DeviceData/DeviceData.hpp"
 #include "Game/GameRegistry.hpp"
+#include "Hooks/D3D12/D3D12Lifetime.hpp"
+#include "Resources/D3D12/D3D12ResourceAllocator.hpp"
 #include "Resources/ResourceBindings.hpp"
 #include "Resources/ResourceDatabase.hpp"
 #include "Shaders/ShaderStore.hpp"
 #if DEVELOPMENT
 #include "Trace/DebugDraw.hpp"
+#include "Utils/Hash.hpp"
 #endif
 #include "Utils/Debug.hpp"
 #include "Log/Log.hpp"
@@ -25,11 +29,10 @@ namespace Luma {
 namespace Display {
 namespace Composition {
 namespace D3D12 {
-// Frames in flight: a frame's allocator, views and cbuffers are reused once its fence passed
+// Reuse each in-flight frame's allocator, descriptors and cbuffers only after its fence passes.
 constexpr uint32_t FRAMES = 3;
 // t0 the game's image, t1 the UI, t2 to t8 the debug draw's (Luma_DisplayComposition.hlsl)
 constexpr uint32_t VIEWS = 9;
-// What one frame's cbuffers take: three entries at most, 256 byte aligned
 constexpr uint32_t CBUFFER_SLICE = 4 * D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT * 4;
 
 struct FrameSlot
@@ -38,7 +41,6 @@ struct FrameSlot
    uint64_t fence_value = 0;
 };
 
-// The pipeline of one build of the shaders, for one target format
 struct Pipeline
 {
    std::shared_ptr<const Shaders::CompiledShader> vertex_shader;
@@ -46,7 +48,6 @@ struct Pipeline
    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
    ComPtr<ID3D12RootSignature> signature;
    ComPtr<ID3D12PipelineState> state;
-   // The cbuffer entries, in the order of their root parameters (1 on)
    std::vector<uint32_t> cbuffers;
 };
 
@@ -67,15 +68,16 @@ struct Renderer
    ComPtr<ID3D12Resource> upload; // CBUFFER_SLICE per frame, mapped
    std::byte* upload_data = nullptr;
    Pipeline pipeline;
-   // In place: the copy of the real buffer composition reads
-   ComPtr<ID3D12Resource> copy;
+   // The allocator's keys, one per renderer: in place, the copy of the real buffer composition reads; FG's composed hudless image
+   uint64_t copy_key = 0;
+   uint64_t hudless_key = 0;
    bool failed_logged = false;
 };
 
 namespace {
 void Wait(Renderer& renderer, uint64_t value)
 {
-   if (renderer.fence->GetCompletedValue() >= value)
+   if (!renderer.fence || renderer.fence->GetCompletedValue() >= value)
       return;
    if (SUCCEEDED(renderer.fence->SetEventOnCompletion(value, renderer.event)) && WaitForSingleObject(renderer.event, 2000) == WAIT_TIMEOUT)
       Log::Warning("Display: composition's D3D12 work hasn't finished after 2s");
@@ -186,24 +188,14 @@ const Pipeline* GetPipeline(Renderer& renderer, DXGI_FORMAT format)
    return &pipeline;
 }
 
-// The copy an in place composition reads, as the real buffer
-ID3D12Resource* GetCopy(Renderer& renderer, const D3D12_RESOURCE_DESC& desc)
+// The copy an in place composition reads, as the real buffer, kept by `command_list` until it has executed (a replaced one too)
+ID3D12Resource* GetCopy(Renderer& renderer, ID3D12GraphicsCommandList* command_list, const D3D12_RESOURCE_DESC& desc)
 {
-   if (renderer.copy)
-   {
-      const D3D12_RESOURCE_DESC copy_desc = renderer.copy->GetDesc();
-      if (copy_desc.Width == desc.Width && copy_desc.Height == desc.Height && copy_desc.Format == desc.Format)
-         return renderer.copy.Get();
-      WaitIdle(renderer);
-      renderer.copy.Reset();
-   }
-   D3D12_RESOURCE_DESC copy_desc = desc;
-   copy_desc.Flags = D3D12_RESOURCE_FLAG_NONE;
-   const D3D12_HEAP_PROPERTIES heap = {.Type = D3D12_HEAP_TYPE_DEFAULT};
-   if (FAILED(renderer.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &copy_desc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&renderer.copy))))
+   if (!Resources::Allocator::D3D12::Acquire(renderer.device.Get(), renderer.copy_key,
+          {.name = "display_composition_source", .width = uint32_t(desc.Width), .height = desc.Height, .format = desc.Format},
+          D3D12_RESOURCE_STATE_COMMON))
       return nullptr;
-   renderer.copy->SetName(L"Luma display composition source");
-   return renderer.copy.Get();
+   return Resources::Allocator::D3D12::Reference(command_list, renderer.device.Get(), renderer.copy_key);
 }
 
 D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
@@ -211,7 +203,7 @@ D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource, D3D12_RESOURCE_STATE
    return {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION, .Transition = {resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, before, after}};
 }
 
-// A null view of each kind the shader declares at t1 to t8, so reading one gives zero
+// Initialize every declared view kind: null descriptors read as zero.
 void WriteNullViews(Renderer& renderer, D3D12_CPU_DESCRIPTOR_HANDLE first)
 {
    constexpr std::array<D3D12_SRV_DIMENSION, VIEWS - 1> DIMENSIONS = {D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_SRV_DIMENSION_TEXTURE2DMS,
@@ -228,6 +220,11 @@ void WriteNullViews(Renderer& renderer, D3D12_CPU_DESCRIPTOR_HANDLE first)
 void RendererDeleter::operator()(Renderer* renderer) const
 {
    WaitIdle(*renderer);
+   if (renderer->device)
+   {
+      Resources::Allocator::D3D12::Release(renderer->device.Get(), renderer->copy_key);
+      Resources::Allocator::D3D12::Release(renderer->device.Get(), renderer->hudless_key);
+   }
    if (renderer->event)
       CloseHandle(renderer->event);
    delete renderer;
@@ -237,6 +234,9 @@ RendererPtr CreateRenderer(ID3D12CommandQueue* queue)
 {
    RendererPtr renderer(new Renderer{.queue = queue});
    Renderer& r = *renderer;
+   const uint64_t salt = uint64_t(reinterpret_cast<uintptr_t>(renderer.get())) * 0x9E3779B97F4A7C15ull;
+   r.copy_key = "display_composition_source"_h ^ salt;
+   r.hudless_key = "display_composed_hudless"_h ^ salt;
    if (FAILED(queue->GetDevice(IID_PPV_ARGS(&r.device))))
       return nullptr;
    const D3D12_DESCRIPTOR_HEAP_DESC views_desc = {.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, .NumDescriptors = VIEWS * FRAMES, .Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
@@ -276,15 +276,18 @@ void WaitIdle(Renderer& renderer)
    Wait(renderer, renderer.fence_value);
 }
 
-bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target, const Pass& pass, D3D12_RESOURCE_STATES source_state)
+uint64_t GetHudlessKey(const Renderer& renderer)
+{
+   return renderer.hudless_key;
+}
+
+bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target, const Pass& pass, D3D12_RESOURCE_STATES source_state, uint64_t target_key)
 {
    const D3D12_RESOURCE_DESC target_desc = target->GetDesc();
    const Pipeline* pipeline = GetPipeline(renderer, target_desc.Format);
    if (!pipeline)
       return false;
    const bool in_place = source == target;
-   if (in_place && !(source = GetCopy(renderer, target_desc)))
-      return false;
 
    const uint32_t index = renderer.frame++ % FRAMES;
    FrameSlot& frame = renderer.frames[index];
@@ -292,8 +295,16 @@ bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target,
    frame.allocator->Reset();
    ID3D12GraphicsCommandList* command_list = renderer.command_list.Get();
    command_list->Reset(frame.allocator.Get(), nullptr);
+   // Luma's own list: its Reset isn't the hooks'. What it referenced before is the queue's to release.
+   Hooks::Lifetime::D3D12::ForgetReferences(command_list);
+   if (target_key)
+      Resources::Allocator::D3D12::Reference(command_list, renderer.device.Get(), target_key);
+   if (in_place && !(source = GetCopy(renderer, command_list, target_desc)))
+   {
+      command_list->Close();
+      return false;
+   }
 
-   // The game's image at t0, null views at t1..t8 (then debug draw if active)
    const D3D12_CPU_DESCRIPTOR_HANDLE views = {renderer.views->GetCPUDescriptorHandleForHeapStart().ptr + SIZE_T(index) * VIEWS * renderer.view_increment};
    WriteNullViews(renderer, views);
    const D3D12_RESOURCE_DESC source_desc = source->GetDesc();
@@ -310,7 +321,6 @@ bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target,
    const D3D12_RENDER_TARGET_VIEW_DESC target_view_desc = {.Format = target_desc.Format, .ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D};
    renderer.device->CreateRenderTargetView(target, &target_view_desc, target_view);
 
-   // The cbuffers, written as a pass's (LumaData with this pass's values)
    SetCurrent(pass);
    const Resources::Database::WriteTarget write_target = {renderer.device.Get(), Devices::Find(renderer.device.Get())};
    std::byte* slice = renderer.upload_data + size_t(index) * CBUFFER_SLICE;

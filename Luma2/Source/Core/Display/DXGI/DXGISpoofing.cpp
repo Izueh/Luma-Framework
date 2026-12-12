@@ -4,7 +4,7 @@
 #include <array>
 
 #include "Display/Swapchain.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "System/MonitorDisplay.hpp"
 

@@ -11,13 +11,14 @@
 
 #include "Common/Api.hpp"
 #include "Compatibility/ReShade/ReShade.hpp"
-#include "Effects/SuperResolution/SuperResolution.hpp"
+#include "Effects/SuperResolution/SuperResolutionModule.hpp"
 #include "Game/GameRegistry.hpp"
 #include "Resources/D3D11/D3D11Mirrors.hpp"
 #include "Resources/D3D12/D3D12Descriptors.hpp"
 #include "Resources/D3D12/D3D12HeapTail.hpp"
 #include "Resources/D3D12/D3D12Mirrors.hpp"
 #include "Resources/D3D12/D3D12ResourceDatabase.hpp"
+#include "Resources/ResourceAllocator.hpp"
 #include "Resources/ResourceBindings.hpp"
 #include "Resources/ResourceChains.hpp"
 #include "Resources/ResourceMirrors.hpp"
@@ -40,13 +41,12 @@
 #include "Shaders/ShaderPatching.hpp"
 #include "Shaders/ShaderStore.hpp"
 #include "System/JobQueue.hpp"
-#include "Shaders/Shaders.hpp"
-#include "Compatibility/Middleware.hpp"
+#include "Shaders/ShadersModule.hpp"
+#include "Compatibility/CompatibilityModule.hpp"
 #include "Display/DXGI/DXGISwapchain.hpp"
-#include "Effects/FrameGeneration/FrameGeneration.hpp"
+#include "Effects/FrameGeneration/FrameGenerationModule.hpp"
 #include "Shaders/ShaderVariants.hpp"
 #include "System/Paths.hpp"
-#include "UI/Overlay.hpp"
 #include "System/Modules.hpp"
 #include "Utils/Strings.hpp"
 #include "Validation/Validation.hpp"
@@ -167,7 +167,7 @@ FgInfo GetFrameGenerationInfo()
    };
 }
 
-Status GetStatus()
+Status GetStatus(bool overlay_open)
 {
    Status status;
    const Game::Info& info = Game::Registry::GetInfo();
@@ -191,7 +191,7 @@ Status GetStatus()
    if (!status.swapchains.empty())
       status.api = status.swapchains.front().api;
 
-   status.overlay_open = UI::IsOpen();
+   status.overlay_open = overlay_open;
    const Hooks::Counts hooks = Hooks::GetCounts();
    status.counts = {Hooks::DeviceProxy::GetCount() + Hooks::GetVulkanDeviceCount(), uint32_t(status.swapchains.size()), hooks.declared, hooks.installed,
       hooks.failed};
@@ -206,7 +206,7 @@ Status GetStatus()
       .overlays = Hooks::ThirdPartyModules::GetLoaded(),
       .present_order = std::string(PRESENT_ORDERS[size_t(present.order)]),
       .present_overlay = present.overlay};
-   status.reshade = {ReShade::DescribeLoadState(), ReShade::DescribeBridge(), ReShade::DescribeMirrorSwapchainView()};
+   status.reshade = {Compatibility::ReShade::DescribeLoadState(), Compatibility::ReShade::DescribeBridge(), Compatibility::ReShade::DescribeMirrorSwapchainView()};
 
    for (const Api api : {Api::D3D11, Api::D3D12, Api::Vulkan})
    {
@@ -296,7 +296,7 @@ Status GetStatus()
    status.fg = GetFrameGenerationInfo();
    const Performance::FramePacing pacing = Performance::GetFramePacing();
    status.frame_pacing = {.native_fps = pacing.native_fps, .output_fps = pacing.output_fps, .frame_time_ms = pacing.frame_time_ms};
-   const Compat::Middleware::Status mw = Compat::Middleware::GetStatus();
+   const Compatibility::Status mw = Compatibility::GetStatus();
    status.middleware = {
       .ngx_hooked = mw.ngx_hooked,
       .streamline_hooked = mw.streamline_hooked,
@@ -420,6 +420,11 @@ Status GetStatus()
       status.resource_pool = {pool.enabled, pool.active, pool.upload_hits, pool.upload_misses, pool.readback_hits, pool.readback_misses,
          pool.default_hits, pool.default_misses, pool.texture_hits, pool.texture_misses, pool.pooled_buffers, pool.pooled_bytes >> 20,
          pool.retiring_buffers, pool.deferred_queued, pool.deferred_drained, pool.worst_drain_ms};
+   }
+   {
+      const Resources::Allocator::Stats allocator = Resources::Allocator::GetStats();
+      status.resource_allocator = {allocator.textures, allocator.bytes >> 20, allocator.transient_textures, allocator.transient_bytes >> 20, allocator.created,
+         allocator.transient_hits, allocator.transient_misses};
    }
 
    const Validation::Counts validation = Validation::GetCounts();

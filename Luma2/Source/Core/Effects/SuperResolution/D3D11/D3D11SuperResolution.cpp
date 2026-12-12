@@ -4,6 +4,8 @@
 #include <array>
 #include <format>
 #include <mutex>
+
+#include "Effects/SuperResolution/SuperResolutionProviders.hpp"
 #include <vector>
 
 #include <wrl/client.h>
@@ -18,6 +20,7 @@
 #include "Hooks/HookScope.hpp"
 #include "Hooks/ObjectLifetime.hpp"
 #include "Log/Log.hpp"
+#include "Resources/D3D11/D3D11ResourceAllocator.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
 #include "Resources/LumaCBuffers.hpp"
 #include "Settings/SettingsRegistry.hpp"
@@ -32,33 +35,16 @@ namespace Luma {
 namespace Effects {
 namespace SR {
 namespace {
-namespace Dlss = D3D11::Dlss;
-namespace Fsr3 = D3D11::Fsr3;
-namespace Fsr4 = D3D11::Fsr4;
-namespace XeSS = D3D11::XeSS;
 
-struct Backends
-{
-   Dlss::State dlss;
-   Fsr3::State fsr3;
-   Fsr4::State fsr4;
-   XeSS::State xess;
-};
-
-template <typename Fn>
-bool VisitBackend(Backends& backends, Type type, Fn&& fn)
-{
-   switch (type)
-   {
-   case Type::Dlss: return fn(backends.dlss);
-   case Type::Fsr3: return fn(backends.fsr3);
-   case Type::Fsr4: return fn(backends.fsr4);
-   case Type::XeSS: return fn(backends.xess);
-   case Type::None:
-   case Type::Count: return false;
-   }
-   return false;
-}
+using DlssProvider = Providers::Provider<Type::Dlss, D3D11::Dlss::State, &D3D11::Dlss::Init>;
+using Fsr3Provider = Providers::Provider<Type::Fsr3, D3D11::Fsr3::State, &D3D11::Fsr3::Init>;
+using Fsr4Provider = Providers::Provider<Type::Fsr4, D3D11::Fsr4::State, [](D3D11::Fsr4::State& state, ID3D11Device* device) {
+   return D3D11::Fsr4::Init(state, device, Display::D3D11::D3D12Interop::GetOrCreate(device));
+}>;
+using XeSSProvider = Providers::Provider<Type::XeSS, D3D11::XeSS::State, [](D3D11::XeSS::State& state, ID3D11Device* device) {
+   return D3D11::XeSS::Init(state, device, Display::D3D11::D3D12Interop::GetOrCreate(device));
+}>;
+using Backends = Providers::Set<DlssProvider, Fsr3Provider, Fsr4Provider, XeSSProvider>;
 
 struct DeviceState
 {
@@ -67,16 +53,13 @@ struct DeviceState
    bool released = false;
    Backends backends;
    Record record;
-   ComPtr<ID3D11Texture2D> uav_output_temp;
-   D3D11_TEXTURE2D_DESC uav_output_desc = {};
 };
 
 void RefreshCapabilities(DeviceState& state)
 {
-   state.record.capabilities[size_t(Type::Dlss)] = state.backends.dlss.capabilities;
-   state.record.capabilities[size_t(Type::Fsr3)] = state.backends.fsr3.capabilities;
-   state.record.capabilities[size_t(Type::Fsr4)] = state.backends.fsr4.capabilities;
-   state.record.capabilities[size_t(Type::XeSS)] = state.backends.xess.capabilities;
+   Providers::ForEach(state.backends, [&](const auto& provider) {
+      state.record.capabilities[size_t(provider.type)] = provider.state.capabilities;
+   });
 }
 
 void EnsureInitialized(DeviceState& state, ID3D11Device* device)
@@ -84,16 +67,12 @@ void EnsureInitialized(DeviceState& state, ID3D11Device* device)
    if (state.initialized || state.released || !device)
       return;
    state.initialized = true;
-   Dlss::Init(state.backends.dlss, device);
-   Fsr3::Init(state.backends.fsr3, device);
-   Display::D3D11::D3D12Interop::Context* interop = Display::D3D11::D3D12Interop::GetOrCreate(device);
-   Fsr4::Init(state.backends.fsr4, device, interop);
-   XeSS::Init(state.backends.xess, device, interop);
+   Providers::ForEach(state.backends, [&](auto& provider) { Providers::Init(provider, device); });
    RefreshCapabilities(state);
    ChooseActiveType(state.record);
 }
 
-ID3D11Resource* EnsureUavOutput(DeviceState& state, ID3D11Device* device, ID3D11Resource* output_resource, bool& needs_copy_back)
+ID3D11Resource* EnsureUavOutput(ID3D11Device* device, ID3D11Resource* output_resource, bool& needs_copy_back)
 {
    needs_copy_back = false;
    ComPtr<ID3D11Texture2D> tex;
@@ -104,17 +83,15 @@ ID3D11Resource* EnsureUavOutput(DeviceState& state, ID3D11Device* device, ID3D11
    if ((desc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) != 0)
       return output_resource;
    needs_copy_back = true;
-   desc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
-   if (!state.uav_output_temp || state.uav_output_desc.Width != desc.Width || state.uav_output_desc.Height != desc.Height ||
-      state.uav_output_desc.Format != desc.Format)
-   {
-      state.uav_output_temp.Reset();
-      Hooks::Scope::Guard scope;
-      if (FAILED(device->CreateTexture2D(&desc, nullptr, &state.uav_output_temp)))
-         return nullptr;
-      state.uav_output_desc = desc;
-   }
-   return state.uav_output_temp.Get();
+   // The output's UAV stand-in, copied back after the draw
+   using Resources::Allocator::Usage;
+   const Resources::Allocator::TextureDesc uav_desc = {.name = "SR output UAV",
+      .width = desc.Width,
+      .height = desc.Height,
+      .format = desc.Format,
+      .usage = Usage::ShaderRead | Usage::UnorderedAccess | ((desc.BindFlags & D3D11_BIND_RENDER_TARGET) ? Usage::RenderTarget : Usage::None)};
+   const std::optional<Resources::Allocator::D3D11::Texture> temp = Resources::Allocator::D3D11::Acquire(device, "sr_output_uav"_h, uav_desc);
+   return temp ? temp->resource : nullptr;
 }
 } // namespace
 
@@ -164,11 +141,7 @@ void ReleaseDeviceObjects(ID3D11Device* device)
       return;
    std::scoped_lock lock(state->mutex);
    state->released = true;
-   state->uav_output_temp.Reset();
-   Dlss::Deinit(state->backends.dlss);
-   Fsr3::Deinit(state->backends.fsr3);
-   Fsr4::Deinit(state->backends.fsr4);
-   XeSS::Deinit(state->backends.xess);
+   Providers::ForEach(state->backends, [](auto& provider) { Deinit(provider.state); });
 }
 
 void UpdateAtPresent(ID3D11Device* device)
@@ -199,11 +172,11 @@ bool Draw(ID3D11DeviceContext* context, const DrawOverrides& overrides)
    EnsureInitialized(*state, device.Get());
    Record& record = state->record;
 
-   DrawInputs<ID3D11Resource> inputs = GatherInputs<ID3D11Resource>([&](std::span<const uint64_t> keys, std::span<ID3D11Resource*> resources) {
-      std::ranges::transform(keys, resources.begin(), [&](uint64_t key) { return Resources::Database::GetResource(device.Get(), key); });
-   });
    if (record.active_type == Type::None)
       return false;
+   DrawInputs<ID3D11Resource> inputs = GatherInputs<ID3D11Resource>([&](std::span<const uint64_t> keys, std::span<ID3D11Resource*> resources) {
+      std::ranges::transform(keys, resources.begin(), [&](uint64_t key) { return Resources::Database::FindResource(device.Get(), key).resource; });
+   });
    if (!HasRequiredInputs(inputs))
       return false;
    const std::optional<Prepared> prepared = PrepareDraw(record, device.Get(), overrides);
@@ -212,7 +185,7 @@ bool Draw(ID3D11DeviceContext* context, const DrawOverrides& overrides)
 
    ID3D11Resource* const final_output = inputs.output_color;
    bool needs_copy_back = false;
-   inputs.output_color = EnsureUavOutput(*state, device.Get(), final_output, needs_copy_back);
+   inputs.output_color = EnsureUavOutput(device.Get(), final_output, needs_copy_back);
    if (!inputs.output_color)
       return false;
 
@@ -222,11 +195,11 @@ bool Draw(ID3D11DeviceContext* context, const DrawOverrides& overrides)
    Luma::Draw::D3D11::Save(context, gfx_stack);
    Luma::Draw::D3D11::Save(context, cs_stack);
 
-   const bool ok = VisitBackend(state->backends, record.active_type, [&](auto& backend) {
-      if (!UpdateSettings(backend, context, prepared->settings))
+   const bool ok = Providers::Visit(state->backends, record.active_type, [&](auto& provider) {
+      if (!UpdateSettings(provider.state, context, prepared->settings))
          return false;
-      record.last_jitter_phases = GetJitterPhases(backend);
-      return Evaluate(backend, context, inputs, prepared->params);
+      record.last_jitter_phases = GetJitterPhases(provider.state);
+      return Evaluate(provider.state, context, inputs, prepared->params);
    });
 
    Luma::Draw::D3D11::Restore(context, gfx_stack);
@@ -234,6 +207,9 @@ bool Draw(ID3D11DeviceContext* context, const DrawOverrides& overrides)
 
    if (ok && needs_copy_back)
       context->CopyResource(final_output, inputs.output_color);
+   // A backend that failed for good marked itself unsupported: the next present picks another
+   if (!ok)
+      RefreshCapabilities(*state);
    FinishDraw(record, device.Get(), *prepared, ok);
 #if DEVELOPMENT
    if (Trace::DebugDraw::IsActive())
@@ -243,7 +219,7 @@ bool Draw(ID3D11DeviceContext* context, const DrawOverrides& overrides)
    }
    if (Trace::Capture::IsCapturing())
    {
-      Trace::Capture::D3D11::AddSrPass(context, DescribeDraw(record, *prepared, {.succeeded = ok, .copy_back = needs_copy_back}), inputs.source_color, inputs.depth_buffer,
+      Trace::Capture::D3D11::AddSrPass(context, DescribeDraw(record, *prepared, ok, needs_copy_back), inputs.source_color, inputs.depth_buffer,
          inputs.motion_vectors, inputs.exposure, inputs.bias_mask, inputs.transparency_alpha, final_output);
    }
 #endif

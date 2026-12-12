@@ -9,11 +9,10 @@
 
 #include "Trace/DebugDraw.hpp"
 
-// Internal shared state and helpers used across DebugDraw.cpp, D3D11DebugDraw.cpp, and D3D12DebugDraw.cpp.
 namespace Luma {
 namespace Trace {
 namespace DebugDraw {
-namespace Detail {
+namespace Internal {
 constexpr uint32_t DIM_BIT_MS = 1u << 11;
 constexpr uint32_t DIM_BIT_ARRAY = 1u << 12;
 constexpr uint32_t DIM_BIT_2D = 1u << 13;
@@ -51,7 +50,6 @@ extern SnapshotInfo snapshot_info;
 extern bool captured_this_frame;
 extern bool captured_prev_frame;
 
-// Whether this is the instance of a pass the debug draw targets, counting it (matching Luma 1.0 IsTargetInstance)
 inline bool IsTargetInstance(std::atomic<int32_t>& instance, int32_t target_instance)
 {
    const int32_t current_instance = instance.fetch_add(1, std::memory_order_relaxed);
@@ -74,7 +72,7 @@ uintptr_t ParseAddress(std::string_view text);
 void ClearD3D11StateLocked(bool clear_frozen_inputs);
 void ClearD3D12StateLocked();
 void ResetD3D11FrozenInputsLocked();
-} // namespace Detail
+} // namespace Internal
 } // namespace DebugDraw
 } // namespace Trace
 } // namespace Luma

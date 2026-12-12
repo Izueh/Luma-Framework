@@ -8,10 +8,10 @@
 
 #include "Display/DisplayMode.hpp"
 #include "Display/Swapchain.hpp"
-#include "Settings/SettingKeys.hpp"
+#include "Resources/ResourceDatabase.hpp"
+#include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "Shaders/ShaderVariants.hpp"
-#include "Shaders/ShaderStore.hpp"
 #include "Utils/Debug.hpp"
 
 namespace Luma {
@@ -256,24 +256,6 @@ void Write(std::span<std::byte> destination, const Resources::Database::CustomDa
 }
 } // namespace
 
-// Some of the game's shaders are replaced. Without variants, the mod's pipeline settings don't describe the image.
-bool IsModActive()
-{
-   static const Shaders::Store* checked = nullptr;
-   static uint64_t generation = UINT64_MAX;
-   static bool any = false;
-   const std::shared_ptr<Shaders::Store> store = Shaders::GetShownStore();
-   if (!store)
-      return false;
-   if (const uint64_t now = Shaders::Variants::GetGeneration(*store); store.get() != checked || now != generation)
-   {
-      checked = store.get();
-      generation = now;
-      any = !Shaders::Variants::GetAll(*store).empty();
-   }
-   return Settings::IsEnabled() && Shaders::Variants::IsLoaded() && any;
-}
-
 void SetOptions(const Options& value)
 {
    options = value;
@@ -303,7 +285,6 @@ void RegisterSettings()
 
 void RegisterResources()
 {
-   // Found by the shader's cbuffer of that name
    Resources::Database::Register({.name_hash = "LumaComposition"_h,
       .name = "LumaComposition",
       .kind = Resources::Database::Kind::ConstantBuffer,
@@ -315,7 +296,7 @@ std::optional<Pass> Plan(const Inputs& inputs)
 {
    if (inputs.off)
       return std::nullopt;
-   const bool mod_active = IsModActive();
+   const bool mod_active = Shaders::Variants::HasActiveGameVariants();
    const CB::DisplayCompositionSettings& dc = Resources::LumaCBuffers::cb_luma_global_settings.DisplayComposition;
    const uint32_t stages = dc.Stages;
 

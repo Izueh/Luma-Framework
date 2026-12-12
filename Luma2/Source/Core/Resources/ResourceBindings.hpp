@@ -4,22 +4,16 @@
 #include <iterator>
 
 #include "Hooks/HookFunctions.hpp"
+#include "Resources/Resources.hpp"
 
 namespace Luma {
 namespace Resources {
 namespace Bindings {
-struct Options
-{
-   uint32_t d3d12_space = 100; // 0 falls back to space 0 at D3D11's slots
-   bool static_samplers = false; // Opt-in: alters every extended root signature
-   bool track_cbuffers = false; // D3D12: track upload-heap cbuffers and descriptors for Game::ReadBoundCBuffer
-};
-
 // Top registers of Luma's space, matching DXP's reverse_bind
 inline constexpr uint32_t D3D12_TEXTURE_REGISTERS = 16;
 inline constexpr uint32_t D3D12_FIRST_TEXTURE_REGISTER = 128 - D3D12_TEXTURE_REGISTERS;
 
-// Order matches s0..s4 in Luma's space
+// Order is HLSL s0 through s4 in Luma's register space.
 enum class StaticSampler : uint32_t
 {
    PointClamp,

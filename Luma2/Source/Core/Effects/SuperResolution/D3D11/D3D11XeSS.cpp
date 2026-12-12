@@ -274,14 +274,12 @@ bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D11DeviceContex
    }};
    for (const auto& [slot, res] : slots)
    {
-      if (!D3D12Interop::UpdateSharedTextureFrom(*state.interop, state.interop->textures[size_t(slot)], res,
-             {.is_depth = slot == Slot::Depth, .unordered_access = slot == Slot::Depth || slot == Slot::Output}))
+      const bool ready = slot == Slot::Output
+         ? D3D12Interop::UpdateSharedTextureFrom(*state.interop, state.interop->textures[size_t(slot)], res, false, true)
+         : D3D12Interop::CopyInput(*state.interop, slot, context, res);
+      if (!ready)
          return false;
    }
-   if (!D3D12Interop::CopyDepth(*state.interop, state.interop->textures[size_t(Slot::Depth)], context, inputs.depth_buffer))
-      return false;
-   context->CopyResource(state.interop->textures[size_t(Slot::Color)].resource_11.Get(), inputs.source_color);
-   context->CopyResource(state.interop->textures[size_t(Slot::MotionVectors)].resource_11.Get(), inputs.motion_vectors);
 
    ID3D12GraphicsCommandList* const list_12 = D3D12Interop::BeginCommandList(*state.interop, context);
    if (!list_12)

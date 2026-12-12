@@ -1,4 +1,4 @@
-#include "UI/Panels/TracePanel.hpp"
+#include "UI/Panels/Panels.hpp"
 
 #if DEVELOPMENT
 #include <algorithm>
@@ -20,7 +20,7 @@
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
 
-#include "Notifications/Notifications.hpp"
+#include "Notifications/NotificationsModule.hpp"
 #include "Resources/ResourceChains.hpp"
 #include "Resources/ResourceDatabase.hpp"
 #include "Shaders/ShaderCompiler.hpp"
@@ -33,8 +33,9 @@
 #include "Trace/DebugDraw.hpp"
 #include "Trace/FrameCapture.hpp"
 #include "UI/Icons.hpp"
+#include "UI/OverlayWidgets.hpp"
 #include "UI/Style.hpp"
-#include "UI/Widgets.hpp"
+#include "UI/UI.hpp"
 #include "Utils/Format.hpp"
 #include "Utils/Hash.hpp"
 
@@ -47,12 +48,10 @@ using Trace::Capture::EventType;
 using Trace::Capture::Outcome;
 using Trace::Capture::ResourceUsage;
 using Widgets::PropertyRow;
-using Widgets::TableCell;
 using Widgets::TableColumn;
 using Widgets::TableRow;
 using Widgets::Tone;
 
-// The presenting device's variant of a shader, as the trace shows the frame it captured
 std::shared_ptr<const Shaders::CompiledShader> GetShownCompiledShader(uint32_t hash, Shaders::Variants::Source source)
 {
    const std::shared_ptr<Shaders::Store> store = Shaders::GetShownStore();
@@ -62,27 +61,21 @@ std::shared_ptr<const Shaders::CompiledShader> GetShownCompiledShader(uint32_t h
 // Words that changed this many frames ago or less are highlighted in a tracked cbuffer
 constexpr uint64_t RECENT_CHANGE_FRAMES = 60;
 
-// The frame the list was built from
 std::shared_ptr<const Trace::Capture::Frame> frame;
 std::vector<Widgets::ListEntry> entries;
 size_t selected = SIZE_MAX;
 bool requested = false;
 
-// The list's filters and options
 Trace::Capture::Filter filter;
 bool unique_only = false; // Only the first call of each primary shader
 bool highlighted_only = false; // Only events accessing the tracked resource
 bool show_thread = false; // Shows the command list and thread of each call
-int32_t stage_filter = 0; // 0 = All, 1..6 = VS..CS
+int32_t stage_filter = 0; // 0 = All, then ShaderStage order
 std::string last_tracked_resource;
-// The events `unique_only` keeps, for the frame
 std::vector<bool> first_of_shader;
-// Expanded constant buffer drawer per stage (nullopt = collapsed by default)
 std::array<std::optional<std::pair<uint32_t, uint32_t>>, Shaders::STAGE_COUNT> open_cb_slots = {};
-// Show full raw float4 buffer instead of stopping at shader reflection
 bool cb_full_raw = false;
 
-// Shader inspector caches (disassembly & HLSL source)
 int32_t inspector_stage = 0;
 int32_t disasm_source = 0; // 0 Original, 1 Patched, 2 Replacement
 int32_t hlsl_source = 0; // 0 Original (decompiled), 1 Patched (decompiled), 2 Replacement (file)
@@ -198,7 +191,7 @@ bool SelectPassDebugDraw(const Event& event, size_t index, bool keep_mode)
       slot = 0;
       if (!has_slot(mode, slot, mip))
       {
-         // Fall back across available views like 1.0 (RTV -> DSV -> UAV -> SRV)
+         // Falls back across the views: RTV, DSV, UAV, SRV
          if (!event.render_targets.empty() && event.render_targets.front().resource.type != "Buffer")
          {
             mode = Trace::DebugDraw::ViewMode::RenderTarget;
@@ -251,14 +244,12 @@ std::array<float, 4> ToColorArray(ImVec4 color)
 
 std::string_view GetStageName(ShaderStage stage)
 {
-   constexpr std::string_view NAMES[] = {"VS", "HS", "DS", "GS", "PS", "CS"};
-   return NAMES[size_t(stage)];
+   return Widgets::STAGE_NAMES[size_t(stage)].abbreviation;
 }
 
 std::string_view GetStageTitle(ShaderStage stage)
 {
-   constexpr std::string_view NAMES[] = {"Vertex", "Hull", "Domain", "Geometry", "Pixel", "Compute"};
-   return NAMES[size_t(stage)];
+   return Widgets::STAGE_NAMES[size_t(stage)].title;
 }
 
 std::string_view GetOutcomeName(Outcome outcome)
@@ -338,7 +329,6 @@ Widgets::ListEntry Describe(const Event& event, size_t index, std::string_view t
       return {std::format("{:>5} {} (Luma){}{}", index, event.name, usage_tag, thread), Tone::Injected, apply_highlight(Style::Colors::Trace::LUMA_PASS)};
    }
 
-   // Copy, clear, CPU write or CPU read
    if (Trace::Capture::IsResourceEvent(event))
    {
       std::string op_name = event.name;
@@ -431,7 +421,6 @@ std::string GetSize(const Trace::Capture::View& view)
    return view.size[2] > 1 ? std::format("{}x{}x{}", view.size[0], view.size[1], view.size[2]) : std::format("{}x{}", view.size[0], view.size[1]);
 }
 
-// "RGBA", "RG" or "none"
 std::string GetWriteMask(uint8_t mask)
 {
    std::string text;
@@ -443,7 +432,6 @@ std::string GetWriteMask(uint8_t mask)
    return text.empty() ? std::string("none") : text;
 }
 
-// "SRV3", "SRV3 space1" (D3D12)
 std::string FormatRegister(std::string_view prefix, uint32_t slot, uint32_t space)
 {
    return space == 0 ? std::format("{}{}", prefix, slot) : std::format("{}{} space{}", prefix, slot, space);
@@ -456,7 +444,6 @@ std::string FormatByteSize(uint32_t bytes)
    return std::format("{}B", bytes);
 }
 
-// Dimmed label + crisp value pair that wraps cleanly as a unit inside a Resource Card
 struct CardField
 {
    std::string_view label;
@@ -476,7 +463,6 @@ void DrawResourceCard(std::string_view badge, std::span<const CardField> fields,
    ImGui::PushID(badge.data(), badge.data() + badge.size());
    ImGui::PushID(resource.id.c_str());
 
-   // Background rendered in channel 0 behind the card contents in channel 1
    draw_list->ChannelsSplit(2);
    draw_list->ChannelsSetCurrent(1);
    const ImVec2 card_start = ImGui::GetCursorScreenPos();
@@ -489,7 +475,6 @@ void DrawResourceCard(std::string_view badge, std::span<const CardField> fields,
    const std::string dd_label = debugging ? std::format("{} Stop", Icons::STOP) : std::format("{} Draw", Icons::DISPLAY);
    const bool can_debug_draw = allow_debug_draw && resource.type != "Buffer";
 
-   // Top row: slot badge + right-aligned inline Highlight / Debug Draw buttons
    const float hl_w = ImGui::CalcTextSize(hl_label.c_str()).x + style.FramePadding.x * 2.f;
    const float dd_w = can_debug_draw ? ImGui::CalcTextSize(dd_label.c_str()).x + style.FramePadding.x * 2.f + style.ItemSpacing.x : 0.f;
    const float actions_w = hl_w + dd_w;
@@ -500,7 +485,6 @@ void DrawResourceCard(std::string_view badge, std::span<const CardField> fields,
    bool first_line = true;
    const float first_line_limit = std::max(inner_width - actions_w - unit * 3.f, Style::Scale(60.f));
 
-   // Draw fields inline next to the badge, wrapping onto new lines cleanly without entering the top-right button area
    for (const CardField& field : fields)
    {
       if (field.value.empty())
@@ -529,7 +513,6 @@ void DrawResourceCard(std::string_view badge, std::span<const CardField> fields,
       ImGui::PopFont();
    }
 
-   // Action buttons: place on the top-right if they fit without overlapping, otherwise on their own line
    const ImVec2 after_fields = ImGui::GetCursorScreenPos();
    if (inner_width > actions_w + Style::Scale(80.f))
    {
@@ -560,7 +543,6 @@ void DrawResourceCard(std::string_view badge, std::span<const CardField> fields,
    else
       ImGui::SetCursorScreenPos(ImVec2(card_start.x + unit * 2.f, actions_bottom + style.ItemSpacing.y * 0.5f));
 
-   // Bottom line: Resource: <type> <format> <id> "<debug_name>" (click ID to copy)
    Widgets::TextDim("Resource:");
    ImGui::SameLine(0.f, style.ItemInnerSpacing.x);
    const std::string res_desc = DescribeResource(resource);
@@ -572,7 +554,6 @@ void DrawResourceCard(std::string_view badge, std::span<const CardField> fields,
       ImGui::SetClipboardText(resource.id.c_str());
    ImGui::PopFont();
 
-   // Explicit mirror / scaling / chain origin line when upgraded or pending
    if (resource.mirror_info)
    {
       const Trace::Capture::MirrorInfo& mi = *resource.mirror_info;
@@ -684,7 +665,6 @@ void DrawTargets(const Event& event, size_t index)
    }
 }
 
-// The variant picker: what the hash's binds take from now on, until set back to Auto
 void DrawVariantPicker(const Trace::Capture::Shader& shader, Shaders::Database::Shader& live)
 {
    const std::vector<Shaders::Variants::Choice> choices = Shaders::Variants::GetChoices(shader.variants);
@@ -743,7 +723,7 @@ void DrawShader(const Trace::Capture::Shader& shader)
          DrawVariantPicker(shader, *live);
          ImGui::SameLine();
       }
-      if (Widgets::Button("Dump", Widgets::ButtonKind::Secondary, "Writes its bytecode to Luma/Dump"))
+      if (Widgets::Button("Dump", Widgets::ButtonKind::Secondary, "Writes its bytecode to Luma/Shaders/Dump"))
       {
          const std::filesystem::path file = Shaders::Database::Dump(*live);
          Notifications::Post(file.empty() ? Notifications::Kind::Error : Notifications::Kind::Success,
@@ -910,7 +890,6 @@ void DrawConstantBuffers(const Event& event, size_t index)
       const uint64_t track_pipeline_hash = !event.command_list_id.empty() ? event.pipeline_hash : 0;
       const uint32_t instance = trackable ? Trace::Capture::GetPassInstance(*frame, index, shader.stage, track_pipeline_hash, shader.hash, 0, false, 0) : 0;
 
-      // Compact stage tag + wrapping CB mini-cards (3-4 per row)
       ImGui::AlignTextToFramePadding();
       Widgets::Tag(GetStageName(shader.stage), Tone::Info);
       float line_used = ImGui::GetItemRectSize().x;
@@ -980,7 +959,6 @@ void DrawConstantBuffers(const Event& event, size_t index)
             return clicked;
          };
 
-         // View button (fills card vertically so it stays perfectly centered)
          ImGui::SameLine(0.f, style.ItemInnerSpacing.x);
          if (draw_cb_btn(Icons::VIEW, "View", viewing, viewing ? "Hide constant buffer contents" : "View constant buffer contents"))
          {
@@ -989,7 +967,6 @@ void DrawConstantBuffers(const Event& event, size_t index)
             else
                open_slot = location;
          }
-         // Track button (live per-frame readback + opens drawer)
          if (trackable)
          {
             ImGui::SameLine(0.f, 1.f);
@@ -1007,7 +984,6 @@ void DrawConstantBuffers(const Event& event, size_t index)
                }
             }
          }
-         // Highlight button (highlights all trace events using this buffer)
          if (!is_luma)
          {
             ImGui::SameLine(0.f, 1.f);
@@ -1074,8 +1050,8 @@ void DrawConstantBuffers(const Event& event, size_t index)
          else if (buffer.contents.empty())
          {
             Widgets::TextDim(!event.command_list_id.empty() ? "Contents not read: not in an upload heap (D3D12), or the capture's copy limit"
-                  : event.deferred               ? "Contents not read: recorded on a deferred context (Track reads them)"
-                                                 : "Contents not read (the capture's copy limit)");
+                  : event.deferred                          ? "Contents not read: recorded on a deferred context (Track reads them)"
+                                                            : "Contents not read (the capture's copy limit)");
          }
          else
          {
@@ -1191,7 +1167,6 @@ void DrawStates(const Event& event)
    }
 }
 
-// Shader Inspector sub-tabs: Disassembly, Decompiled, HLSL
 const Trace::Capture::Shader* PickInspectedShader(const Event& event)
 {
    std::vector<const Trace::Capture::Shader*> inspectable;
@@ -1269,7 +1244,6 @@ void DrawHlslTab(const Event& event)
       Widgets::TextDim("No game shader bound for this event.");
       return;
    }
-   // Auto-default when switching shaders: Replacement (file) -> Patched -> Original
    if (last_hlsl_shader_hash != shader->hash)
    {
       last_hlsl_shader_hash = shader->hash;
@@ -1354,7 +1328,7 @@ void DrawHlslTab(const Event& event)
    }
    if (result.state == Shaders::Decompiler::State::Idle)
    {
-      Widgets::TextDim("Click Decompile to run the external decompiler asynchronously (results are cached under Luma/Cache/Decomp/).");
+      Widgets::TextDim("Click Decompile to run the external decompiler asynchronously (results are cached under Luma/Shaders/Cache/Decomp/).");
       return;
    }
    ImGui::SameLine();
@@ -1366,7 +1340,6 @@ void DrawHlslTab(const Event& event)
    ImGui::EndChild();
 }
 
-// A copy's, clear's or CPU access's whole resource
 void DrawResource(std::string_view label, const Trace::Capture::Resource& resource)
 {
    std::vector<CardField> fields;
@@ -1583,7 +1556,12 @@ void DrawFilters()
    ImGui::SetNextItemWidth(input_width);
    ImGui::InputTextWithHint("##Filter", std::format("{} Hash, name, or resource", Icons::SEARCH).c_str(), &filter.text);
    ImGui::SameLine();
-   constexpr std::array<std::string_view, 7> STAGES = {"All Stages", "VS", "HS", "DS", "GS", "PS", "CS"};
+   constexpr auto STAGES = [] {
+      std::array<std::string_view, Widgets::STAGE_NAMES.size() + 1> names = {"All Stages"};
+      for (size_t i = 0; i < Widgets::STAGE_NAMES.size(); ++i)
+         names[i + 1] = Widgets::STAGE_NAMES[i].abbreviation;
+      return names;
+   }();
    ImGui::SetNextItemWidth(Style::Scale(92.f));
    if (Widgets::Combo("StageFilter", stage_filter, STAGES))
       filter.stage = stage_filter == 0 ? std::nullopt : std::optional(ShaderStage(stage_filter - 1));
@@ -1710,7 +1688,7 @@ void DrawDebugDrawBar()
       ImGui::SetItemTooltip("Texture mip level");
    }
 
-   // Snapshot format & dimensions info (matching Luma 1.0)
+   // Format and dimensions
    if (const Trace::DebugDraw::SnapshotInfo info = Trace::DebugDraw::GetSnapshotInfo(); info.valid || opts.auto_clear_texture)
    {
       ImGui::SameLine();
