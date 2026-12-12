@@ -14,7 +14,8 @@
 
 #include "Log/Log.hpp"
 
-namespace FF7R::SeData {
+namespace FF7R {
+namespace SeData {
 namespace {
 // Verified FF7R Steam (ff7remake_.exe) RVAs
 constexpr uintptr_t RVA_FNAME_GET_ENTRY = 0x1CE88E0;    // FName::GetDisplayNameEntry(const uint32_t*)
@@ -106,7 +107,9 @@ constexpr const char* FIELD_NAMES[] = {
 static_assert(std::size(TABLE_NAMES) == size_t(Table::Count));
 static_assert(std::size(FIELD_NAMES) == size_t(Field::Count));
 
-// ---- SEH-safe primitives (no objects with destructors inside __try) ----
+// ---- SEH-safe primitives ----
+
+// No objects with destructors inside __try.
 
 bool CopySafe(void* dst, uintptr_t src, size_t size)
 {
@@ -295,7 +298,8 @@ bool ObjectPositionRaw(uintptr_t world, FNameKey object, float* out)
    }
 }
 
-// ---- name helpers ----
+// ---- Name helpers ----
+
 
 std::unordered_map<FNameKey, std::string> g_name_cache; // only used during Refresh()
 
@@ -353,7 +357,8 @@ bool LooksLikePopAsset(std::string_view s)
           StartsWith(s, "Weapon_");
 }
 
-// ---- layout discovery ----
+// ---- Layout discovery ----
+
 
 using KeyPred = std::function<bool(FNameKey)>;
 
@@ -1269,4 +1274,5 @@ bool LevelBounds(uintptr_t ulevel, Vec3& min, Vec3& max)
    }
    return points > 0;
 }
-} // namespace FF7R::SeData
+} // namespace SeData
+} // namespace FF7R

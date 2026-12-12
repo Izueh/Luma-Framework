@@ -11,7 +11,8 @@
 #include <string_view>
 #include <vector>
 
-namespace FF7R::SeData {
+namespace FF7R {
+namespace SeData {
 using FNameKey = uint64_t; // comparison index (low 32 bits) | number (high 32 bits); 0 = None
 
 struct Vec3
@@ -100,9 +101,11 @@ int32_t ReadInt(uintptr_t row, Field field);
 // item, local variables, mixed operators) is nullopt: unknown, never guessed.
 std::optional<bool> EvaluateCondition(FNameKey condition);
 
-// Game state (SE game manager / object world).
+// ---- Game state ----
+
 FNameKey CurrentLocation();
 bool PlayerPosition(Vec3& out);
 bool ObjectPosition(FNameKey object, Vec3& out);
 bool LevelBounds(uintptr_t ulevel, Vec3& min, Vec3& max);
-} // namespace FF7R::SeData
+} // namespace SeData
+} // namespace FF7R

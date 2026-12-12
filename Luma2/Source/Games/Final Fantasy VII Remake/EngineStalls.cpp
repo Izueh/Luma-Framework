@@ -14,7 +14,8 @@
 
 #include "Log/Log.hpp"
 
-namespace FF7R::EngineStalls {
+namespace FF7R {
+namespace EngineStalls {
 namespace {
 // Verified FF7R Steam (ff7remake_.exe) RVAs.
 // The D3D12 upload allocator (lock at +1992) allocates a committed page under its lock when full; skipping end-of-frame
@@ -200,4 +201,5 @@ void Install()
    Luma::Log::Info("[Stalls] Ready (page release hook {}, async OS page free {})", g_mid_trim_wait.enabled() ? "on" : "missing",
       g_hook_cached_os_page_free.enabled() ? "on" : "missing");
 }
-} // namespace FF7R::EngineStalls
+} // namespace EngineStalls
+} // namespace FF7R

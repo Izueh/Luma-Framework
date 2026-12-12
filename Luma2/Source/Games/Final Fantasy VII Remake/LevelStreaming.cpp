@@ -32,84 +32,65 @@
 
 #include "Log/Log.hpp"
 #if DEVELOPMENT
-#include "Profile/HitchRecorder.hpp"
+#include "Profile/Profile.hpp"
 #endif
 
 #include "EngineStalls.hpp"
 #include "PackageSizes.hpp"
 #include "SeData.hpp"
 
-// How it works
-// - SE picks the active EnvironmentSet X from the floor under the player. X's own row already contains the
-//   walkable neighbour zones (visible) and the next ring (loaded hidden). What still hitches is the rest of
-//   each neighbour's set: Set(Y) − Set(X), plus Y's State levels and the NPC CharaSpecs placed in Y.
-// - Zone graph: Y is adjacent to X when X already loads most of what Y shows (|Visible(Y) ∩ Set(X)| /
-//   |Visible(Y)| ≥ CONTAINMENT_MIN, either direction). Only the zones of SE's current scenario take part: the
-//   ObjectEnvironmentSets of the active Location chain (SE activates a Location row and every row reached
-//   through NextLocation, 0x141150A60), on the StateChange branch SE's own zone proves.
-// - Reach: the whole scenario and its NPCs, issued as soon as SE's first zone of the area is known, nearest ring
-//   first (re-sorted on every zone change). The only limit is a RAM guard: the headroom SE itself needs (the area's
-//   largest zone set, precomputed from the paks in AreaHeadroom.inl) must stay available. When it doesn't, issuing
-//   stops and the outermost ring is let go, one ring at a time, until the area changes.
-// - Desired: the zones within reach (preloaded, ring 1 first) and their NPCs. Anything in another place after fast
-//   travel is let go.
-// - The game thread snapshots SE's tables on area change and the live state (X, player/NPC/zone positions)
-//   once per second. A worker thread turns that into the zone graph and an ordered plan.
-// - The plan is issued through SE's own group loader (hidden, lowest priority). SE's group loader is not
-//   refcounted, so when SE later unloads something the plan still wants, the unload is intercepted and the
-//   level is held resident (the same mechanism SE's later load/show finds as a "cache hit").
-// - Eviction is one level per frame: every unload frees GPU memory, and a batch lands as one big release burst on
-//   the RHI thread. Nothing is evicted within an area unless the RAM guard cuts a ring.
+// Preload scenario neighbours beyond SE's active set, nearest first, while reserving the area's measured RAM headroom.
+// SE's group loader is not refcounted: hold wanted unloads resident, then evict one level per frame to avoid GPU release bursts.
 
-namespace FF7R::LevelStreaming {
+namespace FF7R {
+namespace LevelStreaming {
 namespace {
 using SeData::FNameKey;
 using SeData::Vec3;
 
 // Verified FF7R Steam (ff7remake_.exe) RVAs
-constexpr uintptr_t RVA_END_STREAM_GROUP = 0x16D9700;        // EndLevelLoader Load/UnloadStreamLevelGroup(prio, group, load, unvisible, flags)
+constexpr uintptr_t RVA_END_STREAM_GROUP = 0x16D9700; // EndLevelLoader Load/UnloadStreamLevelGroup(prio, group, load, unvisible, flags)
 // `unvisible` is the per-level UnvisibleList byte SE passes for its sets: once loaded, 0 shows the level
 // (0x1416CD290), 1 keeps it hidden and 2 hides it partially (0x1416CC870). A later SE request with 0 shows it.
-constexpr uintptr_t RVA_END_STREAM_LEVELSET = 0x16DF640;     // EndLevelLoader LoadStreamLevelSet(slot, prio, TArray<FName>*, ...)
+constexpr uintptr_t RVA_END_STREAM_LEVELSET = 0x16DF640; // EndLevelLoader LoadStreamLevelSet(slot, prio, TArray<FName>*, ...)
 // Return address of the environment streamer's (0x14165FCA0) slot-4 LoadStreamLevelSet call. Its level array is
 // the +8 member of SE's environment list struct, which holds the EnvironmentSet, the EnvironmentSetWrapper key and
 // the PlannerLevelSet names at +0x28/+0x30/+0x38 (filled by 0x141661A90), i.e. array+0x20/+0x28/+0x30.
 constexpr uintptr_t RVA_ENV_STREAMER_LEVELSET_RET = 0x1660111;
 constexpr uintptr_t OFF_ENV_LIST_NAMES_FROM_ARRAY = 0x20;
-constexpr uintptr_t RVA_END_LOADER_UNLOAD_WAIT = 0x16DB730;  // EndLevelLoader::Tick unload-wait check (`test al, 4; jz return`)
-constexpr uintptr_t RVA_END_LOADER_POST_REMOVE = 0x16DBA76;  // EndLevelLoader::Tick right after `or dword ptr [rax+0B8h], 2`
-constexpr uintptr_t RVA_LOADING_SCREEN_READY = 0x0FF3AD1;    // loading-screen completion check right before SetBoostLoading(false)
-constexpr uintptr_t RVA_LOADING_SCREEN_WAIT = 0x0FF5999;     // readiness-check retry target (matches jne at 0x0FF3ACB)
-constexpr uintptr_t RVA_SET_LOADED_LEVEL = 0x300D910;        // ULevelStreaming::SetLoadedLevel(ULevel*)
-constexpr uintptr_t RVA_UPDATE_STREAMING = 0x336E410;        // UWorld::UpdateLevelStreaming(UWorld*)
-constexpr uintptr_t RVA_UPDATE_STREAMING_INNER = 0x336E010;  // UWorld::UpdateLevelStreamingInner start
+constexpr uintptr_t RVA_END_LOADER_UNLOAD_WAIT = 0x16DB730; // EndLevelLoader::Tick unload-wait check (`test al, 4; jz return`)
+constexpr uintptr_t RVA_END_LOADER_POST_REMOVE = 0x16DBA76; // EndLevelLoader::Tick right after `or dword ptr [rax+0B8h], 2`
+constexpr uintptr_t RVA_LOADING_SCREEN_READY = 0x0FF3AD1; // loading-screen completion check right before SetBoostLoading(false)
+constexpr uintptr_t RVA_LOADING_SCREEN_WAIT = 0x0FF5999; // readiness-check retry target (matches jne at 0x0FF3ACB)
+constexpr uintptr_t RVA_SET_LOADED_LEVEL = 0x300D910; // ULevelStreaming::SetLoadedLevel(ULevel*)
+constexpr uintptr_t RVA_UPDATE_STREAMING = 0x336E410; // UWorld::UpdateLevelStreaming(UWorld*)
+constexpr uintptr_t RVA_UPDATE_STREAMING_INNER = 0x336E010; // UWorld::UpdateLevelStreamingInner start
 constexpr uintptr_t RVA_UPDATE_STREAMING_INNER_END = 0x336E410;
-constexpr uintptr_t RVA_ADD_TO_WORLD = 0x336C0C0;            // UWorld::AddToWorld(ULevel*, FTransform&)
-constexpr uintptr_t RVA_REMOVE_FROM_WORLD = 0x336C6B0;       // UWorld::RemoveFromWorld(ULevel*, bool)
+constexpr uintptr_t RVA_ADD_TO_WORLD = 0x336C0C0; // UWorld::AddToWorld(ULevel*, FTransform&)
+constexpr uintptr_t RVA_REMOVE_FROM_WORLD = 0x336C6B0; // UWorld::RemoveFromWorld(ULevel*, bool)
 
 constexpr uintptr_t OFF_UOBJECT_NAME_PRIVATE = 0x18;
 constexpr uintptr_t OFF_UOBJECT_OUTER_PRIVATE = 0x20;
-constexpr uintptr_t OFF_STREAMING_FLAGS = 0xB0;              // bit 5 (0x20) = bShouldBeLoaded, bit 6 (0x40) = bShouldBeVisible
-constexpr uintptr_t OFF_STREAMING_REMOVE_FLAGS = 0xB8;       // bit 1 (0x2) = bIsRequestingUnloadAndRemoval
-constexpr uintptr_t OFF_STREAMING_LOADED_LEVEL = 0x138;      // ULevel*
-constexpr uintptr_t OFF_STREAMING_LOADED_PKG_NAME = 0x150;   // FName
-constexpr uintptr_t OFF_ULEVEL_FLAGS = 0x22C;                // bit 3 (0x8) = bIsVisible
+constexpr uintptr_t OFF_STREAMING_REMOVE_FLAGS = 0xB8; // bit 1 (0x2) = bIsRequestingUnloadAndRemoval
+constexpr uintptr_t OFF_STREAMING_LOADED_LEVEL = 0x138; // ULevel*
+constexpr uintptr_t OFF_STREAMING_LOADED_PKG_NAME = 0x150; // FName
+constexpr uintptr_t OFF_ULEVEL_FLAGS = 0x22C; // bit 3 (0x8) = bIsVisible
 
 // Level visibility pacing (shared per-frame AddToWorld/RemoveFromWorld time budget).
-constexpr uintptr_t RVA_ACTORS_UPDATE_TIME_LIMIT = 0x53A57B0;  // actors-update time limit (ms)
-constexpr uintptr_t RVA_UNREGISTER_TIME_LIMIT = 0x53A57A8;     // component-unregister time limit (ms)
-constexpr uintptr_t RVA_USE_BG_LEVEL_STREAMING = 0x53A57AC;    // int32 (1 normally, 0 while SE SetBoostLoading 0x1416E3230 is active)
-constexpr uintptr_t OFF_WORLD_PENDING_VISIBILITY = 0xA8;       // pending level becoming visible (one level at a time)
-constexpr uintptr_t OFF_WORLD_TYPE = 0x8C4;                    // EWorldType (1 = Game, 5 = PIE)
-constexpr uintptr_t OFF_WORLD_FLUSH_TYPE = 0x9B8;              // EFlushLevelStreamingType (0 = not flushing)
-constexpr uintptr_t OFF_WORLD_FLAGS = 0xA00;                   // bit 6 (0x40) = bMatchStarted
+constexpr uintptr_t RVA_ACTORS_UPDATE_TIME_LIMIT = 0x53A57B0; // actors-update time limit (ms)
+constexpr uintptr_t RVA_UNREGISTER_TIME_LIMIT = 0x53A57A8; // component-unregister time limit (ms)
+constexpr uintptr_t RVA_USE_BG_LEVEL_STREAMING = 0x53A57AC; // int32 (1 normally, 0 while SE SetBoostLoading 0x1416E3230 is active)
+constexpr uintptr_t OFF_WORLD_PENDING_VISIBILITY = 0xA8; // pending level becoming visible (one level at a time)
+constexpr uintptr_t OFF_WORLD_TYPE = 0x8C4; // EWorldType (1 = Game, 5 = PIE)
+constexpr uintptr_t OFF_WORLD_FLUSH_TYPE = 0x9B8; // EFlushLevelStreamingType (0 = not flushing)
+constexpr uintptr_t OFF_WORLD_FLAGS = 0xA00; // bit 6 (0x40) = bMatchStarted
 
 constexpr uint8_t LEVELSET_SLOT_ENVIRONMENT = 4;
-constexpr int32_t PRELOAD_PRIORITY = 10;                     // below everything SE issues (env set 170, State 195, specs 128-254)
-constexpr size_t ZONE_GROUP_SIZE = 16;                       // EnvironmentSet.LevelList holds 16-slot zone groups
-constexpr float NPC_CREATE_RADIUS = 50000.f;                 // SE skips creating objects ≥ 500 m away (0x1411563C0)
-constexpr uint64_t NPC_UNKNOWN_BYTES = 24ull << 20;          // logged size of a spec without CharaPop data
-constexpr double SETTLE_AFTER_ZONE_CHANGE_MS = 1000.0;       // let SE's own zone load go first
+constexpr int32_t PRELOAD_PRIORITY = 10; // below everything SE issues (env set 170, State 195, specs 128-254)
+constexpr size_t ZONE_GROUP_SIZE = 16; // EnvironmentSet.LevelList holds 16-slot zone groups
+constexpr float NPC_CREATE_RADIUS = 50000.f; // SE skips creating objects ≥ 500 m away (0x1411563C0)
+constexpr uint64_t NPC_UNKNOWN_BYTES = 24ull << 20; // logged size of a spec without CharaPop data
+constexpr double SETTLE_AFTER_ZONE_CHANGE_MS = 1000.0; // let SE's own zone load go first
 constexpr double ISSUE_INTERVAL_IDLE_MS = 30.0;
 constexpr double ISSUE_INTERVAL_MOVING_MS = 65.0;
 // Requests handed to UE's async loader at once. Its game-thread work is bounded by its own time limit per frame
@@ -120,13 +101,13 @@ constexpr size_t MAX_IN_FLIGHT_IDLE = 8;
 constexpr size_t MAX_IN_FLIGHT_BOOST = 24;
 constexpr double BOOST_PRELOAD_MAX_MS = 15000.0;
 constexpr double PLAYER_MOVING_SPEED_CMS = 10.0;
-constexpr double IN_FLIGHT_TIMEOUT_MS = 4000.0;              // group without a package on disk never reports SetLoadedLevel
-constexpr double SAMPLE_INTERVAL_MS = 1000.0;                // live state (positions) sample rate
-constexpr double TABLE_RETRY_INTERVAL_MS = 3000.0;           // re-scan tables while optional ones are still missing
-constexpr uint32_t TABLE_MAX_RETRIES = 5;                      // per area
-constexpr double ZONE_FALLBACK_MIN_OVERLAP = 0.5;             // Jaccard, when SE's set name is unknown
-constexpr double CONTAINMENT_MIN = 0.8;                       // adjacency: share of Visible(Y) that Set(X) already loads
-constexpr float NPC_ZONE_MARGIN = 1000.f;                     // an NPC point within 10 m of a Collision level belongs to it
+constexpr double IN_FLIGHT_TIMEOUT_MS = 4000.0; // group without a package on disk never reports SetLoadedLevel
+constexpr double SAMPLE_INTERVAL_MS = 1000.0; // live state (positions) sample rate
+constexpr double TABLE_RETRY_INTERVAL_MS = 3000.0; // re-scan tables while optional ones are still missing
+constexpr uint32_t TABLE_MAX_RETRIES = 5; // per area
+constexpr double ZONE_FALLBACK_MIN_OVERLAP = 0.5; // Jaccard, when SE's set name is unknown
+constexpr double CONTAINMENT_MIN = 0.8; // adjacency: share of Visible(Y) that Set(X) already loads
+constexpr float NPC_ZONE_MARGIN = 1000.f; // an NPC point within 10 m of a Collision level belongs to it
 // Private RAM per byte of serialized package data (.umap/.uasset + .uexp closure), the steepest slope measured in
 // 080-SLU5B (fits of private RAM against the loaded closure with preloading on: 1.39-1.90). Turns the precomputed
 // headroom (disk bytes) into RAM; the steepest one keeps the guard on the safe side.
@@ -137,6 +118,7 @@ constexpr uint32_t RAM_GUARD_STREAK = 16; // consecutive low-RAM checks (~0.5 s)
 struct AsciiIHash
 {
    using is_transparent = void;
+
    size_t operator()(std::string_view s) const noexcept
    {
       size_t h = 14695981039346656037ull;
@@ -150,9 +132,11 @@ struct AsciiIHash
       return h;
    }
 };
+
 struct AsciiIEqual
 {
    using is_transparent = void;
+
    bool operator()(std::string_view a, std::string_view b) const noexcept
    {
       if (a.size() != b.size())
@@ -171,6 +155,7 @@ struct AsciiIEqual
       return true;
    }
 };
+
 using NameSet = std::unordered_set<std::string, AsciiIHash, AsciiIEqual>;
 template <typename V>
 using NameMap = std::unordered_map<std::string, V, AsciiIHash, AsciiIEqual>;
@@ -190,7 +175,7 @@ enum class ItemKind : uint8_t
 struct RawZone
 {
    FNameKey key = 0;
-   std::vector<FNameKey> levels;      // LevelList incl. the AdditionalEnvironmentSet row
+   std::vector<FNameKey> levels; // LevelList incl. the AdditionalEnvironmentSet row
    std::vector<uint8_t> group_hidden; // per 16-slot group (missing entries = visible)
 };
 
@@ -204,9 +189,9 @@ struct RawArea
 struct Zone
 {
    FNameKey key = 0;
-   std::vector<FNameKey> all;           // sorted
-   std::vector<FNameKey> visible;       // sorted
-   std::vector<FNameKey> collision;     // visible "_Collision" groups (used for distance)
+   std::vector<FNameKey> all; // sorted
+   std::vector<FNameKey> visible; // sorted
+   std::vector<FNameKey> collision; // visible "_Collision" groups (used for distance)
 };
 
 struct AreaGraph
@@ -216,7 +201,7 @@ struct AreaGraph
    std::vector<Zone> zones;
    std::unordered_map<FNameKey, uint32_t> zone_index;
    std::unordered_map<FNameKey, std::string> names; // every group the plan can reference
-   std::vector<std::vector<uint32_t>> adjacent;     // per zone, undirected (see CONTAINMENT_MIN)
+   std::vector<std::vector<uint32_t>> adjacent; // per zone, undirected (see CONTAINMENT_MIN)
 };
 
 struct NpcCandidate
@@ -231,19 +216,19 @@ struct NpcCandidate
 // A neighbouring zone in SE's current scenario, as SE would stream it (see ResolveScenario).
 struct NeighbourInput
 {
-   FNameKey zone = 0;          // EnvironmentSet row
-   FNameKey object = 0;        // ObjectEnvironmentSet row
-   std::vector<FNameKey> plv;  // its PlannerLevelSet levels (sorted; empty when unknown)
+   FNameKey zone = 0; // EnvironmentSet row
+   FNameKey object = 0; // ObjectEnvironmentSet row
+   std::vector<FNameKey> plv; // its PlannerLevelSet levels (sorted; empty when unknown)
 };
 
 struct PlanInput
 {
    std::shared_ptr<const AreaGraph> graph;
    std::vector<FNameKey> active_levels; // SE's slot-4 list (sorted)
-   FNameKey active_zone = 0;            // EnvironmentSet row SE is streaming (0 = unknown)
-   std::vector<FNameKey> active_plv;    // levels of the PlannerLevelSet SE streams with it (sorted)
+   FNameKey active_zone = 0; // EnvironmentSet row SE is streaming (0 = unknown)
+   std::vector<FNameKey> active_plv; // levels of the PlannerLevelSet SE streams with it (sorted)
    std::vector<NeighbourInput> neighbours; // the scenario's zones; the worker walks the graph through these
-   std::vector<float> zone_distance;    // per graph zone, FLT_MAX when unknown
+   std::vector<float> zone_distance; // per graph zone, FLT_MAX when unknown
    std::vector<NpcCandidate> npcs;
    int32_t last_zone = -1;
    int32_t prev_zone = -1;
@@ -263,11 +248,11 @@ struct PlanOutput
    int32_t zone = -1;
    // False when X or its scenario is unknown: the previous keep-set stays (nothing is evicted on a guess).
    bool valid = false;
-   size_t ring_limit = SIZE_MAX;             // the RAM guard's ring limit the plan was built for (g_ring_limit)
-   bool whole_area = false;                  // every scenario zone is in reach (the guard cut nothing)
+   size_t ring_limit = SIZE_MAX; // the RAM guard's ring limit the plan was built for (g_ring_limit)
+   bool whole_area = false; // every scenario zone is in reach (the guard cut nothing)
    std::vector<std::vector<uint32_t>> rings; // [1..]: zones by hop distance, nearest first; the last ring also holds
-                                             // zones the graph doesn't connect
-   std::vector<PlanItem> queue;              // in priority order
+   // zones the graph doesn't connect
+   std::vector<PlanItem> queue; // in priority order
    NameSet keep;
    size_t levels = 0;
    size_t states = 0;
@@ -276,7 +261,8 @@ struct PlanOutput
    size_t npcs_elsewhere = 0;
 };
 
-// Globals
+// ---- Shared state ----
+
 
 uintptr_t g_base = 0;
 
@@ -288,6 +274,7 @@ struct MissingLevels
    bool scenario_done = false;
    std::unordered_set<FNameKey> levels;
 };
+
 std::mutex g_missing_mutex;
 std::shared_ptr<const MissingLevels> g_missing;
 
@@ -316,6 +303,7 @@ struct AreaHeadroomEntry
    std::string_view area;
    uint64_t disk_bytes;
 };
+
 constexpr AreaHeadroomEntry AREA_HEADROOM[] = {
 #include "AreaHeadroom.inl"
 };
@@ -355,16 +343,16 @@ safetyhook::InlineHook g_hook_remove_from_world;
 // Visibility pacing (game thread). By default each AddToWorld/RemoveFromWorld time-slices from its own start,
 // so a zone change that shows or hides 50 levels runs them all in one frame. Charging every level against one shared
 // frame budget spreads the work across frames.
-float* g_actors_time_limit = nullptr;     // nullptr: pacing off (globals didn't look like the cvars)
+float* g_actors_time_limit = nullptr; // nullptr: pacing off (globals didn't look like the cvars)
 float* g_unregister_time_limit = nullptr;
 int32_t* g_use_bg_streaming = nullptr;
 double g_add_cumul_ms = 0.0;
 double g_remove_cumul_ms = 0.0;
-bool g_current_zone_waiting = false;      // a current-zone level is queued behind the level being made visible
+bool g_current_zone_waiting = false; // a current-zone level is queued behind the level being made visible
 #if DEVELOPMENT
-uint32_t g_stat_add_deferred = 0;    // AddToWorld calls put off to a later frame
+uint32_t g_stat_add_deferred = 0; // AddToWorld calls put off to a later frame
 uint32_t g_stat_remove_deferred = 0;
-double g_stat_add_frame_max_ms = 0.0;    // worst per-UpdateLevelStreaming total since the last zone log
+double g_stat_add_frame_max_ms = 0.0; // worst per-UpdateLevelStreaming total since the last zone log
 double g_stat_remove_frame_max_ms = 0.0;
 #endif
 safetyhook::MidHook g_mid_unload_wait;
@@ -379,27 +367,25 @@ size_t g_boost_issued = 0;
 // Shared between hooks (game thread, SE loader callers) - guarded by g_mutex.
 std::mutex g_mutex;
 std::string g_current_area;
-std::vector<FNameKey> g_active_levels;               // SE's current slot-4 environment set (sorted)
-std::array<FNameKey, 3> g_active_set_names = {};     // EnvironmentSet(Wrapper) names SE requested it for
-NameSet g_active_names;                              // g_active_levels as package short names
-NameMap<int32_t> g_se_groups;                        // groups SE itself has asked the group loader to load -> refcount
+std::vector<FNameKey> g_active_levels; // SE's current slot-4 environment set (sorted)
+std::array<FNameKey, 3> g_active_set_names = {}; // EnvironmentSet(Wrapper) names SE requested it for
+NameSet g_active_names; // g_active_levels as package short names
+NameMap<int32_t> g_se_groups; // groups SE itself has asked the group loader to load -> refcount
 bool g_active_changed = false;
 bool g_area_changed = false;
 double g_active_changed_ms = 0.0;
-std::unordered_map<uintptr_t, std::string> g_held;   // ULevelStreaming* -> package short name, kept loaded while hidden
+std::unordered_map<uintptr_t, std::string> g_held; // ULevelStreaming* -> package short name, kept loaded while hidden
 NameMap<uintptr_t> g_held_by_name;
-std::deque<uintptr_t> g_held_order;                  // oldest first (eviction order)
-std::unordered_set<uintptr_t> g_evicted;             // allowed to unload on the next SetLoadedLevel(nullptr)
-NameSet g_keep;                                      // plan keep-set (package short names)
-NameSet g_loaded;                                    // packages currently loaded (any visibility)
-NameMap<uintptr_t> g_loaded_levels;                  // package short name -> ULevel*
-NameMap<double> g_in_flight;                         // our preloads awaiting SetLoadedLevel -> issue time
+std::deque<uintptr_t> g_held_order; // oldest first (eviction order)
+std::unordered_set<uintptr_t> g_evicted; // allowed to unload on the next SetLoadedLevel(nullptr)
+NameSet g_keep; // plan keep-set (package short names)
+NameSet g_loaded; // packages currently loaded (any visibility)
+NameMap<uintptr_t> g_loaded_levels; // package short name -> ULevel*
+NameMap<double> g_in_flight; // our preloads awaiting SetLoadedLevel -> issue time
 NameMap<FNameKey> g_in_flight_group;
-NameSet g_failed;                                    // groups that never loaded (no package)
-// Finished preloads are never kept in the world (our group request standing, unvisible=1). SE's unvisible=1 adds the level
-// to the world and only hides the actors it tracks (EndActorBaseInterface and a few classes, sub_1416CC870): lights,
-// post-process and fog volumes stay live, and SE's per-actor hide state then conflicts with its own set's requests (levels
-// "visible" with their actors hidden). That broke lighting and left geometry missing; removed 2026-12-05.
+NameSet g_failed; // groups that never loaded (no package)
+// Keep finished preloads out of the world: unvisible=1 hides only tracked actors (sub_1416CC870), leaving lights/fog live.
+// Keeping them in-world breaks lighting and conflicts with SE's per-actor visibility requests.
 std::vector<FNameKey> g_pending_release; // our group requests to cancel on the next tick (outside the lock)
 
 #if DEVELOPMENT
@@ -408,6 +394,7 @@ struct ThrashCounts
    uint32_t loads = 0;
    uint32_t unloads = 0;
 };
+
 NameMap<ThrashCounts> g_group_counts;
 NameMap<ThrashCounts> g_pkg_counts;
 uint32_t g_stat_issued = 0;
@@ -424,9 +411,9 @@ std::shared_ptr<const PlanOutput> g_plan;
 std::deque<PlanItem> g_queue;
 uint64_t g_generation = 0;
 double g_last_sample_ms = -1e9;
-double g_last_check_ms = 0.0;               // last RAM check / issue round
+double g_last_check_ms = 0.0; // last RAM check / issue round
 uint32_t g_ram_low_streak = 0;
-std::string g_reach_logged;                 // area whose fully loaded reach was logged
+std::string g_reach_logged; // area whose fully loaded reach was logged
 double g_last_table_scan_ms = -1e9;
 bool g_tables_complete = false;
 uint32_t g_table_scans = 0;
@@ -438,7 +425,8 @@ std::unordered_map<uintptr_t, std::pair<Vec3, Vec3>> g_bounds_cache; // ULevel* 
 std::unordered_map<FNameKey, std::optional<Vec3>> g_object_pos_cache; // placement points (per area)
 std::unordered_map<std::string, std::pair<FNameKey, uint64_t>> g_spec_cache; // CharaSpecId -> (CharaSpec_ group, bytes)
 
-// Small helpers
+// ---- Helpers ----
+
 
 double NowMs()
 {
@@ -828,7 +816,7 @@ PlanOutput BuildPlan(const PlanInput& in)
          }
       }
       if (effective_prev >= 0 &&
-          std::find(out.rings[1].begin(), out.rings[1].end(), uint32_t(effective_prev)) != out.rings[1].end())
+         std::find(out.rings[1].begin(), out.rings[1].end(), uint32_t(effective_prev)) != out.rings[1].end())
          selected.push_back(uint32_t(effective_prev));
       out.rings[1] = std::move(selected);
       out.whole_area = false;
@@ -882,9 +870,7 @@ PlanOutput BuildPlan(const PlanInput& in)
    std::vector<PlanItem> npc_items;
    for (const NpcCandidate* c : npcs)
    {
-      const bool placed_here = whole_area || (c->collision.empty()
-                                                 ? c->distance < npc_radius
-                                                 : std::any_of(c->collision.begin(), c->collision.end(), [&](FNameKey l) { return kept_collision.contains(l); }));
+      const bool placed_here = whole_area || (c->collision.empty() ? c->distance < npc_radius : std::any_of(c->collision.begin(), c->collision.end(), [&](FNameKey l) { return kept_collision.contains(l); }));
       if (!placed_here)
       {
          ++out.npcs_elsewhere;
@@ -955,7 +941,7 @@ struct ScenarioInput
 {
    std::shared_ptr<const AreaGraph> graph;
    std::vector<NeighbourInput> zones; // the scenario's zones with their PlannerLevelSets
-   std::vector<NpcCandidate> npcs;    // the scenario chain's NPC CharaSpecs
+   std::vector<NpcCandidate> npcs; // the scenario chain's NPC CharaSpecs
 };
 
 std::string FormatMB(uint64_t bytes)
@@ -965,14 +951,13 @@ std::string FormatMB(uint64_t bytes)
 
 void PublishMissingScenario(const ScenarioInput& in)
 {
-   namespace PS = PackageSizes;
    const AreaGraph& g = *in.graph;
    std::vector<FNameKey> missing_keys;
    std::unordered_set<FNameKey> seen;
    auto check = [&](FNameKey key, const std::string& name) {
       if (name.starts_with("EV_") || g.names.contains(key) || !seen.insert(key).second) // cinematics; the graph's are done
          return;
-      if (!PS::OnDisk(PS::LevelPackageName(name)))
+      if (!PackageSizes::OnDisk(PackageSizes::LevelPackageName(name)))
          missing_keys.push_back(key);
    };
    for (const NeighbourInput& n : in.zones)
@@ -995,7 +980,6 @@ void PublishMissingScenario(const ScenarioInput& in)
 // Which of the graph's groups have no package on disk (sizes only, no header reads: fast).
 void PublishMissing(const AreaGraph& g)
 {
-   namespace PS = PackageSizes;
    auto missing = std::make_shared<MissingLevels>();
    missing->generation = g.generation;
    size_t checked = 0;
@@ -1005,7 +989,7 @@ void PublishMissing(const AreaGraph& g)
       if (name.starts_with("EV_"))
          continue;
       ++checked;
-      if (!PS::OnDisk(PS::LevelPackageName(name)))
+      if (!PackageSizes::OnDisk(PackageSizes::LevelPackageName(name)))
       {
          missing->levels.insert(key);
          if (missing->levels.size() <= 6)
@@ -1209,13 +1193,13 @@ struct Scenario
 {
    std::array<FNameKey, 3> set_names = {};
    FNameKey zone = 0;
-   FNameKey object = 0;      // SE's current ObjectEnvironmentSet
-   FNameKey location = 0;    // head of the Location chain listing it
+   FNameKey object = 0; // SE's current ObjectEnvironmentSet
+   FNameKey location = 0; // head of the Location chain listing it
    std::vector<FNameKey> chain; // every Location row SE activates together with it (head first)
    std::vector<FNameKey> plv; // sorted
    std::vector<NeighbourInput> neighbours;
    size_t ambiguous = 0;
-   size_t flags_agree = 0;    // conditions SE's streaming proved that the story-flag evaluation gives the same way
+   size_t flags_agree = 0; // conditions SE's streaming proved that the story-flag evaluation gives the same way
    size_t flags_disagree = 0; // ... the other way (the evaluation is wrong for them: logged)
 };
 
@@ -1463,7 +1447,7 @@ Scenario ResolveScenario(const std::array<FNameKey, 3>& set_names)
       out.zone = SeData::ResolveEnvironmentSet(placement);
    out.plv = PlannerLevels(plv_status);
    if (!SeData::HasField(Field::OesPlacement) || !SeData::HasField(Field::OesStart) || !SeData::HasField(Field::ScStatus) ||
-       !SeData::HasField(Field::ScSwap) || !SeData::HasField(Field::LocEntries))
+      !SeData::HasField(Field::ScSwap) || !SeData::HasField(Field::LocEntries))
       return out;
 
    // SE's current ObjectEnvironmentSet: the placement's object whose chains lead to the sets SE streams.
@@ -1475,7 +1459,7 @@ Scenario ResolveScenario(const std::array<FNameKey, 3>& set_names)
       if (SeData::ReadName(row, Field::OesPlacement) != placement)
          continue;
       const int32_t score = (ChainReaches(SeData::ReadName(row, Field::OesStart), env_status) ? 2 : 0) +
-                            (ChainReaches(SeData::ReadName(row, Field::OesPlvStart), plv_status) ? 1 : 0);
+         (ChainReaches(SeData::ReadName(row, Field::OesPlvStart), plv_status) ? 1 : 0);
       if (score > best_score)
       {
          best_score = score;
@@ -1627,6 +1611,7 @@ struct NpcSampleStats
    size_t groups = 0;
    size_t placed = 0; // over a loaded Collision level
 };
+
 NpcSampleStats g_npc_stats;
 
 // Loaded Collision levels of the graph's zones with their bounds (game thread, per sample).
@@ -1918,9 +1903,9 @@ void Tick()
       const bool ok = SeData::Refresh();
       using SeData::Field;
       g_tables_complete = ok && SeData::HasField(Field::WrapEnvironmentSet) && SeData::HasField(Field::PlvLevels) &&
-                          SeData::HasField(Field::OesPlvStart) && SeData::HasField(Field::ScStatus) && SeData::HasField(Field::ScSwapCond) &&
-                          SeData::HasField(Field::LocEntries) &&
-                          SeData::HasField(Field::ActorCharaSpec) && SeData::HasField(Field::PopPackAssets);
+         SeData::HasField(Field::OesPlvStart) && SeData::HasField(Field::ScStatus) && SeData::HasField(Field::ScSwapCond) &&
+         SeData::HasField(Field::LocEntries) &&
+         SeData::HasField(Field::ActorCharaSpec) && SeData::HasField(Field::PopPackAssets);
       g_spec_cache.clear();
       g_bounds_cache.clear();
       g_object_pos_cache.clear();
@@ -1947,7 +1932,7 @@ void Tick()
 #endif
    }
    const bool boost_loading = (g_use_bg_streaming && *g_use_bg_streaming == 0) ||
-                              (g_actors_time_limit && *g_actors_time_limit >= 50.f);
+      (g_actors_time_limit && *g_actors_time_limit >= 50.f);
    if (!g_graph)
    {
       if (boost_loading)
@@ -2093,8 +2078,8 @@ void Tick()
          const std::string reach = g_plan->whole_area
             ? std::string("whole area")
             : (g_user_ring_cap.load(std::memory_order_relaxed) < g_ring_limit.load(std::memory_order_relaxed)
-                  ? std::format("rings 1-{} (capped)", g_plan->ring_limit)
-                  : std::format("rings 1-{} (RAM guard)", g_plan->ring_limit));
+                    ? std::format("rings 1-{} (capped)", g_plan->ring_limit)
+                    : std::format("rings 1-{} (RAM guard)", g_plan->ring_limit));
          size_t held = 0;
          size_t queued_count = 0;
          uint32_t timeouts = 0;
@@ -2113,10 +2098,8 @@ void Tick()
 #endif
    }
 
-   // 4. Issue preloads (hidden, lowest priority) once SE's own zone load had its head start, each only while the
-   //    RAM available covers the area's headroom. The RAM guard: below the headroom nothing is issued and the
-   //    outermost ring is let go (once the previous cut has been released, so one shortfall costs one ring). The
-   //    cut stands until the area changes.
+   // Give SE's zone load a head start; below RAM headroom, stop issuing and release one outer ring after each completed cut.
+   // The reduced reach stands until the area changes.
    const uint64_t headroom = HeadroomBytes(area);
    std::vector<PlanItem> to_issue;
    std::string reach_log;
@@ -2218,7 +2201,7 @@ void Tick()
             PlanItem item = std::move(g_queue.front());
             g_queue.pop_front();
             if ((missing && missing->levels.contains(item.group)) ||
-                g_loaded.contains(item.short_name) || g_in_flight.contains(item.short_name) || g_failed.contains(item.short_name))
+               g_loaded.contains(item.short_name) || g_in_flight.contains(item.short_name) || g_failed.contains(item.short_name))
                continue;
             // SE owns it (its zone set or its own group request): any command from us would race SE's and can
             // hide a level SE is showing at a zone boundary.
@@ -2284,7 +2267,8 @@ void Tick()
    }
 }
 
-// Hooks
+// ---- Hooks ----
+
 
 uint32_t __fastcall Hook_StreamLevelSet(uint8_t slot, int32_t priority, const void* tarray_fnames, const void* a4)
 {
@@ -2804,7 +2788,6 @@ void SetMaxRings(int32_t max_rings)
       single_next ? std::string("next zone (directional)") : (cap == SIZE_MAX ? std::string("whole area") : std::format("rings 1-{}", cap)));
 }
 
-
 void SetPaceVisibility(bool enabled)
 {
    if (g_pace_visibility.exchange(enabled, std::memory_order_relaxed) != enabled)
@@ -2872,7 +2855,7 @@ void Install()
       constexpr uint8_t EXPECTED_JNE[6] = {0x0F, 0x85, 0xC8, 0x1E, 0x00, 0x00};
       constexpr uint8_t EXPECTED_READY[12] = {0x49, 0xC7, 0x84, 0x24, 0xA0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xBF};
       if (std::memcmp(jne_ptr, EXPECTED_JNE, sizeof(EXPECTED_JNE)) == 0 &&
-          std::memcmp(ready_ptr, EXPECTED_READY, sizeof(EXPECTED_READY)) == 0)
+         std::memcmp(ready_ptr, EXPECTED_READY, sizeof(EXPECTED_READY)) == 0)
       {
          if (auto mid = safetyhook::MidHook::create(reinterpret_cast<void*>(g_base + RVA_LOADING_SCREEN_READY), &MidHook_LoadingScreenWait))
          {
@@ -2899,4 +2882,5 @@ void Install()
 
    Luma::Log::Info("[LevelStream] Ready (enabled={}; preloads the whole area, nearest ring first, while RAM covers the area's headroom)", g_enabled.load());
 }
-} // namespace FF7R::LevelStreaming
+} // namespace LevelStreaming
+} // namespace FF7R

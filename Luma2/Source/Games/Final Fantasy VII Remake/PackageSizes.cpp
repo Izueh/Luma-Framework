@@ -11,7 +11,8 @@
 #include "Log/Log.hpp"
 #include "Utils/Strings.hpp"
 
-namespace FF7R::PackageSizes {
+namespace FF7R {
+namespace PackageSizes {
 namespace {
 // Verified FF7R Steam (ff7remake_.exe) RVAs
 constexpr uintptr_t RVA_PLATFORM_FILE_MANAGER = 0x59E0C68; // FPlatformFileManager singleton (0x141C2F0C0 returns it); +0 = TopmostPlatformFile
@@ -43,7 +44,9 @@ uintptr_t g_base = 0;
 std::mutex g_on_disk_mutex;
 std::unordered_map<std::wstring, bool> g_on_disk; // lower-cased long name -> header file on disk
 
-// --- Calls into the game (SEH-guarded; only PODs in these frames) ---
+// ---- Calls into the game ----
+
+// SEH frames contain only PODs.
 
 void* PlatformFile()
 {
@@ -127,7 +130,6 @@ std::wstring Lower(std::wstring s)
    return s;
 }
 
-// Whether the package's header file (.uasset or .umap) is on disk.
 bool OnDiskRaw(const std::wstring& long_name)
 {
    const std::wstring base = FileBase(long_name);
@@ -181,4 +183,5 @@ bool OnDisk(const std::wstring& long_name)
    g_on_disk.emplace(std::move(key), on_disk);
    return on_disk;
 }
-} // namespace FF7R::PackageSizes
+} // namespace PackageSizes
+} // namespace FF7R

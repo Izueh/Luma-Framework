@@ -9,7 +9,8 @@
 // Memory budgets don't come from here: they are precomputed from the paks (AreaHeadroom.inl).
 //
 // Not thread-safe: one thread owns the cache (LevelStreaming's measurement worker).
-namespace FF7R::PackageSizes {
+namespace FF7R {
+namespace PackageSizes {
 bool Init(uintptr_t base);
 bool IsReady();
 
@@ -18,4 +19,5 @@ std::wstring LevelPackageName(std::string_view group);
 
 // Whether the package exists on disk (cached).
 bool OnDisk(const std::wstring& long_name);
-} // namespace FF7R::PackageSizes
+} // namespace PackageSizes
+} // namespace FF7R

@@ -38,7 +38,7 @@ constexpr uintptr_t OFF_BATCH_RBUFFER = 16;                 // FD3D12QueryBatchD
 constexpr uint32_t D3D12_HEAP_TYPE_READBACK_VAL = 3;
 constexpr uint64_t MIN_POOLED_WIDTH = 65536;                // 64 KB bucket floor (covers typical query batches)
 constexpr uint64_t MAX_POOLED_WIDTH = 4ULL * 1024 * 1024;   // 4 MB sanity cap
-constexpr size_t MAX_POOL_BUFFERS = 32;                     // Max idle readback buffers (~2 MB)
+constexpr size_t MAX_POOL_BUFFERS = 32;                     // Up to 128 MB at MAX_POOLED_WIDTH
 
 struct D3D12RangeRaw
 {
