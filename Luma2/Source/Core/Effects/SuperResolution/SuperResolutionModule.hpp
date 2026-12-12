@@ -195,29 +195,44 @@ struct Prepared
    DrawParams params;
 };
 
-// Resolves the SR resource keys in order into the corresponding inputs.
-template <typename Resource, typename Resolve>
-DrawInputs<Resource> GatherInputs(Resolve&& resolve)
+enum class InputUsage : uint8_t
 {
-   constexpr std::array keys = {Resources::Database::Sr::COLOR, Resources::Database::Scene::DEPTH, Resources::Database::Scene::MOTION_VECTORS, Resources::Database::Sr::OUTPUT, Resources::Database::Sr::EXPOSURE, Resources::Database::Sr::REACTIVE, Resources::Database::Sr::TRANSPARENCY};
-   std::array<Resource*, keys.size()> resources = {};
-   resolve(keys, resources);
-   const auto& [source_color, depth_buffer, motion_vectors, output_color, exposure, bias_mask, transparency_alpha] = resources;
-   return {
-      .output_color = output_color,
-      .source_color = source_color,
-      .motion_vectors = motion_vectors,
-      .depth_buffer = depth_buffer,
-      .exposure = exposure,
-      .bias_mask = bias_mask,
-      .transparency_alpha = transparency_alpha,
+   Required,
+   Optional,
+   Output,
+};
+
+template <typename Resource>
+struct InputBinding
+{
+   uint64_t key;
+   Resource* DrawInputs<Resource>::* field;
+   InputUsage usage;
+};
+
+template <typename Resource>
+inline constexpr auto INPUT_BINDINGS = [] {
+   using Inputs = DrawInputs<Resource>;
+   using Binding = InputBinding<Resource>;
+   namespace DB = Resources::Database;
+   return std::array{
+      Binding{DB::Sr::COLOR, &Inputs::source_color, InputUsage::Required},
+      Binding{DB::Scene::DEPTH, &Inputs::depth_buffer, InputUsage::Required},
+      Binding{DB::Scene::MOTION_VECTORS, &Inputs::motion_vectors, InputUsage::Required},
+      Binding{DB::Sr::OUTPUT, &Inputs::output_color, InputUsage::Output},
+      Binding{DB::Sr::EXPOSURE, &Inputs::exposure, InputUsage::Optional},
+      Binding{DB::Sr::REACTIVE, &Inputs::bias_mask, InputUsage::Optional},
+      Binding{DB::Sr::TRANSPARENCY, &Inputs::transparency_alpha, InputUsage::Optional},
    };
-}
+}();
 
 template <typename Resource>
 bool HasRequiredInputs(const DrawInputs<Resource>& inputs)
 {
-   return inputs.source_color && inputs.depth_buffer && inputs.motion_vectors && inputs.output_color;
+   for (const auto& binding : INPUT_BINDINGS<Resource>)
+      if (binding.usage != InputUsage::Optional && !(inputs.*binding.field))
+         return false;
+   return true;
 }
 
 void PublishRecord(const Record& record);

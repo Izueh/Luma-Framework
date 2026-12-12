@@ -6,6 +6,7 @@
 #include <span>
 
 #include <d3d12.h>
+#include <wrl/client.h>
 
 #include "Resources/ResourceBindings.hpp"
 #include "Resources/ResourceDatabase.hpp"
@@ -43,10 +44,17 @@ ID3D12DescriptorHeap* GetBoundHeap(ID3D12GraphicsCommandList* command_list);
 
 // ---- Managed texture lifetime and state ----
 
-// Keep what the names are now (FindResource) alive for the list. The output span matches the names in size and order, with null for
-// missing resources.
 ID3D12Resource* ReferenceResource(ID3D12GraphicsCommandList* command_list, uint64_t name_hash);
-void ReferenceResources(ID3D12GraphicsCommandList* command_list, ID3D12Device* device, std::span<const uint64_t> names, std::span<ID3D12Resource*> resources);
+
+struct ResourceSnapshot
+{
+   EntryResource entry;
+   // External tags stay alive through recording. The game still owns their GPU lifetime.
+   Microsoft::WRL::ComPtr<ID3D12Resource> external;
+};
+
+// Resolve the batch under the database lock. The list retains managed textures and copies through execution.
+void ReferenceResources(ID3D12GraphicsCommandList* command_list, ID3D12Device* device, std::span<const uint64_t> names, std::span<ResourceSnapshot> resources);
 // Luma's own texture for the entry (FindTexture), kept alive for the list. Null without one.
 ID3D12Resource* ReferenceTexture(ID3D12GraphicsCommandList* command_list, uint64_t name_hash);
 

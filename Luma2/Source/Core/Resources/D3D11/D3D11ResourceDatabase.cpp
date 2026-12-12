@@ -22,6 +22,7 @@
 #include "Resources/D3D11/D3D11Mirrors.hpp"
 #include "Resources/D3D11/D3D11ResourceAllocator.hpp"
 #include "Resources/ResourceDatabase.hpp"
+#include "Resources/ResourceTagPolicy.hpp"
 #include "Resources/ResourceMirrors.hpp"
 #include "Resources/TextureLoader.hpp"
 #include "Shaders/ShaderStore.hpp"
@@ -37,24 +38,14 @@ namespace Luma {
 namespace Resources {
 namespace Database {
 namespace {
-constexpr uint64_t CopyKey(uint64_t name_hash)
-{
-   return name_hash ^ "luma_entry_copy"_h;
-}
-
 struct RuntimeSlot
 {
    ComPtr<ID3D11Resource> tagged; // Cleared at present.
-   // Copy tags use a separate allocator key so snapshotting a managed texture never copies onto itself.
-   bool copy_tagged = false;
-   bool copied = false;
+   TagPolicy policy;
 
-   uint64_t GetOwnKey(uint64_t name_hash) const { return copy_tagged ? CopyKey(name_hash) : name_hash; }
+   uint64_t GetOwnKey(uint64_t name_hash) const { return policy.SelectedOwnKey(name_hash); }
 
-   bool HasOwn() const
-   {
-      return !copy_tagged || copied;
-   }
+   bool HasOwn() const { return policy.HasOwn(); }
 };
 
 struct DeviceEntryObjects
@@ -322,8 +313,7 @@ void TagResource(ID3D11DeviceContext* context, uint64_t name_hash, ID3D11Resourc
       std::scoped_lock lock(device_resources->mutex);
       RuntimeSlot& slot = device_resources->objects[*index].runtime;
       slot.tagged.Reset();
-      slot.copy_tagged = true;
-      slot.copied = copied;
+      slot.policy.OnCopy(copied);
       return;
    }
    std::scoped_lock lock(device_resources->mutex);
@@ -331,7 +321,7 @@ void TagResource(ID3D11DeviceContext* context, uint64_t name_hash, ID3D11Resourc
    {
       RuntimeSlot& slot = device_resources->objects[*index].runtime;
       slot.tagged = resource;
-      slot.copied = false;
+      slot.policy.OnReference();
    }
 }
 
@@ -458,7 +448,7 @@ std::optional<D3D11::Texture> GetTexture(ID3D11Device* device, uint64_t name_has
    if (!texture)
       return std::nullopt;
    device_resources->objects[*index].runtime.tagged.Reset();
-   device_resources->objects[*index].runtime.copy_tagged = false;
+   device_resources->objects[*index].runtime.policy.OnManagedAcquired();
    return ToTexture(*texture);
 }
 
@@ -500,9 +490,9 @@ D3D11::EntryResource FindResource(ID3D11Device* device, uint64_t name_hash)
    const std::optional<Allocator::D3D11::Texture> own = Allocator::D3D11::Find(device, name_hash);
    if (slot.tagged)
       return {.resource = slot.tagged.Get(), .tagged = true, .reference = !own || own->resource != slot.tagged.Get()};
-   if (slot.copy_tagged)
+   if (slot.policy.IsCopySelected())
    {
-      const std::optional<Allocator::D3D11::Texture> copy = slot.copied ? Allocator::D3D11::Find(device, CopyKey(name_hash)) : std::nullopt;
+      const std::optional<Allocator::D3D11::Texture> copy = slot.policy.HasOwn() ? Allocator::D3D11::Find(device, CopyKey(name_hash)) : std::nullopt;
       return copy ? D3D11::EntryResource{.resource = copy->resource, .tagged = true} : D3D11::EntryResource{};
    }
    if (own)
@@ -526,7 +516,7 @@ void ClearFrameTags(ID3D11Device* device)
    for (uint32_t index = 0; index < device_resources->count; index++)
    {
       device_resources->objects[index].runtime.tagged.Reset();
-      device_resources->objects[index].runtime.copied = false;
+      device_resources->objects[index].runtime.policy.ClearFrame();
    }
 }
 

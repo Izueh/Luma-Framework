@@ -99,7 +99,7 @@ Slot* FindSlot(DeviceState& state, uint64_t key)
 
 Texture ToTexture(const Slot& slot)
 {
-   return {.resource = static_cast<ID3D12Resource*>(slot.object.object.Get()), .rtv = slot.rtv, .srv = slot.srv, .uav = slot.uav, .dsv = slot.dsv, .desc = slot.desc};
+   return {.resource = static_cast<ID3D12Resource*>(slot.object.object.Get()), .rtv = slot.rtv, .srv = slot.srv, .uav = slot.uav, .dsv = slot.dsv, .desc = slot.desc, .state = slot.state};
 }
 
 D3D12_RESOURCE_FLAGS GetFlags(Usage usage)
@@ -283,35 +283,32 @@ std::optional<Texture> Find(ID3D12Device* device, uint64_t key)
    return ToTexture(*slot);
 }
 
-ID3D12Resource* Reference(ID3D12GraphicsCommandList* command_list, ID3D12Device* device, uint64_t key)
+std::optional<ReferencedTexture> ReferenceWithState(ID3D12GraphicsCommandList* command_list, ID3D12Device* device, uint64_t key, ID3D12Resource* expected)
 {
    DeviceState* state = command_list ? GetDeviceState(device) : nullptr;
    if (!state)
-      return nullptr;
+      return std::nullopt;
    std::scoped_lock lock(state->mutex);
    Slot* slot = FindSlot(*state, key);
-   return slot ? static_cast<ID3D12Resource*>(Hooks::Lifetime::D3D12::Reference(command_list, slot->object)) : nullptr;
+   if (!slot || !slot->object.object || (expected && slot->object.object.Get() != expected))
+      return std::nullopt;
+   auto* resource = static_cast<ID3D12Resource*>(Hooks::Lifetime::D3D12::Reference(command_list, slot->object));
+   return ReferencedTexture{resource, slot->state};
 }
 
-std::optional<D3D12_RESOURCE_STATES> GetState(ID3D12Device* device, uint64_t key)
+ID3D12Resource* Reference(ID3D12GraphicsCommandList* command_list, ID3D12Device* device, uint64_t key)
 {
-   DeviceState* state = GetDeviceState(device);
-   if (!state)
-      return std::nullopt;
-   std::scoped_lock lock(state->mutex);
-   const Slot* slot = FindSlot(*state, key);
-   if (!slot || !slot->object.current.load(std::memory_order_relaxed))
-      return std::nullopt;
-   return slot->state;
+   const auto texture = ReferenceWithState(command_list, device, key);
+   return texture ? texture->resource : nullptr;
 }
 
-void SetState(ID3D12Device* device, uint64_t key, D3D12_RESOURCE_STATES resource_state)
+void SetState(ID3D12Device* device, uint64_t key, D3D12_RESOURCE_STATES resource_state, ID3D12Resource* expected)
 {
    DeviceState* state = GetDeviceState(device);
    if (!state)
       return;
    std::scoped_lock lock(state->mutex);
-   if (Slot* slot = FindSlot(*state, key))
+   if (Slot* slot = FindSlot(*state, key); slot && (!expected || slot->object.object.Get() == expected))
       slot->state = resource_state;
 }
 

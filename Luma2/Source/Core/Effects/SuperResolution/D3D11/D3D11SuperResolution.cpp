@@ -174,9 +174,9 @@ bool Draw(ID3D11DeviceContext* context, const DrawOverrides& overrides)
 
    if (record.active_provider == Type::None)
       return false;
-   DrawInputs<ID3D11Resource> inputs = GatherInputs<ID3D11Resource>([&](std::span<const uint64_t> keys, std::span<ID3D11Resource*> resources) {
-      std::ranges::transform(keys, resources.begin(), [&](uint64_t key) { return Resources::Database::FindResource(device.Get(), key).resource; });
-   });
+   DrawInputs<ID3D11Resource> inputs;
+   for (const auto& binding : INPUT_BINDINGS<ID3D11Resource>)
+      inputs.*binding.field = Resources::Database::FindResource(device.Get(), binding.key).resource;
    if (!HasRequiredInputs(inputs))
       return false;
    const std::optional<Prepared> prepared = PrepareDraw(record, device.Get(), overrides);

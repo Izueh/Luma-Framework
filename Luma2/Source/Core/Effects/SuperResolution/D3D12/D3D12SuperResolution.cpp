@@ -107,16 +107,13 @@ void TransitionIfNeeded(std::vector<D3D12_RESOURCE_BARRIER>& barriers, ID3D12Res
    barriers.push_back(barrier);
 }
 
-void TransitionInputToCompute(std::vector<D3D12_RESOURCE_BARRIER>& barriers, ID3D12Device* device, uint64_t key, ID3D12Resource* resource)
-{
-   if (!resource)
-      return;
-   // The entry's state: as tagged, or Luma's texture's. Untagged state falls back to the TAA draw's pixel shader.
-   const Resources::Database::D3D12::EntryResource found = Resources::Database::FindResource(device, key);
-   const D3D12_RESOURCE_STATES state = found.resource ? found.state : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-   if ((state & D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) == 0)
-      TransitionIfNeeded(barriers, resource, state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-}
+constexpr auto& BINDINGS = INPUT_BINDINGS<ID3D12Resource>;
+constexpr auto INPUT_KEYS = [] {
+   std::array<uint64_t, BINDINGS.size()> keys;
+   for (size_t i = 0; i < keys.size(); ++i)
+      keys[i] = BINDINGS[i].key;
+   return keys;
+}();
 } // namespace
 
 void CreateDeviceObjects(ID3D12Device* device)
@@ -167,9 +164,16 @@ bool Draw(ID3D12GraphicsCommandList* command_list, const DrawOverrides& override
 
    if (record.active_provider == Type::None)
       return false;
-   DrawInputs<ID3D12Resource> inputs = GatherInputs<ID3D12Resource>([&](std::span<const uint64_t> keys, std::span<ID3D12Resource*> resources) {
-      Resources::Database::D3D12::ReferenceResources(command_list, device.Get(), keys, resources);
-   });
+   std::array<Resources::Database::D3D12::ResourceSnapshot, BINDINGS.size()> snapshots;
+   Resources::Database::D3D12::ReferenceResources(command_list, device.Get(), INPUT_KEYS, snapshots);
+   DrawInputs<ID3D12Resource> inputs;
+   D3D12_RESOURCE_STATES output_state = D3D12_RESOURCE_STATE_COMMON;
+   for (size_t i = 0; i < BINDINGS.size(); ++i)
+   {
+      inputs.*BINDINGS[i].field = snapshots[i].entry.resource;
+      if (BINDINGS[i].usage == InputUsage::Output)
+         output_state = snapshots[i].entry.state;
+   }
    if (!HasRequiredInputs(inputs))
       return false;
    const std::optional<Prepared> prepared = PrepareDraw(record, device.Get(), overrides);
@@ -177,8 +181,6 @@ bool Draw(ID3D12GraphicsCommandList* command_list, const DrawOverrides& override
       return false;
 
    ID3D12Resource* const final_output = inputs.output_color;
-   const Resources::Database::D3D12::EntryResource output_entry = Resources::Database::FindResource(device.Get(), Resources::Database::Sr::OUTPUT);
-   const D3D12_RESOURCE_STATES output_state = output_entry.resource ? output_entry.state : D3D12_RESOURCE_STATE_RENDER_TARGET;
    bool needs_copy_back = false;
    inputs.output_color = EnsureUavOutput(device.Get(), command_list, final_output, needs_copy_back);
    if (!inputs.output_color)
@@ -186,13 +188,13 @@ bool Draw(ID3D12GraphicsCommandList* command_list, const DrawOverrides& override
 
    // Transition from the database's tagged/managed states and restore them after SR.
    std::vector<D3D12_RESOURCE_BARRIER> pre_barriers;
-   pre_barriers.reserve(7);
-   TransitionInputToCompute(pre_barriers, device.Get(), Resources::Database::Sr::COLOR, inputs.source_color);
-   TransitionInputToCompute(pre_barriers, device.Get(), Resources::Database::Scene::DEPTH, inputs.depth_buffer);
-   TransitionInputToCompute(pre_barriers, device.Get(), Resources::Database::Scene::MOTION_VECTORS, inputs.motion_vectors);
-   TransitionInputToCompute(pre_barriers, device.Get(), Resources::Database::Sr::EXPOSURE, inputs.exposure);
-   TransitionInputToCompute(pre_barriers, device.Get(), Resources::Database::Sr::REACTIVE, inputs.bias_mask);
-   TransitionInputToCompute(pre_barriers, device.Get(), Resources::Database::Sr::TRANSPARENCY, inputs.transparency_alpha);
+   pre_barriers.reserve(BINDINGS.size());
+   for (size_t i = 0; i < BINDINGS.size(); ++i)
+   {
+      const auto& entry = snapshots[i].entry;
+      if (BINDINGS[i].usage != InputUsage::Output && !(entry.state & D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+         TransitionIfNeeded(pre_barriers, entry.resource, entry.state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+   }
    if (!needs_copy_back)
       TransitionIfNeeded(pre_barriers, final_output, output_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 

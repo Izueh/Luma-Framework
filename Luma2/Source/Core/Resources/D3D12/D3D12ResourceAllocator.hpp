@@ -22,6 +22,7 @@ struct Texture
    D3D12_CPU_DESCRIPTOR_HANDLE uav = {};
    D3D12_CPU_DESCRIPTOR_HANDLE dsv = {};
    TextureDesc desc;
+   D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
    bool created = false; // By this Acquire: its contents are undefined
 };
 
@@ -30,13 +31,22 @@ void CreateDeviceObjects(ID3D12Device* device);
 void ReleaseDeviceObjects(ID3D12Device* device);
 
 // Any thread: the texture `key` names on `device`, created in `initial_state` when it has none or what it has doesn't fit `desc`.
-// Its state is the caller's to keep (GetState, SetState) and starts at `initial_state` with each new texture.
+// Its state is the caller's to keep (Find, SetState) and starts at `initial_state` with each new texture.
 std::optional<Texture> Acquire(ID3D12Device* device, uint64_t key, const TextureDesc& desc, D3D12_RESOURCE_STATES initial_state);
 std::optional<Texture> Find(ID3D12Device* device, uint64_t key);
+
+struct ReferencedTexture
+{
+   ID3D12Resource* resource = nullptr;
+   D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
+};
+
+// Empty if the key has no texture matching expected (null accepts any). A match with failed list retention has a null resource.
+std::optional<ReferencedTexture> ReferenceWithState(ID3D12GraphicsCommandList* command_list, ID3D12Device* device, uint64_t key, ID3D12Resource* expected = nullptr);
 // The key's texture, kept alive by `command_list` until it has executed. Null if it has none.
 ID3D12Resource* Reference(ID3D12GraphicsCommandList* command_list, ID3D12Device* device, uint64_t key);
-std::optional<D3D12_RESOURCE_STATES> GetState(ID3D12Device* device, uint64_t key);
-void SetState(ID3D12Device* device, uint64_t key, D3D12_RESOURCE_STATES state);
+// Pass the recorded resource to avoid updating a replacement under the same key.
+void SetState(ID3D12Device* device, uint64_t key, D3D12_RESOURCE_STATES state, ID3D12Resource* expected = nullptr);
 // The key's texture goes (lists that referenced it keep it until they've executed). Its descriptors stay with the key.
 void Release(ID3D12Device* device, uint64_t key);
 // Drops the textures whose description opted into `reason`
