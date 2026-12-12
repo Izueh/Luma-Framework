@@ -36,20 +36,12 @@ struct Registry
    uint32_t refreshed_generation = NO_GENERATION;
 };
 
-// Serializes first attachment of Registry to a device (CreateSamplerState is thread-safe)
-std::mutex registry_create_mutex;
 
 Registry* GetRegistry(ID3D11Device* device)
 {
-   if (Registry* registry = Hooks::Lifetime::GetState<Registry>(device))
-      return registry;
-   std::scoped_lock lock(registry_create_mutex);
-   if (Registry* registry = Hooks::Lifetime::GetState<Registry>(device))
-      return registry;
-   return Hooks::Lifetime::SetState<Registry>(device);
+   return Hooks::Lifetime::GetOrCreateState<Registry>(device, [] { return new Registry(); });
 }
 
-// In the game's sampler's private data
 struct SamplerState
 {
    ID3D11SamplerState* sampler = nullptr; // Compared only: its final release destroys this
@@ -77,7 +69,6 @@ struct SamplerState
    }
 };
 
-// The mirror for the current offset, made the first time
 void Refresh(SamplerState& state, uint32_t generation)
 {
    std::scoped_lock lock(state.mutex);
@@ -93,16 +84,18 @@ void Refresh(SamplerState& state, uint32_t generation)
       ComPtr<ID3D11SamplerState> created;
       {
          const Hooks::Scope::Guard scope;
-         ASSERT_ONCE(SUCCEEDED(state.device->CreateSamplerState(&*mirror_desc, &created)));
+         [[maybe_unused]] const HRESULT hr = state.device->CreateSamplerState(&*mirror_desc, &created);
+         ASSERT_ONCE(SUCCEEDED(hr));
       }
       mirror = created.Get();
-      // D3D11 deduplicates samplers by desc: never store a self-reference or back-edge to another tracked sampler that could cycle
+      // D3D11 deduplicates samplers: a mirror that is another tracked sampler is held like any other, one that is this sampler isn't
+      // (its own reference would keep it alive)
       if (mirror == state.sampler)
+      {
          mirror = nullptr;
-      else if (mirror && Hooks::Lifetime::GetState<SamplerState>(mirror))
-         state.mirrors.emplace_back(offset, nullptr);
-      else
-         state.mirrors.emplace_back(offset, std::move(created));
+         created.Reset();
+      }
+      state.mirrors.emplace_back(offset, std::move(created));
    }
    else
       state.mirrors.emplace_back(offset, nullptr);
@@ -119,7 +112,7 @@ void TrackSampler(ID3D11Device* device, const D3D11_SAMPLER_DESC& desc, ID3D11Sa
    Registry* registry = GetRegistry(device);
    if (!registry)
       return;
-   if (SamplerState* state = Hooks::Lifetime::SetState<SamplerState>(sampler, sampler, device, registry, desc))
+   if (SamplerState* state = Hooks::Lifetime::GetOrCreateState<SamplerState>(sampler, [&] { return new SamplerState(sampler, device, registry, desc); }))
       Refresh(*state, GetGeneration(device));
 }
 
