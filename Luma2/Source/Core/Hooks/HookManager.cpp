@@ -15,6 +15,7 @@
 
 #include "Log/Log.hpp"
 #include "System/Modules.hpp"
+#include "Utils/Debug.hpp"
 #include "Utils/Strings.hpp"
 
 namespace Luma {
@@ -39,6 +40,7 @@ struct Entry
    Chain chain = Chain::Intact;
    const void* chained_to = nullptr;
    bool waits_for_dll = false; // An export forwarded to a dll that isn't loaded yet
+   bool reported_game_hook = false;
 };
 
 struct State
@@ -132,7 +134,7 @@ void* FindRenderDocExportHook(const ExportTarget& target)
    return nullptr;
 }
 
-// Takes the loader lock for exports, so never with the state locked
+// Export resolution may take the loader lock.
 System::Modules::ExportLookup FindTarget(const Hook& hook)
 {
    if (const auto* target = std::get_if<ExportTarget>(&hook.target))
@@ -276,6 +278,7 @@ Result Install(Entry& entry, void* target)
    *hook.original = created->original<void*>();
    if (auto enabled = created->enable(); !enabled)
    {
+      *hook.original = nullptr;
       entry.status = Status::Failed;
       return {std::format("SafetyHook enable error {}", uint32_t(enabled.error().type)), true};
    }
@@ -333,15 +336,19 @@ struct ThreadBasicInformation
 
 using NtQueryInformationThreadFunction = NTSTATUS(NTAPI*)(HANDLE thread, ULONG information_class, void* information, ULONG size, ULONG* returned);
 
+NtQueryInformationThreadFunction GetNtQueryInformationThread()
+{
+   return reinterpret_cast<NtQueryInformationThreadFunction>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationThread"));
+}
+
 // Suspends every other thread. Nothing allocates, logs or locks meanwhile: a suspended thread may hold the heap's or the log's lock
 struct FrozenThreads
 {
    std::vector<HANDLE> threads;
    NtQueryInformationThreadFunction query_information = nullptr;
 
-   FrozenThreads()
+   explicit FrozenThreads(NtQueryInformationThreadFunction query) : query_information(query)
    {
-      query_information = reinterpret_cast<NtQueryInformationThreadFunction>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationThread"));
       HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
       if (snapshot == INVALID_HANDLE_VALUE)
          return;
@@ -541,7 +548,6 @@ void InstallPending()
       }
    }
 
-   // 4. Log without the lock (finding the module of an address takes the loader lock)
    for (const auto& [candidate, result] : results)
    {
       const std::string name = GetTargetName(candidate->hook);
@@ -634,6 +640,17 @@ void OnModuleLoaded(std::wstring_view name)
       InstallPending();
 }
 
+// Core and the game mod are one dll: a jump into it that isn't one of Core's detours is the game's own hook.
+// Called without state.mutex: GetModuleHandleEx takes the loader lock.
+bool IsGameHook(const void* address, std::span<const void* const> detours)
+{
+   HMODULE module = nullptr;
+   if (!address || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(address), &module) ||
+      module != System::Modules::GetSelf())
+      return false;
+   return std::ranges::none_of(detours, [address](const void* detour) { return detour == address; });
+}
+
 Verification Verify()
 {
    struct Change
@@ -642,31 +659,70 @@ Verification Verify()
       Chain chain;
       const void* chained_to;
    };
+   struct Observed
+   {
+      size_t index = 0;
+      Chain chain = Chain::Intact;
+      const void* chained_to = nullptr;
+      const void* detoured_to = nullptr;
+      bool game_hook = false;
+   };
 
    Verification verification;
    std::vector<Change> changes;
+   std::vector<std::string> game_hooks;
+   std::vector<const void*> detours;
+   std::vector<Observed> observed;
    {
       State& state = GetState();
       std::scoped_lock lock(state.mutex);
-      for (Entry& entry : state.entries)
+      for (const Entry& entry : state.entries)
+         detours.push_back(entry.hook.detour);
+      for (size_t i = 0; i < state.entries.size(); i++)
       {
+         const Entry& entry = state.entries[i];
          if (entry.status != Status::Installed || !entry.inline_hook)
             continue;
-         const void* chained_to = nullptr;
-         const Chain chain = ReadChain(entry, chained_to);
-         verification.intact += chain == Chain::Intact;
-         verification.chained += chain == Chain::Chained;
-         verification.restored += chain == Chain::Restored;
-         verification.detoured_before += entry.detoured_to != nullptr;
-         if (chain != entry.chain || chained_to != entry.chained_to)
-            changes.push_back({GetTargetName(entry.hook), chain, chained_to});
-         entry.chain = chain;
-         entry.chained_to = chained_to;
+         Observed item;
+         item.index = i;
+         item.chain = ReadChain(entry, item.chained_to);
+         item.detoured_to = entry.detoured_to;
+         observed.push_back(item);
+      }
+   }
+   for (Observed& item : observed)
+      item.game_hook = IsGameHook(item.chained_to, detours) || IsGameHook(item.detoured_to, detours);
+   {
+      State& state = GetState();
+      std::scoped_lock lock(state.mutex);
+      for (const Observed& item : observed)
+      {
+         Entry& entry = state.entries[item.index];
+         if (entry.status != Status::Installed || !entry.inline_hook)
+            continue;
+         if (!entry.reported_game_hook && item.game_hook)
+         {
+            entry.reported_game_hook = true;
+            game_hooks.push_back(GetTargetName(entry.hook));
+         }
+         verification.intact += item.chain == Chain::Intact;
+         verification.chained += item.chain == Chain::Chained;
+         verification.restored += item.chain == Chain::Restored;
+         verification.detoured_before += item.detoured_to != nullptr;
+         if (item.chain != entry.chain || item.chained_to != entry.chained_to)
+            changes.push_back({GetTargetName(entry.hook), item.chain, item.chained_to});
+         entry.chain = item.chain;
+         entry.chained_to = item.chained_to;
       }
    }
    {
       std::scoped_lock lock(last_verification_mutex);
       last_verification = verification;
+   }
+   for (const std::string& name : game_hooks)
+   {
+      Log::Error("Hooks: the game mod hooks {} itself, which Core hooks: use its Game event instead", name);
+      ASSERT_ONCE_MSG(false, "The game mod hooks a function Core hooks: use its Game event instead (see the log)");
    }
    for (const Change& change : changes)
    {
@@ -731,6 +787,9 @@ UninstallReport UninstallAll(bool can_wait)
 {
    UninstallReport report;
    std::vector<std::string> left_in_chains;
+   // Loader calls run before state.mutex is taken: OnModuleLoaded holds the loader lock while it waits for that mutex
+   const std::vector<CodeRange> luma_code = GetLumaCode();
+   const NtQueryInformationThreadFunction query_information = GetNtQueryInformationThread();
    {
       State& state = GetState();
       std::scoped_lock lock(state.mutex);
@@ -779,7 +838,7 @@ UninstallReport UninstallAll(bool can_wait)
       {
          std::vector<bool> neutralised(to_neutralise.size());
          {
-            FrozenThreads frozen;
+            FrozenThreads frozen(query_information);
             for (size_t i = 0; i < to_neutralise.size(); i++)
                neutralised[i] = Neutralise(to_neutralise[i]->inline_hook, to_neutralise[i]->patched_bytes);
          }
@@ -801,7 +860,6 @@ UninstallReport UninstallAll(bool can_wait)
          const safetyhook::Allocation& trampoline = entry->inline_hook.trampoline();
          trampolines.push_back({trampoline.address(), trampoline.address() + trampoline.size()});
       }
-      const std::vector<CodeRange> luma_code = GetLumaCode();
       // Each try freezes every thread: few, spaced out
       const uint32_t tries = can_wait ? 400 : 20;
       const DWORD pause = can_wait ? 5 : 1;
@@ -809,7 +867,7 @@ UninstallReport UninstallAll(bool can_wait)
       for (uint32_t i = 0; i < tries; i++)
       {
          {
-            FrozenThreads frozen;
+            FrozenThreads frozen(query_information);
             trampolines_in_use = frozen.AnyInside(trampolines, {});
             report.code_in_use = frozen.AnyInside({}, luma_code);
          }
@@ -827,9 +885,9 @@ UninstallReport UninstallAll(bool can_wait)
          }
          else
          {
+            entry->inline_hook.reset();
             if (entry->hook.original)
                *entry->hook.original = nullptr;
-            entry->inline_hook.reset();
          }
          report.removed++;
       }

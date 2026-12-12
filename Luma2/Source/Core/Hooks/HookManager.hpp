@@ -15,7 +15,6 @@
 
 namespace Luma {
 namespace Hooks {
-// An export of a System32 dll
 struct ExportTarget
 {
    const wchar_t* module;
@@ -42,12 +41,12 @@ struct Hook
 {
    std::variant<ExportTarget, VtableTarget, AddressTarget> target;
    void* detour;
-   void** original; // Set before the hook is enabled
+   void** original; // Written before the hook is enabled
    // For detours that only differ by the original they call: a function shared by two is hooked once
    bool interchangeable = false;
 };
 
-// A hook on an export of a System32 dll. `original` receives the function that calls the original.
+// `original` receives the function that calls the original.
 template <typename Function, typename Detour>
 Hook ExportHook(const wchar_t* module, const char* name, Detour detour, Function& original)
 {
@@ -68,19 +67,14 @@ void InstallD3D11(const D3D11::Functions& functions);
 void InstallD3D12(const D3D12::Functions& functions);
 void InstallVulkan(const Vulkan::Functions& functions);
 uint32_t GetVulkanDeviceCount();
-// Called by InstallD3D11
 void InstallD3D11Device(const D3D11::Functions& functions);
 void InstallD3D11Context(const D3D11::Functions& functions);
 
-// D3D11 switches a context to other instances of its methods while the game runs (Blue Reflection's and Borderlands 2's immediate contexts
-// draw through other ones than they were created with). Hooks only cover the instances they were installed on, so every context seen
-// (deferred ones at creation, the immediate one at each present) is checked, and the hooks of its methods are installed if no hooked
-// instance matches it.
+// Blue Reflection and Borderlands 2 switch contexts to different method implementations, so creation-time hooks can miss them.
+// Recheck deferred contexts at creation and the immediate context each present; hook new method instances.
 void ObserveContext(ID3D11DeviceContext* context);
 constexpr size_t CONTEXT_VARIANT_COUNT = 4;
-// Declares the context hooks on the methods recorded for `Vtables::Interface::D3D11ContextVariant0 + index`
 void DeclareContextVariant(size_t index, const D3D11::Functions& functions);
-// Called by InstallD3D12
 void InstallD3D12Device(const D3D12::Functions& functions);
 void InstallD3D12CommandList(const D3D12::Functions& functions);
 
@@ -109,7 +103,6 @@ void OnSwapchainCreated(IDXGISwapChain* swapchain, IUnknown* creator, const DXGI
 void Declare(std::span<const Hook> hooks);
 // Never loads a dll: safe under the loader lock
 void InstallPending();
-// `name` is the dll's file name
 void OnModuleLoaded(std::wstring_view name);
 
 // Where a jump at `code` leads, through the relays hookers put before their detour (E9, EB, FF 25, mov rax/jmp rax). Null if it isn't one.
