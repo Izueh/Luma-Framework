@@ -9,10 +9,6 @@
 #include <variant>
 #include <vector>
 
-// Generic Unreal Engine 4 IConsoleManager and TAutoConsoleVariable locator.
-// Finds FConsoleManager::Singleton and individual console variables by scanning the game executable's UTF-16LE cvar registration sites
-// (no hardcoded RVAs, compatible across UE 4.16-4.27). Reads and writes TConsoleVariableData's game-thread and render-thread shadowed
-// values directly so calls are safe from any thread (including the presenting/RHI thread).
 namespace Luma {
 namespace Engine {
 namespace UE {
@@ -43,8 +39,8 @@ Variable FindVariable(std::wstring_view name);
 
 using Value = std::variant<int32_t, float>;
 
-// Thread-safe reads and writes of int32 / float console variables (writes update both the game-thread and render-thread shadowed
-// slots). Setting lock = true raises the IConsoleVariable's ECVF_SetByMask priority so UE updates do not overwrite the value.
+// Reads the game-thread shadow value. Writes store separately to the game-thread and render-thread slots.
+// Setting lock = true also attempts to raise the IConsoleVariable's ECVF_SetByMask priority.
 // The type is the variable's own: UE stores either in the same 32 bits, a mismatch reads the bits as the other type.
 template <typename T>
    requires std::is_same_v<T, int32_t> || std::is_same_v<T, float>
@@ -72,7 +68,6 @@ struct ApplyResult
    uint32_t applied = 0;
 };
 
-// Applies a batch of typed console variables once IConsoleManager is initialized. Safe from any thread.
 ApplyResult Apply(std::span<const CVar> cvars);
 
 struct TrackedVariable

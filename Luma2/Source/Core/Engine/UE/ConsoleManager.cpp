@@ -31,7 +31,7 @@ struct Section
    bool executable = false;
 };
 
-struct ImageLayout
+struct ExecutableLayout
 {
    const uint8_t* base = nullptr;
    size_t size = 0;
@@ -39,19 +39,22 @@ struct ImageLayout
    std::vector<Section> data_sections;
 };
 
-// Universal UE4 console variables registered via TAutoConsoleVariable across UE 4.16-4.27
-constexpr std::array ANCHOR_CVARS = {
+// Stock UE4 registration names used to find the shared console manager slot.
+constexpr std::array SINGLETON_SCAN_ANCHORS = {
+   std::wstring_view(L"r.ScreenPercentage"),
+   std::wstring_view(L"r.SetRes"),
+   std::wstring_view(L"r.VSync"),
+   std::wstring_view(L"t.MaxFPS"),
    std::wstring_view(L"r.Streaming.PoolSize"),
    std::wstring_view(L"r.Streaming.UseFixedPoolSize"),
    std::wstring_view(L"r.Streaming.AmortizeCPUToGPUCopy"),
    std::wstring_view(L"r.Streaming.FramesForFullUpdate"),
-   std::wstring_view(L"r.VSync"),
 };
 
 // Lock order: never held with another lock
 std::mutex mutex;
 bool scanned_manager = false;
-ImageLayout image;
+ExecutableLayout executable;
 void** manager_slot = nullptr;
 std::unordered_map<std::wstring, Variable> variable_cache;
 
@@ -66,7 +69,7 @@ std::mutex tracked_mutex;
 std::vector<TrackedRecord> tracked_variables;
 std::once_flag register_provider_once;
 
-bool ParseImage(HMODULE module, ImageLayout& out)
+bool ReadExecutableLayout(HMODULE module, ExecutableLayout& out)
 {
    if (!module)
       return false;
@@ -104,7 +107,7 @@ bool ParseImage(HMODULE module, ImageLayout& out)
 }
 
 // Finds every exact null-terminated UTF-16LE occurrence of `text` in readable data sections
-std::vector<uintptr_t> FindWideStrings(const ImageLayout& layout, std::wstring_view text)
+std::vector<uintptr_t> FindWideStrings(const ExecutableLayout& layout, std::wstring_view text)
 {
    std::vector<uintptr_t> results;
    if (text.empty())
@@ -140,7 +143,7 @@ std::vector<uintptr_t> FindWideStrings(const ImageLayout& layout, std::wstring_v
 }
 
 // Scans executable sections for x64 `LEA reg64, [rip + disp32]` targeting `target`
-std::vector<const uint8_t*> FindRipLeaRefs(const ImageLayout& layout, uintptr_t target)
+std::vector<const uint8_t*> FindRipLeaRefs(const ExecutableLayout& layout, uintptr_t target)
 {
    std::vector<const uint8_t*> refs;
    for (const Section& section : layout.code_sections)
@@ -165,13 +168,13 @@ std::vector<const uint8_t*> FindRipLeaRefs(const ImageLayout& layout, uintptr_t 
    return refs;
 }
 
-bool IsInsideImage(const ImageLayout& layout, uintptr_t address)
+bool IsInsideExecutable(const ExecutableLayout& layout, uintptr_t address)
 {
    const uintptr_t base = reinterpret_cast<uintptr_t>(layout.base);
    return address >= base && address + sizeof(void*) <= base + layout.size;
 }
 
-bool IsInsideCode(const ImageLayout& layout, uintptr_t address)
+bool IsInsideCode(const ExecutableLayout& layout, uintptr_t address)
 {
    for (const Section& section : layout.code_sections)
    {
@@ -184,7 +187,7 @@ bool IsInsideCode(const ImageLayout& layout, uintptr_t address)
 
 // Looks backward up to `window` bytes from `ref` for `MOV reg64, [rip + disp32]` loading FConsoleManager::Singleton.
 // UE4 TAutoConsoleVariable initializers emit: `mov rcx, [Singleton]; test rcx, rcx; jnz +; call SetupSingleton; mov rcx, [Singleton]`.
-std::vector<uintptr_t> FindPrecedingGlobalLoads(const ImageLayout& layout, const uint8_t* ref, size_t window = 96)
+std::vector<uintptr_t> FindPrecedingGlobalLoads(const ExecutableLayout& layout, const uint8_t* ref, size_t window = 96)
 {
    std::vector<uintptr_t> globals;
    const uint8_t* start = ref;
@@ -207,7 +210,7 @@ std::vector<uintptr_t> FindPrecedingGlobalLoads(const ImageLayout& layout, const
          int32_t disp = 0;
          std::memcpy(&disp, p + 3, sizeof(disp));
          const uintptr_t target = reinterpret_cast<uintptr_t>(p + 7) + intptr_t(disp);
-         if (IsInsideImage(layout, target))
+         if (IsInsideExecutable(layout, target))
             globals.push_back(target);
       }
    }
@@ -217,7 +220,7 @@ std::vector<uintptr_t> FindPrecedingGlobalLoads(const ImageLayout& layout, const
 // Walks forward from a TAutoConsoleVariable's string LEA to extract the two global stores:
 //   1. `mov [rip + disp], rax` right after `IConsoleManager::RegisterConsoleVariable` -> IConsoleVariable**
 //   2. `mov [rip + disp], rax` right after `IConsoleVariable::AsVariableInt/Float` (+0x38 / +0x40) -> TConsoleVariableData<T>**
-Variable ParseRegistrationSite(const ImageLayout& layout, const uint8_t* lea_ref, size_t window = 192)
+Variable ParseRegistrationSite(const ExecutableLayout& layout, const uint8_t* lea_ref, size_t window = 192)
 {
    const uint8_t* end = lea_ref;
    for (const Section& section : layout.code_sections)
@@ -235,7 +238,6 @@ Variable ParseRegistrationSite(const ImageLayout& layout, const uint8_t* lea_ref
    bool saw_as_var_call = false;
    for (const uint8_t* p = lea_ref + 7; p + 7 <= end; p++)
    {
-      // Stop at RET (0xC3) or JMP rel32 (0xE9) to atexit tail-call
       if (p[0] == 0xC3)
          break;
 
@@ -284,7 +286,7 @@ Variable ParseRegistrationSite(const ImageLayout& layout, const uint8_t* lea_ref
          int32_t disp = 0;
          std::memcpy(&disp, p + 3, sizeof(disp));
          const uintptr_t target = reinterpret_cast<uintptr_t>(p + 7) + intptr_t(disp);
-         if (IsInsideImage(layout, target))
+         if (IsInsideExecutable(layout, target))
          {
             if (saw_register_call && !var.object_slot)
                var.object_slot = reinterpret_cast<void**>(target);
@@ -304,22 +306,22 @@ void EnsureManagerScanned()
    if (scanned_manager)
       return;
    scanned_manager = true;
-   if (!ParseImage(GetModuleHandleW(nullptr), image))
+   if (!ReadExecutableLayout(GetModuleHandleW(nullptr), executable))
       return;
 
-   // Vote for FConsoleManager::Singleton across multiple universal UE4 cvar initializers.
+   // Vote for FConsoleManager::Singleton across multiple stock UE4 cvar initializers.
    // Inside each TAutoConsoleVariable initializer, Singleton is loaded twice (before and after SetupSingleton),
    // and every anchor cvar loads the exact same global pointer.
    std::unordered_map<uintptr_t, uint32_t> votes;
-   for (std::wstring_view anchor : ANCHOR_CVARS)
+   for (std::wstring_view anchor : SINGLETON_SCAN_ANCHORS)
    {
-      const std::vector<uintptr_t> strings = FindWideStrings(image, anchor);
+      const std::vector<uintptr_t> strings = FindWideStrings(executable, anchor);
       std::unordered_map<uintptr_t, bool> seen_for_anchor;
       for (uintptr_t str_addr : strings)
       {
-         for (const uint8_t* ref : FindRipLeaRefs(image, str_addr))
+         for (const uint8_t* ref : FindRipLeaRefs(executable, str_addr))
          {
-            const std::vector<uintptr_t> loads = FindPrecedingGlobalLoads(image, ref);
+            const std::vector<uintptr_t> loads = FindPrecedingGlobalLoads(executable, ref);
             // Prefer globals loaded twice in the same 96-byte prologue (null-check + post-init reload)
             for (size_t i = 0; i < loads.size(); i++)
             {
@@ -349,7 +351,7 @@ void EnsureManagerScanned()
    if (best_addr != 0 && best_votes >= 2)
    {
       manager_slot = reinterpret_cast<void**>(best_addr);
-      const uintptr_t rva = best_addr - reinterpret_cast<uintptr_t>(image.base);
+      const uintptr_t rva = best_addr - reinterpret_cast<uintptr_t>(executable.base);
       Log::Info("UE::Console: located FConsoleManager::Singleton at +0x{:X} ({} anchor matches)", rva, best_votes);
    }
    else
@@ -462,7 +464,7 @@ bool LockVariablePriority(void** object_slot)
    // UE4 IConsoleObject vtable: GetFlags at +0x18 (slot 3), SetFlags at +0x20 (slot 4)
    if (!SafeReadPtr(vtable + 3, get_flags_ptr) || !SafeReadPtr(vtable + 4, set_flags_ptr))
       return false;
-   if (!IsInsideCode(image, reinterpret_cast<uintptr_t>(get_flags_ptr)) || !IsInsideCode(image, reinterpret_cast<uintptr_t>(set_flags_ptr)))
+   if (!IsInsideCode(executable, reinterpret_cast<uintptr_t>(get_flags_ptr)) || !IsInsideCode(executable, reinterpret_cast<uintptr_t>(set_flags_ptr)))
       return false;
 
    using GetFlagsFn = uint32_t(__fastcall*)(const void*);
@@ -496,11 +498,11 @@ Variable FindVariable(std::wstring_view name)
 
    const uintptr_t manager_addr = reinterpret_cast<uintptr_t>(manager_slot);
    Variable found;
-   for (uintptr_t str_addr : FindWideStrings(image, name))
+   for (uintptr_t str_addr : FindWideStrings(executable, name))
    {
-      for (const uint8_t* ref : FindRipLeaRefs(image, str_addr))
+      for (const uint8_t* ref : FindRipLeaRefs(executable, str_addr))
       {
-         const std::vector<uintptr_t> loads = FindPrecedingGlobalLoads(image, ref);
+         const std::vector<uintptr_t> loads = FindPrecedingGlobalLoads(executable, ref);
          bool references_manager = false;
          for (uintptr_t g : loads)
          {
@@ -512,7 +514,7 @@ Variable FindVariable(std::wstring_view name)
          }
          if (!references_manager)
             continue;
-         found = ParseRegistrationSite(image, ref);
+         found = ParseRegistrationSite(executable, ref);
          if (found.data_slot)
             break;
       }
