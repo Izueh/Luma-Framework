@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <utility>
 
 #include <Unknwn.h>
@@ -13,7 +14,7 @@ namespace Lifetime {
 // which can't be used anymore. The object still holds its own references.
 using DestroyCallback = void (*)(IUnknown* device, const IUnknown* object);
 
-// False if the object already has a tracker or has no private data
+// False for an existing tracker or an object without private data.
 bool Track(IUnknown* object, IUnknown* device, DestroyCallback on_destroy);
 
 // A struct attached to the private data of a D3D11, D3D12 or DXGI object, destroyed with the object: the release of the
@@ -49,16 +50,38 @@ T* GetState(Object* object)
    return state;
 }
 
+// Attaches `value` (made with new) to the object, which owns it from then on. Null if the object has no private data.
+template <typename T, typename Object>
+T* AttachState(Object* object, T* value)
+{
+   IUnknown* holder = CreateStateHolder(value, [](void* state) { delete static_cast<T*>(state); });
+   const bool attached = SUCCEEDED(object->SetPrivateDataInterface(GetStateGuid<T>(), holder));
+   holder->Release();
+   return attached ? value : nullptr;
+}
+
 // Constructs the state from `arguments`, replacing (and destroying) the existing one of this type. Null if the object has no
 // private data.
 template <typename T, typename Object, typename... Arguments>
 T* SetState(Object* object, Arguments&&... arguments)
 {
-   T* value = new T(std::forward<Arguments>(arguments)...);
-   IUnknown* holder = CreateStateHolder(value, [](void* state) { delete static_cast<T*>(state); });
-   const bool attached = SUCCEEDED(object->SetPrivateDataInterface(GetStateGuid<T>(), holder));
-   holder->Release();
-   return attached ? value : nullptr;
+   return AttachState<T>(object, new T(std::forward<Arguments>(arguments)...));
+}
+
+// Held only on GetOrCreateState's slow path
+std::mutex& GetAttachMutex();
+
+// The object's state, or the one `create` makes (with new) when it has none. The check and the attach happen under one mutex,
+// so threads attaching to the same object share one state. Null if the object has no private data.
+template <typename T, typename Object, typename Create>
+T* GetOrCreateState(Object* object, Create&& create)
+{
+   if (T* state = GetState<T>(object))
+      return state;
+   std::scoped_lock lock(GetAttachMutex());
+   if (T* state = GetState<T>(object))
+      return state;
+   return AttachState<T>(object, create());
 }
 
 template <typename T, typename Object>
@@ -83,9 +106,7 @@ T* GetOrCreateStateCached(Object* object)
    const uint64_t destroyed_count = GetDestroyedCount();
    if (object == last_object && destroyed_count == last_destroyed_count)
       return last_state;
-   T* state = GetState<T>(object);
-   if (!state)
-      state = SetState<T>(object);
+   T* state = GetOrCreateState<T>(object, [] { return new T(); });
    last_object = object;
    last_state = state;
    last_destroyed_count = destroyed_count;

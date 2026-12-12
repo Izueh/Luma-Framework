@@ -1,6 +1,7 @@
 #include "Hooks/ObjectLifetime.hpp"
 
 #include <atomic>
+#include <mutex>
 
 #include <d3d11.h>
 #include <d3d12.h>
@@ -13,10 +14,11 @@ namespace Luma {
 namespace Hooks {
 namespace Lifetime {
 namespace {
-// {19BE01C2-FB6F-421A-BF5B-3815AFB2465D}
 constexpr GUID TRACKER_GUID = {0x19be01c2, 0xfb6f, 0x421a, {0xbf, 0x5b, 0x38, 0x15, 0xaf, 0xb2, 0x46, 0x5d}};
 
 std::atomic<uint64_t> destroyed_count = 0;
+
+std::mutex attach_mutex;
 
 // Released by the object when it's destroyed, or when its private data is replaced
 struct Holder final : IUnknown
@@ -80,7 +82,6 @@ bool Attach(T* object, const IUnknown* key, IUnknown* device, DestroyCallback on
    return attached;
 }
 
-// Calls `function` with the object as the first of its interfaces that has private data
 template <typename Function>
 auto WithPrivateData(IUnknown* object, Function function) -> decltype(function(static_cast<ID3D12Object*>(nullptr)))
 {
@@ -95,6 +96,11 @@ auto WithPrivateData(IUnknown* object, Function function) -> decltype(function(s
    return {};
 }
 } // namespace
+
+std::mutex& GetAttachMutex()
+{
+   return attach_mutex;
+}
 
 IUnknown* CreateStateHolder(void* state, StateDestroy destroy)
 {
