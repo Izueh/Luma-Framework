@@ -2,7 +2,9 @@
 
 // Saved opt-in, latched at startup. Does not upgrade SDR resources or shaders.
 // Native FC5 must already request its scRGB output (saved hdr=2, valid refresh).
-namespace FC5::BorderlessHDR
+namespace FC5
+{
+namespace BorderlessHDR
 {
    inline bool configured = false;
    inline bool active = false;
@@ -62,4 +64,5 @@ namespace FC5::BorderlessHDR
          desc.Windowed, fullscreen, UINT(fs), UINT(result));
       Luma::Utils::Log::Write(Luma::Utils::Log::Level::Info, line);
    }
-}
+} // namespace BorderlessHDR
+} // namespace FC5

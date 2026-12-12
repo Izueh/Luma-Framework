@@ -2,7 +2,9 @@
 
 #include "NativeInputs.hpp"
 
-namespace QuantumBreakUpscaling::NativeHooks
+namespace QuantumBreakUpscaling
+{
+namespace NativeHooks
 {
    // Renderer offsets, trampolines, TLS scopes, and installation status are private to the CPP.
    void TryInstall();
@@ -22,4 +24,5 @@ namespace QuantumBreakUpscaling::NativeHooks
    bool IsPreferred() noexcept;
    void SetPreferred(bool preferred) noexcept;
 #endif
-} // namespace QuantumBreakUpscaling::NativeHooks
+} // namespace NativeHooks
+} // namespace QuantumBreakUpscaling

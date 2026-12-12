@@ -13,7 +13,9 @@
 #include <cstring>
 #include <intrin.h> // IWYU pragma: keep -- MSVC _ReturnAddress intrinsic.
 
-namespace QuantumBreakUpscaling::NativeHooks
+namespace QuantumBreakUpscaling
+{
+namespace NativeHooks
 {
    namespace
    {
@@ -650,4 +652,5 @@ namespace QuantumBreakUpscaling::NativeHooks
       capture_state.SetPreferred(preferred);
    }
 #endif
-} // namespace QuantumBreakUpscaling::NativeHooks
+} // namespace NativeHooks
+} // namespace QuantumBreakUpscaling

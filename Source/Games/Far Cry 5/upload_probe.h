@@ -2,7 +2,9 @@
 #include "upload_snapshot.h"
 #include <mutex>
 
-namespace FC5::UploadProbe
+namespace FC5
+{
+namespace UploadProbe
 {
    struct Entry
    {
@@ -253,4 +255,5 @@ namespace FC5::UploadProbe
       Luma::Utils::Log::Write(Luma::Utils::Log::Level::Info, line);
       timing.Log("upload-observer-copy-only", frame);
    }
-}
+} // namespace UploadProbe
+} // namespace FC5

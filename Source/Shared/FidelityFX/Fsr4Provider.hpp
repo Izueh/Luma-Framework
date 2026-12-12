@@ -16,7 +16,9 @@
 #include <unordered_map>
 #include <vector>
 
-namespace FidelityFX::Fsr4Provider
+namespace FidelityFX
+{
+namespace Fsr4Provider
 {
    namespace Detail
    {
@@ -327,4 +329,5 @@ namespace FidelityFX::Fsr4Provider
          model = support.auto_model;
       return {model, support.version_ids[size_t(model)]};
    }
-} // namespace FidelityFX::Fsr4Provider
+} // namespace Fsr4Provider
+} // namespace FidelityFX

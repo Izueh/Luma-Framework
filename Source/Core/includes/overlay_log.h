@@ -22,7 +22,9 @@
 #define ADD_OVERLAY_WARNING(...) Luma::OverlayLog::AddWarning(__VA_ARGS__)
 
 // Prints messages on screen for a duration (as of now they are not stored on disk)
-namespace Luma::OverlayLog
+namespace Luma
+{
+namespace OverlayLog
 {
 	using Clock = std::chrono::steady_clock;
 	using TimePoint = Clock::time_point;
@@ -297,4 +299,5 @@ namespace Luma::OverlayLog
 			g_messages.erase(it, g_messages.end());
 		}
 	}
-}
+} // namespace OverlayLog
+} // namespace Luma

@@ -9,7 +9,9 @@
 #include "math.h"
 
 // From "dxbc-spirv", developed by Philip Rebohle, MIT license
-namespace Hash::MD5
+namespace Hash
+{
+namespace MD5
 {
    /** 128-bit MD5 digest */
    struct Digest {
@@ -222,4 +224,5 @@ namespace Hash::MD5
       return (uint32_t(src[0u]) << 0u) | (uint32_t(src[1u]) << 8u) |
          (uint32_t(src[2u]) << 16u) | (uint32_t(src[3u]) << 24u);
    }
-}
+} // namespace MD5
+} // namespace Hash
