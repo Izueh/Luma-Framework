@@ -77,6 +77,26 @@ std::filesystem::path GetDump()
    return root / L"Dump";
 }
 
+std::filesystem::path GetShaderCache()
+{
+   return root / L"Shaders" / L"Cache";
+}
+
+std::filesystem::path GetShaderDump()
+{
+   return root / L"Shaders" / L"Dump";
+}
+
+std::filesystem::path GetRuntimeDirectory(std::wstring_view component, std::wstring_view library, std::wstring_view legacy_directory)
+{
+   const auto beside_proxy = System::Modules::GetSelfDirectory();
+   const auto installed = beside_proxy / L"Luma" / L"Bin" / component;
+   std::error_code error;
+   if (std::filesystem::is_regular_file(installed / library, error))
+      return installed;
+   return legacy_directory.empty() ? beside_proxy : beside_proxy / L"Luma" / legacy_directory;
+}
+
 std::span<const std::filesystem::path> GetShaderRoots()
 {
    return shader_roots;

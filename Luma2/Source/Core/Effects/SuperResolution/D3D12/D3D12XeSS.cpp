@@ -11,6 +11,7 @@
 #include "Hooks/ObjectLifetime.hpp"
 #include "Log/Log.hpp"
 #include "System/Modules.hpp"
+#include "System/Paths.hpp"
 
 #if defined(LUMA_USE_XESS) && LUMA_USE_XESS
 #include <xess/xess_d3d12.h>
@@ -51,7 +52,7 @@ bool Init([[maybe_unused]] State& state, [[maybe_unused]] ID3D12Device* device)
 #if defined(LUMA_USE_XESS) && LUMA_USE_XESS
    if (!device)
       return false;
-   const std::filesystem::path folder = System::Modules::GetPath(System::Modules::GetSelf()).parent_path();
+   const auto folder = System::Paths::GetRuntimeDirectory(L"XeSS", XESS_DLL);
    HMODULE mod = LoadLibraryExW((folder / XESS_DLL).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
    if (!mod)
    {

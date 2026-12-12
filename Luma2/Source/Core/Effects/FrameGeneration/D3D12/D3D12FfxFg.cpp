@@ -13,6 +13,8 @@
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
 #include "System/Modules.hpp"
+#include "System/Paths.hpp"
+#include "Utils/Debug.hpp"
 #endif
 
 using Microsoft::WRL::ComPtr;
@@ -42,7 +44,7 @@ Api api;
 bool LoadApi()
 {
    std::call_once(api_once, [] {
-      const std::filesystem::path folder = System::Modules::GetSelfDirectory() / L"Luma" / L"FidelityFXFG";
+      const std::filesystem::path folder = System::Paths::GetRuntimeDirectory(L"FidelityFXFG", L"amd_fidelityfx_framegeneration_dx12.dll", L"FidelityFXFG");
       const std::filesystem::path fg_path = folder / FG_DLL;
       // The AMD loader uses an already-loaded effect before looking beside its own DLL.
       if (HMODULE existing = GetModuleHandleW(FG_DLL); existing && System::Modules::GetPath(existing) != fg_path)

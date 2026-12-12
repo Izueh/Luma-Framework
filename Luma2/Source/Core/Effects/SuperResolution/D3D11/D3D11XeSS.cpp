@@ -13,6 +13,7 @@
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
 #include "System/Modules.hpp"
+#include "System/Paths.hpp"
 
 #if defined(LUMA_USE_XESS) && LUMA_USE_XESS && defined(LUMA_USE_D3D12_INTEROP) && LUMA_USE_D3D12_INTEROP
 #include <xess/xess_d3d11.h>
@@ -101,7 +102,7 @@ bool Init([[maybe_unused]] State& state, [[maybe_unused]] ID3D11Device* device, 
    const bool is_intel = SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi_device))) && SUCCEEDED(dxgi_device->GetAdapter(&adapter)) &&
       SUCCEEDED(adapter->GetDesc(&adapter_desc)) && adapter_desc.VendorId == VENDOR_ID_INTEL;
 
-   const std::filesystem::path folder = System::Modules::GetPath(System::Modules::GetSelf()).parent_path();
+   const auto folder = System::Paths::GetRuntimeDirectory(L"XeSS", XESS_DLL);
    const auto try_load = [&](const wchar_t* dll_name, bool native_dx11) {
       HMODULE mod = LoadLibraryExW((folder / dll_name).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
       if (!mod)

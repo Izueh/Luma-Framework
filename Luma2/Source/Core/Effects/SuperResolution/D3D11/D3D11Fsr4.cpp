@@ -13,6 +13,7 @@
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
 #include "System/Modules.hpp"
+#include "System/Paths.hpp"
 
 #if defined(LUMA_USE_FSR4) && LUMA_USE_FSR4 && defined(LUMA_USE_D3D12_INTEROP) && LUMA_USE_D3D12_INTEROP
 #include "FidelityFX/Fsr4Provider.hpp"
@@ -99,7 +100,7 @@ bool Init([[maybe_unused]] State& state, [[maybe_unused]] ID3D11Device* device, 
 #if defined(LUMA_USE_FSR4) && LUMA_USE_FSR4 && defined(LUMA_USE_D3D12_INTEROP) && LUMA_USE_D3D12_INTEROP
    if (!device || !interop)
       return false;
-   const std::filesystem::path folder = System::Modules::GetPath(System::Modules::GetSelf()).parent_path();
+   const auto folder = System::Paths::GetRuntimeDirectory(L"FidelityFXSR", FFX_UPSCALER_DLL);
    HMODULE upscaler = LoadLibraryExW((folder / FFX_UPSCALER_DLL).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
    HMODULE loader = upscaler ? LoadLibraryExW((folder / FFX_LOADER_DLL).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH) : nullptr;
    if (!loader)

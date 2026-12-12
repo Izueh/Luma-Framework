@@ -135,12 +135,12 @@
       <_LumaHasNgx Condition="'$(UseLumaNGX)'=='true' and Exists('$(LumaNGXRuntimePath)')">true</_LumaHasNgx>
     </PropertyGroup>
     <ItemGroup>
-      <_LumaRuntime Include="$(LumaNGXRuntimePath)" Condition="'$(_LumaHasNgx)'=='true'" />
-      <_LumaRuntime Include="$(LumaFSRRoot)bin\*.dll" Condition="'$(UseLumaFSR4)'=='true'" />
-      <_LumaRuntime Include="@(LumaXeSSRuntime)" />
-      <_LumaRuntime Include="@(LumaStreamlineRuntime)"><DirectoryInInstall>Luma\Streamline\</DirectoryInInstall></_LumaRuntime>
-      <_LumaRuntime Include="@(LumaFSRFGRuntime)"><DirectoryInInstall>Luma\FidelityFXFG\</DirectoryInInstall></_LumaRuntime>
-      <_LumaRuntime Include="$(_LumaDxcDir)dxcompiler.dll;$(_LumaDxcDir)dxil.dll" Condition="'$(_LumaHasDxc)'=='true'"><DirectoryInInstall>Luma\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="$(LumaNGXRuntimePath)" Condition="'$(_LumaHasNgx)'=='true'"><DirectoryInInstall>Luma\Bin\DLSS\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="$(LumaFSRRoot)bin\*.dll" Condition="'$(UseLumaFSR4)'=='true'"><DirectoryInInstall>Luma\Bin\FidelityFXSR\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="@(LumaXeSSRuntime)"><DirectoryInInstall>Luma\Bin\XeSS\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="@(LumaStreamlineRuntime)"><DirectoryInInstall>Luma\Bin\Streamline\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="@(LumaFSRFGRuntime)"><DirectoryInInstall>Luma\Bin\FidelityFXFG\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="$(_LumaDxcDir)dxcompiler.dll;$(_LumaDxcDir)dxil.dll" Condition="'$(_LumaHasDxc)'=='true'"><DirectoryInInstall>Luma\Bin\DXC\</DirectoryInInstall></_LumaRuntime>
       <_LumaRuntime Include="@(LumaXeSSNotices)"><DirectoryInInstall>Luma\Licenses\XeSS\</DirectoryInInstall></_LumaRuntime>
       <_LumaRuntime Include="$(LumaFSRRoot)bin\FidelityFX_LICENSE.md" Condition="'$(UseLumaFSR4)'=='true'"><DirectoryInInstall>Luma\Licenses\</DirectoryInInstall></_LumaRuntime>
       <_LumaRuntime Include="$(Luma2ExternalDir)Streamline\NVIDIA-RTX-SDK-LICENSE.txt" Condition="'$(_LumaHasNgx)'=='true' or '$(UseLumaStreamline)'=='true'"><DirectoryInInstall>Luma\Licenses\</DirectoryInInstall></_LumaRuntime>
@@ -165,8 +165,8 @@
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(_LumaInstallDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_LumaRuntime)" DestinationFiles="@(_LumaRuntime->'$(_LumaInstallDir)%(DirectoryInInstall)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <ItemGroup Condition="'$(_LumaIncludeResources)'=='true'">
-      <_LumaGlobalResource Include="$(Luma2Root)Resources\Global\**\*" Exclude="$(Luma2Root)Resources\Global\**\.gitkeep" />
-      <_LumaGameResource Include="$(Luma2Root)Resources\$(ProjectName)\**\*" Exclude="$(Luma2Root)Resources\$(ProjectName)\**\.gitkeep" />
+      <_LumaGlobalResource Include="$(Luma2Root)Resources\Global\**\*" Exclude="$(Luma2Root)Resources\Global\**\.gitkeep;$(Luma2Root)Resources\Global\Shaders\**\*.cso;$(Luma2Root)Resources\Global\Shaders\Cache\**\*;$(Luma2Root)Resources\Global\Shaders\Dump\**\*" />
+      <_LumaGameResource Include="$(Luma2Root)Resources\$(ProjectName)\**\*" Exclude="$(Luma2Root)Resources\$(ProjectName)\**\.gitkeep;$(Luma2Root)Resources\$(ProjectName)\Shaders\**\*.cso;$(Luma2Root)Resources\$(ProjectName)\Shaders\Cache\**\*;$(Luma2Root)Resources\$(ProjectName)\Shaders\Dump\**\*" />
     </ItemGroup>
     <!-- Copy game resources second so they override global resources at the same relative path. -->
     <Copy SourceFiles="@(_LumaGlobalResource)" DestinationFiles="@(_LumaGlobalResource->'$(_LumaInstallDir)Luma\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
@@ -188,7 +188,7 @@
     </PropertyGroup>
     <ItemGroup>
       <_LumaRuntime Remove="$(LumaNGXRuntimePath)" Condition="'$(_LumaHasNgx)'=='true'" />
-      <_LumaRuntime Include="$(LumaNGXRoot)bin\rel\nvngx_dlss.dll" Condition="'$(UseLumaNGX)'=='true'" />
+      <_LumaRuntime Include="$(LumaNGXRoot)bin\rel\nvngx_dlss.dll" Condition="'$(UseLumaNGX)'=='true'"><DirectoryInInstall>Luma\Bin\DLSS\</DirectoryInInstall></_LumaRuntime>
       <_LumaRuntime Include="$(Luma2ExternalDir)Streamline\NVIDIA-RTX-SDK-LICENSE.txt" Condition="'$(UseLumaNGX)'=='true' and '$(_LumaHasNgx)'!='true' and '$(UseLumaStreamline)'!='true'"><DirectoryInInstall>Luma\Licenses\</DirectoryInInstall></_LumaRuntime>
     </ItemGroup>
   </Target>

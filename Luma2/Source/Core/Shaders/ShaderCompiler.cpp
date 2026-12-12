@@ -72,11 +72,12 @@ uint64_t GetProductVersion(const std::filesystem::path& path)
    return (uint64_t(fixed->dwProductVersionMS) << 32) | fixed->dwProductVersionLS;
 }
 
-// Picks the newest paired dxcompiler.dll + dxil.dll (same product-version rule as D3DCompiler_47.dll), preferring a directory
-// that carries both DLLs so compiled DXIL containers are validated and signed.
+// Prefer a paired dxcompiler/dxil directory so DXIL is validated and signed, then the newest product version.
+// If explicit loading fails, fall back to the normal DLL search path, including the game's directory.
 void LoadDxc()
 {
    std::vector<std::filesystem::path> directories = {
+      System::Paths::GetRoot() / L"Bin" / L"DXC",
       System::Modules::GetSystemPath(L"dxcompiler.dll").parent_path(),
       System::Paths::GetRoot(),
       System::Modules::GetSelfDirectory(),

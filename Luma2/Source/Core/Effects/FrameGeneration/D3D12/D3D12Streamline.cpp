@@ -11,6 +11,7 @@
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
 #include "System/Modules.hpp"
+#include "System/Paths.hpp"
 
 using Microsoft::WRL::ComPtr;
 
@@ -118,12 +119,13 @@ bool Start(ID3D12Device* device)
       return false;
    Hooks::Scope::Guard scope;
    const std::filesystem::path module_folder = System::Modules::GetSelfDirectory();
-   const std::filesystem::path folder = module_folder / L"Luma" / L"Streamline";
+   const auto folder = System::Paths::GetRuntimeDirectory(L"Streamline", L"sl.interposer.dll", L"Streamline");
+   const auto dlss = System::Paths::GetRuntimeDirectory(L"DLSS", L"nvngx_dlss.dll");
    if (!LoadInterposer(folder))
       return false;
 
    // If Streamline initializes NGX first, its search path also needs the DLSS SR runtime shipped next to Luma.
-   const wchar_t* paths[] = {folder.c_str(), module_folder.c_str()};
+   const wchar_t* paths[] = {folder.c_str(), dlss.c_str(), module_folder.c_str()};
    const sl::Feature features[] = {sl::kFeatureDLSS_G, sl::kFeatureReflex};
    sl::Preferences preferences;
    preferences.flags = sl::PreferenceFlags::eUseManualHooking | sl::PreferenceFlags::eUseDXGIFactoryProxy |

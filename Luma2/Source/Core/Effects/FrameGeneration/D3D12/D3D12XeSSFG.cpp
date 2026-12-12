@@ -9,6 +9,7 @@
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
 #include "System/Modules.hpp"
+#include "System/Paths.hpp"
 
 #if defined(LUMA_USE_XESS_FG) && LUMA_USE_XESS_FG
 #include <xess_fg/xefg_swapchain.h>
@@ -62,7 +63,7 @@ void OnLog(const char* message, xefg_swapchain_logging_level_t level, void*)
 const Api* LoadApi()
 {
    std::call_once(api_once, [] {
-      const std::filesystem::path local = System::Modules::GetSelfDirectory() / L"libxess_fg.dll";
+      const std::filesystem::path local = System::Paths::GetRuntimeDirectory(L"XeSS", L"libxess_fg.dll") / L"libxess_fg.dll";
       HMODULE module = LoadLibraryW(local.c_str());
       if (!module)
          module = LoadLibraryW(L"libxess_fg.dll");

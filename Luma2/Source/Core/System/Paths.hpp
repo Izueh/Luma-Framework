@@ -4,9 +4,6 @@
 #include <span>
 #include <string_view>
 
-// Everything a mod reads or writes at runtime is in one "Luma" folder next to the game's executable. Shaders and Textures
-// are an overlay of two roots, the game's then Global's: packaged mods have them merged into the Luma folder, Development
-// builds read the repository's Luma2/Resources in place when it exists.
 namespace Luma {
 namespace System {
 namespace Paths {
@@ -18,10 +15,14 @@ void ResolveRoots(std::string_view game_folder = {});
 const std::filesystem::path& GetRoot();
 std::filesystem::path GetConfig();
 std::filesystem::path GetLog();
-// Rebuilt freely: Shaders, Patches and Pipelines below it
+// Non-shader cache, including the D3D12 pipeline library.
 std::filesystem::path GetCache();
-// Development and Test: dumped game shaders and patched shaders
+// Non-shader diagnostics.
 std::filesystem::path GetDump();
+std::filesystem::path GetShaderCache();
+std::filesystem::path GetShaderDump();
+// SDK files shipped by Luma, with an upgrade fallback beside the proxy or in the old provider folder.
+std::filesystem::path GetRuntimeDirectory(std::wstring_view component, std::wstring_view library, std::wstring_view legacy_directory = {});
 
 // In lookup order: a name in the game's root wins over the same one in Global's
 std::span<const std::filesystem::path> GetShaderRoots();

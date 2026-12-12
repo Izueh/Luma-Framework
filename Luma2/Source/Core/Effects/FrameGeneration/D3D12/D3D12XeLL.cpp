@@ -6,6 +6,7 @@
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
 #include "System/Modules.hpp"
+#include "System/Paths.hpp"
 
 #if defined(LUMA_USE_XESS_FG) && LUMA_USE_XESS_FG
 #include <xell/xell.h>
@@ -47,7 +48,7 @@ void OnLog(const char* message, xell_logging_level_t level)
 const Api* LoadApi()
 {
    std::call_once(api_once, [] {
-      const std::filesystem::path local = System::Modules::GetSelfDirectory() / L"libxell.dll";
+      const std::filesystem::path local = System::Paths::GetRuntimeDirectory(L"XeSS", L"libxell.dll") / L"libxell.dll";
       HMODULE module = LoadLibraryW(local.c_str());
       if (!module)
          module = LoadLibraryW(L"libxell.dll");

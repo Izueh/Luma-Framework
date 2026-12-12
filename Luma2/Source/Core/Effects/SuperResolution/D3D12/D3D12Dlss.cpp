@@ -7,6 +7,7 @@
 #include "Hooks/ObjectLifetime.hpp"
 #include "Log/Log.hpp"
 #include "System/Modules.hpp"
+#include "System/Paths.hpp"
 
 #if defined(LUMA_USE_NGX) && LUMA_USE_NGX
 #include <nvsdk_ngx.h>
@@ -28,16 +29,17 @@ bool Init([[maybe_unused]] State& state, [[maybe_unused]] ID3D12Device* device)
    Hooks::Scope::Guard scope;
    const std::filesystem::path data_path = System::Modules::GetPath(System::Modules::GetSelf()).parent_path();
    const std::wstring data_dir = data_path.empty() ? L"." : data_path.wstring();
-   const NVSDK_NGX_FeatureCommonInfo* feature_info = nullptr;
+   const auto dlss = System::Paths::GetRuntimeDirectory(L"DLSS", L"nvngx_dlss.dll");
 #if defined(LUMA_USE_STREAMLINE) && LUMA_USE_STREAMLINE
    // When SR starts first, NGX must still be able to find the DLSS-G runtime on a later provider switch.
-   const std::filesystem::path fg_path = data_path / L"Luma" / L"Streamline";
-   const wchar_t* feature_paths[] = {fg_path.c_str(), data_dir.c_str()};
-   const NVSDK_NGX_FeatureCommonInfo info = {.PathListInfo = {feature_paths, uint32_t(std::size(feature_paths))}};
-   feature_info = &info;
+   const auto fg_path = System::Paths::GetRuntimeDirectory(L"Streamline", L"sl.interposer.dll", L"Streamline");
+   const wchar_t* feature_paths[] = {dlss.c_str(), fg_path.c_str(), data_dir.c_str()};
+#else
+   const wchar_t* feature_paths[] = {dlss.c_str(), data_dir.c_str()};
 #endif
+   const NVSDK_NGX_FeatureCommonInfo info = {.PathListInfo = {feature_paths, uint32_t(std::size(feature_paths))}};
    NVSDK_NGX_Result result = NVSDK_NGX_D3D12_Init_with_ProjectID(
-      DlssCommon::PROJECT_ID, NVSDK_NGX_ENGINE_TYPE_CUSTOM, DlssCommon::ENGINE_VERSION, data_dir.c_str(), device, feature_info);
+      DlssCommon::PROJECT_ID, NVSDK_NGX_ENGINE_TYPE_CUSTOM, DlssCommon::ENGINE_VERSION, data_dir.c_str(), device, &info);
    if (NVSDK_NGX_FAILED(result))
    {
       Log::Info("SR: D3D12 DLSS not available (0x{:08X})", uint32_t(result));
