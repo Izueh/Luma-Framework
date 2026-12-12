@@ -210,7 +210,8 @@ void BeginPresent(Session& session, const FrameInputs& inputs)
    const bool requested = enabled && has_inputs && session.output_supported;
    const LowLatencyMode requested_mode = enabled ? GetLowLatencyMode() : LowLatencyMode::Off;
    const LowLatencyMode mode = requested ? std::max(requested_mode, LowLatencyMode::On) : requested_mode;
-   session.frame_id = inputs.constants.frame_index + 1;
+   // A provider switch or menu frame can have no captured inputs. Never recycle its Present token.
+   session.frame_id = std::max(session.frame_id + 1, inputs.constants.frame_index + 1);
    const Config config = {.generate = requested,
       .generated_frames = ClampGeneratedFrames(GetRequestedGeneratedFrames(), session.info.capabilities),
       .debug_view = GetDebugView(session.type)};
