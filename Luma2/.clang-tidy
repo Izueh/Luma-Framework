@@ -8,15 +8,29 @@ Checks: >
   bugprone-redundant-branch-condition,
   bugprone-suspicious-semicolon,
   bugprone-use-after-move,
+  clang-analyzer-deadcode.DeadStores,
+  clang-diagnostic-unused-*,
+  clang-diagnostic-unreachable-code*,
+  misc-unused-alias-decls,
+  misc-unused-parameters,
   misc-unused-using-decls,
   modernize-use-nullptr,
   modernize-use-override
 
 WarningsAsErrors: ''
+# Diagnostic checks only filter warnings; compiler flags must enable them too.
+ExtraArgs:
+  - '-Wunused'
+  - '-Wunused-member-function'
+  - '-Wunused-template'
+  - '-Wunreachable-code'
+  - '-Wno-unused-command-line-argument'
 HeaderFilterRegex: '^.*Luma2[/\\]Source[/\\](Core|Games)[/\\].*$'
 ExcludeHeaderFilterRegex: '^.*(External|CBuffers|GameCBuffers|Slots).*$'
 
 CheckOptions:
+  - key: misc-unused-parameters.IgnoreVirtual
+    value: 'true'
   - key: readability-identifier-naming.NamespaceCase
     value: CamelCase
   - key: readability-identifier-naming.StructCase

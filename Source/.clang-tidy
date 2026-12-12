@@ -1,6 +1,9 @@
 # https://clang.llvm.org/extra/clang-tidy/checks/list.html
 ---
 Checks:
+  - clang-analyzer-deadcode.DeadStores
+  - clang-diagnostic-unused-*
+  - clang-diagnostic-unreachable-code*
   - bug-prone-*
   - cppcoreguidelines-
   - google-*
@@ -57,6 +60,12 @@ CheckOptions:
   readability-identifier-naming.VariableCase: lower_case
 
 WarningsAsErrors: ""
-HeaderFilterRegex: ".*.hpp"
+ExtraArgs:
+  - '-Wunused'
+  - '-Wunused-member-function'
+  - '-Wunused-template'
+  - '-Wunreachable-code'
+  - '-Wno-unused-command-line-argument'
+HeaderFilterRegex: '^.*Source[/\\](Core|Games|Tools|Shared|Graphics Analyzer)[/\\].*$'
 HeaderFileExtensions: ["", "h", "hh", "hpp", "hxx"]
 ImplementationFileExtensions: ["c", "cc", "cpp", "cxx"]
