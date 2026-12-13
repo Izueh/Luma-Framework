@@ -102,12 +102,30 @@ struct State
    // This frame's composition ran (until the real present returns): an overlay asking for a buffer after it doesn't compose again
    bool composed_this_frame = false;
    bool wrapped = false;
-   // The game set a color space or HDR metadata: a tool that hooked the proxy saw it, so Luma's are set again at the next present
-   std::atomic<bool> reapply_color_space = false;
+   // The game set a color space or HDR metadata, or an overlay hook attached: republish across the next couple of presents so lazy overlay renderers see it
+   std::atomic<uint8_t> reapply_color_space = 0;
    bool waits_for_resize = false;
    // Shader-side SDR fallback when OutputMode wants SDR but the real HDR swapchain can't resize live (InPlace or ReShade-blocked Mirror)
    bool shader_sdr = false;
 };
+
+constexpr uint8_t COLOR_SPACE_PUBLISH_FRAMES = 2;
+
+void ScheduleColorSpacePublish(State& state)
+{
+   state.reapply_color_space.store(COLOR_SPACE_PUBLISH_FRAMES, std::memory_order_relaxed);
+}
+
+bool ConsumeColorSpacePublish(State& state)
+{
+   uint8_t remaining = state.reapply_color_space.load(std::memory_order_relaxed);
+   while (remaining > 0)
+   {
+      if (state.reapply_color_space.compare_exchange_weak(remaining, uint8_t(remaining - 1), std::memory_order_relaxed))
+         return true;
+   }
+   return false;
+}
 
 std::mutex status_mutex;
 Status status;
@@ -274,9 +292,9 @@ void ApplyColorSpace(IDXGISwapChain* swapchain, State& state, bool at_present = 
       Log::Warning("Swapchain: {} can't present color space {} (format {})", static_cast<void*>(swapchain), GetName(color_space), uint32_t(state.real.format));
       return;
    }
-   // A wrapper can still be creating or rebuilding its views. Notify it once after its call returns.
+   // A wrapper can still be creating or rebuilding its views. Notify it across the next presents after its call returns.
    if (!at_present)
-      state.reapply_color_space = true;
+      ScheduleColorSpacePublish(state);
    if (Display::D3D11::D3D12SwapchainProxy::IsProxied(swapchain) && !Display::D3D11::D3D12SwapchainProxy::SetColorSpace(swapchain, color_space))
    {
       Log::Warning("Swapchain: visible output rejected {}", GetName(color_space));
@@ -459,7 +477,8 @@ void SwitchOutput(IDXGISwapChain* swapchain, State& state, OutputMode output)
    Log::Info("Swapchain: {} now presents {} (format {})", static_cast<void*>(swapchain), GetName(output), uint32_t(format));
    state.switch_failed_logged = false;
    state.shader_sdr = false;
-   state.reapply_color_space = state.wrapped && Hooks::SwapchainProxy::IsReShadeBridged();
+   if (state.wrapped)
+      ScheduleColorSpacePublish(state);
    Display::DisplayMode::ApplyOutputMode(output != OutputMode::Sdr, state.display, state.window, false);
 }
 
@@ -489,7 +508,7 @@ void FollowOutputMode(IDXGISwapChain* swapchain, State& state, bool display_chan
    if (state.wrapped && !commit)
    {
       if (display_changed)
-         state.reapply_color_space = true;
+         ScheduleColorSpacePublish(state);
       state.output_pending = change;
       if (state.output_pending)
          return;
@@ -509,9 +528,9 @@ void FollowOutputMode(IDXGISwapChain* swapchain, State& state, bool display_chan
    {
       Display::DisplayMode::ApplyOutputMode(state.real.output != OutputMode::Sdr, state.display, state.window, shader_sdr);
       if (display_changed)
-         state.reapply_color_space = true;
+         ScheduleColorSpacePublish(state);
    }
-   if (!state.wrapped && !switched && state.reapply_color_space.exchange(false))
+   if (!state.wrapped && !switched && ConsumeColorSpacePublish(state))
       ApplyColorSpace(swapchain, state, true);
 }
 
@@ -814,7 +833,7 @@ void CommitOutput(IDXGISwapChain* swapchain)
 void PublishOverlayColorSpace(IDXGISwapChain* swapchain)
 {
    State* state = Find(swapchain);
-   if (state && ManagesOutput(state->mode) && !state->resize && SUCCEEDED(state->output_error) && state->reapply_color_space.exchange(false))
+   if (state && ManagesOutput(state->mode) && !state->resize && SUCCEEDED(state->output_error) && ConsumeColorSpacePublish(*state))
    {
       ApplyColorSpace(swapchain, *state, true);
       Log::Verbose("DXGI: overlay color space {} on {} (confirmed {})", GetName(state->color_space), static_cast<void*>(swapchain), state->color_confirmed);
@@ -824,7 +843,7 @@ void PublishOverlayColorSpace(IDXGISwapChain* swapchain)
 void OnPresentHookChanged(IDXGISwapChain* swapchain)
 {
    if (State* state = Find(swapchain))
-      state->reapply_color_space = true;
+      ScheduleColorSpacePublish(*state);
 }
 
 void ComposeForOverlay(IDXGISwapChain* swapchain)
@@ -923,7 +942,7 @@ bool SetColorSpace(IDXGISwapChain* swapchain, DXGI_COLOR_SPACE_TYPE color_space)
    if (state->game_color_space != color_space)
       Log::Info("Swapchain: the game set color space {} (kept as its image's, Luma presents {})", GetName(color_space), GetName(state->color_space));
    state->game_color_space = color_space;
-   state->reapply_color_space = true;
+   ScheduleColorSpacePublish(*state);
    return true;
 }
 
@@ -974,7 +993,7 @@ bool SetHdrMetadata(IDXGISwapChain* swapchain, DXGI_HDR_METADATA_TYPE, UINT, con
    State* state = Find(swapchain);
    if (!state || !ManagesOutput(state->mode) || !state->real.flip)
       return false;
-   state->reapply_color_space = true;
+   ScheduleColorSpacePublish(*state);
    return true;
 }
 

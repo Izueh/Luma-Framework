@@ -569,7 +569,10 @@ public:
    // ReShade's wrapper resets its runtime here when the value changes, and reads the swapchain again once this returns
    HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE color_space) override
    {
-      return ForwardSetColorSpace1(color_space, _ReturnAddress());
+      // Keep a Steam-hookable prologue: avoid a tail-jump stub and avoid `mov r8, [rsp+...]` (4C 8B 44 24), which Steam's x64 decoder rejects.
+      const void* volatile caller = _ReturnAddress();
+      const volatile HRESULT result = ForwardSetColorSpace1(color_space, caller);
+      return result;
    }
 
    HRESULT SetColorSpaceFromCachedCall(DXGI_COLOR_SPACE_TYPE color_space, const void* caller)
@@ -842,7 +845,7 @@ private:
          } scope{std::exchange(outer_proxy, this), std::exchange(outer_frame, nullptr)};
 
          DXGI::PresentFrame frame{real, DXGI::PresentPrologue(real, sync_interval, flags)};
-         if (frame.is_game && DXGI::IsPresentIdle(real))
+         if (frame.is_game && !attached && DXGI::IsPresentIdle(real))
             Handlers::PublishOverlayColorSpace(real);
          outer_frame = &frame;
          result = invoke(next);
