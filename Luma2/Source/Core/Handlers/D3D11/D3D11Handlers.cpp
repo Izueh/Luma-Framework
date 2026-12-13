@@ -908,7 +908,7 @@ bool PreFlush(ID3D11DeviceContext*)
 
 // ---- Present ----
 
-void PresentD3D11(ID3D11Device* device)
+void PresentD3D11(ID3D11Device* device, bool fg_attached, bool mirror)
 {
    if (Shaders::IsNeeded())
       Shaders::Variants::D3D11::PublishVariants(device);
@@ -924,7 +924,7 @@ void PresentD3D11(ID3D11Device* device)
    {
       Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
       device->GetImmediateContext(&ctx);
-      Effects::FG::UpdateAtPresent(device, ctx.Get());
+      Effects::FG::UpdateAtPresent(device, ctx.Get(), fg_attached, mirror);
    }
    if (DeviceData* data = Devices::Find(device))
       data->AdvanceFrame();

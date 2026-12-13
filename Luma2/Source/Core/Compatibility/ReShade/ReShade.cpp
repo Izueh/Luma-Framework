@@ -226,27 +226,33 @@ int64_t Now()
    return counter.QuadPart;
 }
 
-// Luma's present work (up to the display composition) for the Present that follows, then the window for ReShade's work
+IDXGISwapChain* NativeSwapchain(ABI::DeviceObject* swapchain)
+{
+   ABI::Device* device = swapchain ? swapchain->GetDevice() : nullptr;
+   if (!device)
+      return nullptr;
+   const ABI::DeviceApi api = device->GetApi();
+   if (api != ABI::DeviceApi::D3D11 && api != ABI::DeviceApi::D3D12)
+      return nullptr;
+   return reinterpret_cast<IDXGISwapChain*>(static_cast<uintptr_t>(swapchain->GetNative()));
+}
+
 void __cdecl OnPresentEvent(void*, ABI::DeviceObject* swapchain, const void*, const void*, uint32_t, const void*)
 {
    present_events.fetch_add(1, std::memory_order_relaxed);
-   ABI::Device* device = swapchain ? swapchain->GetDevice() : nullptr;
-   if (!device)
-      return;
-   if (const ABI::DeviceApi api = device->GetApi(); api != ABI::DeviceApi::D3D11 && api != ABI::DeviceApi::D3D12)
-      return;
-   // What ReShade's wrapper holds: Luma's proxy, or the real swapchain without one
-   IDXGISwapChain* native = reinterpret_cast<IDXGISwapChain*>(static_cast<uintptr_t>(swapchain->GetNative()));
-   Hooks::DXGI::RunPresentWorkAtEvent(Hooks::SwapchainProxy::Unwrap(native));
+   if (auto* native = NativeSwapchain(swapchain))
+      Hooks::SwapchainProxy::PresentEvent(native);
 }
 
 // After ReShade's Present: Luma's Present closed the window already, unless it never came
-void __cdecl OnFinishPresentEvent(void*, ABI::DeviceObject*)
+void __cdecl OnFinishPresentEvent(void*, ABI::DeviceObject* swapchain)
 {
    static std::atomic<bool> warned = false;
    if (Hooks::DXGI::CloseThirdPartyWorkWindowAtFinishPresent() && !warned.exchange(true))
       Log::Warning("ReShade bridge: Luma's Present didn't follow ReShade's present event: Luma's present work (up to the display composition) ran at the event, but Luma's overlay wasn't drawn for that frame; "
                    "the window for ReShade's work was closed when ReShade finished presenting. Logged once.");
+   if (auto* native = NativeSwapchain(swapchain))
+      Hooks::SwapchainProxy::FinishPresentEvent(native);
 }
 
 void __cdecl OnBeginEffects(void*, void*, ABI::Handle, ABI::Handle)
@@ -507,8 +513,8 @@ std::string DescribeMirrorSwapchainView()
       return "off, the game holds the real swapchain (no wrapper): ReShade's calls can't be told from the game's";
    if (!status.reshade_reads_real_swapchain)
       return "off, the bridge is off: ReShade gets the game's buffers, its effects draw before Luma's composition";
-   return std::format("active: ReShade's own reads get the real buffers, its effects draw on the composed image; {} output switches through ReShade's wrapper{}",
-      status.reshade_switches, status.reshade_switch_stopped ? ", then one couldn't: output switching stopped while ReShade is loaded" : "");
+   return status.waits_for_resize ? "active, output change pending a completed frame or game resize" :
+      "active, effects draw on the composed image";
 }
 
 std::string DescribeBridge()

@@ -11,6 +11,7 @@
 
 #include "Handlers/D3D11/D3D11Handlers.hpp"
 #include "Handlers/DXGI/DXGIHandlers.hpp"
+#include "Hooks/DXGI/DXGIHooks.hpp"
 #include "Hooks/Detours.hpp"
 #include "Hooks/DeviceProxy.hpp"
 #include "Hooks/HookScope.hpp"
@@ -221,7 +222,10 @@ ID3D11Device* OnDeviceCreated(HRESULT result, ID3D11Device** device_pointer, ID3
    }
    ID3D11Device* device = *device_pointer;
    if (!vtables_resolved.exchange(true))
+   {
       ResolveVtables(device);
+      DXGI::InitializeD3D11OverlayFactory();
+   }
    else if (Vtables::Set(Vtables::Interface::D3D11Device, device, DEVICE_VERSIONS) && !Vtables::Get(Vtables::Interface::D3D11DeferredContext))
    {
       Scope::Guard scope;

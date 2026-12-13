@@ -20,6 +20,7 @@
 #include <backends/imgui_impl_dx12.h>
 
 #include "Hooks/DXGI/DXGIHooks.hpp"
+#include "Display/D3D12/D3D12Fence.hpp"
 #include "Log/Log.hpp"
 #include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
@@ -59,6 +60,7 @@ struct Renderer
    ComPtr<ID3D12Fence> fence;
    uint64_t fence_value = 0;
    HANDLE event = nullptr;
+   bool submission_failed = false;
 
    // ImGui's pipeline with the encoding pixel shader, over ImGui's root signature plus the encoding's constants
    ComPtr<ID3D12RootSignature> encoding_signature;
@@ -69,21 +71,31 @@ struct Renderer
 
 Renderer* renderer = nullptr;
 
-void Wait(uint64_t value)
+bool Wait(uint64_t value)
 {
-   if (renderer->fence->GetCompletedValue() >= value)
-      return;
-   if (SUCCEEDED(renderer->fence->SetEventOnCompletion(value, renderer->event)) && WaitForSingleObject(renderer->event, 2000) == WAIT_TIMEOUT)
-      Log::Warning("UI: the overlay's D3D12 work hasn't finished after 2s");
+   if (renderer->submission_failed)
+      return false;
+   const HRESULT hr = Display::D3D12::WaitForFence(renderer->fence.Get(), value, renderer->event);
+   if (FAILED(hr))
+      Log::Warning("UI: renderer fence failed (0x{:08X})", uint32_t(hr));
+   return SUCCEEDED(hr);
 }
 
-void FlushQueue()
+bool Signal(ID3D12CommandQueue* queue)
 {
-   if (renderer && renderer->queue && renderer->fence)
+   if (FAILED(queue->Signal(renderer->fence.Get(), renderer->fence_value + 1)))
    {
-      renderer->queue->Signal(renderer->fence.Get(), ++renderer->fence_value);
-      Wait(renderer->fence_value);
+      renderer->submission_failed = true;
+      return false;
    }
+   ++renderer->fence_value;
+   renderer->submission_failed = false;
+   return true;
+}
+
+bool FlushQueue()
+{
+   return !renderer || !renderer->queue || !renderer->fence || (Signal(renderer->queue) && Wait(renderer->fence_value));
 }
 
 void AllocateSrv(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE* cpu, D3D12_GPU_DESCRIPTOR_HANDLE* gpu)
@@ -346,7 +358,8 @@ void ResizeSecondaryWindow(ImGuiViewport* viewport, ImVec2 size)
    auto* vd = static_cast<SecondaryViewport*>(viewport->RendererUserData);
    if (!vd || !vd->swapchain || !renderer)
       return;
-   FlushQueue();
+   if (!FlushQueue())
+      return;
    vd->back_buffers.clear();
    DXGI_SWAP_CHAIN_DESC1 desc = {};
    vd->swapchain->GetDesc1(&desc);
@@ -364,12 +377,15 @@ void RenderSecondaryWindow(ImGuiViewport* viewport, void*)
       return;
    const uint32_t slot = index % uint32_t(vd->allocators.size());
    // Stall on the full fence only if the main viewport also drew this frame (they share its FrameRenderBuffers); else wait only on this slot's fence
-   Wait(renderer->main_viewport_drew ? renderer->fence_value : vd->frame_fences[slot]);
+   if (!Wait(renderer->main_viewport_drew ? renderer->fence_value : vd->frame_fences[slot]))
+      return;
 
    ID3D12CommandAllocator* allocator = vd->allocators[slot].Get();
-   allocator->Reset();
+   if (FAILED(allocator->Reset()))
+      return;
    ID3D12GraphicsCommandList* command_list = vd->command_list.Get();
-   command_list->Reset(allocator, nullptr);
+   if (FAILED(command_list->Reset(allocator, nullptr)))
+      return;
 
    D3D12_RESOURCE_BARRIER barrier = {
       .Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
@@ -400,11 +416,13 @@ void RenderSecondaryWindow(ImGuiViewport* viewport, void*)
 
    std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
    command_list->ResourceBarrier(1, &barrier);
-   command_list->Close();
+   if (FAILED(command_list->Close()))
+      return;
 
    ID3D12CommandList* command_lists[] = {command_list};
    renderer->queue->ExecuteCommandLists(1, command_lists);
-   renderer->queue->Signal(renderer->fence.Get(), ++renderer->fence_value);
+   if (!Signal(renderer->queue))
+      return;
    vd->frame_fences[slot] = renderer->fence_value;
 }
 
@@ -516,10 +534,11 @@ void Render(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain, ImDrawData* da
       return;
 
    Frame& frame = renderer->frames[index % renderer->frames.size()];
-   Wait(frame.fence_value);
-   frame.allocator->Reset();
+   if (!Wait(frame.fence_value) || FAILED(frame.allocator->Reset()))
+      return;
    ID3D12GraphicsCommandList* command_list = renderer->command_list.Get();
-   command_list->Reset(frame.allocator.Get(), nullptr);
+   if (FAILED(command_list->Reset(frame.allocator.Get(), nullptr)))
+      return;
 
    D3D12_RESOURCE_BARRIER barrier = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
       .Transition = {
@@ -539,11 +558,13 @@ void Render(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain, ImDrawData* da
    ImGui_ImplDX12_RenderDrawData(data, command_list);
    std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
    command_list->ResourceBarrier(1, &barrier);
-   command_list->Close();
+   if (FAILED(command_list->Close()))
+      return;
 
    ID3D12CommandList* command_lists[] = {command_list};
    queue->ExecuteCommandLists(1, command_lists);
-   queue->Signal(renderer->fence.Get(), ++renderer->fence_value);
+   if (!Signal(queue))
+      return;
    frame.fence_value = renderer->fence_value;
 }
 

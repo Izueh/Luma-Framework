@@ -21,6 +21,7 @@
 #include "Utils/Hash.hpp"
 #endif
 #include "Utils/Debug.hpp"
+#include "Display/D3D12/D3D12Fence.hpp"
 #include "Log/Log.hpp"
 
 using Microsoft::WRL::ComPtr;
@@ -38,6 +39,8 @@ constexpr uint32_t CBUFFER_SLICE = 4 * D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIG
 struct FrameSlot
 {
    ComPtr<ID3D12CommandAllocator> allocator;
+   ComPtr<ID3D12PipelineState> pipeline;
+   ComPtr<ID3D12RootSignature> signature;
    uint64_t fence_value = 0;
 };
 
@@ -61,6 +64,7 @@ struct Renderer
    ComPtr<ID3D12Fence> fence;
    uint64_t fence_value = 0;
    HANDLE event = nullptr;
+   bool submission_failed = false;
    ComPtr<ID3D12DescriptorHeap> views; // Shader visible, VIEWS per frame
    ComPtr<ID3D12DescriptorHeap> targets; // One per frame
    uint32_t view_increment = 0;
@@ -68,6 +72,7 @@ struct Renderer
    ComPtr<ID3D12Resource> upload; // CBUFFER_SLICE per frame, mapped
    std::byte* upload_data = nullptr;
    Pipeline pipeline;
+   Pipeline rejected;
    // The allocator's keys, one per renderer: in place, the copy of the real buffer composition reads; FG's composed hudless image
    uint64_t copy_key = 0;
    uint64_t hudless_key = 0;
@@ -75,12 +80,14 @@ struct Renderer
 };
 
 namespace {
-void Wait(Renderer& renderer, uint64_t value)
+bool Wait(Renderer& renderer, uint64_t value)
 {
-   if (!renderer.fence || renderer.fence->GetCompletedValue() >= value)
-      return;
-   if (SUCCEEDED(renderer.fence->SetEventOnCompletion(value, renderer.event)) && WaitForSingleObject(renderer.event, 2000) == WAIT_TIMEOUT)
-      Log::Warning("Display: composition's D3D12 work hasn't finished after 2s");
+   if (renderer.submission_failed)
+      return false;
+   const HRESULT hr = Display::D3D12::WaitForFence(renderer.fence.Get(), value, renderer.event);
+   if (FAILED(hr))
+      Log::Warning("Display: composition fence failed (0x{:08X})", uint32_t(hr));
+   return SUCCEEDED(hr);
 }
 
 PFN_D3D12_SERIALIZE_ROOT_SIGNATURE GetSerialize()
@@ -167,25 +174,28 @@ std::shared_ptr<const Shaders::CompiledShader> GetCompiled(ID3D12Device* device,
    return index && store ? Resources::Database::GetShader(*store, *index).compiled : nullptr;
 }
 
-// The pipeline for the shaders published now and `format`, made again when either changed (a reload is rare: its old one goes once
-// the queue is idle)
+// The command slot pins its own PSO and root signature until its fence passes.
 const Pipeline* GetPipeline(Renderer& renderer, DXGI_FORMAT format)
 {
-   std::shared_ptr<const Shaders::CompiledShader> vertex_shader = GetCompiled(renderer.device.Get(), VERTEX_SHADER);
-   std::shared_ptr<const Shaders::CompiledShader> pixel_shader = GetCompiled(renderer.device.Get(), PIXEL_SHADER);
-   if (!vertex_shader || !pixel_shader)
-      return nullptr;
-   Pipeline& pipeline = renderer.pipeline;
-   if (pipeline.state && pipeline.vertex_shader == vertex_shader && pipeline.pixel_shader == pixel_shader && pipeline.format == format)
-      return &pipeline;
-   WaitIdle(renderer);
-   pipeline = {.vertex_shader = std::move(vertex_shader), .pixel_shader = std::move(pixel_shader), .format = format};
-   if (!CreatePipeline(renderer, pipeline))
+   auto vertex = GetCompiled(renderer.device.Get(), VERTEX_SHADER);
+   auto pixel = GetCompiled(renderer.device.Get(), PIXEL_SHADER);
+   Pipeline& current = renderer.pipeline;
+   const Pipeline* fallback = current.state && current.format == format ? &current : nullptr;
+   const auto matches = [&](const Pipeline& pipeline) {
+      return pipeline.format == format && pipeline.vertex_shader == vertex && pipeline.pixel_shader == pixel;
+   };
+   if (!vertex || !pixel || matches(current) || matches(renderer.rejected))
+      return fallback;
+
+   Pipeline candidate = {.vertex_shader = std::move(vertex), .pixel_shader = std::move(pixel), .format = format};
+   if (!CreatePipeline(renderer, candidate))
    {
-      pipeline.state.Reset();
-      return nullptr;
+      renderer.rejected = std::move(candidate);
+      return fallback;
    }
-   return &pipeline;
+   renderer.rejected = {};
+   current = std::move(candidate);
+   return &current;
 }
 
 // The copy an in place composition reads, as the real buffer, kept by `command_list` until it has executed (a replaced one too)
@@ -219,7 +229,12 @@ void WriteNullViews(Renderer& renderer, D3D12_CPU_DESCRIPTOR_HANDLE first)
 
 void RendererDeleter::operator()(Renderer* renderer) const
 {
-   WaitIdle(*renderer);
+   if (!WaitIdle(*renderer) && renderer->device && SUCCEEDED(renderer->device->GetDeviceRemovedReason()))
+   {
+      // No completion proof on a live device. Keep the outstanding command storage alive until process exit.
+      Log::Error("Display: retaining the composition renderer after an incomplete submission");
+      return;
+   }
    if (renderer->device)
    {
       Resources::Allocator::D3D12::Release(renderer->device.Get(), renderer->copy_key);
@@ -271,9 +286,9 @@ RendererPtr CreateRenderer(ID3D12CommandQueue* queue)
    return renderer;
 }
 
-void WaitIdle(Renderer& renderer)
+bool WaitIdle(Renderer& renderer)
 {
-   Wait(renderer, renderer.fence_value);
+   return Wait(renderer, renderer.fence_value);
 }
 
 uint64_t GetHudlessKey(const Renderer& renderer)
@@ -291,10 +306,11 @@ bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target,
 
    const uint32_t index = renderer.frame++ % FRAMES;
    FrameSlot& frame = renderer.frames[index];
-   Wait(renderer, frame.fence_value);
-   frame.allocator->Reset();
+   if (!Wait(renderer, frame.fence_value) || FAILED(frame.allocator->Reset()))
+      return false;
    ID3D12GraphicsCommandList* command_list = renderer.command_list.Get();
-   command_list->Reset(frame.allocator.Get(), nullptr);
+   if (FAILED(command_list->Reset(frame.allocator.Get(), nullptr)))
+      return false;
    // Luma's own list: its Reset isn't the hooks'. What it referenced before is the queue's to release.
    Hooks::Lifetime::D3D12::ForgetReferences(command_list);
    if (target_key)
@@ -378,12 +394,19 @@ bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target,
    if (barriers.size() > 1)
       barriers[1].Transition.StateAfter = in_place ? D3D12_RESOURCE_STATE_COMMON : source_state;
    command_list->ResourceBarrier(UINT(barriers.size()), barriers.data());
-   command_list->Close();
+   if (FAILED(command_list->Close()))
+      return false;
 
+   frame.pipeline = pipeline->state;
+   frame.signature = pipeline->signature;
    ID3D12CommandList* command_lists[] = {command_list};
    renderer.queue->ExecuteCommandLists(1, command_lists);
-   renderer.queue->Signal(renderer.fence.Get(), ++renderer.fence_value);
-   frame.fence_value = renderer.fence_value;
+   if (FAILED(renderer.queue->Signal(renderer.fence.Get(), renderer.fence_value + 1)))
+   {
+      renderer.submission_failed = true;
+      return false;
+   }
+   frame.fence_value = ++renderer.fence_value;
    return true;
 }
 } // namespace D3D12

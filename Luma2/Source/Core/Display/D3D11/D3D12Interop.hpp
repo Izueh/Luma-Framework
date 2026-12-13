@@ -60,7 +60,7 @@ struct Context
    HANDLE fence_event = nullptr;
 
    std::array<SharedTexture, size_t(TextureSlot::Count)> textures;
-   std::array<ID3D11Resource*, size_t(TextureSlot::Count)> copied_from = {};
+   uint32_t logged_allocations = 0;
 
    Microsoft::WRL::ComPtr<ID3D11Resource> depth_source;
    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_source_srv;
@@ -80,15 +80,14 @@ void Deinit(Context& context);
 
 bool UpdateSharedTextureFrom(Context& context, SharedTexture& texture, ID3D11Resource* source, bool is_depth = false, bool unordered_access = false);
 // Prepares and copies an SR input slot (Color through Transparency). Depth is converted to R32_FLOAT, preserving context bindings.
-// Scene inputs (Depth and MotionVectors) are copied once per source and frame for SR and FG; other inputs are copied at every call.
 bool CopyInput(Context& context, TextureSlot slot, ID3D11DeviceContext* device_context, ID3D11Resource* source);
-// Presenting thread: permits scene inputs to be copied again for the next frame.
-void NewFrame(ID3D11Device* device);
 
 ID3D12GraphicsCommandList* BeginCommandList(Context& context, ID3D11DeviceContext* device_context);
 bool ExecuteCommandList(Context& context, ID3D11DeviceContext* device_context);
-// Submits the D3D12 command list after waiting for D3D11 inputs, without making D3D11 wait for D3D12 (for swapchain Present).
-bool ExecuteCommandListAsync(Context& context, ID3D11DeviceContext* device_context);
+HRESULT CheckDevice(Context& context);
+// Queue the next DX11 writer behind all reads enqueued by the visible Present.
+HRESULT FinishPresent(Context& context);
+bool DrainPresentQueue(Context& context);
 } // namespace D3D12Interop
 } // namespace D3D11
 } // namespace Display

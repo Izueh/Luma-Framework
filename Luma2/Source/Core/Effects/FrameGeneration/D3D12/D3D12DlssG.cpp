@@ -104,7 +104,7 @@ std::optional<Capabilities> Load([[maybe_unused]] State& state, [[maybe_unused]]
 #endif
 }
 
-void Unload([[maybe_unused]] State& state)
+bool Unload([[maybe_unused]] State& state)
 {
 #if defined(LUMA_USE_STREAMLINE) && LUMA_USE_STREAMLINE
    // Streamline stays initialized: off, without retaining its resources
@@ -113,10 +113,14 @@ void Unload([[maybe_unused]] State& state)
       sl::DLSSGOptions options;
       options.mode = sl::DLSSGMode::eOff;
       if (const sl::Result result = state.set_options(VIEWPORT, options); result != sl::Result::eOk)
+      {
          Log::Warning("FG DLSS-G: slDLSSGSetOptions off failed ({})", int(result));
+         return false;
+      }
    }
 #endif
    state = {};
+   return true;
 }
 
 std::expected<Microsoft::WRL::ComPtr<IDXGISwapChain1>, HRESULT> CreateSwapchain([[maybe_unused]] State& state, [[maybe_unused]] const SwapchainRequest& request)
@@ -238,13 +242,15 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] Reflex::State& ref
 #endif
 }
 
-void Suspend([[maybe_unused]] State& state)
+bool Suspend([[maybe_unused]] State& state)
 {
 #if defined(LUMA_USE_STREAMLINE) && LUMA_USE_STREAMLINE
-   Configure(state, {});
+   if (!Configure(state, {}))
+      return false;
    state.desc = {};
    state.reset = true;
 #endif
+   return true;
 }
 
 std::optional<PresentStatus> GetPresentStatus([[maybe_unused]] State& state)
@@ -257,7 +263,8 @@ std::optional<PresentStatus> GetPresentStatus([[maybe_unused]] State& state)
    {
       if (info.status != sl::DLSSGStatus::eOk && state.applied_enabled.value_or(false))
          Warn(state, "present status", uint32_t(info.status));
-      return PresentStatus{info.numFramesActuallyPresented, uint32_t(info.status)};
+      return PresentStatus{info.numFramesActuallyPresented, uint32_t(info.status),
+         static_cast<ID3D12Fence*>(info.inputsProcessingCompletionFence), info.lastPresentInputsProcessingCompletionFenceValue};
    }
 #endif
    return std::nullopt;

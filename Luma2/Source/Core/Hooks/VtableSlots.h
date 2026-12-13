@@ -171,6 +171,8 @@
    SLOT(IDXGIFactory2, CreateSwapChainForHwnd)                          \
    SLOT(IDXGIFactory2, CreateSwapChainForCoreWindow)                    \
    SLOT(IDXGIFactory2, CreateSwapChainForComposition)                   \
+   SLOT(IDXGISwapChain, AddRef)                                         \
+   SLOT(IDXGISwapChain, Release)                                        \
    SLOT(IDXGISwapChain, GetDevice)                                      \
    SLOT(IDXGISwapChain, GetDesc)                                        \
    SLOT(IDXGISwapChain, GetBuffer)                                      \

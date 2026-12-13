@@ -275,22 +275,10 @@ void DrawFgState(const Effects::FG::RuntimeInfo& fg)
       return;
    }
    if (fg.provider == Effects::FG::Provider::Off)
-      return;
-   if (fg.switch_waits_for_window)
    {
-      Widgets::Tag(std::format("{} Switching after exclusive fullscreen", Icons::INFO), Tone::Info,
-         "Exclusive fullscreen keeps its swapchain: the switch applies once the game is in a window or borderless");
-      return;
-   }
-   if (fg.switch_pending)
-   {
-      Widgets::Tag(std::format("{} Switching frame generation", Icons::INFO), Tone::Info, "Applies at a presentation boundary");
-      return;
-   }
-   if (fg.live_switch_supported && fg.switch_error)
-   {
-      Widgets::Tag(std::format("{} Provider switch failed", Icons::WARNING), Tone::Warning,
-         std::format("Luma could not switch providers (0x{:08X}). See Luma.log.", uint32_t(*fg.switch_error)));
+      if (fg.using_d3d12_proxy)
+         Widgets::Tag(std::format("{} DX12 presenter active", Icons::INFO), Tone::Info,
+            "Frame generation is off. DX11 still copies each frame to the existing DX12 swapchain. Restart with Off to present directly.");
       return;
    }
    // The provider row's own Restart tag decides: only a change since launch that this swapchain can't apply live
@@ -330,7 +318,7 @@ void DrawInteropRow(const Settings::Setting& setting, const std::array<bool, siz
       Widgets::SettingRow(setting);
       return;
    }
-   static const auto decorated = [&] {
+   static const auto DECORATED = [&] {
       std::array<std::string, N> names;
       for (size_t i = 0; i < N; ++i)
          names[i] = std::format("{} (DX12 Interop)", setting.enum_labels[i]);
@@ -338,7 +326,7 @@ void DrawInteropRow(const Settings::Setting& setting, const std::array<bool, siz
    }();
    std::array<std::string_view, N> labels;
    for (size_t i = 0; i < N; ++i)
-      labels[i] = required[i] ? std::string_view(decorated[i]) : setting.enum_labels[i];
+      labels[i] = required[i] ? std::string_view(DECORATED[i]) : setting.enum_labels[i];
    Settings::Setting display = setting;
    display.enum_labels = labels;
    Widgets::SettingRow(display);
@@ -592,7 +580,7 @@ void DrawInfo(const Trace::Status& status, DeviceData* device_data)
       {
          if (has_table_fields)
          {
-            static constexpr std::array columns = {
+            static constexpr std::array COLUMNS = {
                Widgets::TableColumn{"Name", 0.f, true},
                Widgets::TableColumn{"Target", 80.f, true},
                Widgets::TableColumn{"Live", 110.f, true},
@@ -615,7 +603,7 @@ void DrawInfo(const Trace::Status& status, DeviceData* device_data)
                });
             }
             const float table_height = Widgets::GetFlexHeight(ImGui::GetTextLineHeightWithSpacing() * 6.f);
-            Widgets::DataTable(std::format("info_props_{}", group.name), columns, rows, table_height);
+            Widgets::DataTable(std::format("info_props_{}", group.name), COLUMNS, rows, table_height);
          }
          else
          {

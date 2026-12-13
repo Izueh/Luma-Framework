@@ -24,7 +24,6 @@ namespace {
 constexpr wchar_t HIDDEN_WINDOW_CLASS[] = L"LumaD3D12ProxyHiddenWindow";
 std::atomic<SuspendHook> suspend_hook = nullptr;
 std::atomic<ReleaseHook> release_hook = nullptr;
-std::atomic<int> attached_count = 0;
 
 struct ProxyState
 {
@@ -40,15 +39,9 @@ struct ProxyState
    bool tearing = false;
    bool wrapped_by_fg = false;
    bool active = false;
+   HRESULT failure = S_OK;
    uint32_t logged_errors = 0;
-   std::optional<DXGI_HDR_METADATA_HDR10> hdr_metadata;
-
-   void SetActive(bool value)
-   {
-      if (active != value)
-         attached_count.fetch_add(value ? 1 : -1, std::memory_order_acq_rel);
-      active = value;
-   }
+   uint32_t logged_presents = 0;
 
    // The provider stops, nothing of the swapchain's (its buffers, the SDK's work on the queue) is in flight, then it goes
    void ReleaseSwapchain()
@@ -59,7 +52,7 @@ struct ProxyState
          if (const SuspendHook suspend = suspend_hook.load(std::memory_order_acquire); suspend && interop)
             suspend(interop->command_queue.Get(), swapchain_12.Get());
       if (interop && interop->initialized)
-         D3D12Interop::WaitForIdle(*interop);
+         D3D12Interop::DrainPresentQueue(*interop);
       if (wrapped_by_fg)
          if (const ReleaseHook notify = release_hook.load(std::memory_order_acquire))
             notify(swapchain_12.Get());
@@ -69,7 +62,6 @@ struct ProxyState
    ~ProxyState()
    {
       ReleaseSwapchain();
-      SetActive(false);
       DestroyHiddenWindow(hidden_window);
    }
 };
@@ -155,7 +147,13 @@ std::expected<Created, HRESULT> CreateSwapchain(ID3D11Device* device, D3D12Inter
             notify(sc1.Get());
       return std::unexpected(FAILED(hr) ? hr : E_NOINTERFACE);
    }
-   sc3->SetColorSpace1(color_space);
+   if (const HRESULT color = sc3->SetColorSpace1(color_space); FAILED(color))
+   {
+      if (wrapped)
+         if (const ReleaseHook notify = release_hook.load(std::memory_order_acquire))
+            notify(sc3.Get());
+      return std::unexpected(color);
+   }
    return Created{.swapchain = std::move(sc3), .buffer_count = desc.BufferCount, .wrapped_by_fg = wrapped};
 }
 } // namespace
@@ -215,10 +213,17 @@ void DestroyHiddenWindow(HWND hidden_window)
       return;
    {
       std::scoped_lock lock(window_map_mutex);
-      hidden_to_game_window.erase(hidden_window);
+      if (!hidden_to_game_window.erase(hidden_window))
+         return;
    }
-   if (IsWindow(hidden_window))
+   DWORD process = 0;
+   const DWORD owner = GetWindowThreadProcessId(hidden_window, &process);
+   if (!owner || process != GetCurrentProcessId())
+      return;
+   if (owner == GetCurrentThreadId())
       DestroyWindow(hidden_window);
+   else
+      PostMessageW(hidden_window, WM_CLOSE, 0, 0);
 }
 
 bool Attach(IDXGISwapChain* game_swapchain, ID3D11Device* device, HWND game_window, HWND hidden_window, UINT width, UINT height, UINT buffer_count,
@@ -252,38 +257,11 @@ bool Attach(IDXGISwapChain* game_swapchain, ID3D11Device* device, HWND game_wind
    state->color_space = color_space;
    state->tearing = tearing;
    state->wrapped_by_fg = created->wrapped_by_fg;
-   state->SetActive(true);
+   state->active = true;
 
    Log::Info("D3D12SwapchainProxy: attached D3D12 swapchain ({}x{}, {} buffers, format {}) for D3D11 swapchain {}", width, height,
       created->buffer_count, int(format), static_cast<void*>(game_swapchain));
    return true;
-}
-
-std::expected<bool, HRESULT> Recreate(IDXGISwapChain* game_swapchain)
-{
-   ProxyState* state = Find(game_swapchain);
-   if (!state || !state->active || !state->swapchain_12 || !state->interop || !state->interop->device_11)
-      return std::unexpected(E_FAIL);
-   Hooks::Scope::Guard scope;
-   state->ReleaseSwapchain();
-   std::expected<Created, HRESULT> created = CreateSwapchain(state->interop->device_11.Get(), *state->interop, state->game_window, state->width,
-      state->height, state->buffer_count, state->format, state->color_space, state->tearing);
-   if (!created)
-   {
-      // The game presents into its hidden window's swapchain, which nobody sees, until a restart
-      state->SetActive(false);
-      return std::unexpected(created.error());
-   }
-   state->swapchain_12 = std::move(created->swapchain);
-   state->buffer_count = created->buffer_count;
-   state->wrapped_by_fg = created->wrapped_by_fg;
-   state->logged_errors = 0;
-   if (state->hdr_metadata)
-      if (ComPtr<IDXGISwapChain4> sc4; SUCCEEDED(state->swapchain_12.As(&sc4)))
-         sc4->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_HDR10, sizeof(*state->hdr_metadata), &*state->hdr_metadata);
-   Log::Info("D3D12SwapchainProxy: recreated the D3D12 swapchain for D3D11 swapchain {}{}", static_cast<void*>(game_swapchain),
-      created->wrapped_by_fg ? " with frame generation" : "");
-   return created->wrapped_by_fg;
 }
 
 ID3D12CommandQueue* GetQueue(IDXGISwapChain* game_swapchain)
@@ -305,12 +283,7 @@ void Detach(IDXGISwapChain* game_swapchain)
       return;
    Hooks::Scope::Guard scope;
    state->ReleaseSwapchain();
-   state->SetActive(false);
-}
-
-bool IsAttached()
-{
-   return attached_count.load(std::memory_order_acquire) > 0;
+   state->active = false;
 }
 
 bool IsProxied(IDXGISwapChain* game_swapchain)
@@ -325,32 +298,44 @@ IDXGISwapChain3* GetD3D12Swapchain(IDXGISwapChain* game_swapchain)
    return (state && state->active) ? state->swapchain_12.Get() : nullptr;
 }
 
-bool Resize(IDXGISwapChain* game_swapchain, UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, DXGI_COLOR_SPACE_TYPE color_space)
+HRESULT Resize(IDXGISwapChain* game_swapchain, UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, DXGI_COLOR_SPACE_TYPE color_space,
+   bool mirror)
 {
    ProxyState* state = Find(game_swapchain);
    if (!state || !state->active || !state->swapchain_12 || !state->interop)
-      return false;
-
+      return E_FAIL;
+   const UINT count = std::max(2u, buffer_count ? buffer_count : state->buffer_count);
+   // SDR and HDR10 can share a 10-bit format. Forward that output transition
+   // to the visible chain so its Present consumers rebuild their color state.
+   if (state->width == width && state->height == height && state->format == format && state->buffer_count == count)
+   {
+      if (state->color_space == color_space)
+         return S_OK;
+      if (!mirror)
+         return SetColorSpace(game_swapchain, color_space) ? S_OK : E_FAIL;
+   }
    Hooks::Scope::Guard scope;
    if (state->wrapped_by_fg)
       if (const SuspendHook suspend = suspend_hook.load(std::memory_order_acquire))
-         suspend(state->interop->command_queue.Get(), state->swapchain_12.Get());
-   D3D12Interop::WaitForIdle(*state->interop);
-   const UINT count = std::max(2u, buffer_count ? buffer_count : state->buffer_count);
+         if (!suspend(state->interop->command_queue.Get(), state->swapchain_12.Get()))
+            return DXGI_ERROR_WAS_STILL_DRAWING;
+   if (!D3D12Interop::DrainPresentQueue(*state->interop))
+      return DXGI_ERROR_WAS_STILL_DRAWING;
    const UINT flags = state->tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u;
    const HRESULT hr = state->swapchain_12->ResizeBuffers(count, width, height, format, flags);
    if (FAILED(hr))
    {
       Log::Error("D3D12SwapchainProxy: ResizeBuffers failed ({}x{}, format {}, hr = 0x{:08X})", width, height, int(format), uint32_t(hr));
-      return false;
+      return hr;
    }
-   state->swapchain_12->SetColorSpace1(color_space);
    state->width = width;
    state->height = height;
    state->buffer_count = count;
    state->format = format;
-   state->color_space = color_space;
-   return true;
+   const HRESULT color = state->swapchain_12->SetColorSpace1(color_space);
+   if (SUCCEEDED(color))
+      state->color_space = color_space;
+   return color;
 }
 
 bool SetColorSpace(IDXGISwapChain* game_swapchain, DXGI_COLOR_SPACE_TYPE color_space)
@@ -371,38 +356,61 @@ bool SetHdrMetadata(IDXGISwapChain* game_swapchain, DXGI_HDR_METADATA_TYPE type,
    if (!state || !state->active || !state->swapchain_12)
       return false;
    Hooks::Scope::Guard scope;
-   if (type == DXGI_HDR_METADATA_TYPE_HDR10 && size == sizeof(DXGI_HDR_METADATA_HDR10) && metadata)
-      state->hdr_metadata = *static_cast<const DXGI_HDR_METADATA_HDR10*>(metadata);
-   else if (type == DXGI_HDR_METADATA_TYPE_NONE)
-      state->hdr_metadata.reset();
    ComPtr<IDXGISwapChain4> sc4;
    if (FAILED(state->swapchain_12.As(&sc4)))
       return false;
    return SUCCEEDED(sc4->SetHDRMetaData(type, size, metadata));
 }
 
-bool Present(IDXGISwapChain* game_swapchain, ID3D11DeviceContext* context, ID3D11Resource* composed_back_buffer, UINT sync_interval, UINT flags)
+HRESULT StagePresent(IDXGISwapChain* game_swapchain)
 {
    ProxyState* state = Find(game_swapchain);
-   if (!state || !state->active || !state->swapchain_12 || !state->interop || !context || !composed_back_buffer)
-      return false;
-
-   D3D12Interop::Context& interop = *state->interop;
-   D3D12Interop::SharedTexture& shared_bb = interop.textures[size_t(D3D12Interop::TextureSlot::FgBackBuffer)];
-   if (!D3D12Interop::UpdateSharedTextureFrom(interop, shared_bb, composed_back_buffer))
-      return false;
+   if (state && FAILED(state->failure))
+      return state->failure;
+   if (!state || !state->active)
+      return S_FALSE;
+   if (!state->swapchain_12 || !state->interop)
+      return E_FAIL;
 
    Hooks::Scope::Guard scope;
-   context->CopyResource(shared_bb.resource_11.Get(), composed_back_buffer);
+   ComPtr<ID3D11Resource> buffer;
+   const HRESULT result = game_swapchain->GetBuffer(0, IID_PPV_ARGS(&buffer));
+   if (FAILED(result))
+      return result;
+   D3D12Interop::Context& interop = *state->interop;
+   auto& shared = interop.textures[size_t(D3D12Interop::TextureSlot::FgBackBuffer)];
+   if (!D3D12Interop::UpdateSharedTextureFrom(interop, shared, buffer.Get()))
+   {
+      const HRESULT removed = D3D12Interop::CheckDevice(interop);
+      return FAILED(removed) ? removed : E_FAIL;
+   }
+   ComPtr<ID3D11DeviceContext> context;
+   interop.device_11->GetImmediateContext(&context);
+   context->CopyResource(shared.resource_11.Get(), buffer.Get());
+   return S_OK;
+}
 
-   ID3D12GraphicsCommandList* const command_list = D3D12Interop::BeginCommandList(interop, context);
-   if (!command_list)
-      return false;
-
+HRESULT SubmitFrame(ProxyState* state, D3D12Interop::Context& interop)
+{
+   auto& shared_bb = interop.textures[size_t(D3D12Interop::TextureSlot::FgBackBuffer)];
+   ComPtr<ID3D11DeviceContext> context;
+   interop.device_11->GetImmediateContext(&context);
    const UINT bb_index = state->swapchain_12->GetCurrentBackBufferIndex();
    ComPtr<ID3D12Resource> d3d12_bb;
    if (FAILED(state->swapchain_12->GetBuffer(bb_index, IID_PPV_ARGS(&d3d12_bb))) || !d3d12_bb)
-      return false;
+      return E_FAIL;
+
+   const auto desc = d3d12_bb->GetDesc();
+   if (desc.Width != shared_bb.width || desc.Height != shared_bb.height || desc.Format != shared_bb.format ||
+      desc.SampleDesc.Count != 1 || desc.DepthOrArraySize != 1 || desc.MipLevels != 1)
+   {
+      Log::Error("Interop: incompatible back buffers ({}x{} format {} -> {}x{} format {})", shared_bb.width, shared_bb.height,
+         int(shared_bb.format), desc.Width, desc.Height, int(desc.Format));
+      return DXGI_ERROR_INVALID_CALL;
+   }
+   ID3D12GraphicsCommandList* const command_list = D3D12Interop::BeginCommandList(interop, context.Get());
+   if (!command_list)
+      return E_FAIL;
 
    D3D12_RESOURCE_BARRIER pre[2] = {};
    pre[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -426,18 +434,60 @@ bool Present(IDXGISwapChain* game_swapchain, ID3D11DeviceContext* context, ID3D1
       pre_cb(interop.device_11.Get(), interop.command_queue.Get(), state->swapchain_12.Get(), command_list,
          state->color_space == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
 
-   if (!D3D12Interop::ExecuteCommandListAsync(interop, context))
-      return false;
+   // BeginCommandList already flushed the D3D11 signal. Order reuse of the shared textures after the D3D12 copy.
+   if (!D3D12Interop::ExecuteCommandList(interop, context.Get()))
+      return E_FAIL;
 
+   return S_OK;
+}
+
+HRESULT PresentStaged(IDXGISwapChain* game_swapchain, UINT sync_interval, UINT flags, bool submitted)
+{
+   ProxyState* state = Find(game_swapchain);
+   if (!state || !state->active || !state->swapchain_12 || !state->interop)
+      return E_FAIL;
+
+   Hooks::Scope::Guard scope;
+   D3D12Interop::Context& interop = *state->interop;
+   if (!submitted)
+      if (const HRESULT hr = SubmitFrame(state, interop); FAILED(hr))
+      {
+         const HRESULT removed = D3D12Interop::CheckDevice(interop);
+         return FAILED(removed) ? removed : hr;
+      }
    const UINT present_flags = (sync_interval == 0 && state->tearing) ? (flags | DXGI_PRESENT_ALLOW_TEARING) : (flags & ~UINT(DXGI_PRESENT_ALLOW_TEARING));
    // Wrapped FG swapchains must go through their COM Present vtable (inside Scope::Guard) so FG interpolates
    const HRESULT hr = state->wrapped_by_fg ? state->swapchain_12->Present(sync_interval, present_flags)
                                            : Hooks::DXGI::PresentDirect(state->swapchain_12.Get(), sync_interval, present_flags);
-   if (PostPresentHook post_cb = post_present_hook.load(std::memory_order_acquire))
-      post_cb(interop.device_11.Get(), interop.command_queue.Get(), state->swapchain_12.Get());
+#if DEVELOPMENT
+   if (state->logged_presents < 6 || (FAILED(hr) && state->logged_presents < 12))
+   {
+      ++state->logged_presents;
+      Log::Verbose("Interop: carrier {} visible {} ({}x{} format {}, FG {}, retry {}, sync {}, flags 0x{:X}) Present 0x{:08X}, fence {}",
+         static_cast<void*>(game_swapchain), static_cast<void*>(state->swapchain_12.Get()), state->width, state->height, int(state->format),
+         state->wrapped_by_fg, submitted, sync_interval, present_flags, uint32_t(hr), interop.fence_value);
+   }
+#endif
+   if (hr == DXGI_ERROR_WAS_STILL_DRAWING)
+      return hr;
+   if (SUCCEEDED(hr) && state->wrapped_by_fg)
+   {
+      if (PostPresentHook post_cb = post_present_hook.load(std::memory_order_acquire))
+      {
+         const HRESULT completion = post_cb(interop.device_11.Get(), interop.command_queue.Get(), state->swapchain_12.Get());
+         if (FAILED(completion))
+         {
+            D3D12Interop::CheckDevice(interop);
+            interop.poisoned = true;
+            return completion;
+         }
+      }
+   }
+   if (const HRESULT sync = D3D12Interop::FinishPresent(interop); FAILED(sync) && SUCCEEDED(hr))
+      return sync;
    if (FAILED(hr) && state->logged_errors++ < 10)
       Log::Error("D3D12SwapchainProxy: Present failed (0x{:08X})", uint32_t(hr));
-   return SUCCEEDED(hr);
+   return hr;
 }
 } // namespace D3D12SwapchainProxy
 } // namespace D3D11

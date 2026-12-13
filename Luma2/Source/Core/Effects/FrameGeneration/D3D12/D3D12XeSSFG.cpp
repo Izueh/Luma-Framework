@@ -161,7 +161,8 @@ void Warn(State& state, std::string_view call, xefg_swapchain_result_t result)
 
 std::optional<Capabilities> Load([[maybe_unused]] State& state, [[maybe_unused]] ID3D12Device* device)
 {
-   Unload(state);
+   if (!Unload(state))
+      return std::nullopt;
 #if defined(LUMA_USE_XESS_FG) && LUMA_USE_XESS_FG
    Hooks::Scope::Guard scope;
    const Api* loaded = LoadApi();
@@ -190,16 +191,21 @@ std::optional<Capabilities> Load([[maybe_unused]] State& state, [[maybe_unused]]
 #endif
 }
 
-void Unload([[maybe_unused]] State& state)
+bool Unload([[maybe_unused]] State& state)
 {
 #if defined(LUMA_USE_XESS_FG) && LUMA_USE_XESS_FG
    if (state.handle && api)
    {
       Hooks::Scope::Guard scope;
-      api->destroy(GetHandle(state));
+      if (const auto result = api->destroy(GetHandle(state)); result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
+      {
+         Warn(state, "xefgSwapChainDestroy", result);
+         return false;
+      }
    }
 #endif
    state = {};
+   return true;
 }
 
 std::expected<ComPtr<IDXGISwapChain1>, HRESULT> CreateSwapchain([[maybe_unused]] State& state, [[maybe_unused]] const SwapchainRequest& request,
@@ -267,11 +273,11 @@ void Configure([[maybe_unused]] State& state, [[maybe_unused]] const Config& con
 #endif
 }
 
-void TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const FrameInputs& inputs, [[maybe_unused]] uint64_t frame_id)
+bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const FrameInputs& inputs, [[maybe_unused]] uint64_t frame_id)
 {
 #if defined(LUMA_USE_XESS_FG) && LUMA_USE_XESS_FG
    if (!state.has_swapchain || !inputs.depth || !inputs.motion_vectors)
-      return;
+      return false;
    Hooks::Scope::Guard scope;
    const xefg_swapchain_handle_t handle = GetHandle(state);
    const uint32_t present_id = uint32_t(frame_id);
@@ -279,7 +285,12 @@ void TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const FrameInputs&
    const bool ui_composition = inputs.hudless || inputs.ui;
    if (api->set_ui_composition && state.applied_ui_composition != ui_composition)
    {
-      api->set_ui_composition(handle, ui_composition ? XEFG_SWAPCHAIN_UI_COMPOSITION_STATE_ENABLED : XEFG_SWAPCHAIN_UI_COMPOSITION_STATE_DISABLED);
+      if (const auto result = api->set_ui_composition(handle, ui_composition ? XEFG_SWAPCHAIN_UI_COMPOSITION_STATE_ENABLED : XEFG_SWAPCHAIN_UI_COMPOSITION_STATE_DISABLED);
+         result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
+      {
+         Warn(state, "xefgSwapChainSetUiCompositionState", result);
+         return false;
+      }
       state.applied_ui_composition = ui_composition;
    }
 
@@ -294,7 +305,11 @@ void TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const FrameInputs&
    data.resetHistory = constants.reset ? 1u : 0u;
    data.frameRenderTime = std::max(constants.time_delta * 1000.f, 0.1f);
    if (const xefg_swapchain_result_t result = api->tag_constants(handle, present_id, &data); result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
+   {
       Warn(state, "xefgSwapChainTagFrameConstants", result);
+      return false;
+   }
+   bool accepted = true;
 
    const auto tag = [&](xefg_swapchain_resource_type_t type, ID3D12Resource* resource, D3D12_RESOURCE_STATES incoming_state, bool clamp_to_render) {
       if (!resource)
@@ -311,13 +326,25 @@ void TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const FrameInputs&
          .incomingState = incoming_state,
       };
       if (const xefg_swapchain_result_t result = api->tag_resource(handle, inputs.command_list, present_id, &resource_data); result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
+      {
          Warn(state, "xefgSwapChainD3D12TagFrameResource", result);
+         accepted = false;
+      }
    };
    tag(XEFG_SWAPCHAIN_RES_DEPTH, inputs.depth, inputs.states.depth, true);
    tag(XEFG_SWAPCHAIN_RES_MOTION_VECTOR, inputs.motion_vectors, inputs.states.motion_vectors, true);
    tag(XEFG_SWAPCHAIN_RES_HUDLESS_COLOR, inputs.hudless, inputs.states.hudless, false);
    tag(XEFG_SWAPCHAIN_RES_UI, inputs.ui, inputs.states.ui, false);
-   api->set_present_id(handle, present_id);
+   if (!accepted)
+      return false;
+   if (const auto result = api->set_present_id(handle, present_id); result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
+   {
+      Warn(state, "xefgSwapChainSetPresentId", result);
+      return false;
+   }
+   return true;
+#else
+   return false;
 #endif
 }
 
@@ -327,6 +354,7 @@ uint32_t GetPresentedFrames([[maybe_unused]] State& state)
    if (!state.has_swapchain || !api->get_present_status)
       return 1;
    Hooks::Scope::Guard scope;
+   state.presented_frames = 1;
    if (xefg_swapchain_present_status_t status = {};
       api->get_present_status(GetHandle(state), &status) == XEFG_SWAPCHAIN_RESULT_SUCCESS && status.framesPresented > 0)
       state.presented_frames = status.framesPresented;

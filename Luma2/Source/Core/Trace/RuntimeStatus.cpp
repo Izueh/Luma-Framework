@@ -159,10 +159,6 @@ FgInfo GetFrameGenerationInfo()
       .presented_frames = info.presented_frames,
       .sdk_presented_frames = info.sdk_presented_frames,
       .sdk_status = info.sdk_status,
-      .live_switch_supported = info.live_switch_supported,
-      .switch_pending = info.switch_pending,
-      .switch_waits_for_window = info.switch_waits_for_window,
-      .switch_error = info.switch_error,
       .frames_captured = info.frames_captured,
    };
 }

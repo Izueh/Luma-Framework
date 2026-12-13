@@ -155,11 +155,6 @@ struct RuntimeInfo
    // Streamline reports a count since the previous query, including zero.
    std::optional<uint32_t> sdk_presented_frames;
    std::optional<uint32_t> sdk_status;
-   bool live_switch_supported = false;
-   bool switch_pending = false;
-   // The pending switch waits for the game to leave exclusive fullscreen
-   bool switch_waits_for_window = false;
-   std::optional<int32_t> switch_error;
    uint64_t frames_captured = 0;
    Capabilities capabilities;
 };
@@ -182,6 +177,7 @@ uint32_t GetRequestedGeneratedFrames();
 LowLatencyMode GetLowLatencyMode();
 DebugView GetDebugView(Type type);
 MotionConventions GetMotionConventions();
+bool MatchesSelection(Type active, Provider selected);
 
 // ---- Backends and frames ----
 
@@ -196,10 +192,6 @@ FrameConstants BuildFrameConstants(const Resolutions& resolutions, const Camera&
 RuntimeInfo GetBaseRuntimeInfo();
 // Published at every present for the UI, luma_status and the frame counter
 void PublishRuntimeInfo(const RuntimeInfo& info);
-// The selection a swapchain was made for, whether it can switch live, and why its last switch failed
-void PublishProviderSwitch(Provider processed, bool supported, std::optional<int32_t> error = {});
-// The pending switch can't run while the game is in exclusive fullscreen (until the next PublishProviderSwitch)
-void PublishSwitchWaiting();
 RuntimeInfo GetRuntimeInfo();
 } // namespace FG
 } // namespace Effects

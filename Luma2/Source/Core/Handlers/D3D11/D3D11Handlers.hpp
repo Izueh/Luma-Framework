@@ -138,6 +138,6 @@ bool PreFlush(ID3D11DeviceContext* context);
 // ---- Present ----
 
 // Presenting thread, at a D3D11 present, after the game's on_present.
-void PresentD3D11(ID3D11Device* device);
+void PresentD3D11(ID3D11Device* device, bool fg_attached, bool mirror);
 } // namespace Handlers
 } // namespace Luma

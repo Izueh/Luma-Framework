@@ -64,6 +64,7 @@ struct Counts
 // Swapchain creation is always hooked (the device proxy needs it), `functions` adds the others
 void InstallDXGI(const DXGI::Functions& functions);
 void InstallD3D11(const D3D11::Functions& functions);
+HRESULT CreateInteropDevice(IUnknown* adapter, D3D_FEATURE_LEVEL level, REFIID riid, void** device);
 void InstallD3D12(const D3D12::Functions& functions);
 void InstallVulkan(const Vulkan::Functions& functions);
 uint32_t GetVulkanDeviceCount();

@@ -229,6 +229,19 @@ constexpr std::array<void*, sizeof...(Indices)> GetDeviceDetours(std::index_sequ
 }
 } // namespace
 
+HRESULT CreateInteropDevice(IUnknown* adapter, D3D_FEATURE_LEVEL level, REFIID riid, void** device)
+{
+   // The private queue goes to native DXGI and FG providers without a game-facing wrapper to unwrap it.
+   Scope::Guard scope;
+   const HMODULE module = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+   if (!module)
+      return HRESULT_FROM_WIN32(GetLastError());
+   if (module)
+      Handlers::PreCreateDevice();
+   const auto create = original_create_device ? original_create_device : reinterpret_cast<PFN_D3D12_CREATE_DEVICE>(GetProcAddress(module, "D3D12CreateDevice"));
+   return create ? create(adapter, level, riid, device) : E_NOINTERFACE;
+}
+
 void InstallD3D12(const D3D12::Functions& functions)
 {
    // Devices from ID3D12DeviceFactory bypass this export, and aren't seen yet

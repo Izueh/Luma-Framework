@@ -189,19 +189,24 @@ std::optional<Texture> Acquire(ID3D11Device* device, uint64_t key, const Texture
    ComPtr<ID3D11Texture2D> resource;
    ComPtr<ID3D12Resource> opened;
    HRESULT result = device->CreateTexture2D(&texture_desc, nullptr, &resource);
+   const char* operation = "create";
    if (SUCCEEDED(result) && desc.sharing == Sharing::D3D12)
    {
       ComPtr<IDXGIResource> dxgi_resource;
       HANDLE handle = nullptr;
+      operation = "share";
       result = resource.As(&dxgi_resource);
       if (SUCCEEDED(result))
          result = dxgi_resource->GetSharedHandle(&handle);
       if (SUCCEEDED(result))
+      {
+         operation = "open on DX12";
          result = shared.device->OpenSharedHandle(handle, IID_PPV_ARGS(&opened));
+      }
    }
    if (FAILED(result))
    {
-      Log::Error("Resources: couldn't create {} ({}x{}, format {}), hr = {:#010x}", desc.name, desc.width, desc.height, int(desc.format), uint32_t(result));
+      Log::Error("Resources: couldn't {} {} ({}x{}, format {}), hr = {:#010x}", operation, desc.name, desc.width, desc.height, int(desc.format), uint32_t(result));
       return std::nullopt;
    }
    const std::string debug_name = std::format("Luma {}", desc.name);

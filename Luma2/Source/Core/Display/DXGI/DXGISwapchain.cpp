@@ -1,6 +1,7 @@
 #include "Display/DXGI/DXGISwapchain.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <utility>
 #include <mutex>
 #include <variant>
@@ -62,8 +63,17 @@ struct Pending
 
 thread_local std::optional<Pending> pending;
 
+struct ResizePlan
+{
+   BufferDesc game;
+   Real real;
+   std::optional<DXGI_COLOR_SPACE_TYPE> game_color_space;
+};
+
 struct State
 {
+   std::optional<ResizePlan> resize;
+   HRESULT output_error = S_OK;
    Mode mode = Mode::Mirror;
    Presenter presenter;
    HWND window = nullptr;
@@ -82,18 +92,19 @@ struct State
    Display::Composition::D3D12::RendererPtr d3d12;
    bool composed = false;
    bool switch_failed_logged = false;
+   bool color_confirmed = true;
+   std::optional<OutputMode> blocked_output;
+   std::atomic<bool> output_pending = false;
    bool hdr_requested = false;
    // The thread presenting, and a composition an overlay's request ran ahead of this frame's present
-   DWORD present_thread = 0;
+   std::atomic<DWORD> present_thread = 0;
    bool composed_early = false;
    // This frame's composition ran (until the real present returns): an overlay asking for a buffer after it doesn't compose again
    bool composed_this_frame = false;
    bool wrapped = false;
    // The game set a color space or HDR metadata: a tool that hooked the proxy saw it, so Luma's are set again at the next present
-   bool reapply_color_space = false;
-   // Mirror, ReShade reading the real swapchain: output switches that went through ReShade's wrapper, and whether one couldn't (no more are tried)
-   uint32_t reshade_switches = 0;
-   bool reshade_switch_stopped = false;
+   std::atomic<bool> reapply_color_space = false;
+   bool waits_for_resize = false;
    // Shader-side SDR fallback when OutputMode wants SDR but the real HDR swapchain can't resize live (InPlace or ReShade-blocked Mirror)
    bool shader_sdr = false;
 };
@@ -249,34 +260,31 @@ Hooks::SwapchainProxy::ReShadeSwapchainView GetReShadeSwapchainViewOfState(const
    return Hooks::SwapchainProxy::IsReShadeBridged() ? Hooks::SwapchainProxy::ReShadeSwapchainView::RealInsideWindows : Hooks::SwapchainProxy::ReShadeSwapchainView::SameAsGame;
 }
 
-// A change at present (not right after a resize, which ReShade's runtime reads after) goes through ReShade's wrapper where its runtime
-// holds the real buffers: it reads the color space again only when its own SetColorSpace1 resets it
-HRESULT SetRealColorSpace(IDXGISwapChain* swapchain, IDXGISwapChain3* swapchain3, const State& state, DXGI_COLOR_SPACE_TYPE color_space, bool at_present)
-{
-   if (at_present && color_space != state.color_space && GetReShadeSwapchainViewOfState(state) == Hooks::SwapchainProxy::ReShadeSwapchainView::RealInsideWindows)
-   {
-      if (const std::optional<HRESULT> result = Hooks::SwapchainProxy::SetColorSpace1ThroughReShade(swapchain, color_space))
-         return *result;
-   }
-   return Hooks::SwapchainProxy::SetColorSpace1(swapchain3, color_space);
-}
-
 void ApplyColorSpace(IDXGISwapChain* swapchain, State& state, bool at_present = false)
 {
    if (!state.real.flip)
       return;
+   state.color_confirmed = false;
    const DXGI_COLOR_SPACE_TYPE color_space = GetColorSpace(state.real.output, state.real.format);
    ComPtr<IDXGISwapChain3> swapchain3;
    UINT support = 0;
    if (FAILED(swapchain->QueryInterface(IID_PPV_ARGS(&swapchain3))) || FAILED(swapchain3->CheckColorSpaceSupport(color_space, &support)) ||
-      !(support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) || FAILED(SetRealColorSpace(swapchain, swapchain3.Get(), state, color_space, at_present)))
+      !(support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) || FAILED(Hooks::SwapchainProxy::SetColorSpace1(swapchain3.Get(), color_space)))
    {
       Log::Warning("Swapchain: {} can't present color space {} (format {})", static_cast<void*>(swapchain), GetName(color_space), uint32_t(state.real.format));
       return;
    }
+   // A wrapper can still be creating or rebuilding its views. Notify it once after its call returns.
+   if (!at_present)
+      state.reapply_color_space = true;
+   if (Display::D3D11::D3D12SwapchainProxy::IsProxied(swapchain) && !Display::D3D11::D3D12SwapchainProxy::SetColorSpace(swapchain, color_space))
+   {
+      Log::Warning("Swapchain: visible output rejected {}", GetName(color_space));
+      return;
+   }
+   state.color_confirmed = true;
    state.color_space = color_space;
    RecordColorSpace(swapchain, color_space);
-   Display::D3D11::D3D12SwapchainProxy::SetColorSpace(swapchain, color_space);
    ComPtr<IDXGISwapChain4> swapchain4;
    if (FAILED(swapchain->QueryInterface(IID_PPV_ARGS(&swapchain4))))
       return;
@@ -301,34 +309,39 @@ void ApplyColorSpace(IDXGISwapChain* swapchain, State& state, bool at_present = 
    else
    {
       Hooks::SwapchainProxy::SetHDRMetaData(swapchain4.Get(), DXGI_HDR_METADATA_TYPE_NONE, 0, nullptr);
+      Display::D3D11::D3D12SwapchainProxy::SetHdrMetadata(swapchain, DXGI_HDR_METADATA_TYPE_NONE, 0, nullptr);
    }
 }
 
-void CreateBuffers(State& state)
+bool CreateBuffers(State& state, const BufferDesc& game)
 {
    std::vector<ComPtr<IUnknown>> buffers;
    std::visit(
       Overloaded{
          [&](ID3D11Device* device) {
-            if (ComPtr<ID3D11Texture2D> buffer = D3D11::CreateBuffer(device, state.game))
+            if (ComPtr<ID3D11Texture2D> buffer = D3D11::CreateBuffer(device, game))
                buffers.push_back(std::move(buffer));
          },
          [&](ID3D12CommandQueue* queue) {
             ComPtr<ID3D12Device> device;
             if (SUCCEEDED(queue->GetDevice(IID_PPV_ARGS(&device))))
             {
-               for (UINT i = 0; i < std::max(1u, state.game.count); i++)
+               for (UINT i = 0; i < std::max(1u, game.count); i++)
                {
-                  if (ComPtr<ID3D12Resource> buffer = D3D12::CreateBuffer(device.Get(), state.game, i))
+                  if (ComPtr<ID3D12Resource> buffer = D3D12::CreateBuffer(device.Get(), game, i))
                      buffers.push_back(std::move(buffer));
                }
             }
          },
       },
       state.presenter);
+   const UINT expected = std::holds_alternative<ID3D11Device*>(state.presenter) ? 1u : std::max(1u, game.count);
+   if (buffers.size() != expected)
+      return false;
    std::scoped_lock lock(state.mutex);
    state.buffers = std::move(buffers);
    state.index = 0;
+   return true;
 }
 
 void ResolveSizes(IDXGISwapChain* swapchain, State& state)
@@ -361,14 +374,13 @@ void ResolveSizes(IDXGISwapChain* swapchain, State& state)
    }
 }
 
-void ReleaseRealBuffers(State& state)
+bool ReleaseRealBuffers(State& state)
 {
-   std::visit(
+   return std::visit(
       Overloaded{
-         [&](ID3D11Device* device) { D3D11::PrepareResize(device, state.d3d11); },
+         [&](ID3D11Device* device) { D3D11::PrepareResize(device, state.d3d11); return true; },
          [&](ID3D12CommandQueue*) {
-            if (state.d3d12)
-               Display::Composition::D3D12::WaitIdle(*state.d3d12);
+            return !state.d3d12 || Display::Composition::D3D12::WaitIdle(*state.d3d12);
          },
       },
       state.presenter);
@@ -395,35 +407,10 @@ bool RefreshDisplay(IDXGISwapChain* swapchain, State& state, bool force)
    return display_changed;
 }
 
-// Through ReShade's wrapper: its runtime holds views on the real buffers, which only its own ResizeBuffers lets go of. It sees the game's
-// values, and reads the new buffers and the output mode's color space before it returns. When that can't be done, no output switch is
-// tried again while ReShade is loaded: a resize under it would be refused, and its effects would keep the old encoding.
-bool SwitchThroughReShade(IDXGISwapChain* swapchain, State& state, OutputMode output, const Hooks::SwapchainProxy::ResizeArguments& real)
-{
-   const Hooks::SwapchainProxy::ResizeArguments game = {state.game.count, state.game.width, state.game.height, state.game.format, state.game.flags};
-   const std::optional<HRESULT> result = Hooks::SwapchainProxy::ResizeBuffersThroughReShade(swapchain, game, real, GetColorSpace(output, real.format));
-   if (result && SUCCEEDED(*result))
-   {
-      state.reshade_switches++;
-      return true;
-   }
-   state.reshade_switch_stopped = true;
-   // A missing wrapper was logged by the proxy
-   if (result)
-      Log::Error("Swapchain: {} couldn't switch to {} through ReShade's wrapper (0x{:X}): Luma doesn't switch its output mode while ReShade is loaded, "
-                 "it keeps presenting {}",
-         static_cast<void*>(swapchain), GetName(output), uint32_t(*result), GetName(state.real.output));
-   return false;
-}
-
-// The real buffers resized to `format`: through ReShade's wrapper where its runtime holds them, otherwise through the proxy and the
-// vtables, so an overlay's ResizeBuffers hook (on either) sees it too and lets go of the buffers
 bool ResizeRealBuffers(IDXGISwapChain* swapchain, State& state, OutputMode output, DXGI_FORMAT format)
 {
    DXGI_SWAP_CHAIN_DESC real = {};
    swapchain->GetDesc(&real);
-   if (GetReShadeSwapchainViewOfState(state) == Hooks::SwapchainProxy::ReShadeSwapchainView::RealInsideWindows)
-      return SwitchThroughReShade(swapchain, state, output, {real.BufferCount, real.BufferDesc.Width, real.BufferDesc.Height, format, real.Flags});
    const HRESULT result = Hooks::SwapchainProxy::ResizeBuffers(swapchain, real.BufferCount, real.BufferDesc.Width, real.BufferDesc.Height, format, real.Flags);
    if (SUCCEEDED(result))
       return true;
@@ -433,24 +420,52 @@ bool ResizeRealBuffers(IDXGISwapChain* swapchain, State& state, OutputMode outpu
    return false;
 }
 
+HRESULT ResizeVisible(IDXGISwapChain* swapchain, const Real& real)
+{
+   namespace Proxy = Display::D3D11::D3D12SwapchainProxy;
+   if (!Proxy::IsProxied(swapchain))
+      return S_OK;
+   return Proxy::Resize(swapchain, real.count, real.width, real.height, real.format, GetColorSpace(real.output, real.format), IsMirror(swapchain));
+}
+
 void SwitchOutput(IDXGISwapChain* swapchain, State& state, OutputMode output)
 {
    const DXGI_FORMAT format = GetFormat(output, state.game.format);
-   ReleaseRealBuffers(state);
-   if (!ResizeRealBuffers(swapchain, state, output, format))
+   if (!ReleaseRealBuffers(state) || !ResizeRealBuffers(swapchain, state, output, format))
       return;
+   Real candidate = state.real;
+   candidate.format = format;
+   candidate.output = output;
+   const Real previous = state.real;
+   HRESULT hr = ResizeVisible(swapchain, candidate);
+   if (SUCCEEDED(hr))
+   {
+      state.real = candidate;
+      ApplyColorSpace(swapchain, state, true);
+      if (!state.color_confirmed)
+         hr = DXGI_ERROR_UNSUPPORTED;
+   }
+   if (FAILED(hr))
+   {
+      state.real = previous;
+      state.switch_failed_logged = true;
+      if (!ResizeRealBuffers(swapchain, state, state.real.output, state.real.format) || FAILED(ResizeVisible(swapchain, state.real)))
+         state.output_error = hr;
+      else
+         ApplyColorSpace(swapchain, state, true);
+      Log::Error("Swapchain: visible output change failed (0x{:08X}), rollback {}", uint32_t(hr), SUCCEEDED(state.output_error));
+      return;
+   }
    Log::Info("Swapchain: {} now presents {} (format {})", static_cast<void*>(swapchain), GetName(output), uint32_t(format));
-   state.real.output = output;
-   state.real.format = format;
    state.switch_failed_logged = false;
    state.shader_sdr = false;
-   ApplyColorSpace(swapchain, state);
+   state.reapply_color_space = state.wrapped && Hooks::SwapchainProxy::IsReShadeBridged();
    Display::DisplayMode::ApplyOutputMode(output != OutputMode::Sdr, state.display, state.window, false);
 }
 
 // At present: Windows HDR for the user's HDR choice, Luma's color space again after the game set its own, and in Mirror the output
 // mode the display wants (or shader-side SDR when an HDR swapchain can't resize live)
-void FollowOutputMode(IDXGISwapChain* swapchain, State& state, bool display_changed)
+void FollowOutputMode(IDXGISwapChain* swapchain, State& state, bool display_changed, bool commit = false)
 {
    const bool game_hdr = GameRequestsHdr(state);
    const bool requests_hdr = RequestsHdr(game_hdr);
@@ -461,14 +476,31 @@ void FollowOutputMode(IDXGISwapChain* swapchain, State& state, bool display_chan
    }
    state.hdr_requested = requests_hdr;
    const OutputMode desired = GetOutputMode(state.display.hdr_enabled, game_hdr);
-   bool switched = false;
-   if (state.mode == Mode::Mirror && state.real.flip && !state.reshade_switch_stopped)
+   if (display_changed || state.blocked_output != desired)
+      state.blocked_output.reset();
+   const bool needs_resize = state.mode == Mode::Mirror && state.real.flip && desired != state.real.output;
+   const bool defer = needs_resize && !commit &&
+      GetReShadeSwapchainViewOfState(state) == Hooks::SwapchainProxy::ReShadeSwapchainView::RealInsideWindows &&
+      !Hooks::SwapchainProxy::CanResetReShadeViews(swapchain);
+   if (defer && !state.waits_for_resize)
+      Log::Info("Swapchain: ReShade holds the output views, switching to {} after a paired frame or game resize", GetName(desired));
+   state.waits_for_resize = defer;
+   const bool change = needs_resize && !defer && !state.blocked_output;
+   if (state.wrapped && !commit)
    {
-      if (desired != state.real.output)
-      {
-         SwitchOutput(swapchain, state, desired);
-         switched = (state.real.output == desired);
-      }
+      if (display_changed)
+         state.reapply_color_space = true;
+      state.output_pending = change;
+      if (state.output_pending)
+         return;
+   }
+   bool switched = false;
+   if (change)
+   {
+      SwitchOutput(swapchain, state, desired);
+      switched = state.real.output == desired;
+      if (!switched)
+         state.blocked_output = desired;
    }
    const bool shader_sdr = desired == OutputMode::Sdr && state.real.output != OutputMode::Sdr;
    const bool shader_sdr_changed = shader_sdr != state.shader_sdr;
@@ -479,7 +511,7 @@ void FollowOutputMode(IDXGISwapChain* swapchain, State& state, bool display_chan
       if (display_changed)
          state.reapply_color_space = true;
    }
-   if (std::exchange(state.reapply_color_space, false) && !switched)
+   if (!state.wrapped && !switched && state.reapply_color_space.exchange(false))
       ApplyColorSpace(swapchain, state, true);
 }
 
@@ -491,7 +523,7 @@ void UpdateStatus(IDXGISwapChain* swapchain, const State& state)
    status = {
       .known = true,
       .mode = std::string(GetName(state.mode)),
-      .output_mode = std::string(GetName(state.real.output)),
+      .output_mode = state.color_confirmed ? std::string(GetName(state.real.output)) : "Color space unconfirmed",
       .game_format = state.game.format,
       .real_format = real.BufferDesc.Format,
       .color_space = state.color_space,
@@ -509,8 +541,7 @@ void UpdateStatus(IDXGISwapChain* swapchain, const State& state)
       .composed = state.composed,
       .wrapped = state.wrapped,
       .reshade_reads_real_swapchain = GetReShadeSwapchainViewOfState(state) == Hooks::SwapchainProxy::ReShadeSwapchainView::RealInsideWindows,
-      .reshade_switches = state.reshade_switches,
-      .reshade_switch_stopped = state.reshade_switch_stopped,
+      .waits_for_resize = state.waits_for_resize,
       .hdr_supported = state.display.hdr_supported,
       .hdr_enabled = state.display.hdr_enabled,
       .peak_nits = state.display.peak_nits,
@@ -562,6 +593,15 @@ void PrepareCreation(DXGI_SWAP_CHAIN_DESC1& desc, DXGI_SWAP_CHAIN_FULLSCREEN_DES
       desc.BufferUsage |= DXGI_USAGE_RENDER_TARGET_OUTPUT;
 }
 
+bool CancelCreation()
+{
+   const auto request = std::exchange(pending, std::nullopt);
+   if (!request || !request->hidden_window)
+      return false;
+   Display::D3D11::D3D12SwapchainProxy::DestroyHiddenWindow(request->hidden_window);
+   return true;
+}
+
 void SetPendingHiddenWindow(HWND hidden_window)
 {
    if (pending)
@@ -572,11 +612,10 @@ void TrackCreated(IDXGISwapChain* swapchain, const Presenter& presenter)
 {
    if (!pending)
       return;
-   Pending request = std::move(*pending);
-   pending.reset();
    State* state = Hooks::Lifetime::SetState<State>(swapchain);
    if (!state)
       return;
+   Pending request = *std::exchange(pending, std::nullopt);
    state->mode = request.mode;
    state->presenter = presenter;
    state->window = request.window;
@@ -586,8 +625,8 @@ void TrackCreated(IDXGISwapChain* swapchain, const Presenter& presenter)
    state->display = request.display;
    ResolveSizes(swapchain, *state);
    RefreshDisplay(swapchain, *state, true);
-   if (state->mode == Mode::Mirror)
-      CreateBuffers(*state);
+   if (state->mode == Mode::Mirror && !CreateBuffers(*state, state->game))
+      state->output_error = E_OUTOFMEMORY;
    if (ManagesOutput(state->mode))
    {
       std::visit(
@@ -626,8 +665,12 @@ void TrackCreated(IDXGISwapChain* swapchain, const Presenter& presenter)
       GetName(state->real.output), state->game.width, state->game.height, uint32_t(state->game.format), state->game.count, uint32_t(state->real.format),
       state->real.count, state->real.flip ? ", flip" : ", the game's swap effect", state->real.tearing ? ", tearing" : "");
    // Created on a hidden window for frame generation (Handlers::PreCreateSwapChain)
-   if (request.hidden_window)
-      AttachD3D12Presenter(swapchain, request.hidden_window);
+   if (request.hidden_window && (FAILED(state->output_error) || !AttachD3D12Presenter(swapchain, request.hidden_window)))
+   {
+      Display::D3D11::D3D12SwapchainProxy::DestroyHiddenWindow(request.hidden_window);
+      state->output_error = E_FAIL;
+      Log::Error("Swapchain: failed to attach a visible DX12 presenter");
+   }
    UpdateStatus(swapchain, *state);
 }
 
@@ -639,19 +682,6 @@ bool AttachD3D12Presenter(IDXGISwapChain* swapchain, HWND hidden_window)
       return false;
    return Display::D3D11::D3D12SwapchainProxy::Attach(swapchain, *device, state->window, hidden_window, state->real.width, state->real.height,
       state->real.count, state->real.format, state->color_space, state->real.tearing);
-}
-
-bool CanReplaceRealSwapchain(IDXGISwapChain* swapchain)
-{
-   const State* state = Find(swapchain);
-   // The game draws into Luma's buffers (Mirror): the real swapchain holds nothing of the game's
-   return state && state->mode == Mode::Mirror && (IsD3D11(*state) || state->d3d12) && state->real.flip && state->borderless &&
-      !state->buffers.empty();
-}
-
-bool CreatesReplaceableSwapchain()
-{
-   return pending && pending->mode == Mode::Mirror && pending->real.flip && IsBorderless();
 }
 
 bool IsMirror(IDXGISwapChain* swapchain)
@@ -666,106 +696,141 @@ bool HasComposedEarly(IDXGISwapChain* swapchain)
    return state && state->composed_early;
 }
 
-ComPtr<IUnknown> RetainMirrorState(IDXGISwapChain* swapchain)
+HRESULT OutputStatus(IDXGISwapChain* swapchain)
 {
-   ComPtr<IUnknown> holder;
-   UINT size = sizeof(IUnknown*);
-   if (FAILED(swapchain->GetPrivateData(Hooks::Lifetime::GetStateGuid<State>(), &size, holder.GetAddressOf())))
-      return {};
-   if (State* state = Find(swapchain))
-      ReleaseRealBuffers(*state);
-   return holder;
+   const State* state = Find(swapchain);
+   return state ? state->output_error : S_OK;
 }
 
-bool AttachMirrorState(IDXGISwapChain* swapchain, IUnknown* holder)
-{
-   return SUCCEEDED(swapchain->SetPrivateDataInterface(Hooks::Lifetime::GetStateGuid<State>(), holder));
-}
-
-void RestoreMirrorOutput(IDXGISwapChain* swapchain)
-{
-   if (State* state = Find(swapchain))
-   {
-      state->wrapped = true;
-      RefreshDisplay(swapchain, *state, true);
-      ApplyColorSpace(swapchain, *state);
-      UpdateStatus(swapchain, *state);
-   }
-}
-
-void PrepareResize(IDXGISwapChain* swapchain, UINT& count, UINT& width, UINT& height, DXGI_FORMAT& format, UINT& flags)
+HRESULT PrepareResize(IDXGISwapChain* swapchain, UINT& count, UINT& width, UINT& height, DXGI_FORMAT& format, UINT& flags)
 {
    State* state = Find(swapchain);
    if (!state)
-      return;
-   // A buffer count of 0 and the format UNKNOWN keep the current ones, so the game's description records them
-   if (count == 0)
-      count = state->game.count;
+      return S_OK;
+   if (state->resize)
+      return DXGI_ERROR_INVALID_CALL;
+   if (!ReleaseRealBuffers(*state))
+      return DXGI_ERROR_WAS_STILL_DRAWING;
+
+   ResizePlan& plan = state->resize.emplace(ResizePlan{state->game, state->real, state->game_color_space});
+   if (!count)
+      count = plan.game.count;
    if (format == DXGI_FORMAT_UNKNOWN)
-      format = state->game.format;
-   // A color space the game set for another format no longer describes its image (it sets one again after the resize)
-   if (format != state->game.format && ManagesOutput(state->mode))
-      state->game_color_space.reset();
-   state->game = {width, height, format, count, state->game.sample_count, state->game.usage, flags};
-   ScaleSize(state->mode, state->real.flip, state->window, state->game, width, height);
-   ReleaseRealBuffers(*state);
-   // In place, a resize is where a new output mode can apply: the game lets go of the buffers here. Native keeps the game's format (the
-   // real one is read back once resized).
+      format = plan.game.format;
+   if (format != plan.game.format)
+      plan.game_color_space.reset();
+   plan.game = {width, height, format, count, plan.game.sample_count, plan.game.usage, flags};
+   Real& real = plan.real;
+   ScaleSize(state->mode, real.flip, state->window, plan.game, width, height);
    if (ManagesOutput(state->mode))
    {
-      state->real.output = state->real.flip ? GetOutputMode(state->display.hdr_enabled, GameRequestsHdr(*state)) : OutputMode::Sdr;
-      state->real.format = state->real.flip ? GetFormat(state->real.output, format) : format;
-      format = state->real.format;
+      real.output = real.flip ? GetOutputMode(state->display.hdr_enabled, GameRequestsHdr(format, plan.game_color_space)) : OutputMode::Sdr;
+      real.format = real.flip ? GetFormat(real.output, format) : format;
+      format = real.format;
    }
-   state->real.count = state->real.flip ? std::max(2u, count) : count;
-   state->real.flags = GetFlags(flags, state->real.flip, state->real.tearing);
-   count = state->real.count;
-   flags = state->real.flags;
+   count = real.count = real.flip ? std::max(2u, count) : count;
+   flags = real.flags = GetFlags(flags, real.flip, real.tearing);
+   return S_OK;
 }
 
-void TrackResized(IDXGISwapChain* swapchain, bool succeeded)
+HRESULT TrackResized(IDXGISwapChain* swapchain, HRESULT result)
 {
    State* state = Find(swapchain);
-   if (!state)
-      return;
+   if (!state || !state->resize)
+      return result;
+   ResizePlan plan = *std::exchange(state->resize, std::nullopt);
+   if (FAILED(result))
+      return result;
+
    DXGI_SWAP_CHAIN_DESC real = {};
-   swapchain->GetDesc(&real);
-   const DXGI_FORMAT previous_format = state->real.format;
-   // A failed resize left the real buffers as they were
-   state->real.format = real.BufferDesc.Format;
-   if (!succeeded)
-      return;
+   HRESULT hr = swapchain->GetDesc(&real);
+   if (SUCCEEDED(hr))
+   {
+      plan.real.format = real.BufferDesc.Format;
+      plan.real.width = real.BufferDesc.Width;
+      plan.real.height = real.BufferDesc.Height;
+      plan.real.count = real.BufferCount;
+      if (!plan.game.width || !plan.game.height)
+      {
+         plan.game.width = plan.real.width;
+         plan.game.height = plan.real.height;
+      }
+      hr = ResizeVisible(swapchain, plan.real);
+      if (SUCCEEDED(hr) && state->mode == Mode::Mirror && !CreateBuffers(*state, plan.game))
+         hr = E_OUTOFMEMORY;
+   }
+   if (FAILED(hr))
+   {
+      const Real& old = state->real;
+      const HRESULT restored = Hooks::SwapchainProxy::ResizeBuffers(swapchain, old.count, old.width, old.height, old.format, old.flags);
+      if (FAILED(restored) || FAILED(ResizeVisible(swapchain, old)))
+         state->output_error = hr;
+      else if (ManagesOutput(state->mode))
+         ApplyColorSpace(swapchain, *state);
+      Log::Error("Swapchain: resize failed after carrier resize (0x{:08X}), rollback {}", uint32_t(hr), SUCCEEDED(state->output_error));
+      return hr;
+   }
+
+   state->waits_for_resize = false;
+   state->blocked_output.reset();
+   state->output_pending = false;
+   state->game = plan.game;
+   state->real = plan.real;
+   state->game_color_space = plan.game_color_space;
+   ClearColorSpaceOnFormatChange(swapchain, plan.real.format);
    ResolveSizes(swapchain, *state);
-   if (state->mode == Mode::Mirror)
-      CreateBuffers(*state);
    RefreshDisplay(swapchain, *state, true);
    if (!ManagesOutput(state->mode))
    {
-      // As the swapchain's recorded one: a color space set for another format no longer describes the buffers
-      if (real.BufferDesc.Format != previous_format)
-         state->game_color_space.reset();
       Display::DisplayMode::SetUnmanaged();
       DescribeNativeOutput(*state);
       UpdateStatus(swapchain, *state);
-      return;
+      return result;
    }
    ApplyColorSpace(swapchain, *state);
-   if (Display::D3D11::D3D12SwapchainProxy::IsProxied(swapchain))
-   {
-      Display::D3D11::D3D12SwapchainProxy::Resize(swapchain, state->real.count, state->real.width, state->real.height, state->real.format,
-         state->color_space);
-   }
    state->shader_sdr = false;
    Display::DisplayMode::ApplyOutputMode(state->real.output != OutputMode::Sdr, state->display, state->window, false);
    UpdateStatus(swapchain, *state);
+   return result;
 }
 
 // ---- Proxy, buffers and overlay routing ----
 
+bool HasPendingOutput(IDXGISwapChain* swapchain)
+{
+   const State* state = Find(swapchain);
+   return state && state->output_pending.load();
+}
+
+void CommitOutput(IDXGISwapChain* swapchain)
+{
+   State* state = Find(swapchain);
+   if (!state || !state->output_pending.exchange(false) || state->resize || FAILED(state->output_error))
+      return;
+   FollowOutputMode(swapchain, *state, false, true);
+   UpdateStatus(swapchain, *state);
+}
+
+void PublishOverlayColorSpace(IDXGISwapChain* swapchain)
+{
+   State* state = Find(swapchain);
+   if (state && ManagesOutput(state->mode) && !state->resize && SUCCEEDED(state->output_error) && state->reapply_color_space.exchange(false))
+   {
+      ApplyColorSpace(swapchain, *state, true);
+      Log::Verbose("DXGI: overlay color space {} on {} (confirmed {})", GetName(state->color_space), static_cast<void*>(swapchain), state->color_confirmed);
+   }
+}
+
+void OnPresentHookChanged(IDXGISwapChain* swapchain)
+{
+   if (State* state = Find(swapchain))
+      state->reapply_color_space = true;
+}
+
 void ComposeForOverlay(IDXGISwapChain* swapchain)
 {
    State* state = Find(swapchain);
-   if (!state || state->mode != Mode::Mirror || state->composed_early || state->composed_this_frame || GetCurrentThreadId() != state->present_thread)
+   if (!state || state->mode != Mode::Mirror || GetCurrentThreadId() != state->present_thread || state->composed_early || state->composed_this_frame)
       return;
    Compose(swapchain);
    state->composed_early = true;
@@ -1000,7 +1065,7 @@ void Compose(IDXGISwapChain* swapchain)
                ComPtr<ID3D11Texture2D> texture;
                if (!mirror || (game_buffer && SUCCEEDED(game_buffer.As(&texture))))
                   state->composed = D3D11::Compose(swapchain, device, texture.Get(), state->d3d11, *pass);
-               if (hudless)
+               if (hudless && Display::D3D11::D3D12SwapchainProxy::GetFrameGenerationSwapchain(swapchain))
                {
                   ID3D11Texture2D* composed = state->composed
                      ? D3D11::ComposeHudless(swapchain, device, state->game.width, state->game.height, state->d3d11,
@@ -1032,13 +1097,14 @@ void Compose(IDXGISwapChain* swapchain)
    UpdateStatus(swapchain, *state);
 }
 
-void AdvanceBuffer(IDXGISwapChain* swapchain)
+void FinishFrame(IDXGISwapChain* swapchain, bool advance)
 {
    State* state = Find(swapchain);
    if (!state)
       return;
    state->composed_this_frame = false;
-   if (state->mode != Mode::Mirror)
+   state->composed_early = false;
+   if (!advance || state->mode != Mode::Mirror)
       return;
    std::scoped_lock lock(state->mutex);
    if (!state->buffers.empty())

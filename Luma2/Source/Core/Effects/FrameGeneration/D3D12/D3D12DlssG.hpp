@@ -37,16 +37,18 @@ struct State
 };
 
 std::optional<Capabilities> Load(State& state, ID3D12Device* device);
-void Unload(State& state);
+bool Unload(State& state);
 std::expected<Microsoft::WRL::ComPtr<IDXGISwapChain1>, HRESULT> CreateSwapchain(State& state, const SwapchainRequest& request);
 bool Configure(State& state, const Config& config);
 bool TagFrame(State& state, Reflex::State& reflex, const FrameInputs& inputs, uint64_t frame_id);
-void Suspend(State& state);
+bool Suspend(State& state);
 
 struct PresentStatus
 {
    uint32_t frames = 0;
    uint32_t status = 0;
+   ID3D12Fence* inputs_ready = nullptr;
+   uint64_t inputs_value = 0;
 };
 
 std::optional<PresentStatus> GetPresentStatus(State& state);

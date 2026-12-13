@@ -23,7 +23,7 @@ using RendererPtr = std::unique_ptr<Renderer, RendererDeleter>;
 // One per swapchain, bound to its presenting queue; null on failure.
 RendererPtr CreateRenderer(ID3D12CommandQueue* queue);
 // Before resizing real buffers: wait until this renderer no longer uses them.
-void WaitIdle(Renderer& renderer);
+bool WaitIdle(Renderer& renderer);
 // Allocator key released with the renderer.
 uint64_t GetHudlessKey(const Renderer& renderer);
 

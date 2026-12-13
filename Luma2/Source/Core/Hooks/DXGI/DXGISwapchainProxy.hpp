@@ -12,14 +12,18 @@ namespace SwapchainProxy {
 // `*swapchain` (the real one, just created) replaced by a proxy holding its reference
 void Wrap(IDXGISwapChain** swapchain, bool frame_generation = false);
 void Wrap(IDXGISwapChain1** swapchain, bool frame_generation = false);
-// The real swapchain behind a proxy, or `swapchain`
-IDXGISwapChain* Unwrap(IDXGISwapChain* swapchain);
+// Hold the physical binding throughout the ReShade event.
+void PresentEvent(IDXGISwapChain* swapchain);
+void FinishPresentEvent(IDXGISwapChain* swapchain);
 // The game holds a proxy of this real swapchain
 bool HasProxy(IDXGISwapChain* swapchain);
+bool CanResetReShadeViews(IDXGISwapChain* swapchain);
 // This thread is in a call a proxy forwards: the game's
 bool IsForwarding();
 // An overlay that patched the proxy's methods (Steam, after a live switch) calls DXGI's with the proxy: Luma's hooks on those hand it
 // back to the proxy's own handling; empty when this is a real swapchain. `caller` is the code that called the proxy.
+std::optional<ULONG> AddRefIfProxy(IDXGISwapChain* swapchain);
+std::optional<ULONG> ReleaseIfProxy(IDXGISwapChain* swapchain);
 std::optional<HRESULT> PresentIfProxy(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags,
    const DXGI_PRESENT_PARAMETERS* parameters = nullptr, bool present1 = false);
 std::optional<HRESULT> ResizeBuffersIfProxy(IDXGISwapChain* swapchain, UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags, const void* caller);
@@ -51,23 +55,6 @@ bool IsReShadeBridged();
 // At ReShade's init_effect_runtime event: this thread's init window ends
 void CloseReShadeInitWindow();
 
-struct ResizeArguments
-{
-   UINT count = 0;
-   UINT width = 0;
-   UINT height = 0;
-   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
-   UINT flags = 0;
-};
-
-// Luma's own resize (an output switch) through ReShade's wrapper, found in the real swapchain's private data: its runtime holds views on the real buffers, which only its own ResizeBuffers lets go of.
-// ReShade sees `game` (what the game's own resize would pass), the real swapchain gets `real`, and ReShade's runtime re-reads it once resized, its color space answered as `color_space`.
-// Empty when there is no wrapper (logged once per swapchain).
-std::optional<HRESULT> ResizeBuffersThroughReShade(IDXGISwapChain* swapchain, const ResizeArguments& game, const ResizeArguments& real,
-   DXGI_COLOR_SPACE_TYPE color_space);
-// The same for a color space change without a resize: ReShade's runtime reads the color space only when its own SetColorSpace1 or
-// ResizeBuffers resets it. Also empty when ReShade didn't pass the call on.
-std::optional<HRESULT> SetColorSpace1ThroughReShade(IDXGISwapChain* swapchain, DXGI_COLOR_SPACE_TYPE color_space);
 } // namespace SwapchainProxy
 } // namespace Hooks
 } // namespace Luma

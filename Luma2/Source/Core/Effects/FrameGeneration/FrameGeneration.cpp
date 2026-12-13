@@ -64,10 +64,6 @@ constexpr std::optional<DebugViews> GetDebugViews(Type type)
 Options options;
 std::mutex runtime_info_mutex;
 RuntimeInfo runtime_info;
-Provider processed_provider = Provider::Off;
-bool live_switch_supported = false;
-bool switch_waiting = false;
-std::optional<int32_t> switch_error;
 
 // Only what the running backend can do; everything before it starts
 std::optional<Capabilities> GetActiveCapabilities()
@@ -195,23 +191,23 @@ constexpr std::array RULES = {
       .check = [] { return GetScRgbProviderReason(Provider::Auto); }},
 };
 
-// The provider picked since launch isn't running, and this swapchain can't switch to it live (Setting::requires_restart)
+// The provider picked since launch isn't running (Setting::requires_restart)
 bool ProviderNeedsRestart(const Settings::Setting& setting)
 {
-   if (!Settings::ChangedSinceLaunch(setting))
-      return false;
    const RuntimeInfo info = GetRuntimeInfo();
    // Off stops generation at once
-   if (info.live_switch_supported || info.deferred_to_native_fg || info.provider == Provider::Off)
+   if (info.deferred_to_native_fg || info.provider == Provider::Off)
       return false;
-   return !info.active_provider || !std::ranges::contains(GetCandidates(info.provider, 0), *info.active_provider);
+   if (info.active_provider)
+      return !MatchesSelection(*info.active_provider, info.provider);
+   return Settings::ChangedSinceLaunch(setting);
 }
 
-constexpr std::array SETTINGS = {
+const std::array SETTINGS = {
    Settings::Setting{
       .key = Effects::FG::Keys::FG_PROVIDER.key,
       .label = "Frame Generation Provider",
-      .tooltip = "Luma's frame generation. Off stops it at once. Mirror swapchains in a window or borderless can turn it on and switch providers during play (DX11 games present through a DX12 swapchain only while it's on).",
+      .tooltip = "Luma's frame generation. Off stops it at once; switching providers requires restarting the game. On DX11, the DX12 presenter and its copy stay active after switching Off until restart.",
       .section = Settings::Section::FrameGeneration,
       .default_value = Settings::EnumIndex{0},
       .enum_labels = PROVIDER_LABELS,
@@ -386,6 +382,20 @@ MotionConventions GetMotionConventions()
    };
 }
 
+bool MatchesSelection(Type active, Provider selected)
+{
+   switch (selected)
+   {
+   case Provider::Off: return false;
+   case Provider::Auto: return true;
+   case Provider::DlssG: return active == Type::DlssG;
+   case Provider::XeSSFG: return active == Type::XeSSFG;
+   case Provider::FsrFg: return active == Type::FsrFg;
+   case Provider::Count: break;
+   }
+   return false;
+}
+
 std::vector<Type> GetCandidates(Provider provider, uint32_t vendor_id)
 {
    switch (provider)
@@ -463,32 +473,12 @@ void PublishRuntimeInfo(const RuntimeInfo& info)
    runtime_info = info;
 }
 
-void PublishProviderSwitch(Provider processed, bool supported, std::optional<int32_t> error)
-{
-   std::scoped_lock lock(runtime_info_mutex);
-   processed_provider = processed;
-   live_switch_supported = supported;
-   switch_waiting = false;
-   switch_error = error;
-}
-
-void PublishSwitchWaiting()
-{
-   std::scoped_lock lock(runtime_info_mutex);
-   switch_waiting = true;
-}
-
 RuntimeInfo GetRuntimeInfo()
 {
    const Provider selected = GetProvider();
    std::scoped_lock lock(runtime_info_mutex);
    RuntimeInfo info = runtime_info;
    info.provider = selected;
-   info.live_switch_supported = live_switch_supported;
-   info.switch_pending = live_switch_supported && selected != Provider::Off && selected != processed_provider;
-   info.switch_waits_for_window = info.switch_pending && switch_waiting;
-   if (selected == processed_provider)
-      info.switch_error = switch_error;
    return info;
 }
 } // namespace FG

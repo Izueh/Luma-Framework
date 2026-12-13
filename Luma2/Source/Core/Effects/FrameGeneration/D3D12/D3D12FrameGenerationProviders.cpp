@@ -27,9 +27,9 @@ PresentResult EndFrame(NoProvider&, uint64_t)
    return {};
 }
 
-void Suspend(NoProvider&) {}
+bool Suspend(NoProvider&) { return true; }
 
-void Unload(NoProvider&) {}
+bool Unload(NoProvider&) { return true; }
 
 const Capabilities& GetCapabilities(const NoProvider& provider)
 {
@@ -65,7 +65,6 @@ bool BeginFrame(DlssProvider& provider, const FrameRequest& frame)
    config.generate = generate;
    if (!DlssG::Configure(provider.state, config))
    {
-      DlssG::Suspend(provider.state);
       provider.state.idle_reason = "slDLSSGSetOptions failed";
       generate = false;
    }
@@ -86,20 +85,24 @@ PresentResult EndFrame(DlssProvider& provider, uint64_t frame_id)
       result.frames = std::max(1u, status->frames);
       result.sdk_frames = status->frames;
       result.sdk_status = status->status;
+      result.inputs_ready = status->inputs_ready;
+      result.inputs_value = status->inputs_value;
    }
    Reflex::Sleep(provider.reflex, frame_id + 1);
    return result;
 }
 
-void Suspend(DlssProvider& provider)
+bool Suspend(DlssProvider& provider)
 {
-   DlssG::Suspend(provider.state);
+   return DlssG::Suspend(provider.state);
 }
 
-void Unload(DlssProvider& provider)
+bool Unload(DlssProvider& provider)
 {
-   DlssG::Unload(provider.state);
+   if (!DlssG::Unload(provider.state))
+      return false;
    Reflex::Unload(provider.reflex);
+   return true;
 }
 
 const Capabilities& GetCapabilities(const DlssProvider& provider)
@@ -124,10 +127,11 @@ bool BeginFrame(XeSSProvider& provider, const FrameRequest& frame)
 {
    XeLL::SetMode(provider.xell, frame.low_latency);
    XeSSFG::Configure(provider.state, frame.config);
-   if (frame.config.generate)
-      XeSSFG::TagFrame(provider.state, frame.inputs, frame.frame_id);
+   const bool tagged = frame.config.generate && provider.state.applied_enabled == true && XeSSFG::TagFrame(provider.state, frame.inputs, frame.frame_id);
+   if (frame.config.generate && !tagged)
+      XeSSFG::Configure(provider.state, {});
    XeLL::MarkPresentStart(provider.xell, frame.frame_id);
-   return frame.config.generate;
+   return tagged;
 }
 
 PresentResult EndFrame(XeSSProvider& provider, uint64_t frame_id)
@@ -135,19 +139,23 @@ PresentResult EndFrame(XeSSProvider& provider, uint64_t frame_id)
    XeLL::MarkPresentEnd(provider.xell, frame_id);
    PresentResult result;
    result.frames = XeSSFG::GetPresentedFrames(provider.state);
+   result.generating = result.frames > 1;
    XeLL::Sleep(provider.xell, frame_id + 1);
    return result;
 }
 
-void Suspend(XeSSProvider& provider)
+bool Suspend(XeSSProvider& provider)
 {
    XeSSFG::Configure(provider.state, {});
+   return !provider.state.has_swapchain || provider.state.applied_enabled == false;
 }
 
-void Unload(XeSSProvider& provider)
+bool Unload(XeSSProvider& provider)
 {
-   XeSSFG::Unload(provider.state);
+   if (!XeSSFG::Unload(provider.state))
+      return false;
    XeLL::Unload(provider.xell);
+   return true;
 }
 
 const Capabilities& GetCapabilities(const XeSSProvider& provider)
@@ -174,17 +182,18 @@ PresentResult EndFrame(FsrProvider& provider, uint64_t)
 {
    PresentResult result;
    result.frames = FfxFg::GetPresentedFrames(provider.state);
+   result.generating = result.frames > 1;
    return result;
 }
 
-void Suspend(FsrProvider& provider)
+bool Suspend(FsrProvider& provider)
 {
-   FfxFg::Suspend(provider.state);
+   return FfxFg::Suspend(provider.state);
 }
 
-void Unload(FsrProvider& provider)
+bool Unload(FsrProvider& provider)
 {
-   FfxFg::Unload(provider.state);
+   return FfxFg::Unload(provider.state);
 }
 
 const Capabilities& GetCapabilities(const FsrProvider& provider)

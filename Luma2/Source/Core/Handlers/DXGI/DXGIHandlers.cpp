@@ -84,6 +84,7 @@ struct KnownSwapchain
    const void* swapchain;
    Presenter presenter;
    Device device;
+   bool logical = true;
 };
 
 // DXGI can't be asked what a swapchain was created with. Never held with another lock.
@@ -197,14 +198,36 @@ void ReportInitSwapchain(IDXGISwapChain* swapchain, const Presenter& presenter, 
 // ---- Swapchain creation and destruction ----
 
 namespace {
-// Frame generation starts with the swapchain only where it couldn't start later: one that can be replaced is created plain, as with
-// frame generation off, and the provider starts at its first present by the live switch that turning it on during play makes (one path,
-// whether it was on at launch or not)
-bool StartsFrameGenerationAtCreation()
+// Only an identified game device can host the private presenter. Combined device creation starts direct.
+bool StartsInterop(IUnknown* creator, HWND window, DXGI_FORMAT format, BOOL windowed)
 {
-   return Effects::FG::IsSelected() && !Display::Swapchain::DXGI::CreatesReplaceableSwapchain();
+   if (!creator || !window || !windowed || !Effects::FG::IsSelected() || format == DXGI_FORMAT_R16G16B16A16_FLOAT)
+      return false;
+   const auto presenter = GetPresenter(creator);
+   if (!presenter)
+      return false;
+   std::shared_lock lock(known_mutex);
+   return std::ranges::none_of(known, [&](const KnownSwapchain& entry) { return entry.logical && entry.presenter == *presenter; });
 }
 } // namespace
+
+bool IsTrackedGamePresenter(IUnknown* creator)
+{
+   if (Display::Swapchain::Vulkan::IsCreatingSwapchain())
+      return true;
+   const std::optional<Presenter> presenter = creator ? GetPresenter(creator) : std::nullopt;
+   return presenter && Devices::Find(GetPresenterDevice(*presenter)) != nullptr;
+}
+
+HRESULT FinishCreation(IDXGISwapChain* swapchain, HRESULT result)
+{
+   const bool unattached = Display::Swapchain::DXGI::CancelCreation();
+   if (FAILED(result))
+      return result;
+   if (unattached || !swapchain)
+      return E_FAIL;
+   return Display::Swapchain::DXGI::OutputStatus(swapchain);
+}
 
 void PreCreateSwapChain(IUnknown* creator, DXGI_SWAP_CHAIN_DESC& desc, std::optional<Api> known_api)
 {
@@ -228,7 +251,7 @@ void PreCreateSwapChain(IUnknown* creator, DXGI_SWAP_CHAIN_DESC& desc, std::opti
       desc.Windowed = reported.windowed;
    }
    Display::Swapchain::DXGI::PrepareCreation(desc);
-   if (*api == Api::D3D11 && StartsFrameGenerationAtCreation() && desc.OutputWindow)
+   if (*api == Api::D3D11 && StartsInterop(creator, desc.OutputWindow, desc.BufferDesc.Format, desc.Windowed))
    {
       if (HWND hidden = Display::D3D11::D3D12SwapchainProxy::CreateHiddenWindow(desc.OutputWindow))
       {
@@ -257,7 +280,7 @@ void PreCreateSwapChainForHwnd(IUnknown* creator, DXGI_SWAP_CHAIN_DESC1& desc, D
       fullscreen_desc.Windowed = reported.windowed;
    }
    Display::Swapchain::DXGI::PrepareCreation(desc, fullscreen_desc, hwnd);
-   if (*api == Api::D3D11 && StartsFrameGenerationAtCreation() && hwnd)
+   if (*api == Api::D3D11 && StartsInterop(creator, hwnd, desc.Format, fullscreen_desc.Windowed))
    {
       if (HWND hidden = Display::D3D11::D3D12SwapchainProxy::CreateHiddenWindow(hwnd))
       {
@@ -299,7 +322,7 @@ bool CreateSwapChainFrameGen(IDXGIFactory* factory, IUnknown* creator, const DXG
 bool CreateSwapChainForHwndFrameGen(IDXGIFactory2* factory, IUnknown* creator, HWND hwnd, const DXGI_SWAP_CHAIN_DESC1* desc,
    const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen_desc, IDXGIOutput* output, IDXGISwapChain1** out_swapchain)
 {
-   if (!StartsFrameGenerationAtCreation())
+   if (!Effects::FG::IsSelected())
       return false;
    Hooks::Scope::Guard scope;
    ComPtr<ID3D12CommandQueue> queue;
@@ -318,11 +341,12 @@ void NotifyFrameGenerationSwapchainReleased(IDXGISwapChain* swapchain)
    Effects::FG::D3D12::NotifyGameSwapchainReleased(swapchain);
 }
 
-void SuspendFrameGeneration(IDXGISwapChain* swapchain)
+bool SuspendFrameGeneration(IDXGISwapChain* swapchain)
 {
    if (const std::optional<Presenter> presenter = FindPresenter(swapchain))
       if (auto* const* queue = std::get_if<ID3D12CommandQueue*>(&*presenter); queue && *queue)
-         Effects::FG::D3D12::SuspendSwapchain(*queue, swapchain);
+         return Effects::FG::D3D12::SuspendSwapchain(*queue, swapchain);
+   return true;
 }
 
 void PostCreateSwapChain(IDXGISwapChain* swapchain, IUnknown* creator)
@@ -352,6 +376,11 @@ void PostCreateSwapChain(IDXGISwapChain* swapchain, IUnknown* creator)
       data->SetOutputResolution({desc.BufferDesc.Width, desc.BufferDesc.Height});
    // Its state and the game's buffers (whose upgrade rules match the output resolution), before anything asks for them
    Display::Swapchain::DXGI::TrackCreated(swapchain, *presenter);
+   if (FAILED(Display::Swapchain::DXGI::OutputStatus(swapchain)))
+   {
+      RetirePhysicalSwapchain(swapchain);
+      return;
+   }
    LogOverlays();
    ReportInitSwapchain(swapchain, *presenter, false);
 }
@@ -364,13 +393,38 @@ ID3D12CommandQueue* FindSwapchainQueue(IDXGISwapChain* swapchain)
    return nullptr;
 }
 
-void TrackReplacementSwapChain(IDXGISwapChain* swapchain, const Presenter& presenter)
+void OnSwapchainProxyCreated(IDXGISwapChain* real)
 {
+   Hooks::Scope::Guard scope;
+   Display::Swapchain::DXGI::MarkWrapped(real);
+}
+
+void ReleaseRealSwapchain(IDXGISwapChain* real, bool frame_generation)
+{
+   if (!real)
+      return;
+   Hooks::Scope::Guard scope;
+   ComPtr<ID3D12CommandQueue> queue;
+   if (Display::D3D11::D3D12SwapchainProxy::IsProxied(real))
    {
-      std::scoped_lock lock(known_mutex);
-      known.push_back({swapchain, presenter, GetPresenterDevice(presenter)});
+      queue = Display::D3D11::D3D12SwapchainProxy::GetQueue(real);
+      Display::D3D11::D3D12SwapchainProxy::Detach(real);
    }
-   Describe(swapchain, presenter, "replaced");
+   else if (frame_generation)
+   {
+      queue = FindSwapchainQueue(real);
+      NotifyFrameGenerationSwapchainReleased(real);
+   }
+   real->Release();
+   if (queue)
+      Effects::FG::D3D12::EndReleasedSession(queue.Get());
+}
+
+void RetirePhysicalSwapchain(IDXGISwapChain* swapchain)
+{
+   std::scoped_lock lock(known_mutex);
+   if (auto it = std::ranges::find(known, swapchain, &KnownSwapchain::swapchain); it != known.end())
+      it->logical = false;
 }
 
 void OnSwapChainDestroyed(IDXGISwapChain* swapchain)
@@ -381,13 +435,19 @@ void OnSwapChainDestroyed(IDXGISwapChain* swapchain)
       Log::Info("DXGI: Vulkan-on-DXGI swapchain {} destroyed", static_cast<const void*>(swapchain));
       return;
    }
-   Game::Registry::Call(Game::Registry::GetEvents().on_destroy_swapchain, swapchain);
-   UI::DXGI::DetachFromSwapchain(swapchain);
-   Trace::RemoveSwapchain(swapchain);
+   bool logical = false;
    {
       std::scoped_lock lock(known_mutex);
-      std::erase_if(known, [swapchain](const KnownSwapchain& entry) { return entry.swapchain == swapchain; });
+      if (auto it = std::ranges::find(known, swapchain, &KnownSwapchain::swapchain); it != known.end())
+      {
+         logical = it->logical;
+         known.erase(it);
+      }
    }
+   if (logical)
+      Game::Registry::Call(Game::Registry::GetEvents().on_destroy_swapchain, swapchain);
+   UI::DXGI::DetachFromSwapchain(swapchain);
+   Trace::RemoveSwapchain(swapchain);
    Log::Info("DXGI: swapchain {} destroyed", static_cast<const void*>(swapchain));
 }
 
@@ -409,6 +469,27 @@ Hooks::SwapchainProxy::ReShadeSwapchainView GetReShadeSwapchainView(IDXGISwapCha
    return Display::Swapchain::DXGI::GetReShadeSwapchainView(swapchain);
 }
 
+bool HasPendingOutput(IDXGISwapChain* swapchain)
+{
+   return Display::Swapchain::DXGI::HasPendingOutput(swapchain);
+}
+
+void CommitOutput(IDXGISwapChain* swapchain)
+{
+   Display::Swapchain::DXGI::CommitOutput(swapchain);
+}
+
+void PublishOverlayColorSpace(IDXGISwapChain* swapchain)
+{
+   Hooks::Scope::Guard scope;
+   Display::Swapchain::DXGI::PublishOverlayColorSpace(swapchain);
+}
+
+void OnPresentHookChanged(IDXGISwapChain* swapchain)
+{
+   Display::Swapchain::DXGI::OnPresentHookChanged(swapchain);
+}
+
 void OnOverlayBufferRequest(IDXGISwapChain* swapchain)
 {
    Display::Swapchain::DXGI::ComposeForOverlay(swapchain);
@@ -416,9 +497,29 @@ void OnOverlayBufferRequest(IDXGISwapChain* swapchain)
 
 // ---- Resize and fullscreen ----
 
-void PreResizeBuffers(IDXGISwapChain* swapchain, UINT& count, UINT& width, UINT& height, DXGI_FORMAT& format, UINT& flags, const UINT*, IUnknown* const*)
+HRESULT PreResizeBuffers(IDXGISwapChain* swapchain, UINT& count, UINT& width, UINT& height, DXGI_FORMAT& format, UINT& flags, const UINT*, IUnknown* const* present_queues)
 {
-   SuspendFrameGeneration(swapchain);
+   if (present_queues)
+   {
+      ID3D12CommandQueue* queue = FindSwapchainQueue(swapchain);
+      if (queue && (ComposesWholeBuffer(swapchain) || Effects::FG::D3D12::OwnsSwapchain(swapchain)))
+      {
+         ComPtr<IUnknown> owner;
+         if (FAILED(queue->QueryInterface(IID_PPV_ARGS(&owner))))
+            return E_FAIL;
+         for (UINT i = 0; i < count; ++i)
+         {
+            ComPtr<IUnknown> requested;
+            if (!present_queues[i] || FAILED(present_queues[i]->QueryInterface(IID_PPV_ARGS(&requested))) || owner.Get() != requested.Get())
+            {
+               Log::Warning("DXGI: ResizeBuffers1 cannot move managed output to a different queue");
+               return DXGI_ERROR_UNSUPPORTED;
+            }
+         }
+      }
+   }
+   if (!SuspendFrameGeneration(swapchain))
+      return DXGI_ERROR_WAS_STILL_DRAWING;
    if (Resources::Pool::IsNeeded())
    {
       const Device device = FindDevice(swapchain);
@@ -429,7 +530,7 @@ void PreResizeBuffers(IDXGISwapChain* swapchain, UINT& count, UINT& width, UINT&
    }
    const std::optional<Presenter> presenter = FindPresenter(swapchain);
    if (!presenter)
-      return;
+      return S_OK;
    if (Game::Registry::GetEvents().on_create_swapchain)
    {
       DXGI_SWAP_CHAIN_DESC current = {};
@@ -445,19 +546,15 @@ void PreResizeBuffers(IDXGISwapChain* swapchain, UINT& count, UINT& width, UINT&
       flags = reported.flags;
    }
    // After the game's event: what it asked for becomes its buffers, the real ones Luma's
-   Display::Swapchain::DXGI::PrepareResize(swapchain, count, width, height, format, flags);
+   return Display::Swapchain::DXGI::PrepareResize(swapchain, count, width, height, format, flags);
 }
 
-void PostResizeBuffers(IDXGISwapChain* swapchain, UINT, UINT, UINT, DXGI_FORMAT, UINT, bool succeeded)
+HRESULT PostResizeBuffers(IDXGISwapChain* swapchain, HRESULT result)
 {
    const std::optional<Presenter> presenter = FindPresenter(swapchain);
-   if (!presenter)
-      return;
-   if (!succeeded)
-   {
-      Display::Swapchain::DXGI::TrackResized(swapchain, false);
-      return;
-   }
+   result = Display::Swapchain::DXGI::TrackResized(swapchain, result);
+   if (FAILED(result) || !presenter)
+      return result;
    const DXGI_SWAP_CHAIN_DESC desc = Describe(swapchain, *presenter, "resized");
    Display::Swapchain::DXGI::ClearColorSpaceOnFormatChange(swapchain, desc.BufferDesc.Format);
    const Device device = FindDevice(swapchain);
@@ -471,10 +568,9 @@ void PostResizeBuffers(IDXGISwapChain* swapchain, UINT, UINT, UINT, DXGI_FORMAT,
    }
    else
       Resources::Database::Invalidate(device, Resources::Database::Invalidation::SwapchainResize);
-   // The game's buffers again, and the real color space (Luma's, set after the check above)
-   Display::Swapchain::DXGI::TrackResized(swapchain, true);
    LogOverlays();
    ReportInitSwapchain(swapchain, *presenter, true);
+   return result;
 }
 
 bool PreSetFullscreenState(IDXGISwapChain* swapchain, BOOL fullscreen, IDXGIOutput* output)
@@ -489,11 +585,6 @@ bool PreSetFullscreenState(IDXGISwapChain* swapchain, BOOL fullscreen, IDXGIOutp
 std::optional<BOOL> GetFullscreenState(IDXGISwapChain* swapchain)
 {
    return Display::Swapchain::DXGI::GetFullscreenState(swapchain);
-}
-
-bool PreGetFrameLatencyWaitableObject(IDXGISwapChain* swapchain)
-{
-   return Display::Swapchain::DXGI::IsMirror(swapchain);
 }
 
 // ---- Buffer and index queries ----
@@ -577,7 +668,10 @@ void PrePresentWork(IDXGISwapChain* swapchain)
       Game::Registry::Call(Game::Registry::GetEvents().on_present, *device_data, swapchain);
    std::visit(
       Overloaded{
-         [&](ID3D11Device* device) { PresentD3D11(device); },
+         [&](ID3D11Device* device) {
+            PresentD3D11(device, Display::D3D11::D3D12SwapchainProxy::GetFrameGenerationSwapchain(swapchain) != nullptr,
+               Display::Swapchain::DXGI::IsMirror(swapchain));
+         },
          [&](ID3D12CommandQueue* queue) {
             Game::Registry::Call(Game::Registry::GetD3D12Events().on_present, swapchain, queue);
             PresentD3D12(queue, swapchain);
@@ -594,7 +688,6 @@ void PrePresentWork(IDXGISwapChain* swapchain)
    std::visit(Overloaded{
                  [](ID3D11Device* device) {
                     Resources::Database::ClearFrameTags(device);
-                    Display::D3D11::D3D12Interop::NewFrame(device);
                  },
                  [](ID3D12CommandQueue* queue) {
                     ComPtr<ID3D12Device> device;
@@ -627,18 +720,6 @@ void PrePresent(IDXGISwapChain* swapchain, UINT sync_interval, UINT& flags, bool
    UI::DXGI::AttachOverlay(swapchain, *presenter, FindDevice(swapchain));
    // Last, on top of everything the game, Luma and ReShade drew
    UI::DXGI::DrawOverlay(swapchain);
-   // When a D3D11 game presents through the D3D12 Swapchain Proxy (for FG), hand off the composed buffer now
-   if (Display::D3D11::D3D12SwapchainProxy::IsProxied(swapchain))
-   {
-      if (auto* const* device = std::get_if<ID3D11Device*>(&*presenter); device && *device)
-      {
-         ComPtr<ID3D11DeviceContext> ctx;
-         (*device)->GetImmediateContext(&ctx);
-         ComPtr<ID3D11Resource> back_buffer;
-         if (ctx && SUCCEEDED(swapchain->GetBuffer(0, IID_PPV_ARGS(&back_buffer))))
-            Display::D3D11::D3D12SwapchainProxy::Present(swapchain, ctx.Get(), back_buffer.Get(), sync_interval, flags);
-      }
-   }
 #if DEVELOPMENT
    // Start any capture requested by the UI or MCP now, so the next frame starts cleanly at its first draw
    Trace::Capture::StartRequestedFrame();
@@ -649,6 +730,30 @@ void PrePresent(IDXGISwapChain* swapchain, UINT sync_interval, UINT& flags, bool
    Resources::LumaCBuffers::MarkSettingsDirty();
    Validation::D3D11::ReadMessages();
    Validation::D3D12::ReadMessages();
+}
+
+bool IsGameSwapchain(IDXGISwapChain* swapchain)
+{
+   return FindPresenter(swapchain).has_value();
+}
+
+std::optional<HRESULT> TestVisiblePresent(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags)
+{
+   if (auto* visible = Display::D3D11::D3D12SwapchainProxy::GetD3D12Swapchain(swapchain))
+      return visible->Present(sync_interval, flags);
+   return std::nullopt;
+}
+
+HRESULT StageInteropPresent(IDXGISwapChain* swapchain)
+{
+   if (const HRESULT status = Display::Swapchain::DXGI::OutputStatus(swapchain); FAILED(status))
+      return status;
+   return Display::D3D11::D3D12SwapchainProxy::StagePresent(swapchain);
+}
+
+HRESULT PresentStaged(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags, bool submitted)
+{
+   return Display::D3D11::D3D12SwapchainProxy::PresentStaged(swapchain, sync_interval, flags, submitted);
 }
 
 void BeginFrameGenerationPresent(IDXGISwapChain* swapchain)
@@ -668,29 +773,39 @@ bool ComposesWholeBuffer(IDXGISwapChain* swapchain)
 
 void PresentFailed(IDXGISwapChain* swapchain, HRESULT result)
 {
+   Display::Swapchain::DXGI::FinishFrame(swapchain, false);
    if (result != DXGI_ERROR_DEVICE_REMOVED && result != DXGI_ERROR_DEVICE_RESET && result != DXGI_ERROR_DEVICE_HUNG)
       return;
    const Device device = FindDevice(swapchain);
    if (ID3D12Device* const* device_12 = std::get_if<ID3D12Device*>(&device); device_12 && *device_12)
       Validation::D3D12::ReportDeviceRemoved(*device_12);
+   else if (auto* const* device_11 = std::get_if<ID3D11Device*>(&device))
+      if (auto* interop = Display::D3D11::D3D12Interop::Find(*device_11))
+         Display::D3D11::D3D12Interop::CheckDevice(*interop);
 }
 
 // The game's part of a present is on_present, inside Core's handling
-void PostPresent(IDXGISwapChain* swapchain)
+HRESULT PostPresent(IDXGISwapChain* swapchain, HRESULT result)
 {
-   // Only the game's swapchains: an FG backend presents its own on its threads, and those pass through the hook too
    const std::optional<Presenter> presenter = FindPresenter(swapchain);
    if (!presenter)
-      return;
+      return result;
    if (auto* const* queue = std::get_if<ID3D12CommandQueue*>(&*presenter); queue && *queue)
-      Effects::FG::D3D12::EndPresent(*queue, swapchain);
+      if (const HRESULT completion = Effects::FG::D3D12::EndPresent(*queue, swapchain); FAILED(completion))
+         return completion;
+   if (result == DXGI_STATUS_OCCLUDED)
+   {
+      Display::Swapchain::DXGI::FinishFrame(swapchain, false);
+      return result;
+   }
    // After FG's status: how many frames this present put on screen
    Trace::Performance::RecordPresent(Effects::FG::GetRuntimeInfo().presented_frames);
    Profile::HitchRecorder::OnPresent();
-   Display::Swapchain::DXGI::AdvanceBuffer(swapchain);
+   Display::Swapchain::DXGI::FinishFrame(swapchain, true);
    UI::DXGI::RenderDetachedOverlay(swapchain);
    if (DeviceData* device_data = Devices::Find(GetPresenterDevice(*presenter)))
       Game::Registry::Call(Game::Registry::GetEvents().on_post_present, *device_data, swapchain);
+   return result;
 }
 } // namespace Handlers
 } // namespace Luma

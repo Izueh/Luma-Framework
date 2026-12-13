@@ -37,6 +37,8 @@ struct State
    uint32_t context_flags = 0;
    uint32_t last_present_count = 0;
    uint32_t last_error = 0;
+   bool prepare_failed = false;
+   uint32_t traced_frames = 0;
    bool has_present_count = false;
    DebugView debug_view = DebugView::Off;
    bool reset = true;
@@ -44,10 +46,10 @@ struct State
 };
 
 std::optional<Capabilities> Load(State& state, ID3D12Device* device);
-void Unload(State& state);
+bool Unload(State& state);
 std::expected<Microsoft::WRL::ComPtr<IDXGISwapChain1>, HRESULT> CreateSwapchain(State& state, const SwapchainRequest& request);
 bool TagFrame(State& state, const Config& config, const FrameInputs& inputs, uint64_t frame_id);
-void Suspend(State& state);
+bool Suspend(State& state);
 uint32_t GetPresentedFrames(State& state);
 } // namespace FfxFg
 } // namespace D3D12

@@ -81,7 +81,7 @@ ID3D12Resource* GetShared(D3D12Interop::Context& interop, TextureSlot slot, bool
 std::expected<ComPtr<IDXGISwapChain1>, HRESULT> CreateSwapchain(ID3D11Device*, IDXGIFactory4* factory, ID3D12CommandQueue* queue, HWND hwnd,
    const DXGI_SWAP_CHAIN_DESC1* desc)
 {
-   return D3D12::CreateSwapchain({.factory = factory, .queue = queue, .window = hwnd, .desc = desc});
+   return D3D12::CreateSwapchain({.factory = factory, .queue = queue, .window = hwnd, .desc = desc, .via_d3d11_proxy = true});
 }
 
 void BeginPresent(ID3D11Device* device, ID3D12CommandQueue* queue, IDXGISwapChain* swapchain, ID3D12GraphicsCommandList* command_list, bool hdr)
@@ -89,32 +89,30 @@ void BeginPresent(ID3D11Device* device, ID3D12CommandQueue* queue, IDXGISwapChai
    DeviceState* state = FindState(device);
    if (!state)
       return;
-   std::scoped_lock lock(state->mutex);
+   std::unique_lock lock(state->mutex);
    D3D12Interop::Context* interop = D3D12Interop::Find(device);
    if (state->released || !interop || !interop->initialized)
       return;
+   const ComPtr<ID3D12Resource> depth = GetShared(*interop, TextureSlot::Depth, state->captured_depth);
+   const ComPtr<ID3D12Resource> motion = GetShared(*interop, TextureSlot::MotionVectors, state->captured_mvs);
+   const ComPtr<ID3D12Resource> hudless = GetShared(*interop, TextureSlot::FgHudless, state->captured_hudless);
+   const ComPtr<ID3D12Resource> ui = GetShared(*interop, TextureSlot::FgUi, state->captured_ui);
+   const auto constants = state->constants;
+   lock.unlock();
    D3D12::BeginPresent(queue, swapchain, {
-                                            .command_list = command_list,
-                                            .constants = state->constants,
-                                            .depth = GetShared(*interop, TextureSlot::Depth, state->captured_depth),
-                                            .motion_vectors = GetShared(*interop, TextureSlot::MotionVectors, state->captured_mvs),
-                                            .hudless = GetShared(*interop, TextureSlot::FgHudless, state->captured_hudless),
-                                            .ui = GetShared(*interop, TextureSlot::FgUi, state->captured_ui),
-                                            .hdr = hdr,
-                                         });
+      .command_list = command_list,
+      .constants = constants,
+      .depth = depth.Get(),
+      .motion_vectors = motion.Get(),
+      .hudless = hudless.Get(),
+      .ui = ui.Get(),
+      .hdr = hdr,
+   });
 }
 
-void EndPresent(ID3D11Device* device, ID3D12CommandQueue* queue, IDXGISwapChain* swapchain)
+HRESULT EndPresent(ID3D11Device*, ID3D12CommandQueue* queue, IDXGISwapChain* swapchain)
 {
-   D3D12::EndPresent(queue, swapchain);
-   DeviceState* state = FindState(device);
-   if (!state)
-      return;
-   std::scoped_lock lock(state->mutex);
-   state->captured_depth = false;
-   state->captured_mvs = false;
-   state->captured_hudless = false;
-   state->captured_ui = false;
+   return D3D12::EndPresent(queue, swapchain);
 }
 } // namespace
 
@@ -153,7 +151,7 @@ void SetComposedHudless(ID3D11DeviceContext* context, ID3D11Resource* hudless)
       found.state->captured_hudless = true;
 }
 
-void UpdateAtPresent(ID3D11Device* device, ID3D11DeviceContext* context)
+void UpdateAtPresent(ID3D11Device* device, ID3D11DeviceContext* context, bool attached, bool mirror)
 {
    DeviceState* state = FindState(device);
    if (!state)
@@ -166,7 +164,7 @@ void UpdateAtPresent(ID3D11Device* device, ID3D11DeviceContext* context)
    state->captured_hudless = false;
    state->captured_ui = false;
    // Tags preserve the TAA inputs; interop only transports the current frame to the proxy's device.
-   if (ShouldGenerate() && context)
+   if (attached && ShouldGenerate() && context)
    {
       if (D3D12Interop::Context* interop = GetInterop(device))
       {
@@ -181,7 +179,9 @@ void UpdateAtPresent(ID3D11Device* device, ID3D11DeviceContext* context)
             ReportMissingInputs(depth != nullptr, motion_vectors != nullptr);
          state->captured_depth = D3D12Interop::CopyInput(*interop, TextureSlot::Depth, context, depth);
          state->captured_mvs = D3D12Interop::CopyInput(*interop, TextureSlot::MotionVectors, context, motion_vectors);
-         state->captured_hudless = CopyToShared(*interop, TextureSlot::FgHudless, context, get(Resources::Database::Fg::HUDLESS));
+         // Mirror supplies the final size and encoding once, after composition.
+         if (!mirror)
+            state->captured_hudless = CopyToShared(*interop, TextureSlot::FgHudless, context, get(Resources::Database::Fg::HUDLESS));
          state->captured_ui = CopyToShared(*interop, TextureSlot::FgUi, context, get(Resources::Database::Fg::UI));
       }
    }
@@ -191,7 +191,7 @@ void UpdateAtPresent(ID3D11Device* device, ID3D11DeviceContext* context)
       state->constants = BuildFrameConstants(frame.resolutions, frame.camera, frame.timing, GetMotionConventions());
    }
    // Without the D3D12 swapchain (frame generation off, or not moved to it yet) no Present of its runs: the status comes from here
-   if (!D3D12Proxy::IsAttached())
+   if (!attached)
    {
       RuntimeInfo info = GetBaseRuntimeInfo();
       info.has_depth = state->captured_depth;

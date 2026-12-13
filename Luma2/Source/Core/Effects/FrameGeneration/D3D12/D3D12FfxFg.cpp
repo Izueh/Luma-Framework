@@ -3,6 +3,7 @@
 #if defined(LUMA_USE_FSR_FG) && LUMA_USE_FSR_FG
 #include <DirectXMath.h>
 #include <algorithm>
+#include <atomic>
 #include <cfloat>
 #include <mutex>
 #include <optional>
@@ -12,6 +13,7 @@
 #include <framegeneration/include/dx12/ffx_api_framegeneration_dx12.h>
 
 #include "Hooks/HookScope.hpp"
+#include "Display/D3D12/D3D12Fence.hpp"
 #include "Log/Log.hpp"
 #include "System/Modules.hpp"
 #include "System/Paths.hpp"
@@ -120,6 +122,11 @@ void FindVersions(State& state)
 ffxReturnCode_t DispatchGeneration(ffxDispatchDescFrameGeneration* desc, void* user_context)
 {
    Hooks::Scope::Guard scope;
+#if DEVELOPMENT
+   static std::atomic<uint32_t> traced = 0;
+   if (traced.load(std::memory_order_relaxed) < 24 && traced.fetch_add(1, std::memory_order_relaxed) < 24)
+      Log::Verbose("FG FSR: dispatch frame {}, generation context {}", desc->frameID, user_context);
+#endif
    return api.dispatch(&user_context, &desc->header);
 }
 
@@ -175,32 +182,36 @@ bool Configure(State& state, uint64_t frame_id, bool generate, ID3D12Resource* h
    return Check(state, "frame configuration", api.configure(&state.generation_context, &config.header));
 }
 
-void WaitForWork(State& state)
+bool WaitForWork(State& state)
 {
    if (state.swapchain_context)
    {
       ffxDispatchDescFrameGenerationSwapChainWaitForPresentsDX12 wait = {};
       wait.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_WAIT_FOR_PRESENTS_DX12;
-      Check(state, "waiting for presents", api.dispatch(&state.swapchain_context, &wait.header));
+      if (!Check(state, "waiting for presents", api.dispatch(&state.swapchain_context, &wait.header)))
+         return false;
    }
-   if (state.prepare_fence && state.prepare_fence->GetCompletedValue() < state.prepare_fence_value)
-      state.prepare_fence->SetEventOnCompletion(state.prepare_fence_value, nullptr);
+   if (state.prepare_failed)
+      return false;
+   return !state.prepare_fence || SUCCEEDED(Display::D3D12::WaitForFence(state.prepare_fence.Get(), state.prepare_fence_value));
 }
 
-void DestroyGenerationContext(State& state)
+bool DestroyGenerationContext(State& state)
 {
-   if (ffxContext context = std::exchange(state.generation_context, nullptr))
-      api.destroy(&context, nullptr);
+   if (!state.generation_context)
+      return true;
+   if (!WaitForWork(state) || !Configure(state, 0, false))
+      return false;
+   if (!Check(state, "destroying generation context", api.destroy(&state.generation_context, nullptr)))
+      return false;
+   state.generation_context = nullptr;
+   return true;
 }
 
 bool CreateGenerationContext(State& state, uint64_t provider_version, uint32_t flags, Math::uint2 max_size)
 {
-   if (state.generation_context)
-   {
-      WaitForWork(state);
-      Configure(state, 0, false);
-      DestroyGenerationContext(state);
-   }
+   if (!DestroyGenerationContext(state))
+      return false;
 
    ffxOverrideVersion version_override = {};
    version_override.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
@@ -308,15 +319,17 @@ std::optional<Capabilities> Load([[maybe_unused]] State& state, [[maybe_unused]]
 #endif
 }
 
-void Unload([[maybe_unused]] State& state)
+bool Unload([[maybe_unused]] State& state)
 {
 #if defined(LUMA_USE_FSR_FG) && LUMA_USE_FSR_FG
    Hooks::Scope::Guard scope;
-   Suspend(state);
-   if (state.swapchain_context)
-      api.destroy(&state.swapchain_context, nullptr);
+   if (!Suspend(state))
+      return false;
+   if (state.swapchain_context && !Check(state, "destroying swapchain context", api.destroy(&state.swapchain_context, nullptr)))
+      return false;
 #endif
    state = {};
+   return true;
 }
 
 std::expected<ComPtr<IDXGISwapChain1>, HRESULT> CreateSwapchain([[maybe_unused]] State& state, [[maybe_unused]] const SwapchainRequest& request)
@@ -357,7 +370,7 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const Config& conf
    const FrameConstants& frame = inputs.constants;
    state.debug_view = config.debug_view;
    const uint64_t provider = frame.has_camera_matrices && state.ml_version ? state.ml_version : state.analytical_version;
-   if (!config.generate || !provider || frame.render_size.x <= 1 || frame.render_size.y <= 1)
+   if (state.prepare_failed || !config.generate || !provider || frame.render_size.x <= 1 || frame.render_size.y <= 1)
    {
       Configure(state, frame_id, false);
       RegisterUi(state, nullptr);
@@ -391,8 +404,7 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const Config& conf
       if (!InitPrepareList(state))
          return false;
       native_frame = &state.prepare_frames[frame_id % state.prepare_frames.size()];
-      if (state.prepare_fence->GetCompletedValue() < native_frame->fence_value &&
-         FAILED(state.prepare_fence->SetEventOnCompletion(native_frame->fence_value, nullptr)))
+      if (FAILED(Display::D3D12::WaitForFence(state.prepare_fence.Get(), native_frame->fence_value)))
          return false;
       if (FAILED(native_frame->allocator->Reset()) || FAILED(state.prepare_list->Reset(native_frame->allocator.Get(), nullptr)))
          return false;
@@ -423,6 +435,10 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const Config& conf
    prepare.depth = FindFfxResource(inputs.depth, inputs.states.depth);
    prepare.motionVectors = FindFfxResource(inputs.motion_vectors, inputs.states.motion_vectors);
    SetCamera(prepare, frame);
+   if (state.traced_frames++ < 4)
+      Log::Verbose("FG FSR: configure/prepare {} ({}x{} -> {}x{}, format {}, depth {}, motion {}, HUD-less {}, UI {})",
+         frame_id, frame.render_size.x, frame.render_size.y, state.desc.Width, state.desc.Height, int(state.desc.Format),
+         static_cast<void*>(inputs.depth), static_cast<void*>(inputs.motion_vectors), static_cast<void*>(hudless), static_cast<void*>(ui));
    const bool prepared = RegisterUi(state, ui, inputs.states.ui) && Configure(state, frame_id, true, hudless, inputs.states.hudless) &&
       Check(state, "preparing frame", api.dispatch(&state.generation_context, &prepare.header));
    bool submitted = true;
@@ -441,6 +457,11 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const Config& conf
             native_frame->fence_value = value;
             state.prepare_fence_value = value;
          }
+         else
+         {
+            state.prepare_failed = true;
+            Log::Error("FG FSR: prepare submission could not be fenced, disabling command list reuse");
+         }
       }
    }
    state.hudless = hudless;
@@ -453,19 +474,19 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const Config& conf
 #endif
 }
 
-void Suspend([[maybe_unused]] State& state)
+bool Suspend([[maybe_unused]] State& state)
 {
 #if defined(LUMA_USE_FSR_FG) && LUMA_USE_FSR_FG
-   WaitForWork(state);
-   Configure(state, 0, false);
-   if (state.swapchain_context)
-      RegisterUi(state, nullptr);
-   DestroyGenerationContext(state);
+   if (state.generation_context ? !DestroyGenerationContext(state) : !WaitForWork(state))
+      return false;
+   if (state.swapchain_context && !RegisterUi(state, nullptr))
+      return false;
    state.hudless.Reset();
    state.desc = {};
    state.has_present_count = false;
    state.reset = true;
 #endif
+   return true;
 }
 
 uint32_t GetPresentedFrames([[maybe_unused]] State& state)

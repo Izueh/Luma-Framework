@@ -28,6 +28,7 @@ struct SwapchainRequest
    const DXGI_SWAP_CHAIN_DESC1* desc = nullptr;
    const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen_desc = nullptr;
    IDXGIOutput* output = nullptr;
+   bool via_d3d11_proxy = false;
 };
 
 // What the frame being presented gives FG. Null means no current-frame tag.
@@ -40,6 +41,7 @@ struct FrameInputs
    ID3D12Resource* motion_vectors = nullptr;
    ID3D12Resource* hudless = nullptr;
    ID3D12Resource* ui = nullptr;
+
    // Each resource's state when the provider reads it: the backend leaves it there
    struct States
    {
@@ -48,6 +50,7 @@ struct FrameInputs
       D3D12_RESOURCE_STATES hudless = D3D12_RESOURCE_STATE_COMMON;
       D3D12_RESOURCE_STATES ui = D3D12_RESOURCE_STATE_COMMON;
    } states;
+
    bool hdr = false;
 };
 
@@ -62,11 +65,8 @@ std::expected<Microsoft::WRL::ComPtr<IDXGISwapChain1>, HRESULT> CreateSwapchain(
 // Around the real Present of a queue with a session: inputs and latency markers before, the backend's status and the latency sleep after
 void BeginPresent(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain, const FrameInputs& inputs);
 void BeginPresent(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain, bool hdr);
-void EndPresent(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain);
-void SuspendSwapchain(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain);
-// A provider switch, at each present it's tried: generation stops, and true once the session has presented a few frames without
-// generating, so no interpolation is left in flight. True when `swapchain` has no session.
-bool DrainForSwitch(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain);
+HRESULT EndPresent(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain);
+bool SuspendSwapchain(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain);
 bool OwnsSwapchain(IDXGISwapChain* swapchain);
 std::optional<Type> GetSwapchainType(IDXGISwapChain* swapchain);
 void NotifyGameSwapchainReleased(IDXGISwapChain* swapchain);

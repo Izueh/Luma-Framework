@@ -4,13 +4,16 @@
 #include <format>
 
 #include "Draw/D3D11/D3D11Draw.hpp"
+#include "Hooks/HookManager.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Hooks/ObjectLifetime.hpp"
+#include "Display/D3D12/D3D12Fence.hpp"
 #include "Log/Log.hpp"
 #include "Resources/D3D11/D3D11ResourceAllocator.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
 #include "Utils/DXGI/DXGIFormat.hpp"
 #include "Utils/Hash.hpp"
+#include "Validation/D3D12/D3D12Validation.hpp"
 
 using Microsoft::WRL::ComPtr;
 
@@ -19,7 +22,6 @@ namespace Display {
 namespace D3D11 {
 namespace D3D12Interop {
 namespace {
-constexpr ULONGLONG FENCE_TIMEOUT_MS = 2000;
 constexpr uint64_t COPY_DEPTH_CS_HASH = "Luma_CopyDepth_CS"_h;
 
 void LogError(Context& context, const std::string& message)
@@ -30,38 +32,30 @@ void LogError(Context& context, const std::string& message)
 
 bool WaitForFence(Context& context, UINT64 value)
 {
-   if (!context.fence_12 || value == 0)
-      return true;
-   const ULONGLONG deadline = GetTickCount64() + FENCE_TIMEOUT_MS;
-   while (context.fence_12->GetCompletedValue() < value)
+   const HRESULT hr = Display::D3D12::WaitForFence(context.fence_12.Get(), value, context.fence_event);
+   if (FAILED(hr))
    {
-      if (FAILED(context.device_12->GetDeviceRemovedReason()))
-         return true;
-      const ULONGLONG now = GetTickCount64();
-      if (now >= deadline || FAILED(context.fence_12->SetEventOnCompletion(value, context.fence_event)))
-      {
-         LogError(context, std::format("Timed out waiting for DX12 GPU work (fence {}, completed {})", value, context.fence_12->GetCompletedValue()));
-         return false;
-      }
-      WaitForSingleObject(context.fence_event, DWORD(deadline - now));
+      CheckDevice(context);
+      LogError(context, std::format("Fence {} failed (0x{:08X})", value, uint32_t(hr)));
    }
-   return true;
+   return SUCCEEDED(hr);
 }
 
 constexpr std::array<std::string_view, size_t(TextureSlot::Count)> SLOT_NAMES = {
    "SR color", "Scene depth", "Scene motion vectors", "SR exposure", "SR reactive", "SR transparency", "SR output", "FG hudless", "FG UI", "FG back buffer"};
 constexpr uint64_t TEST_KEY = "d3d12_interop_test"_h;
 
-uint64_t GetKey(const Context& context, const SharedTexture& texture)
+size_t GetSlot(const Context& context, const SharedTexture& texture)
 {
-   const size_t slot = size_t(&texture - context.textures.data());
-   return slot < context.textures.size() ? Utils::Hash::Name(std::format("d3d12_interop_{}", slot)) : TEST_KEY;
+   for (size_t slot = 0; slot < context.textures.size(); ++slot)
+      if (&context.textures[slot] == &texture)
+         return slot;
+   return context.textures.size(); // Standalone capability probe
 }
 
-std::string_view GetName(const Context& context, const SharedTexture& texture)
+uint64_t GetKey(size_t slot)
 {
-   const size_t slot = size_t(&texture - context.textures.data());
-   return slot < SLOT_NAMES.size() ? SLOT_NAMES[slot] : "D3D12 interop test";
+   return slot < SLOT_NAMES.size() ? Utils::Hash::Name(std::format("d3d12_interop_{}", slot)) : TEST_KEY;
 }
 
 Resources::Allocator::D3D11::SharedWith GetSharedWith(const Context& context)
@@ -71,9 +65,12 @@ Resources::Allocator::D3D11::SharedWith GetSharedWith(const Context& context)
 
 bool CreateSharedTexture(Context& context, SharedTexture& texture, UINT width, UINT height, DXGI_FORMAT format, bool unordered_access)
 {
+   if (context.poisoned)
+      return false;
    using Resources::Allocator::Usage;
-   const std::optional<Resources::Allocator::D3D11::Texture> created = Resources::Allocator::D3D11::Acquire(context.device_11.Get(), GetKey(context, texture),
-      {.name = GetName(context, texture),
+   const size_t slot = GetSlot(context, texture);
+   const std::optional<Resources::Allocator::D3D11::Texture> created = Resources::Allocator::D3D11::Acquire(context.device_11.Get(), GetKey(slot),
+      {.name = slot < SLOT_NAMES.size() ? SLOT_NAMES[slot] : "D3D12 interop test",
          .width = width,
          .height = height,
          .format = format,
@@ -83,9 +80,14 @@ bool CreateSharedTexture(Context& context, SharedTexture& texture, UINT width, U
    texture = {};
    if (!created || !created->shared || (unordered_access && !created->uav))
    {
+      CheckDevice(context);
       LogError(context, std::format("Failed to share DX11 texture with DX12 ({}x{}, format {})", width, height, int(format)));
       return false;
    }
+#if DEVELOPMENT
+   if (created->created && context.logged_allocations++ < 24)
+      Log::Verbose("Interop allocation: slot {}, {}x{}, format {}, fence {}", slot, width, height, int(format), context.fence_value);
+#endif
    texture.resource_11 = created->resource;
    texture.resource_12 = created->shared;
    texture.uav_11 = created->uav;
@@ -96,6 +98,24 @@ bool CreateSharedTexture(Context& context, SharedTexture& texture, UINT width, U
 }
 
 } // namespace
+
+HRESULT CheckDevice(Context& context)
+{
+   const HRESULT dx11 = context.device_11 ? context.device_11->GetDeviceRemovedReason() : S_OK;
+   const HRESULT dx12 = context.device_12 ? context.device_12->GetDeviceRemovedReason() : S_OK;
+   if (FAILED(dx11) || FAILED(dx12))
+   {
+      if (!context.poisoned)
+      {
+         context.poisoned = true;
+         Log::Error("Interop device lost: DX11 0x{:08X}, DX12 0x{:08X}, last shared fence {}", uint32_t(dx11), uint32_t(dx12), context.fence_value);
+         if (FAILED(dx12))
+            Validation::D3D12::ReportDeviceRemoved(context.device_12.Get());
+      }
+      return DXGI_ERROR_DEVICE_REMOVED;
+   }
+   return context.poisoned ? E_FAIL : S_OK;
+}
 
 bool Init(Context& context, ID3D11Device* device, IDXGIAdapter* adapter)
 {
@@ -118,15 +138,13 @@ bool Init(Context& context, ID3D11Device* device, IDXGIAdapter* adapter)
    if (!context.adapter && SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi_device))))
       dxgi_device->GetAdapter(&context.adapter);
 
-   HMODULE d3d12_module = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-   const auto d3d12_create_device = d3d12_module ? reinterpret_cast<PFN_D3D12_CREATE_DEVICE>(GetProcAddress(d3d12_module, "D3D12CreateDevice")) : nullptr;
-   if (!context.adapter || FAILED(context.adapter->GetDesc(&context.adapter_desc)) || !d3d12_create_device)
+   if (!context.adapter || FAILED(context.adapter->GetDesc(&context.adapter_desc)))
    {
-      Log::Error("D3D12Interop: failed to retrieve DX11 adapter or load System32 d3d12.dll");
+      Log::Error("D3D12Interop: failed to retrieve DX11 adapter");
       return false;
    }
 
-   const HRESULT create_hr = d3d12_create_device(context.adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&context.device_12));
+   const HRESULT create_hr = Hooks::CreateInteropDevice(context.adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&context.device_12));
    if (FAILED(create_hr))
    {
       Log::Error("D3D12Interop: D3D12CreateDevice failed (0x{:08X})", uint32_t(create_hr));
@@ -180,9 +198,46 @@ bool Init(Context& context, ID3D11Device* device, IDXGIAdapter* adapter)
       Deinit(context);
       return false;
    }
+   context.command_queue->SetName(L"Luma DX11 interop queue");
+   context.command_list->SetName(L"Luma SR and FG interop");
    context.initialized = true;
    Log::Info("D3D12Interop: initialized");
    return true;
+}
+
+HRESULT FinishPresent(Context& context)
+{
+   ComPtr<ID3D11DeviceContext4> immediate;
+   ComPtr<ID3D11DeviceContext> base;
+   context.device_11->GetImmediateContext(&base);
+   const UINT64 tail = context.fence_value + 1;
+   HRESULT result = base.As(&immediate);
+   if (SUCCEEDED(result))
+      result = context.command_queue->Signal(context.fence_12.Get(), tail);
+   if (SUCCEEDED(result))
+   {
+      context.fence_value = tail;
+      result = immediate->Wait(context.fence_11.Get(), tail);
+   }
+   if (FAILED(result))
+   {
+      CheckDevice(context);
+      context.poisoned = true;
+      Log::Error("Interop: failed to order input reuse after Present (0x{:08X})", uint32_t(result));
+   }
+   return result;
+}
+
+bool DrainPresentQueue(Context& context)
+{
+   // Provider work can follow the interop copy. Fence the queue tail before replacing its swapchain.
+   if (!WaitForIdle(context) || FAILED(CheckDevice(context)))
+      return false;
+   const UINT64 tail = context.fence_value + 1;
+   if (FAILED(context.command_queue->Signal(context.fence_12.Get(), tail)))
+      return false;
+   context.fence_value = tail;
+   return WaitForFence(context, tail) && SUCCEEDED(context.device_12->GetDeviceRemovedReason());
 }
 
 bool WaitForIdle(Context& context)
@@ -196,7 +251,7 @@ void Deinit(Context& context)
    if (context.device_11)
    {
       for (const SharedTexture& texture : context.textures)
-         Resources::Allocator::D3D11::Release(context.device_11.Get(), GetKey(context, texture));
+         Resources::Allocator::D3D11::Release(context.device_11.Get(), GetKey(GetSlot(context, texture)));
    }
    if (context.fence_event)
       CloseHandle(context.fence_event);
@@ -205,6 +260,8 @@ void Deinit(Context& context)
 
 bool UpdateSharedTexture(Context& context, SharedTexture& texture, UINT width, UINT height, DXGI_FORMAT format, bool unordered_access)
 {
+   if (context.poisoned)
+      return false;
    if (texture.resource_11 && texture.width == width && texture.height == height && texture.format == format && (texture.uav_11 != nullptr) == unordered_access)
       return true;
    return CreateSharedTexture(context, texture, width, height, format, unordered_access);
@@ -289,9 +346,6 @@ bool CopyInput(Context& context, TextureSlot slot, ID3D11DeviceContext* device_c
    if (!source || !device_context || slot >= TextureSlot::Output)
       return false;
    const size_t index = size_t(slot);
-   const bool scene_input = slot == TextureSlot::Depth || slot == TextureSlot::MotionVectors;
-   if (scene_input && context.copied_from[index] == source)
-      return true;
    const bool is_depth = slot == TextureSlot::Depth;
    SharedTexture& target = context.textures[index];
    if (!UpdateSharedTextureFrom(context, target, source, is_depth, is_depth))
@@ -306,20 +360,14 @@ bool CopyInput(Context& context, TextureSlot slot, ID3D11DeviceContext* device_c
       Hooks::Scope::Guard scope;
       device_context->CopyResource(target.resource_11.Get(), source);
    }
-   if (scene_input)
-      context.copied_from[index] = source;
    return true;
-}
-
-void NewFrame(ID3D11Device* device)
-{
-   if (Context* context = Find(device))
-      context->copied_from = {};
 }
 
 ID3D12GraphicsCommandList* BeginCommandList(Context& context, ID3D11DeviceContext* device_context)
 {
    Hooks::Scope::Guard scope;
+   if (!context.initialized || context.poisoned || !context.command_list || !device_context)
+      return nullptr;
    Resources::Allocator::D3D11::ReleaseRetired(context.device_11.Get());
 
    ComPtr<ID3D11DeviceContext4> device_context_4;
@@ -381,37 +429,6 @@ bool ExecuteCommandList(Context& context, ID3D11DeviceContext* device_context)
       return false;
    }
    return true;
-}
-
-bool ExecuteCommandListAsync(Context& context, ID3D11DeviceContext* device_context)
-{
-   if (!context.initialized || context.poisoned || !context.command_list || !device_context)
-      return false;
-   Hooks::Scope::Guard scope;
-   HRESULT hr = context.command_list->Close();
-   const UINT64 inputs_ready = context.fence_value + 1;
-   const UINT64 output_ready = inputs_ready + 1;
-   ComPtr<ID3D11DeviceContext4> device_context_4;
-   if (SUCCEEDED(hr))
-      hr = device_context->QueryInterface(IID_PPV_ARGS(&device_context_4));
-   if (SUCCEEDED(hr))
-      hr = device_context_4->Signal(context.fence_11.Get(), inputs_ready);
-   if (SUCCEEDED(hr))
-      hr = context.command_queue->Wait(context.fence_12.Get(), inputs_ready);
-   if (FAILED(hr))
-   {
-      LogError(context, std::format("Failed to submit async DX12 work (0x{:08X})", uint32_t(hr)));
-      return false;
-   }
-   ID3D12CommandList* const command_lists[] = {context.command_list.Get()};
-   context.command_queue->ExecuteCommandLists(1, command_lists);
-   hr = context.command_queue->Signal(context.fence_12.Get(), output_ready);
-   if (SUCCEEDED(hr))
-   {
-      context.fence_value = output_ready;
-      context.command_allocators_fence_values[context.command_allocator_index] = output_ready;
-   }
-   return SUCCEEDED(hr);
 }
 
 Context* GetOrCreate(ID3D11Device* device)

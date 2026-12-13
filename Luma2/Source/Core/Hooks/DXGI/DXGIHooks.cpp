@@ -33,6 +33,24 @@ using Microsoft::WRL::ComPtr;
 namespace Luma {
 namespace Hooks {
 namespace {
+using ReferenceFunction = ULONG(STDMETHODCALLTYPE*)(IDXGISwapChain*);
+ReferenceFunction original_add_ref = nullptr;
+ReferenceFunction original_release = nullptr;
+
+ULONG STDMETHODCALLTYPE AddRef(IDXGISwapChain* swapchain)
+{
+   if (const auto count = SwapchainProxy::AddRefIfProxy(swapchain))
+      return *count;
+   return original_add_ref(swapchain);
+}
+
+ULONG STDMETHODCALLTYPE Release(IDXGISwapChain* swapchain)
+{
+   if (const auto count = SwapchainProxy::ReleaseIfProxy(swapchain))
+      return *count;
+   return original_release(swapchain);
+}
+
 using CreateDXGIFactoryFunction = HRESULT(WINAPI*)(REFIID riid, void** factory);
 using CreateDXGIFactory2Function = HRESULT(WINAPI*)(UINT flags, REFIID riid, void** factory);
 using CreateSwapChainFunction = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory* factory, IUnknown* device, DXGI_SWAP_CHAIN_DESC* desc, IDXGISwapChain** swapchain);
@@ -126,24 +144,40 @@ struct GameSwapchainDesc
    BOOL stereo = FALSE;
 };
 
-struct PresentRetryState
+// The next operation of an unaccepted frame. The two flips may return different results.
+enum class PresentStep : uint8_t
 {
-   bool was_still_drawing = false;
+   Begin,
+   Native,
+   Carrier,
+   Visible,
 };
+
+struct PresentProgress
+{
+   std::atomic<PresentStep> next = PresentStep::Begin;
+};
+
+PresentStep NextStep(IDXGISwapChain* swapchain)
+{
+   Scope::Guard scope;
+   const auto* state = Lifetime::GetState<PresentProgress>(swapchain);
+   return state ? state->next.load() : PresentStep::Begin;
+}
 
 bool WasStillDrawing(IDXGISwapChain* swapchain)
 {
-   Scope::Guard scope;
-   const PresentRetryState* state = Lifetime::GetState<PresentRetryState>(swapchain);
-   return state && state->was_still_drawing;
+   return NextStep(swapchain) != PresentStep::Begin;
 }
 
-void RecordPresentResult(IDXGISwapChain* swapchain, HRESULT result)
+void SetNextStep(IDXGISwapChain* swapchain, PresentStep step)
 {
    Scope::Guard scope;
-   const bool still_drawing = result == DXGI_ERROR_WAS_STILL_DRAWING;
-   if (PresentRetryState* state = Lifetime::GetOrCreateState<PresentRetryState>(swapchain, [] { return new PresentRetryState(); }))
-      state->was_still_drawing = still_drawing;
+   auto* state = Lifetime::GetState<PresentProgress>(swapchain);
+   if (!state && step != PresentStep::Begin)
+      state = Lifetime::GetOrCreateState<PresentProgress>(swapchain, [] { return new PresentProgress(); });
+   if (state)
+      state->next = step;
 }
 
 // A call is the game's when its proxy forwards it, or on a swapchain the game holds itself (no proxy). Anyone else calling a proxied
@@ -166,15 +200,15 @@ std::optional<GameSwapchainDesc> GetGameDesc(IDXGISwapChain* swapchain)
    return desc ? std::optional(*desc) : std::nullopt;
 }
 
-// Zero keeps the count, UNKNOWN keeps the format. Returns the previous desc for rollback, or empty for an untracked swapchain.
+// Resolve the request against the game view and publish it only after both outputs accept the resize.
 std::optional<GameSwapchainDesc> TrackGameResize(IDXGISwapChain* swapchain, UINT& count, UINT width, UINT height, DXGI_FORMAT& format, UINT flags)
 {
    Scope::Guard scope;
    GameSwapchainDesc* game_desc = Lifetime::GetState<GameSwapchainDesc>(swapchain);
    if (!game_desc)
       return std::nullopt;
-   const GameSwapchainDesc previous = *game_desc;
-   DXGI_SWAP_CHAIN_DESC& desc = game_desc->desc;
+   GameSwapchainDesc candidate = *game_desc;
+   DXGI_SWAP_CHAIN_DESC& desc = candidate.desc;
    if (count == 0)
       count = desc.BufferCount;
    if (format == DXGI_FORMAT_UNKNOWN)
@@ -184,7 +218,7 @@ std::optional<GameSwapchainDesc> TrackGameResize(IDXGISwapChain* swapchain, UINT
    desc.BufferDesc.Height = height;
    desc.BufferDesc.Format = format;
    desc.Flags = flags;
-   return previous;
+   return candidate;
 }
 
 GameSwapchainDesc ToGameDesc(const DXGI_SWAP_CHAIN_DESC& desc)
@@ -315,12 +349,32 @@ bool IsCreatedByGame()
    return false;
 }
 
-bool ShouldWrap(IDXGISwapChain* swapchain)
+template <typename Chain>
+HRESULT FinishGameCreation(HRESULT result, Chain** swapchain, IUnknown* device, const std::optional<GameSwapchainDesc>& requested, bool frame_generation)
 {
-   if (!IsCreatedByGame())
-      return false;
-   Scope::Guard scope;
-   return Handlers::ShouldWrapSwapChain(swapchain);
+   if (!requested)
+   {
+      if (SUCCEEDED(result) && swapchain && *swapchain && !Scope::IsActive())
+         ObserveNativeSwapchain(*swapchain);
+      return result;
+   }
+   Chain* const created = SUCCEEDED(result) && swapchain ? *swapchain : nullptr;
+   ReportSwapchain(result, created, device, requested, frame_generation);
+   bool wrap = false;
+   {
+      Scope::Guard scope;
+      const HRESULT status = Handlers::FinishCreation(created, result);
+      if (FAILED(status))
+      {
+         if (created)
+            Handlers::ReleaseRealSwapchain(std::exchange(*swapchain, nullptr), frame_generation);
+         return status;
+      }
+      wrap = frame_generation || Handlers::ShouldWrapSwapChain(created);
+   }
+   if (wrap)
+      SwapchainProxy::Wrap(swapchain, frame_generation);
+   return result;
 }
 
 // What runs inside the swapchain's own calls isn't the game's: DXGI, and the overlays hooked into them (Steam draws its overlay inside
@@ -340,7 +394,8 @@ HRESULT STDMETHODCALLTYPE CreateSwapChain(IDXGIFactory* factory, IUnknown* devic
    DepthGuard guard(swapchain_create_depth);
    DXGI_SWAP_CHAIN_DESC game_desc;
    std::optional<GameSwapchainDesc> requested;
-   if (guard.IsOutermost() && desc && !Scope::IsActive())
+   if (guard.IsOutermost() && desc && swapchain && !Scope::IsActive() &&
+      (desc->BufferUsage & DXGI_USAGE_RENDER_TARGET_OUTPUT) != 0 && Handlers::IsTrackedGamePresenter(device) && IsCreatedByGame())
    {
       requested = ToGameDesc(*desc);
       game_desc = *desc;
@@ -349,19 +404,13 @@ HRESULT STDMETHODCALLTYPE CreateSwapChain(IDXGIFactory* factory, IUnknown* devic
       desc = &game_desc;
    }
    HRESULT result = E_FAIL;
-   const bool frame_generation = guard.IsOutermost() && requested && swapchain && IsCreatedByGame() &&
+   const bool frame_generation = requested &&
       Handlers::CreateSwapChainFrameGen(factory, device, desc, swapchain);
    if (frame_generation)
       result = S_OK;
    else
       result = CallRuntime(original_create_swapchain, factory, device, desc, swapchain);
-   if (guard.IsOutermost())
-   {
-      ReportSwapchain(result, swapchain ? *swapchain : nullptr, device, requested, frame_generation);
-      if (SUCCEEDED(result) && requested && (frame_generation || ShouldWrap(*swapchain)))
-         SwapchainProxy::Wrap(swapchain, frame_generation);
-   }
-   return result;
+   return guard.IsOutermost() ? FinishGameCreation(result, swapchain, device, requested, frame_generation) : result;
 }
 
 HRESULT STDMETHODCALLTYPE CreateSwapChainForHwnd(IDXGIFactory2* factory, IUnknown* device, HWND hwnd, const DXGI_SWAP_CHAIN_DESC1* desc,
@@ -372,7 +421,8 @@ HRESULT STDMETHODCALLTYPE CreateSwapChainForHwnd(IDXGIFactory2* factory, IUnknow
    DXGI_SWAP_CHAIN_DESC1 game_desc;
    DXGI_SWAP_CHAIN_FULLSCREEN_DESC game_fullscreen_desc;
    std::optional<GameSwapchainDesc> requested;
-   if (guard.IsOutermost() && desc && !Scope::IsActive())
+   if (guard.IsOutermost() && desc && swapchain && !Scope::IsActive() &&
+      (desc->BufferUsage & DXGI_USAGE_RENDER_TARGET_OUTPUT) != 0 && Handlers::IsTrackedGamePresenter(device) && IsCreatedByGame())
    {
       requested = ToGameDesc(*desc, fullscreen_desc, hwnd);
       game_desc = *desc;
@@ -386,19 +436,13 @@ HRESULT STDMETHODCALLTYPE CreateSwapChainForHwnd(IDXGIFactory2* factory, IUnknow
          fullscreen_desc = &game_fullscreen_desc;
    }
    HRESULT result = E_FAIL;
-   const bool frame_generation = guard.IsOutermost() && requested && swapchain && IsCreatedByGame() &&
+   const bool frame_generation = requested &&
       Handlers::CreateSwapChainForHwndFrameGen(factory, device, hwnd, desc, fullscreen_desc, output, swapchain);
    if (frame_generation)
       result = S_OK;
    else
       result = CallRuntime(original_create_swapchain_for_hwnd, factory, device, hwnd, desc, fullscreen_desc, output, swapchain);
-   if (guard.IsOutermost())
-   {
-      ReportSwapchain(result, swapchain ? *swapchain : nullptr, device, requested, frame_generation);
-      if (SUCCEEDED(result) && requested && (frame_generation || ShouldWrap(*swapchain)))
-         SwapchainProxy::Wrap(swapchain, frame_generation);
-   }
-   return result;
+   return guard.IsOutermost() ? FinishGameCreation(result, swapchain, device, requested, frame_generation) : result;
 }
 
 // Luma doesn't handle these swapchains, but DXGI can still create its own device inside them
@@ -456,7 +500,8 @@ void ObserveImmediateContext(IDXGISwapChain* swapchain)
 // reaching the real object from outside Luma's scope is another tool's.
 bool IsGamePresent(const DepthGuard& guard, UINT flags, IDXGISwapChain* swapchain)
 {
-   return guard.IsOutermost() && !(flags & DXGI_PRESENT_TEST) && !Scope::IsActive() && !SwapchainProxy::HasProxy(swapchain);
+   return guard.IsOutermost() && !(flags & DXGI_PRESENT_TEST) && !Scope::IsActive() && !SwapchainProxy::HasProxy(swapchain) &&
+      Handlers::IsGameSwapchain(swapchain);
 }
 
 // The overlay whose code called Luma's Present last: its hook is above Luma's (or it presents itself). Never held with another lock.
@@ -494,10 +539,65 @@ void HandleGamePresent(IDXGISwapChain* swapchain, UINT sync_interval, UINT& flag
    Handlers::PrePresent(swapchain, sync_interval, flags, present_work_done);
 }
 
+HRESULT StagePresent(DXGI::PresentFrame& frame, UINT sync_interval, UINT flags)
+{
+   Scope::Guard scope;
+   frame.sync_interval = sync_interval;
+   frame.flags = flags;
+   const auto next = NextStep(frame.swapchain);
+   if (next != PresentStep::Begin)
+   {
+      frame.visible_retry = next == PresentStep::Visible;
+      frame.staged = frame.visible_retry || next == PresentStep::Carrier;
+      return S_OK;
+   }
+   const HRESULT result = Handlers::StageInteropPresent(frame.swapchain);
+   frame.staged = result == S_OK;
+   return result;
+}
+
+HRESULT CompletePresent(const DXGI::PresentFrame& frame, HRESULT result)
+{
+   if (!frame.is_game)
+      return result;
+   Scope::Guard scope;
+#if DEVELOPMENT
+   if (frame.staged && !frame.visible_retry)
+   {
+      static std::atomic<uint32_t> reports = 0;
+      if (reports.load(std::memory_order_relaxed) < 12 && reports.fetch_add(1, std::memory_order_relaxed) < 12)
+         Log::Verbose("DXGI: carrier {} Present 0x{:08X}, requested sync {}, flags 0x{:X}", static_cast<void*>(frame.swapchain),
+            uint32_t(result), frame.sync_interval, frame.flags);
+   }
+#endif
+   const bool carrier_accepted = frame.staged && SUCCEEDED(result);
+   if (carrier_accepted)
+      result = Handlers::PresentStaged(frame.swapchain, frame.sync_interval, frame.flags, frame.visible_retry);
+   if (result == DXGI_ERROR_WAS_STILL_DRAWING)
+   {
+      const auto step = carrier_accepted ? PresentStep::Visible : frame.staged ? PresentStep::Carrier
+                                                                               : PresentStep::Native;
+      SetNextStep(frame.swapchain, step);
+      return result;
+   }
+   SetNextStep(frame.swapchain, PresentStep::Begin);
+   if (SUCCEEDED(result))
+      result = Handlers::PostPresent(frame.swapchain, result);
+   if (FAILED(result))
+      Handlers::PresentFailed(frame.swapchain, result);
+   return result;
+}
+
 HRESULT STDMETHODCALLTYPE Present(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags)
 {
    if (const auto forwarded = SwapchainProxy::PresentIfProxy(swapchain, sync_interval, flags))
       return *forwarded;
+   if ((flags & DXGI_PRESENT_TEST) && !Scope::IsActive())
+   {
+      Scope::Guard scope;
+      if (const auto test = Handlers::TestVisiblePresent(swapchain, sync_interval, flags))
+         return *test;
+   }
    DXGI::CloseThirdPartyWorkWindowAtPresent();
    DepthGuard guard(present_depth);
    const bool is_game = IsGamePresent(guard, flags, swapchain);
@@ -509,26 +609,25 @@ HRESULT STDMETHODCALLTYPE Present(IDXGISwapChain* swapchain, UINT sync_interval,
       NoteCaller(_ReturnAddress());
       HandleGamePresent(swapchain, sync_interval, flags);
    }
-   const HRESULT result = CallRuntime(original_present, swapchain, sync_interval, flags);
+
+   DXGI::PresentFrame frame{swapchain, is_game};
    if (is_game)
-      RecordPresentResult(swapchain, result);
-   if (is_game && FAILED(result) && result != DXGI_ERROR_WAS_STILL_DRAWING)
-   {
-      Scope::Guard scope;
-      Handlers::PresentFailed(swapchain, result);
-   }
-   if (is_game && SUCCEEDED(result))
-   {
-      Scope::Guard scope;
-      Handlers::PostPresent(swapchain);
-   }
-   return result;
+      if (const HRESULT stage = StagePresent(frame, sync_interval, flags); FAILED(stage))
+         return CompletePresent(frame, stage);
+   const HRESULT result = frame.visible_retry ? S_OK : CallRuntime(original_present, swapchain, frame.staged ? 0u : sync_interval, flags);
+   return CompletePresent(frame, result);
 }
 
 HRESULT STDMETHODCALLTYPE Present1(IDXGISwapChain1* swapchain, UINT sync_interval, UINT flags, const DXGI_PRESENT_PARAMETERS* parameters)
 {
    if (const auto forwarded = SwapchainProxy::PresentIfProxy(swapchain, sync_interval, flags, parameters, true))
       return *forwarded;
+   if ((flags & DXGI_PRESENT_TEST) && !Scope::IsActive())
+   {
+      Scope::Guard scope;
+      if (const auto test = Handlers::TestVisiblePresent(swapchain, sync_interval, flags))
+         return *test;
+   }
    DXGI::CloseThirdPartyWorkWindowAtPresent();
    DepthGuard guard(present_depth);
    const bool is_game = IsGamePresent(guard, flags, swapchain);
@@ -546,20 +645,13 @@ HRESULT STDMETHODCALLTYPE Present1(IDXGISwapChain1* swapchain, UINT sync_interva
       if (Handlers::ComposesWholeBuffer(swapchain))
          parameters = &whole;
    }
-   const HRESULT result = CallRuntime(original_present1, swapchain, sync_interval, flags, parameters);
+
+   DXGI::PresentFrame frame{swapchain, is_game};
    if (is_game)
-      RecordPresentResult(swapchain, result);
-   if (is_game && FAILED(result) && result != DXGI_ERROR_WAS_STILL_DRAWING)
-   {
-      Scope::Guard scope;
-      Handlers::PresentFailed(swapchain, result);
-   }
-   if (is_game && SUCCEEDED(result))
-   {
-      Scope::Guard scope;
-      Handlers::PostPresent(swapchain);
-   }
-   return result;
+      if (const HRESULT stage = StagePresent(frame, sync_interval, flags); FAILED(stage))
+         return CompletePresent(frame, stage);
+   const HRESULT result = frame.visible_retry ? S_OK : CallRuntime(original_present1, swapchain, frame.staged ? 0u : sync_interval, flags, parameters);
+   return CompletePresent(frame, result);
 }
 
 HRESULT STDMETHODCALLTYPE SetFullscreenState(IDXGISwapChain* swapchain, BOOL fullscreen, IDXGIOutput* output)
@@ -579,17 +671,28 @@ template <typename Resize>
 HRESULT ResizeForGame(IDXGISwapChain* swapchain, UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags, const UINT* node_masks,
    IUnknown* const* present_queues, Resize resize)
 {
-   const std::optional<GameSwapchainDesc> previous_game_desc = TrackGameResize(swapchain, count, width, height, format, flags);
+   const UINT capacity = count;
+   const std::optional<GameSwapchainDesc> candidate = TrackGameResize(swapchain, count, width, height, format, flags);
+   HRESULT result;
    {
       Scope::Guard scope;
-      Handlers::PreResizeBuffers(swapchain, count, width, height, format, flags, node_masks, present_queues);
+      result = Handlers::PreResizeBuffers(swapchain, count, width, height, format, flags, node_masks, present_queues);
    }
-   const HRESULT result = CallRuntime(resize, count, width, height, format, flags);
-   if (FAILED(result) && previous_game_desc)
-      SetGameDesc(swapchain, *previous_game_desc);
+   if (SUCCEEDED(result))
    {
+      // ResizeBuffers1 arrays are sized for the incoming count, even when a game callback adds buffers.
+      if ((node_masks || present_queues) && count > capacity)
+         result = DXGI_ERROR_UNSUPPORTED;
+      else
+         result = CallRuntime(resize, count, width, height, format, flags);
       Scope::Guard scope;
-      Handlers::PostResizeBuffers(swapchain, count, width, height, format, flags, SUCCEEDED(result));
+      result = Handlers::PostResizeBuffers(swapchain, result);
+   }
+   if (SUCCEEDED(result))
+   {
+      if (candidate)
+         SetGameDesc(swapchain, *candidate);
+      SetNextStep(swapchain, PresentStep::Begin);
    }
    return result;
 }
@@ -708,54 +811,9 @@ HRESULT STDMETHODCALLTYPE SetHDRMetaData(IDXGISwapChain4* swapchain, DXGI_HDR_ME
 } // namespace
 
 namespace DXGI {
-bool IsLastPresentDone(IDXGISwapChain* swapchain)
-{
-   return !WasStillDrawing(swapchain);
-}
-
-bool IsPresentWorkDone(IDXGISwapChain* swapchain)
-{
-   return present_work_swapchain == swapchain;
-}
-
-void ComposeReplacement(IDXGISwapChain* replacement)
-{
-   present_work_swapchain = replacement;
-   Scope::Guard scope;
-   Handlers::ComposeReplacement(replacement);
-}
-
 bool IsPresentIdle(IDXGISwapChain* swapchain)
 {
    return !WasStillDrawing(swapchain) && present_work_swapchain != swapchain;
-}
-
-std::optional<UINT> GetGameFlags(IDXGISwapChain* swapchain)
-{
-   const std::optional<GameSwapchainDesc> game_desc = GetGameDesc(swapchain);
-   return game_desc ? std::optional(game_desc->desc.Flags) : std::nullopt;
-}
-
-ComPtr<IUnknown> RetainGameView(IDXGISwapChain* swapchain)
-{
-   Scope::Guard scope;
-   ComPtr<IUnknown> holder;
-   UINT size = sizeof(IUnknown*);
-   if (FAILED(swapchain->GetPrivateData(Lifetime::GetStateGuid<GameSwapchainDesc>(), &size, holder.GetAddressOf())))
-      return {};
-   return holder;
-}
-
-bool AdoptReplacement(IDXGISwapChain* swapchain, IUnknown* creator, IUnknown* game_view, bool frame_generation)
-{
-   Scope::Guard scope;
-   if (FAILED(swapchain->SetPrivateDataInterface(Lifetime::GetStateGuid<GameSwapchainDesc>(), game_view)) ||
-      !Lifetime::Track(swapchain, creator, &OnSwapchainReleased))
-      return false;
-   // The Luma proxy handles hosted FG swapchains. DXGI's original methods must belong to a native swapchain.
-   if (!frame_generation)
-      ObserveNativeSwapchain(swapchain);
-   return true;
 }
 
 void OnOverlayBufferRequest(IDXGISwapChain* swapchain)
@@ -794,7 +852,9 @@ bool PresentPrologue(IDXGISwapChain* swapchain, UINT sync_interval, UINT& flags)
 bool RunPresentWorkAtEvent(IDXGISwapChain* swapchain)
 {
    // Only where a Luma Present follows (the proxy's, or the hook's) to draw the overlay and close the window
-   if (!swapchain || Scope::IsActive() || WasStillDrawing(swapchain) || (!SwapchainProxy::HasProxy(swapchain) && !original_present))
+   if (swapchain && present_work_swapchain == swapchain && Scope::IsThirdPartyWorkOpen())
+      return true;
+   if (!swapchain || Scope::IsActive() || !Handlers::IsGameSwapchain(swapchain) || WasStillDrawing(swapchain) || (!SwapchainProxy::HasProxy(swapchain) && !original_present))
       return false;
    {
       Scope::Guard scope;
@@ -806,12 +866,13 @@ bool RunPresentWorkAtEvent(IDXGISwapChain* swapchain)
    return true;
 }
 
-void CloseThirdPartyWorkWindowAtPresent()
+IDXGISwapChain* CloseThirdPartyWorkWindowAtPresent()
 {
    if (Scope::IsThirdPartyWorkOpen())
       Scope::EndThirdPartyWork();
    else
       present_work_swapchain = nullptr;
+   return present_work_swapchain;
 }
 
 bool CloseThirdPartyWorkWindowAtFinishPresent()
@@ -823,16 +884,10 @@ bool CloseThirdPartyWorkWindowAtFinishPresent()
    return true;
 }
 
-void NotifyFrameGenerationSwapchainReleased(IDXGISwapChain* swapchain)
+bool SuspendFrameGeneration(IDXGISwapChain* swapchain)
 {
    Scope::Guard scope;
-   Handlers::NotifyFrameGenerationSwapchainReleased(swapchain);
-}
-
-void SuspendFrameGeneration(IDXGISwapChain* swapchain)
-{
-   Scope::Guard scope;
-   Handlers::SuspendFrameGeneration(swapchain);
+   return Handlers::SuspendFrameGeneration(swapchain);
 }
 
 std::optional<HRESULT> GetGameBuffer(IDXGISwapChain* swapchain, UINT index, REFIID riid, void** buffer, const void* caller)
@@ -932,14 +987,35 @@ HRESULT SetFrameGenerationHdrMetadata(IDXGISwapChain4* swapchain, DXGI_HDR_METAD
    return swapchain->SetHDRMetaData(type, size, metadata);
 }
 
+HRESULT FinishStagedPresent(const PresentFrame& frame, HRESULT result)
+{
+   return frame.staged ? CompletePresent(frame, result) : result;
+}
+
 HRESULT PresentForGame(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags, const DXGI_PRESENT_PARAMETERS* parameters, bool present1,
-   std::optional<bool> prologue)
+   PresentFrame* outer)
 {
    CloseThirdPartyWorkWindowAtPresent();
    DepthGuard guard(present_depth);
    // The proxy's outer Present usually ran the prologue already, before other tools' hooks on the proxy
-   const bool is_game = prologue ? *prologue : (guard.IsOutermost() && PresentPrologue(swapchain, sync_interval, flags));
-   // Composition writes the whole buffer: the game's dirty rects and scroll don't describe it
+   PresentFrame local{swapchain, false};
+   PresentFrame& frame = outer ? *outer : local;
+   if (!outer)
+      frame.is_game = guard.IsOutermost() && PresentPrologue(swapchain, sync_interval, flags);
+   const bool is_game = frame.is_game;
+   if (is_game)
+      if (const HRESULT stage = StagePresent(frame, sync_interval, flags); FAILED(stage))
+         return CompletePresent(frame, stage);
+   if (frame.visible_retry)
+      return outer ? S_OK : CompletePresent(frame, S_OK);
+   if (frame.staged)
+      sync_interval = 0;
+   if (flags & DXGI_PRESENT_TEST)
+   {
+      Scope::Guard scope;
+      if (const auto test = Handlers::TestVisiblePresent(swapchain, sync_interval, flags))
+         return *test;
+   }
    const DXGI_PRESENT_PARAMETERS whole = {};
    if (is_game && present1)
    {
@@ -959,19 +1035,22 @@ HRESULT PresentForGame(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags
       else
          result = swapchain->Present(sync_interval, flags);
    }
-   if (is_game)
-      RecordPresentResult(swapchain, result);
-   if (is_game && FAILED(result) && result != DXGI_ERROR_WAS_STILL_DRAWING)
-   {
-      Scope::Guard scope;
-      Handlers::PresentFailed(swapchain, result);
-   }
-   if (is_game && SUCCEEDED(result))
-   {
-      Scope::Guard scope;
-      Handlers::PostPresent(swapchain);
-   }
-   return result;
+   if (outer && frame.staged)
+      return result;
+   return CompletePresent(frame, result);
+}
+
+void InitializeD3D11OverlayFactory()
+{
+   if (!SwapchainProxy::IsReShadeBridged() || !GetModuleHandleW(L"gameoverlayrenderer64.dll"))
+      return;
+   // During D3D11 device creation ReShade returns a native factory. Steam can hook its shared
+   // creation methods here even when all factories requested by the game are ReShade proxies.
+   Scope::Guard scope;
+   ComPtr<IDXGIFactory2> factory;
+   const HRESULT result = ::CreateDXGIFactory2(0, IID_PPV_ARGS(&factory));
+   if (FAILED(result))
+      Log::Warning("DXGI: D3D11 overlay factory initialization failed (0x{:08X})", uint32_t(result));
 }
 
 HRESULT CreateFactory1Direct(REFIID riid, void** factory)
@@ -1017,6 +1096,10 @@ void InstallDXGI(const DXGI::Functions& functions)
          reinterpret_cast<void*>(&CreateSwapChainForComposition), reinterpret_cast<void**>(&original_create_swapchain_for_composition)},
       Hook{VtableTarget{Vtables::Interface::DXGISwapChain, LumaSlot_IDXGISwapChain_GetDevice, "IDXGISwapChain::GetDevice"},
          reinterpret_cast<void*>(&GetDevice), reinterpret_cast<void**>(&original_get_device)},
+      Hook{VtableTarget{Vtables::Interface::DXGISwapChain, LumaSlot_IDXGISwapChain_AddRef, "IDXGISwapChain::AddRef"},
+         reinterpret_cast<void*>(&AddRef), reinterpret_cast<void**>(&original_add_ref)},
+      Hook{VtableTarget{Vtables::Interface::DXGISwapChain, LumaSlot_IDXGISwapChain_Release, "IDXGISwapChain::Release"},
+         reinterpret_cast<void*>(&Release), reinterpret_cast<void**>(&original_release)},
       Hook{VtableTarget{Vtables::Interface::DXGISwapChain, LumaSlot_IDXGISwapChain_GetDesc, "IDXGISwapChain::GetDesc"},
          reinterpret_cast<void*>(&GetDesc), reinterpret_cast<void**>(&original_get_desc)},
       Hook{VtableTarget{Vtables::Interface::DXGISwapChain, LumaSlot_IDXGISwapChain1_GetDesc1, "IDXGISwapChain1::GetDesc1", __uuidof(IDXGISwapChain1)},

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <guiddef.h>
 
 // ReShade v6.8.0's "reshade.hpp", "reshade_events.hpp" and "reshade_api_device.hpp", the parts the bridge uses. Event numbers are part of
 // ReShade's ABI, callbacks are plain function pointers.
@@ -8,6 +9,9 @@ namespace Luma {
 namespace Compatibility {
 namespace ReShade {
 namespace ABI {
+// Private DXGISwapChain marker set and cleared by the 6.8 wrapper on its downstream swapchain.
+constexpr GUID DXGI_WRAPPER = {0x1f445f9f, 0x9887, 0x4c4c, {0x90, 0x55, 0x4e, 0x3b, 0xad, 0xaf, 0xcc, 0xa8}};
+
 // RESHADE_API_VERSION. ReShade accepts a version up to its own with the same "/ 10000" major.
 constexpr uint32_t API_VERSION = 20;
 

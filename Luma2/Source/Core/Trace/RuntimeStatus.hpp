@@ -331,10 +331,6 @@ struct FgInfo
    uint32_t presented_frames = 1;
    std::optional<uint32_t> sdk_presented_frames;
    std::optional<uint32_t> sdk_status;
-   bool live_switch_supported = false;
-   bool switch_pending = false;
-   bool switch_waits_for_window = false;
-   std::optional<int32_t> switch_error;
    uint64_t frames_captured = 0;
 };
 
@@ -345,8 +341,6 @@ struct FramePacingInfo
    float output_fps = 0.f;
    float frame_time_ms = 0.f;
 };
-
-FgInfo GetFrameGenerationInfo();
 
 struct MiddlewareInfo
 {
@@ -432,16 +426,18 @@ struct OverlaySummary
    uint64_t validation_corruptions = 0;
 };
 
+using PropertyProvider = std::vector<PropertyEntry> (*)();
+
 // A swapchain was created or resized
 void SetSwapchain(SwapchainInfo info);
 void RemoveSwapchain(const void* swapchain);
 void RecordPresent();
 
-using PropertyProvider = std::vector<PropertyEntry> (*)();
 void RegisterPropertyProvider(std::string_view group_name, PropertyProvider provider);
 
 // Lightweight overlay summary (safe to call every frame in all build configurations)
 OverlaySummary GetOverlaySummary();
+FgInfo GetFrameGenerationInfo();
 Status GetStatus(bool overlay_open);
 std::string DescribeRootSignatures();
 } // namespace Trace
