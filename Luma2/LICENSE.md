@@ -1,7 +1,6 @@
-Copyright (c) 2026 Izueh and Pumbo. All rights reserved.
+Copyright (c) 2026 Izueh and Filippo Tarpini. All rights reserved.
 
 This license covers everything under `Luma2/` except `Luma2/External/`.
-The `LICENSE.md` at the repository root does not apply to this code.
 
 No permission is granted to use, copy, modify, merge, publish, distribute,
 sublicense, or sell any part of this code without prior written permission
