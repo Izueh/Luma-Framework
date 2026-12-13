@@ -19,6 +19,8 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       count: ${{ steps.plan.outputs.count }}
+      matrix_v2: ${{ steps.plan.outputs.matrix_v2 }}
+      count_v2: ${{ steps.plan.outputs.count_v2 }}
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
@@ -229,10 +231,99 @@ jobs:
           Luma-*.zip
         compression-level: 0 # the zips are already compressed
 
+  build-luma2:
+    needs: plan
+    if: needs.plan.outputs.count_v2 != '0'
+    name: build-luma2 (${{ matrix.config }}, ${{ matrix.platform }})
+    runs-on: windows-2025-vs2026
+    strategy:
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix_v2) }}
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - name: Setup MSBuild
+      uses: microsoft/setup-msbuild@v1.1.2
+
+    - name: Integrate vcpkg with MSBuild
+      shell: pwsh
+      run: '& "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" integrate install'
+
+    - name: Build Luma2.slnx ${{ matrix.config }}-${{ matrix.platform }}
+      shell: pwsh
+      env:
+        PROJECTS: ${{ matrix.projects }}
+        PATHS: ${{ matrix.paths }}
+      run: |
+        $names = $env:PROJECTS -split ';'
+        $paths = $env:PATHS -split ';'
+        $built = @()
+        $failed = @()
+        for ($i = 0; $i -lt $paths.Count; $i++) {
+          $projName = $names[$i]
+          $projPath = $paths[$i]
+          msbuild $projPath /m /p:Configuration=${{ matrix.config }} /p:Platform=${{ matrix.platform }} /p:DefineConstants="REMOTE_BUILD=1"
+          if ($LASTEXITCODE -eq 0) {
+            $built += [pscustomobject]@{ Name = $projName; Path = $projPath }
+          } else {
+            $failed += $projName
+          }
+        }
+        ConvertTo-Json -Depth 3 @{ built = $built; failed = $failed } | Set-Content "luma2-build-results.json"
+        if ($failed.Count -gt 0) {
+          Write-Host "::warning::MSBuild reported errors for Luma 2.0 ${{ matrix.config }}-${{ matrix.platform }}: $($failed -join ', ')"
+        }
+
+    - name: Package Luma2 mods
+      id: create_zip
+      shell: pwsh
+      if: matrix.config == 'Publishing-Release' || matrix.config == 'Test-Release'
+      run: |
+        $buildInfo = Get-Content "luma2-build-results.json" -Raw | ConvertFrom-Json
+        $results = [ordered]@{}
+        $packagedCount = 0
+        foreach ($proj in $buildInfo.failed) { $results[$proj] = "❌ Failed to build" }
+        foreach ($proj in $buildInfo.built) {
+          $zipName = "Luma-$($proj.Name -replace ' ', '_')"
+          if ("${{ matrix.config }}" -eq "Test-Release") { $zipName += "-Test" }
+          $zipName += ".zip"
+          $outZip = Join-Path (Get-Location).Path $zipName
+          msbuild $proj.Path /m /t:LumaPackage /p:Configuration=${{ matrix.config }} /p:Platform=${{ matrix.platform }} /p:LumaPackagePath="$outZip"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $outZip)) {
+            Write-Host "::warning::Packaging failed for '$($proj.Name)' - it will be excluded from this release."
+            $results[$proj.Name] = "⚠️ Built, packaging failed"
+            continue
+          }
+          $results[$proj.Name] = "✅ Packaged"
+          $packagedCount++
+        }
+
+        $summary = @("### Luma 2.0 ${{ matrix.config }}-${{ matrix.platform }}", "", "| Game | Result |", "| --- | --- |")
+        foreach ($name in ($results.Keys | Sort-Object)) { $summary += "| $name | $($results[$name]) |" }
+        $summary += ""
+        $summary -join "`n" >> $env:GITHUB_STEP_SUMMARY
+
+        if ($packagedCount -eq 0) {
+          "skip_upload=true" >> $env:GITHUB_OUTPUT
+        } else {
+          "skip_upload=false" >> $env:GITHUB_OUTPUT
+        }
+
+    - name: Upload ZIP
+      if: (matrix.config == 'Publishing-Release' || matrix.config == 'Test-Release') && steps.create_zip.outputs.skip_upload != 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: Package-Luma2-${{ matrix.config }}-${{ matrix.platform }}
+        path: |
+          Luma-*.zip
+        compression-level: 0
+
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' # Don't run this on PRs but only on push, otherwise it will fail to upload release files
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.build-luma2.result == 'success' || needs.build-luma2.result == 'skipped')
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, build-luma2]
     permissions:
       contents: write
     env:

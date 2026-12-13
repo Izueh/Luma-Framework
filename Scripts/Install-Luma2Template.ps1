@@ -8,7 +8,7 @@
     "Documents\<Visual Studio folder>\Templates\ProjectTemplates". Restart Visual Studio after installing.
 
     Its resources (shaders, recipes) come from Luma2/Resources/_Template, which the first build of a new game copies to
-    Luma2/Resources/<ProjectName>. Run Scripts/Test-Luma2Template.ps1 to check that a project made from the template builds.
+    Luma2/Resources/<ProjectName>.
 
 .EXAMPLE
     .\Scripts\Install-Luma2Template.ps1
