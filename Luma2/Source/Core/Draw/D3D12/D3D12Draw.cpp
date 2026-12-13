@@ -76,7 +76,6 @@ struct CopyState
    std::vector<CopyPipelineEntry> pipelines;
 };
 
-
 CopyState* GetOrCreateCopyState(ID3D12Device* device)
 {
    return Hooks::Lifetime::GetOrCreateState<CopyState>(device, [] { return new CopyState(); });

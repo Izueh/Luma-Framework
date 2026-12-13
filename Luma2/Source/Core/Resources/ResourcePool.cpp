@@ -19,7 +19,7 @@ std::atomic<bool> g_options_enabled{false};
 std::atomic<bool> g_active{true};
 
 constexpr std::array<std::string_view, 2> RESOURCE_TABLE = {"Luma", "Resources"};
-constexpr Settings::Setting RESOURCE_POOL_DESCRIPTOR = {
+const Settings::Setting RESOURCE_POOL_DESCRIPTOR = {
    .label = "Resource Pool",
    .tooltip = "Pools staging/dynamic buffers and streaming textures and defers resource destruction off the hot path to reduce streaming hitches.",
    .section = Settings::Section::Resources,
@@ -27,7 +27,7 @@ constexpr Settings::Setting RESOURCE_POOL_DESCRIPTOR = {
    .is_visible = [] { return IsSupported() && IsNeeded(); },
 };
 
-constexpr std::array SETTINGS = {
+const std::array SETTINGS = {
    Settings::WithSchema(Keys::RESOURCE_POOL, {RESOURCE_TABLE, "Pool"}, true, RESOURCE_POOL_DESCRIPTOR),
 };
 

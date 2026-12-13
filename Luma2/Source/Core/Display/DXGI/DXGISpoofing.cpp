@@ -14,7 +14,7 @@ namespace Display {
 namespace Spoofing {
 namespace DXGI {
 namespace {
-constexpr std::array SETTINGS = {
+const std::array SETTINGS = {
    Settings::Setting{
       .key = Display::Keys::SPOOF_SDR_DISPLAY.key,
       .label = "Spoof SDR Display",

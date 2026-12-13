@@ -50,7 +50,7 @@ constexpr std::array<std::string_view, 4> UI_DRAW_TYPE_LABELS = {"Raw", "Direct 
 constexpr std::array<std::string_view, 5> SPLIT_VIEW_MODE_LABELS = {"Off", "Horizontal 2-way", "Horizontal 3-way", "Vertical 2-way", "Vertical 3-way"};
 #endif
 
-constexpr std::array USER_SETTINGS = {
+const std::array USER_SETTINGS = {
    Settings::Setting{
       .key = Display::Keys::COMPOSITION_GAMMA_CORRECTION.key,
       .label = "Gamma Correction",
@@ -68,7 +68,7 @@ constexpr std::array USER_SETTINGS = {
    },
 };
 
-constexpr std::array DEV_PARAM_SETTINGS = {
+const std::array DEV_PARAM_SETTINGS = {
    Settings::Setting{
       .key = Display::Keys::COMPOSITION_POST_PROCESS_SPACE.key,
       .label = "Post-Processing Color Space",
@@ -270,8 +270,8 @@ void RegisterSettings()
 {
    Settings::Register(USER_SETTINGS, Settings::Kind::Luma);
    Settings::Register(DEV_PARAM_SETTINGS, Settings::Kind::Development);
-   static const std::array stage_settings = MakeStageSettings();
-   Settings::Register(stage_settings, Settings::Kind::Development);
+   static const std::array STAGE_SETTINGS = MakeStageSettings();
+   Settings::Register(STAGE_SETTINGS, Settings::Kind::Development);
    ApplyOptionDefaults();
    Settings::AddChangeListener([](const Settings::Setting& setting, const Settings::Value&) {
       if (!IsCompositionKey(setting.key))

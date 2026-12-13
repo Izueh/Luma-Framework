@@ -414,11 +414,7 @@ HRESULT CreateCommittedCommon(ID3D12Device* device, const D3D12_HEAP_PROPERTIES*
    }
 
    const Desc* effective_desc = bucketed ? &bucket_desc : desc;
-   const HRESULT result = CreateResource(device, effective_desc, clear, state, resource, caller,
-      [&](D3D12_RESOURCE_DESC& prepared, D3D12_CLEAR_VALUE* prepared_clear) {
-         return Detours::Report(&Handlers::PreCreateCommittedResource, device, prepared, prepared_clear, heap, flags);
-      },
-      call_original);
+   const HRESULT result = CreateResource(device, effective_desc, clear, state, resource, caller, [&](D3D12_RESOURCE_DESC& prepared, D3D12_CLEAR_VALUE* prepared_clear) { return Detours::Report(&Handlers::PreCreateCommittedResource, device, prepared, prepared_clear, heap, flags); }, call_original);
 
    if (pool_active)
    {
@@ -541,12 +537,12 @@ template <typename Device, typename Desc, typename... Infos>
 D3D12_RESOURCE_ALLOCATION_INFO* STDMETHODCALLTYPE GetResourceAllocationInfo(Device* device, D3D12_RESOURCE_ALLOCATION_INFO* info, UINT mask, UINT count, const Desc* descs,
    Infos... infos)
 {
-   constexpr auto detour = &GetResourceAllocationInfo<Device, Desc, Infos...>;
+   constexpr auto DETOUR = &GetResourceAllocationInfo<Device, Desc, Infos...>;
    DepthGuard guard(device_depth);
    if (!Detours::IsGameCall(guard, _ReturnAddress()))
-      return original<detour>(device, info, mask, count, descs, infos...);
+      return original<DETOUR>(device, info, mask, count, descs, infos...);
    std::vector<Desc> storage;
-   return original<detour>(device, info, mask, count, UpgradeAllocationDescs(device, count, descs, storage), infos...);
+   return original<DETOUR>(device, info, mask, count, UpgradeAllocationDescs(device, count, descs, storage), infos...);
 }
 
 D3D12_RESOURCE_ALLOCATION_INFO* STDMETHODCALLTYPE GetResourceAllocationInfo3(ID3D12Device12* device, D3D12_RESOURCE_ALLOCATION_INFO* info, UINT mask, UINT count,

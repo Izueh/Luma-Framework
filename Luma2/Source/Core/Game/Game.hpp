@@ -377,11 +377,6 @@ struct Info
    DevelopmentState state = DevelopmentState::Finished;
 };
 
-// Implemented by the game. Under the loader lock: declarations only (no dll loads, threads or API objects).
-void Init();
-
-void SetInfo(const Info& info);
-
 // For a game that defines `struct Luma::Game::GameDeviceData`. Created with each device before Core's objects, destroyed after
 // on_destroy_device.
 struct GameDeviceDataType
@@ -434,6 +429,11 @@ struct Options
    // Only these APIs are hooked: a device or swapchain of another is left to the game
    ApiSet supported_apis = {Api::D3D11, Api::D3D12};
 };
+
+// Implemented by the game. Under the loader lock: declarations only (no dll loads, threads or API objects).
+void Init();
+
+void SetInfo(const Info& info);
 
 // Once, in Init. A second call is ignored.
 void SetOptions(const Options& options);

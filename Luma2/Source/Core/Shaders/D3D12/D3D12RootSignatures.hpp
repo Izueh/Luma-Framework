@@ -29,10 +29,6 @@ struct Extended
    bool static_samplers = false;
 };
 
-// Any thread: appends parameters without changing existing indices or the signature version.
-// Empty, asserted once and logged, for >64 DWORDs, occupied Luma registers or an unreadable blob.
-Extended Extend(std::span<const uint8_t> blob);
-
 // Any thread: a pipeline desc whose root signature comes with it rewritten to name the extended one: no root signature with one
 // embedded in a shader (an RTS0 chunk), or a serialized root signature subobject. `desc` is of `kind`; the result is the new
 // desc (the struct, or the stream) and the memory it points into. Empty when nothing changes.
@@ -41,6 +37,10 @@ struct RewrittenDesc
    std::vector<std::byte> bytes;
    std::vector<std::byte> stream; // A stream desc's stream, which `bytes` points to
 };
+
+// Any thread: appends parameters without changing existing indices or the signature version.
+// Empty, asserted once and logged, for >64 DWORDs, occupied Luma registers or an unreadable blob.
+Extended Extend(std::span<const uint8_t> blob);
 
 std::optional<RewrittenDesc> RewritePipelineDesc(ID3D12Device* device, Database::D3D12::PipelineKind kind, const void* desc);
 

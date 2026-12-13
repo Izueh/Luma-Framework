@@ -20,25 +20,25 @@ namespace FF7R {
 namespace D3D12QueryPool {
 namespace {
 // Verified FF7R Steam (ff7remake_.exe, End / UE 4.18 D3D12Query.cpp) RVAs
-constexpr uintptr_t RVA_QUERY_END_BATCH_START = 0x1F7CE90;  // FD3D12QueryHeap::EndQueryBatchAndResolveQueryData
+constexpr uintptr_t RVA_QUERY_END_BATCH_START = 0x1F7CE90; // FD3D12QueryHeap::EndQueryBatchAndResolveQueryData
 constexpr uintptr_t RVA_QUERY_END_BATCH_END = 0x1F7D3A0;
-constexpr uintptr_t RVA_QUERY_READBACK_START = 0x1F7D3A0;   // FD3D12QueryHeap::GetQueryData / readback
+constexpr uintptr_t RVA_QUERY_READBACK_START = 0x1F7D3A0; // FD3D12QueryHeap::GetQueryData / readback
 constexpr uintptr_t RVA_QUERY_READBACK_END = 0x1F7D700;
-constexpr uintptr_t RVA_CREATE_COMMITTED_RES = 0x1F836D0;   // FD3D12Adapter::CreateCommittedResource
-constexpr uintptr_t RVA_REMOVE_QUERY_BATCH = 0x1F8FE50;     // TArray<FD3D12QueryBatchData>::RemoveAt
+constexpr uintptr_t RVA_CREATE_COMMITTED_RES = 0x1F836D0; // FD3D12Adapter::CreateCommittedResource
+constexpr uintptr_t RVA_REMOVE_QUERY_BATCH = 0x1F8FE50; // TArray<FD3D12QueryBatchData>::RemoveAt
 
 // Verified struct offsets
-constexpr uintptr_t OFF_DESC_WIDTH = 16;                    // D3D12_RESOURCE_DESC::Width
-constexpr uintptr_t OFF_RES_REFCOUNT = 8;                   // FD3D12Resource::NumRefs (int32)
-constexpr uintptr_t OFF_RES_D3D12_PTR = 32;                 // FD3D12Resource::Resource (ID3D12Resource*)
-constexpr uintptr_t OFF_BATCH_ARRAY_HEAP = 96;              // TArray<FD3D12QueryBatchData, TInlineAllocator<2>>::SecondaryData
-constexpr uintptr_t BATCH_STRIDE = 48;                      // sizeof(FD3D12QueryBatchData)
-constexpr uintptr_t OFF_BATCH_RBUFFER = 16;                 // FD3D12QueryBatchData::RBuffer (FD3D12Resource*)
+constexpr uintptr_t OFF_DESC_WIDTH = 16; // D3D12_RESOURCE_DESC::Width
+constexpr uintptr_t OFF_RES_REFCOUNT = 8; // FD3D12Resource::NumRefs (int32)
+constexpr uintptr_t OFF_RES_D3D12_PTR = 32; // FD3D12Resource::Resource (ID3D12Resource*)
+constexpr uintptr_t OFF_BATCH_ARRAY_HEAP = 96; // TArray<FD3D12QueryBatchData, TInlineAllocator<2>>::SecondaryData
+constexpr uintptr_t BATCH_STRIDE = 48; // sizeof(FD3D12QueryBatchData)
+constexpr uintptr_t OFF_BATCH_RBUFFER = 16; // FD3D12QueryBatchData::RBuffer (FD3D12Resource*)
 
 constexpr uint32_t D3D12_HEAP_TYPE_READBACK_VAL = 3;
-constexpr uint64_t MIN_POOLED_WIDTH = 65536;                // 64 KB bucket floor (covers typical query batches)
-constexpr uint64_t MAX_POOLED_WIDTH = 4ULL * 1024 * 1024;   // 4 MB sanity cap
-constexpr size_t MAX_POOL_BUFFERS = 32;                     // Up to 128 MB at MAX_POOLED_WIDTH
+constexpr uint64_t MIN_POOLED_WIDTH = 65536; // 64 KB bucket floor (covers typical query batches)
+constexpr uint64_t MAX_POOLED_WIDTH = 4ULL * 1024 * 1024; // 4 MB sanity cap
+constexpr size_t MAX_POOL_BUFFERS = 32; // Up to 128 MB at MAX_POOLED_WIDTH
 
 struct D3D12RangeRaw
 {

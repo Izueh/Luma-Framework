@@ -11,6 +11,9 @@ namespace Input {
 constexpr uint32_t RAW_INPUT_NO_LEGACY_KEYBOARD = 0x1;
 constexpr uint32_t RAW_INPUT_NO_LEGACY_MOUSE = 0x2;
 
+// Who gets the messages the game takes off its queue (the overlay). Returns true if the game must not see the message.
+using MessageHandler = bool (*)(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
+
 // Declares the hooks that keep the game from seeing input while the overlay is open: the message loop, the cursor, key states, raw input, Windows hooks and DirectInput (installed once the game loads its dll).
 void Install();
 
@@ -25,8 +28,6 @@ bool IsOverlayOpen();
 // The overlay is open and the call is the game's: Luma's own calls (inside a scope, e.g. ImGui's backend) are never blocked
 bool IsBlocking();
 
-// Who gets the messages the game takes off its queue (the overlay). Returns true if the game must not see the message.
-using MessageHandler = bool (*)(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
 void SetMessageHandler(MessageHandler handler);
 bool HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
 

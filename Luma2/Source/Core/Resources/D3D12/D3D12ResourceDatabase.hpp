@@ -25,6 +25,23 @@ void ClearFrameTags(ID3D12Device* device);
 namespace D3D12 {
 using TextureEntriesBySlot = std::array<uint32_t, Bindings::D3D12_TEXTURE_REGISTERS>;
 inline constexpr uint32_t NO_TABLE = UINT32_MAX;
+
+struct ResourceSnapshot
+{
+   EntryResource entry;
+   // External tags stay alive through recording. The game still owns their GPU lifetime.
+   Microsoft::WRL::ComPtr<ID3D12Resource> external;
+};
+
+struct Stats
+{
+   uint64_t ring_bytes = 0;
+   uint32_t chunks = 0;
+   uint32_t textures = 0;
+   uint32_t tables = 0;
+   uint32_t view_tables = 0;
+};
+
 // Any thread; returns NO_TABLE when no fixed tail slot remains
 uint32_t RegisterTable(const TextureEntriesBySlot& entries);
 
@@ -46,13 +63,6 @@ ID3D12DescriptorHeap* GetBoundHeap(ID3D12GraphicsCommandList* command_list);
 
 ID3D12Resource* ReferenceResource(ID3D12GraphicsCommandList* command_list, uint64_t name_hash);
 
-struct ResourceSnapshot
-{
-   EntryResource entry;
-   // External tags stay alive through recording. The game still owns their GPU lifetime.
-   Microsoft::WRL::ComPtr<ID3D12Resource> external;
-};
-
 // Resolve the batch under the database lock. The list retains managed textures and copies through execution.
 void ReferenceResources(ID3D12GraphicsCommandList* command_list, ID3D12Device* device, std::span<const uint64_t> names, std::span<ResourceSnapshot> resources);
 // Luma's own texture for the entry (FindTexture), kept alive for the list. Null without one.
@@ -70,15 +80,6 @@ void BindForBundle(ID3D12GraphicsCommandList* command_list);
 bool BindCopySource(ID3D12GraphicsCommandList* command_list, ID3D12Resource* source, const D3D12_SHADER_RESOURCE_VIEW_DESC* desc = nullptr);
 
 // ---- Stats ----
-
-struct Stats
-{
-   uint64_t ring_bytes = 0;
-   uint32_t chunks = 0;
-   uint32_t textures = 0;
-   uint32_t tables = 0;
-   uint32_t view_tables = 0;
-};
 
 Stats GetStats();
 } // namespace D3D12

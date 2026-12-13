@@ -205,7 +205,7 @@ struct Include final : ID3DInclude
    std::span<const std::filesystem::path> roots;
    std::vector<std::filesystem::path> dependencies;
 
-   explicit Include(std::span<const std::filesystem::path> roots_) : roots(roots_) {}
+   explicit Include(std::span<const std::filesystem::path> roots) : roots(roots) {}
 
    HRESULT STDMETHODCALLTYPE Open(D3D_INCLUDE_TYPE, LPCSTR name, LPCVOID, LPCVOID* data, UINT* size) override
    {
@@ -266,7 +266,7 @@ struct WritableDxcBlob final : IDxcBlob
 {
    Bytecode* bytes = nullptr;
 
-   explicit WritableDxcBlob(Bytecode& bytes_) : bytes(&bytes_) {}
+   explicit WritableDxcBlob(Bytecode& bytes) : bytes(&bytes) {}
 
    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override
    {
@@ -294,7 +294,7 @@ struct DxcInclude final : IDxcIncludeHandler
    std::span<const std::filesystem::path> roots;
    std::vector<std::filesystem::path> dependencies;
 
-   DxcInclude(IDxcUtils* utils_, std::span<const std::filesystem::path> roots_) : utils(utils_), roots(roots_) {}
+   DxcInclude(IDxcUtils* utils, std::span<const std::filesystem::path> roots) : utils(utils), roots(roots) {}
 
    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override
    {

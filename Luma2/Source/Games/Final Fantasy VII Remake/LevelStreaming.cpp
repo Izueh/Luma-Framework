@@ -263,7 +263,6 @@ struct PlanOutput
 
 // ---- Shared state ----
 
-
 uintptr_t g_base = 0;
 
 // Groups of an area whose package isn't on disk (SE's name -> path resolver + the pak index). A load request for one never
@@ -312,13 +311,13 @@ constexpr AreaHeadroomEntry AREA_HEADROOM[] = {
 // travel): the area's largest zone set. Areas missing from the table get the largest of any area.
 uint64_t HeadroomBytes(std::string_view area)
 {
-   static const uint64_t largest = [] {
+   static const uint64_t LARGEST = [] {
       uint64_t m = 0;
       for (const AreaHeadroomEntry& e : AREA_HEADROOM)
          m = std::max(m, e.disk_bytes);
       return m;
    }();
-   uint64_t disk = largest;
+   uint64_t disk = LARGEST;
    for (const AreaHeadroomEntry& e : AREA_HEADROOM)
    {
       if (e.area == area)
@@ -427,28 +426,27 @@ std::unordered_map<std::string, std::pair<FNameKey, uint64_t>> g_spec_cache; // 
 
 // ---- Helpers ----
 
-
 double NowMs()
 {
-   static const double inv_freq_ms = [] {
+   static const double INV_FREQ_MS = [] {
       LARGE_INTEGER freq;
       QueryPerformanceFrequency(&freq);
       return freq.QuadPart > 0 ? (1000.0 / double(freq.QuadPart)) : 0.0;
    }();
    LARGE_INTEGER now;
    QueryPerformanceCounter(&now);
-   return double(now.QuadPart) * inv_freq_ms;
+   return double(now.QuadPart) * INV_FREQ_MS;
 }
 
 #if DEVELOPMENT
 double TicksToMs(int64_t dt)
 {
-   static const double inv_freq_ms = [] {
+   static const double INV_FREQ_MS = [] {
       LARGE_INTEGER freq;
       QueryPerformanceFrequency(&freq);
       return freq.QuadPart > 0 ? (1000.0 / double(freq.QuadPart)) : 0.0;
    }();
-   return double(dt) * inv_freq_ms;
+   return double(dt) * INV_FREQ_MS;
 }
 
 uint64_t PrivateRamMB()
@@ -2268,7 +2266,6 @@ void Tick()
 }
 
 // ---- Hooks ----
-
 
 uint32_t __fastcall Hook_StreamLevelSet(uint8_t slot, int32_t priority, const void* tarray_fnames, const void* a4)
 {

@@ -25,7 +25,7 @@ std::atomic<uint32_t> in_place = 0;
 std::atomic<int64_t> in_place_saved_bytes = 0;
 std::atomic<uint32_t> in_place_resized = 0;
 
-constexpr std::array SETTINGS = {
+const std::array SETTINGS = {
    Settings::Setting{
       .key = Resources::Keys::UPGRADES.key,
       .label = "Texture Upgrades",

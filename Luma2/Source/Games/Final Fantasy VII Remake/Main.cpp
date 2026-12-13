@@ -617,7 +617,7 @@ Game::DrawResult OnDrawReflectionEnv(const Game::D3D11::Call& call)
    uint64_t generation = 0;
    Resources::Database::CustomData custom;
    ID3D11RenderTargetView* guide = nullptr;
-   constexpr UINT bind = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+   constexpr UINT BIND = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
    if (IsTemporalSsrEnabled() && state.viewport_count > 0 && prev_vp.TopLeftX == 0.f && prev_vp.TopLeftY == 0.f &&
       ssr_desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT && render_size.x <= 0xffffu && render_size.y <= 0xffffu &&
       Resources::Database::HasShader(call.device, SSR_FUSED_SHADERS[index]))
@@ -635,8 +635,8 @@ Game::DrawResult OnDrawReflectionEnv(const Game::D3D11::Call& call)
             const bool fits = desc.Format == DXGI_FORMAT_R16G16_UNORM && desc.Width >= render_size.x && desc.Height >= render_size.y &&
                desc.SampleDesc.Count == 1 && desc.ArraySize == 1;
             const std::optional<Resources::Database::D3D11::Texture> surface =
-               fits ? Resources::Database::GetTexture(call.device, SSR_HISTORY_SURFACE[index], render_size.x, render_size.y, ssr_desc.Format, bind) : std::nullopt;
-            if (surface && Resources::Database::GetTexture(call.device, SSR_HISTORY_COLOR[index], render_size.x, render_size.y, ssr_desc.Format, bind))
+               fits ? Resources::Database::GetTexture(call.device, SSR_HISTORY_SURFACE[index], render_size.x, render_size.y, ssr_desc.Format, BIND) : std::nullopt;
+            if (surface && Resources::Database::GetTexture(call.device, SSR_HISTORY_COLOR[index], render_size.x, render_size.y, ssr_desc.Format, BIND))
             {
                guide = surface->rtv;
                if (guide)
@@ -655,7 +655,7 @@ Game::DrawResult OnDrawReflectionEnv(const Game::D3D11::Call& call)
    }
    if (!Resources::Database::HasShader(call.device, shader))
       return Game::DrawResult::None;
-   const std::optional<Resources::Database::D3D11::Texture> filtered = Resources::Database::GetTexture(call.device, color, output_size.x, output_size.y, ssr_desc.Format, bind);
+   const std::optional<Resources::Database::D3D11::Texture> filtered = Resources::Database::GetTexture(call.device, color, output_size.x, output_size.y, ssr_desc.Format, BIND);
    ID3D11Texture2D* const filtered_tex = filtered ? filtered->resource : nullptr;
    ID3D11RenderTargetView* const filtered_rtv = filtered ? filtered->rtv : nullptr;
    if (!filtered_rtv)

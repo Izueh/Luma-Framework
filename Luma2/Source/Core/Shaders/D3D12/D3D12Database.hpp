@@ -107,16 +107,6 @@ struct SubobjectLayout
    size_t size = 0;
 };
 
-// ---- Pipeline description, deep copy and graphics state ----
-
-std::optional<SubobjectLayout> GetSubobjectLayout(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type);
-PipelineDesc DescribePipeline(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc);
-PipelineDesc DescribePipeline(const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc);
-PipelineDesc DescribePipeline(const D3D12_PIPELINE_STATE_STREAM_DESC& desc);
-// Any thread: a deep copy of a native desc of `kind` (D3D12_GRAPHICS_PIPELINE_STATE_DESC, D3D12_COMPUTE_PIPELINE_STATE_DESC or
-// D3D12_PIPELINE_STATE_STREAM_DESC). Null for a stream with a subobject this build doesn't know.
-std::shared_ptr<const DescCopy> CopyDesc(PipelineKind kind, const void* desc);
-
 // A graphics pipeline's fixed-function state, which D3D12 bakes into the pipeline. A stream without a subobject has its default.
 struct GraphicsState
 {
@@ -129,6 +119,27 @@ struct GraphicsState
    D3D12_PRIMITIVE_TOPOLOGY_TYPE topology = D3D12_PRIMITIVE_TOPOLOGY_TYPE_UNDEFINED;
    UINT sample_count = 1;
 };
+
+struct Stats
+{
+   uint32_t pipelines = 0; // The game's, alive
+   uint32_t mesh_pipelines = 0; // Alive pipelines with AS or MS stages
+   uint32_t state_objects = 0; // Alive ID3D12StateObject instances
+   uint32_t extended_signatures = 0; // Created so far
+   uint32_t unextended_signatures = 0; // Created as the game's: local, over the size limit, a conflict, refused, or Luma's shaders not needed
+   uint32_t largest_extended_dwords = 0;
+   std::vector<uint32_t> unextended_dwords; // First 64
+};
+
+// ---- Pipeline description, deep copy and graphics state ----
+
+std::optional<SubobjectLayout> GetSubobjectLayout(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type);
+PipelineDesc DescribePipeline(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc);
+PipelineDesc DescribePipeline(const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc);
+PipelineDesc DescribePipeline(const D3D12_PIPELINE_STATE_STREAM_DESC& desc);
+// Any thread: a deep copy of a native desc of `kind` (D3D12_GRAPHICS_PIPELINE_STATE_DESC, D3D12_COMPUTE_PIPELINE_STATE_DESC or
+// D3D12_PIPELINE_STATE_STREAM_DESC). Null for a stream with a subobject this build doesn't know.
+std::shared_ptr<const DescCopy> CopyDesc(PipelineKind kind, const void* desc);
 
 // None for a compute pipeline.
 std::optional<GraphicsState> GetGraphicsState(const DescCopy& desc);
@@ -146,18 +157,6 @@ const Pipeline* FindPipeline(ID3D12PipelineState* pipeline);
 void TrackStateObject(ID3D12Device* device, const D3D12_STATE_OBJECT_DESC* desc, ID3D12StateObject* state_object);
 
 // ---- Stats ----
-
-
-struct Stats
-{
-   uint32_t pipelines = 0; // The game's, alive
-   uint32_t mesh_pipelines = 0; // Alive pipelines with AS or MS stages
-   uint32_t state_objects = 0; // Alive ID3D12StateObject instances
-   uint32_t extended_signatures = 0; // Created so far
-   uint32_t unextended_signatures = 0; // Created as the game's: local, over the size limit, a conflict, refused, or Luma's shaders not needed
-   uint32_t largest_extended_dwords = 0;
-   std::vector<uint32_t> unextended_dwords; // First 64
-};
 
 // Any thread.
 Stats GetStats();

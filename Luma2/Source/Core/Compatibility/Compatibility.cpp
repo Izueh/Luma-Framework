@@ -20,7 +20,7 @@ namespace Compatibility {
 namespace {
 constexpr std::array<std::string_view, 3> FORCE_HDR_LABELS = {"Default", "Force Off", "Force On"};
 
-constexpr std::array SETTINGS = {
+const std::array SETTINGS = {
    Settings::Setting{
       .key = Compatibility::Keys::COMPATIBILITY_MIRROR_RESOURCES.key,
       .label = "Mirror Native SR and FG Resources",

@@ -76,14 +76,14 @@ template <bool IsDispatch, typename BeginCaptureFn, typename TrackCallFn, typena
 bool HandleDrawOrDispatch(BeginCaptureFn&& begin_capture, TrackCallFn&& track_call, ReadAfterCallFn&& read_after_call, EndCaptureFn&& end_capture,
    RunDrawFn&& run_draw)
 {
-   constexpr Shaders::StageSet stages = IsDispatch ? Shaders::COMPUTE_STAGES : Shaders::GRAPHICS_STAGES;
+   constexpr Shaders::StageSet STAGES = IsDispatch ? Shaders::COMPUTE_STAGES : Shaders::GRAPHICS_STAGES;
    auto recording = Trace::Capture::IsCapturing() ? std::optional(begin_capture()) : std::nullopt;
-   const auto tracked_luma = Trace::Track::IsActive() ? track_call(stages) : std::nullopt;
+   const auto tracked_luma = Trace::Track::IsActive() ? track_call(STAGES) : std::nullopt;
    Game::DrawResult result = Game::DrawResult::None;
    bool skipped = false;
-   bool handled = run_draw(stages, result, skipped, recording ? &*recording : nullptr, tracked_luma);
+   bool handled = run_draw(STAGES, result, skipped, recording ? &*recording : nullptr, tracked_luma);
    if (Trace::Readback::IsArmed())
-      handled = read_after_call(stages, handled);
+      handled = read_after_call(STAGES, handled);
    if (recording)
       end_capture(std::move(*recording), GetOutcome(result, skipped));
    return handled;

@@ -16,8 +16,8 @@ namespace PackageSizes {
 namespace {
 // Verified FF7R Steam (ff7remake_.exe) RVAs
 constexpr uintptr_t RVA_PLATFORM_FILE_MANAGER = 0x59E0C68; // FPlatformFileManager singleton (0x141C2F0C0 returns it); +0 = TopmostPlatformFile
-constexpr uintptr_t RVA_FSTRING_COPY = 0x63F940;           // FString::FString(const FString&)
-constexpr uintptr_t RVA_FSTRING_DTOR = 0x62CE00;           // FString::~FString
+constexpr uintptr_t RVA_FSTRING_COPY = 0x63F940; // FString::FString(const FString&)
+constexpr uintptr_t RVA_FSTRING_DTOR = 0x62CE00; // FString::~FString
 // SE's level group name -> long package name ("/Game/GameContents/Level/Game/Field/<area>/..."), pure string rules.
 // FString(FString* out, FString in): `in` is passed by value, so the callee destroys it (0x1416DC2A0 hands it a copy).
 constexpr uintptr_t RVA_LEVEL_PACKAGE_NAME = 0x16CEF20;
@@ -26,6 +26,7 @@ constexpr uintptr_t RVA_LEVEL_PACKAGE_NAME = 0x16CEF20;
 // 4.18's 14; checked against FPakPlatformFile's vtable 0x144F3BEB8, whose overrides forward to the same slot of LowerLevel).
 constexpr size_t SLOT_GET_NAME = 12;
 constexpr size_t SLOT_FILE_SIZE = 15;
+
 struct FStringRaw
 {
    wchar_t* data;
@@ -35,9 +36,9 @@ struct FStringRaw
 
 using FileSizeFn = int64_t(__fastcall*)(void* self, const wchar_t* filename);
 using GetNameFn = const wchar_t*(__fastcall*)(void* self);
-using FStringCopyFn = FStringRaw*(__fastcall*)(FStringRaw* dst, const FStringRaw* src);
+using FStringCopyFn = FStringRaw*(__fastcall*)(FStringRaw * dst, const FStringRaw* src);
 using FStringDtorFn = void(__fastcall*)(FStringRaw* str);
-using LevelPackageNameFn = FStringRaw*(__fastcall*)(FStringRaw* out, FStringRaw* in);
+using LevelPackageNameFn = FStringRaw*(__fastcall*)(FStringRaw * out, FStringRaw* in);
 
 uintptr_t g_base = 0;
 

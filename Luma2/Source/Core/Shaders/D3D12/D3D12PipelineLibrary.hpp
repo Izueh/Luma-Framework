@@ -13,6 +13,14 @@ namespace Luma {
 namespace Shaders {
 namespace PipelineLibrary {
 namespace D3D12 {
+struct Stats
+{
+   uint32_t hits = 0;
+   uint32_t misses = 0;
+   uint32_t stored = 0;
+   uint32_t format_sets = 0;
+};
+
 // Any thread: the pipeline stored under `name`, created from `desc` (of `kind`), or null
 Microsoft::WRL::ComPtr<ID3D12PipelineState> Load(ID3D12Device* device, const std::wstring& name, Database::D3D12::PipelineKind kind, const void* desc);
 // Any thread
@@ -24,14 +32,6 @@ std::vector<Database::D3D12::TargetFormats> GetFormats(ID3D12Device* device, uin
 // Presenting thread: saves to Luma/Cache/Pipelines on a job a few seconds after the last store.
 void Save();
 void ReleaseDeviceObjects(ID3D12Device* device);
-
-struct Stats
-{
-   uint32_t hits = 0;
-   uint32_t misses = 0;
-   uint32_t stored = 0;
-   uint32_t format_sets = 0;
-};
 
 Stats GetStats();
 } // namespace D3D12

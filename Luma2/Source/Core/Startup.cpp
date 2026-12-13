@@ -60,7 +60,7 @@ namespace Startup {
 namespace {
 std::atomic<bool> initialized = false;
 
-constexpr std::array SETTINGS = {
+const std::array SETTINGS = {
    Settings::Setting{
       .key = Settings::Core::ENABLED.key,
       .label = "Enable Luma",
@@ -208,15 +208,15 @@ void Initialize()
    Resources::Database::RegisterRuntimeDefaults();
    {
       // A copy tag of Core's entries is made only while one of their readers runs
-      constexpr auto sr = [] { return Effects::SR::IsActive(); };
-      constexpr auto fg = [] { return Effects::FG::ShouldGenerate(); };
-      constexpr auto both = [] { return Effects::SR::IsActive() || Effects::FG::ShouldGenerate(); };
+      constexpr auto SR = [] { return Effects::SR::IsActive(); };
+      constexpr auto FG = [] { return Effects::FG::ShouldGenerate(); };
+      constexpr auto BOTH = [] { return Effects::SR::IsActive() || Effects::FG::ShouldGenerate(); };
       for (const uint64_t name_hash : {Resources::Database::Scene::DEPTH, Resources::Database::Scene::MOTION_VECTORS})
-         Resources::Database::SetReader(name_hash, both);
+         Resources::Database::SetReader(name_hash, BOTH);
       for (const uint64_t name_hash : {Resources::Database::Sr::COLOR, Resources::Database::Sr::OUTPUT, Resources::Database::Sr::EXPOSURE, Resources::Database::Sr::REACTIVE, Resources::Database::Sr::TRANSPARENCY})
-         Resources::Database::SetReader(name_hash, sr);
+         Resources::Database::SetReader(name_hash, SR);
       for (const uint64_t name_hash : {Resources::Database::Fg::HUDLESS, Resources::Database::Fg::UI})
-         Resources::Database::SetReader(name_hash, fg);
+         Resources::Database::SetReader(name_hash, FG);
    }
    Display::Composition::RegisterResources();
    // After Core's cbuffers, whose names a file can't take

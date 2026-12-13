@@ -14,6 +14,16 @@
 
 namespace Luma {
 namespace Shaders {
+struct BuildInfo
+{
+   uint64_t id = 0; // Of the last finished build, 0 before the first one
+   uint32_t compiled = 0;
+   uint32_t cached = 0;
+   uint32_t failed = 0;
+   // Each failed file's errors (and warnings in Development and Test builds)
+   std::string errors;
+};
+
 // Before the game's Init: registers Luma's defines and the dump setting, which the game's settings can change the defaults of
 void Register();
 // After the settings load, before the hooks install: scans the shader files (registering Luma's shaders in Resources::Database),
@@ -58,16 +68,6 @@ void Load();
 // Presenting thread, at the present boundary of `device`'s swapchain
 void CountFrame(Device device);
 uint64_t GetFrame();
-
-struct BuildInfo
-{
-   uint64_t id = 0; // Of the last finished build, 0 before the first one
-   uint32_t compiled = 0;
-   uint32_t cached = 0;
-   uint32_t failed = 0;
-   // Each failed file's errors (and warnings in Development and Test builds)
-   std::string errors;
-};
 
 // Any thread
 BuildInfo GetLastBuild(const Store& store);

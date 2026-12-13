@@ -9,6 +9,16 @@
 namespace Luma {
 namespace Hooks {
 namespace SwapchainProxy {
+// What ReShade's calls on the game's swapchain get. Its wrapper forwards the game's calls and its own reads from the same module, so a call from it is ReShade's own read only inside a window on the thread that creates, resizes or presents the swapchain:
+// the init window, from the proxy's creation, ResizeBuffers(1) or SetColorSpace1 returning to ReShade to its init_effect_runtime event (any other proxy method, Present and the next creation or resize close it; a read in it counts only when the code calling ReShade's is ReShade's too);
+// the present window, from its present event to Luma's Present (D3D12 reads the buffer index each frame).
+enum class ReShadeSwapchainView : uint8_t
+{
+   SameAsOverlay, // Not Mirror: ReShade's calls are an overlay's (the buffers it gets are the real ones anyway)
+   SameAsGame, // Mirror, the bridge off: all of them get the game's view, so its effects draw before the composition
+   RealInsideWindows, // Mirror, the bridge on: reads inside a window get the real buffers, index, description and color space
+};
+
 // `*swapchain` (the real one, just created) replaced by a proxy holding its reference
 void Wrap(IDXGISwapChain** swapchain, bool frame_generation = false);
 void Wrap(IDXGISwapChain1** swapchain, bool frame_generation = false);
@@ -37,16 +47,6 @@ HRESULT ResizeBuffers(IDXGISwapChain* swapchain, UINT count, UINT width, UINT he
 // The same for the color space and HDR metadata Luma sets: a tool that hooked the proxy (Steam) encodes its drawing for what it saw set
 HRESULT SetColorSpace1(IDXGISwapChain3* swapchain, DXGI_COLOR_SPACE_TYPE color_space);
 HRESULT SetHDRMetaData(IDXGISwapChain4* swapchain, DXGI_HDR_METADATA_TYPE type, UINT size, void* metadata);
-
-// What ReShade's calls on the game's swapchain get. Its wrapper forwards the game's calls and its own reads from the same module, so a call from it is ReShade's own read only inside a window on the thread that creates, resizes or presents the swapchain:
-// the init window, from the proxy's creation, ResizeBuffers(1) or SetColorSpace1 returning to ReShade to its init_effect_runtime event (any other proxy method, Present and the next creation or resize close it; a read in it counts only when the code calling ReShade's is ReShade's too);
-// the present window, from its present event to Luma's Present (D3D12 reads the buffer index each frame).
-enum class ReShadeSwapchainView : uint8_t
-{
-   SameAsOverlay, // Not Mirror: ReShade's calls are an overlay's (the buffers it gets are the real ones anyway)
-   SameAsGame, // Mirror, the bridge off: all of them get the game's view, so its effects draw before the composition
-   RealInsideWindows, // Mirror, the bridge on: reads inside a window get the real buffers, index, description and color space
-};
 
 // ReShade's module, once it's known (ReShade::Load), and whether its bridge is on
 void SetReShadeModule(const void* base, size_t size);

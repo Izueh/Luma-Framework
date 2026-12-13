@@ -14,6 +14,7 @@ struct Version
    uint32_t patch = 0;
 
    bool IsValid() const { return major >= 4; }
+
    bool operator==(const Version&) const = default;
    auto operator<=>(const Version&) const = default;
    std::string ToString() const;

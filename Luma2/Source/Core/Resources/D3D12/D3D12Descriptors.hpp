@@ -51,6 +51,14 @@ struct ResourceInfo
    const std::byte* mapped = nullptr;
 };
 
+struct Stats
+{
+   uint32_t heaps = 0;
+   uint64_t descriptors = 0; // Of the tracked heaps
+   uint32_t resources = 0;
+   uint32_t buffers = 0;
+};
+
 // The game created a resource (or Luma found a swapchain's buffer): known until it's destroyed
 void TrackResource(ID3D12Resource* resource);
 std::optional<ResourceInfo> FindResource(const ID3D12Resource* resource);
@@ -67,14 +75,6 @@ void Copy(D3D12_CPU_DESCRIPTOR_HANDLE destination, D3D12_CPU_DESCRIPTOR_HANDLE s
 std::optional<Descriptor> Read(D3D12_CPU_DESCRIPTOR_HANDLE handle);
 // The `index`-th descriptor from `table` (a root table's start) in its shader-visible heap
 std::optional<Descriptor> Read(D3D12_GPU_DESCRIPTOR_HANDLE table, uint32_t index);
-
-struct Stats
-{
-   uint32_t heaps = 0;
-   uint64_t descriptors = 0; // Of the tracked heaps
-   uint32_t resources = 0;
-   uint32_t buffers = 0;
-};
 
 Stats GetStats();
 } // namespace D3D12

@@ -402,14 +402,6 @@ struct GameDeviceData;
 namespace Luma {
 namespace Resources {
 namespace LumaCBuffers {
-// Core's part and the game's (GameSettings), which the settings registry's bindings write. Written on the presenting thread only (Init, the present and swapchain callbacks, the settings registry and the overlay).
-// Uploads don't read it: they copy what MarkSettingsDirty published, at the end of every present and when the game calls it after a change within a frame.
-// Its sizes and FrameIndex are written per upload, from the uploading context's device.
-extern CB::LumaGlobalSettings cb_luma_global_settings;
-// Presenting thread: publishes cb_luma_global_settings for the uploads, and every context uploads LumaSettings again at its next draw
-// with a Luma shader. Core does at the end of every present: call it to show a change made elsewhere (on_init_swapchain) sooner.
-void MarkSettingsDirty();
-
 // The game's part of LumaData is filled on any recording thread. Use the same resolution snapshot as Core.
 // The context may have no game-owned device data.
 using UpdateLumaInstanceData = void (*)(CB::LumaInstanceData& data, const Game::GameDeviceData* game_data, const Resolutions& resolutions);
@@ -425,6 +417,14 @@ struct Options
    // again, for games that bind theirs there once and expect them to stay. Hooks every *SetConstantBuffers.
    bool restore_after_draw = false;
 };
+
+// Core's part and the game's (GameSettings), which the settings registry's bindings write. Written on the presenting thread only (Init, the present and swapchain callbacks, the settings registry and the overlay).
+// Uploads don't read it: they copy what MarkSettingsDirty published, at the end of every present and when the game calls it after a change within a frame.
+// Its sizes and FrameIndex are written per upload, from the uploading context's device.
+extern CB::LumaGlobalSettings cb_luma_global_settings;
+// Presenting thread: publishes cb_luma_global_settings for the uploads, and every context uploads LumaSettings again at its next draw
+// with a Luma shader. Core does at the end of every present: call it to show a change made elsewhere (on_init_swapchain) sooner.
+void MarkSettingsDirty();
 } // namespace LumaCBuffers
 } // namespace Resources
 } // namespace Luma

@@ -20,7 +20,7 @@ namespace {
 // Verified FF7R Steam (ff7remake_.exe) RVAs.
 // The D3D12 upload allocator (lock at +1992) allocates a committed page under its lock when full; skipping end-of-frame
 // spare-page release when that lock is taken prevents RHI-thread stalls behind streaming allocations.
-constexpr uintptr_t RVA_END_FRAME_TRIM_WAIT = 0x1F62D6F;  // `lea rcx,[rdi+7C8h]; call EnterCriticalSection` after TryEnter failed
+constexpr uintptr_t RVA_END_FRAME_TRIM_WAIT = 0x1F62D6F; // `lea rcx,[rdi+7C8h]; call EnterCriticalSection` after TryEnter failed
 constexpr uintptr_t RVA_END_FRAME_AFTER_TRIM = 0x1F62E56; // first instruction after the trim's LeaveCriticalSection
 constexpr uint8_t TRIM_WAIT_BYTES[] = {0x48, 0x8D, 0x8F, 0xC8, 0x07, 0x00, 0x00, 0xFF, 0x15};
 constexpr uint8_t AFTER_TRIM_BYTES[] = {0x49, 0x8B, 0x5E, 0x08}; // mov rbx, [r14+8]
@@ -92,6 +92,7 @@ struct CachedOSPageAllocator
       void* ptr;
       uint64_t size;
    };
+
    FreeBlock blocks[64];
    uint32_t count;
    uint32_t total_bytes;
@@ -173,7 +174,7 @@ void Install()
    g_base = reinterpret_cast<uintptr_t>(exe);
 
    if (BytesMatch(g_base + RVA_END_FRAME_TRIM_WAIT, TRIM_WAIT_BYTES, sizeof(TRIM_WAIT_BYTES)) &&
-       BytesMatch(g_base + RVA_END_FRAME_AFTER_TRIM, AFTER_TRIM_BYTES, sizeof(AFTER_TRIM_BYTES)))
+      BytesMatch(g_base + RVA_END_FRAME_AFTER_TRIM, AFTER_TRIM_BYTES, sizeof(AFTER_TRIM_BYTES)))
    {
       if (auto res = safetyhook::MidHook::create(reinterpret_cast<void*>(g_base + RVA_END_FRAME_TRIM_WAIT), &MidHook_TrimWait))
          g_mid_trim_wait = std::move(*res);

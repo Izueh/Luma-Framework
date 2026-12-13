@@ -768,9 +768,9 @@ bool PreClearView(ID3D11DeviceContext* context, ID3D11View* view, const FLOAT co
 template <typename Call>
 bool RunCall(ID3D11DeviceContext* context, const Call& call)
 {
-   constexpr bool dispatch = std::is_same_v<Call, DispatchCall>;
+   constexpr bool DISPATCH = std::is_same_v<Call, DispatchCall>;
    Game::D3D11::Call original = {.context = context};
-   if constexpr (dispatch)
+   if constexpr (DISPATCH)
       original.dispatch = &call;
    else
       original.draw = &call;
@@ -781,11 +781,11 @@ bool RunCall(ID3D11DeviceContext* context, const Call& call)
    const auto run_draw = [&](Shaders::StageSet stages, Game::DrawResult& result, bool& skipped) {
 #endif
       if (Resources::Mirrors::IsNeeded())
-         Resources::Mirrors::PrepareDrawOrDispatch(context, dispatch);
+         Resources::Mirrors::PrepareDrawOrDispatch(context, DISPATCH);
       const Shaders::StageSet before = FulfilBeforeEvents(context, stages);
 #if DEVELOPMENT
       Trace::DebugDraw::D3D11DrawGuard debug_draw_guard =
-         Trace::DebugDraw::IsActive() ? Trace::DebugDraw::BeginCallD3D11(context, stages, dispatch) : Trace::DebugDraw::D3D11DrawGuard{};
+         Trace::DebugDraw::IsActive() ? Trace::DebugDraw::BeginCallD3D11(context, stages, DISPATCH) : Trace::DebugDraw::D3D11DrawGuard{};
 #endif
       const Game::DrawEvents::D3D11::Result events =
          Game::Registry::HasDrawCallbacks<Api::D3D11>() ? Game::DrawEvents::D3D11::Run(context, call) : Game::DrawEvents::D3D11::Result();
@@ -810,9 +810,9 @@ bool RunCall(ID3D11DeviceContext* context, const Call& call)
       return handled;
    };
 #if DEVELOPMENT
-   return HandleDrawOrDispatch<dispatch>(
+   return HandleDrawOrDispatch<DISPATCH>(
       [&] {
-         if constexpr (dispatch)
+         if constexpr (DISPATCH)
             return Trace::Capture::D3D11::BeginDispatch(context, call);
          else
             return Trace::Capture::D3D11::BeginDraw(context, call);
@@ -824,7 +824,7 @@ bool RunCall(ID3D11DeviceContext* context, const Call& call)
 #else
    Game::DrawResult result = Game::DrawResult::None;
    bool skipped = false;
-   return run_draw(dispatch ? Shaders::COMPUTE_STAGES : Shaders::GRAPHICS_STAGES, result, skipped);
+   return run_draw(DISPATCH ? Shaders::COMPUTE_STAGES : Shaders::GRAPHICS_STAGES, result, skipped);
 #endif
 }
 

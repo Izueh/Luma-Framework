@@ -14,12 +14,12 @@ namespace Luma {
 namespace {
 int64_t GetQpcFrequency()
 {
-   static const int64_t frequency = [] {
+   static const int64_t FREQUENCY = [] {
       LARGE_INTEGER value = {};
       QueryPerformanceFrequency(&value);
       return value.QuadPart > 0 ? value.QuadPart : 1;
    }();
-   return frequency;
+   return FREQUENCY;
 }
 
 int64_t GetQpcNow()

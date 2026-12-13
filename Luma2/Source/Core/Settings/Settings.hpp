@@ -282,15 +282,15 @@ struct Rule
    bool prerequisite = false;
 };
 
-// A rule whose id is registered already replaces it
-void Register(std::span<const Rule> rules);
-
 struct OptionStatus
 {
    std::optional<std::string> reason;
    std::optional<int32_t> fallback;
    std::string_view rule_id;
 };
+
+// A rule whose id is registered already replaces it
+void Register(std::span<const Rule> rules);
 
 OptionStatus EvaluateOption(std::string_view setting, int32_t option);
 

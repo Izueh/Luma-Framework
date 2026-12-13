@@ -46,13 +46,6 @@ struct Hook
    bool interchangeable = false;
 };
 
-// `original` receives the function that calls the original.
-template <typename Function, typename Detour>
-Hook ExportHook(const wchar_t* module, const char* name, Detour detour, Function& original)
-{
-   return Hook{ExportTarget{module, name}, reinterpret_cast<void*>(detour), reinterpret_cast<void**>(&original)};
-}
-
 struct Counts
 {
    uint32_t declared = 0;
@@ -60,24 +53,6 @@ struct Counts
    uint32_t failed = 0;
    uint32_t neutralised = 0; // Left in another hooker's chain at unhook, passing straight to the original
 };
-
-// Swapchain creation is always hooked (the device proxy needs it), `functions` adds the others
-void InstallDXGI(const DXGI::Functions& functions);
-void InstallD3D11(const D3D11::Functions& functions);
-HRESULT CreateInteropDevice(IUnknown* adapter, D3D_FEATURE_LEVEL level, REFIID riid, void** device);
-void InstallD3D12(const D3D12::Functions& functions);
-void InstallVulkan(const Vulkan::Functions& functions);
-uint32_t GetVulkanDeviceCount();
-void InstallD3D11Device(const D3D11::Functions& functions);
-void InstallD3D11Context(const D3D11::Functions& functions);
-
-// Blue Reflection and Borderlands 2 switch contexts to different method implementations, so creation-time hooks can miss them.
-// Recheck deferred contexts at creation and the immediate context each present; hook new method instances.
-void ObserveContext(ID3D11DeviceContext* context);
-constexpr size_t CONTEXT_VARIANT_COUNT = 4;
-void DeclareContextVariant(size_t index, const D3D11::Functions& functions);
-void InstallD3D12Device(const D3D12::Functions& functions);
-void InstallD3D12CommandList(const D3D12::Functions& functions);
 
 // Where Luma's Present is among other hookers': an overlay draws on the game's image when it runs before Luma, the final one after
 enum class PresentOrder : uint8_t
@@ -93,21 +68,6 @@ struct PresentChain
    PresentOrder order = PresentOrder::NotHooked;
    std::string overlay;
 };
-
-PresentChain GetPresentChain();
-
-// A swapchain the factory hooks can't report: D3D11CreateDeviceAndSwapChain creates it before its device is known.
-// `requested` is the desc the game asked for, before Luma's changes (null if it didn't pass one).
-void OnSwapchainCreated(IDXGISwapChain* swapchain, IUnknown* creator, const DXGI_SWAP_CHAIN_DESC* requested);
-
-// Copies the hooks, and attempts their install right away
-void Declare(std::span<const Hook> hooks);
-// Never loads a dll: safe under the loader lock
-void InstallPending();
-void OnModuleLoaded(std::wstring_view name);
-
-// Where a jump at `code` leads, through the relays hookers put before their detour (E9, EB, FF 25, mov rax/jmp rax). Null if it isn't one.
-const void* FollowJump(const void* code);
 
 enum class Chain : uint8_t
 {
@@ -131,13 +91,6 @@ struct Verification
    uint32_t detoured_before = 0;
 };
 
-// Logs each hook whose chain changed since the last. Any thread.
-Verification Verify();
-Verification GetLastVerification();
-// At the first present, then once a minute in Development. The presenting thread.
-void VerifyOnPresent();
-std::optional<ChainState> GetChainState(const void* detour);
-
 struct UninstallReport
 {
    uint32_t removed = 0; // The original bytes back, the trampoline freed
@@ -148,6 +101,53 @@ struct UninstallReport
 
    bool NeedsModule() const { return kept != 0 || code_in_use; }
 };
+
+// `original` receives the function that calls the original.
+template <typename Function, typename Detour>
+Hook ExportHook(const wchar_t* module, const char* name, Detour detour, Function& original)
+{
+   return Hook{ExportTarget{module, name}, reinterpret_cast<void*>(detour), reinterpret_cast<void**>(&original)};
+}
+
+// Swapchain creation is always hooked (the device proxy needs it), `functions` adds the others
+void InstallDXGI(const DXGI::Functions& functions);
+void InstallD3D11(const D3D11::Functions& functions);
+HRESULT CreateInteropDevice(IUnknown* adapter, D3D_FEATURE_LEVEL level, REFIID riid, void** device);
+void InstallD3D12(const D3D12::Functions& functions);
+void InstallVulkan(const Vulkan::Functions& functions);
+uint32_t GetVulkanDeviceCount();
+void InstallD3D11Device(const D3D11::Functions& functions);
+void InstallD3D11Context(const D3D11::Functions& functions);
+
+// Blue Reflection and Borderlands 2 switch contexts to different method implementations, so creation-time hooks can miss them.
+// Recheck deferred contexts at creation and the immediate context each present; hook new method instances.
+void ObserveContext(ID3D11DeviceContext* context);
+constexpr size_t CONTEXT_VARIANT_COUNT = 4;
+void DeclareContextVariant(size_t index, const D3D11::Functions& functions);
+void InstallD3D12Device(const D3D12::Functions& functions);
+void InstallD3D12CommandList(const D3D12::Functions& functions);
+
+PresentChain GetPresentChain();
+
+// A swapchain the factory hooks can't report: D3D11CreateDeviceAndSwapChain creates it before its device is known.
+// `requested` is the desc the game asked for, before Luma's changes (null if it didn't pass one).
+void OnSwapchainCreated(IDXGISwapChain* swapchain, IUnknown* creator, const DXGI_SWAP_CHAIN_DESC* requested);
+
+// Copies the hooks, and attempts their install right away
+void Declare(std::span<const Hook> hooks);
+// Never loads a dll: safe under the loader lock
+void InstallPending();
+void OnModuleLoaded(std::wstring_view name);
+
+// Where a jump at `code` leads, through the relays hookers put before their detour (E9, EB, FF 25, mov rax/jmp rax). Null if it isn't one.
+const void* FollowJump(const void* code);
+
+// Logs each hook whose chain changed since the last. Any thread.
+Verification Verify();
+Verification GetLastVerification();
+// At the first present, then once a minute in Development. The presenting thread.
+void VerifyOnPresent();
+std::optional<ChainState> GetChainState(const void* detour);
 
 // When Luma is unloaded (never at process exit), after Scope::SetBypass(true). `can_wait` is false under the loader lock. Neutralised
 // and kept hooks and their trampolines stay until the process exits.

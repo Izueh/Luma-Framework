@@ -93,11 +93,11 @@ bool Wait(Renderer& renderer, uint64_t value)
 PFN_D3D12_SERIALIZE_ROOT_SIGNATURE GetSerialize()
 {
    // Loaded: the game presents with it
-   static const auto serialize = [] {
+   static const auto SERIALIZE = [] {
       const HMODULE d3d12 = GetModuleHandleW(L"d3d12.dll");
       return d3d12 ? reinterpret_cast<PFN_D3D12_SERIALIZE_ROOT_SIGNATURE>(GetProcAddress(d3d12, "D3D12SerializeRootSignature")) : nullptr;
    }();
-   return serialize;
+   return SERIALIZE;
 }
 
 // The views in space 0 (the shader's own registers), its cbuffers at the registers they request, in Luma's space as compiled

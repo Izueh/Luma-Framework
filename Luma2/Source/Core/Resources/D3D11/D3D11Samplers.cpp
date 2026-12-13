@@ -36,7 +36,6 @@ struct Registry
    uint32_t refreshed_generation = NO_GENERATION;
 };
 
-
 Registry* GetRegistry(ID3D11Device* device)
 {
    return Hooks::Lifetime::GetOrCreateState<Registry>(device, [] { return new Registry(); });
@@ -55,8 +54,8 @@ struct SamplerState
    std::mutex mutex;
    std::vector<std::pair<float, ComPtr<ID3D11SamplerState>>> mirrors;
 
-   SamplerState(ID3D11SamplerState* sampler_, ID3D11Device* device_, Registry* registry_, const D3D11_SAMPLER_DESC& desc_)
-       : sampler(sampler_), device(device_), registry(registry_), desc(desc_)
+   SamplerState(ID3D11SamplerState* sampler, ID3D11Device* device, Registry* registry, const D3D11_SAMPLER_DESC& desc)
+       : sampler(sampler), device(device), registry(registry), desc(desc)
    {
       std::scoped_lock lock(registry->mutex);
       registry->samplers.push_back(this);

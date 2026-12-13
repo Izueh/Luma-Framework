@@ -19,12 +19,15 @@ struct StageName
 };
 
 inline constexpr std::array<StageName, 8> STAGE_NAMES = {{
-   {"VS", "Vertex", "vertex"}, {"HS", "Hull", "hull"}, {"DS", "Domain", "domain"}, {"GS", "Geometry", "geometry"},
-   {"PS", "Pixel", "pixel"}, {"CS", "Compute", "compute"}, {"AS", "Amplification", "amplification"}, {"MS", "Mesh", "mesh"},
+   {"VS", "Vertex", "vertex"},
+   {"HS", "Hull", "hull"},
+   {"DS", "Domain", "domain"},
+   {"GS", "Geometry", "geometry"},
+   {"PS", "Pixel", "pixel"},
+   {"CS", "Compute", "compute"},
+   {"AS", "Amplification", "amplification"},
+   {"MS", "Mesh", "mesh"},
 }};
-
-// Notifications' toasts in the screen corner, also while the overlay is closed
-void DrawToasts();
 
 enum class Chip : uint8_t
 {
@@ -45,6 +48,9 @@ struct StatusItem
    std::optional<float> progress;
    Chip chip = Chip::None;
 };
+
+// Notifications' toasts in the screen corner, also while the overlay is closed
+void DrawToasts();
 
 void StatusBar(std::span<const StatusItem> items);
 } // namespace Widgets

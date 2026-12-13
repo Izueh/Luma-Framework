@@ -62,6 +62,9 @@ struct FsrProvider
    FfxFg::State state;
 };
 
+// Only the selected provider is constructed and loaded. A provider switch unloads the old session first.
+using Backend = std::variant<NoProvider, XeSSProvider, DlssProvider, FsrProvider>;
+
 // ---- Provider operations ----
 std::optional<Capabilities> Load(NoProvider& provider, ID3D12Device* device);
 SwapchainResult CreateSwapchain(NoProvider& provider, const SwapchainRequest& request);
@@ -109,9 +112,6 @@ concept FgProvider = requires(Provider& provider, const Provider& constant, ID3D
 };
 
 static_assert(FgProvider<NoProvider> && FgProvider<DlssProvider> && FgProvider<XeSSProvider> && FgProvider<FsrProvider>);
-
-// Only the selected provider is constructed and loaded. A provider switch unloads the old session first.
-using Backend = std::variant<NoProvider, XeSSProvider, DlssProvider, FsrProvider>;
 } // namespace Providers
 } // namespace D3D12
 } // namespace FG

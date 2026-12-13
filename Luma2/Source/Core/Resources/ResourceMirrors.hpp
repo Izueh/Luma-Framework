@@ -19,14 +19,6 @@
 namespace Luma {
 namespace Resources {
 namespace Mirrors {
-void Register();
-bool IsSupported();
-bool IsNeeded();
-bool IsSwapping();
-bool HasAnyMirrors();
-Hooks::D3D11::Functions GetD3D11Functions();
-Hooks::D3D12::Functions GetD3D12Functions();
-
 struct Stats
 {
    uint32_t mirrors = 0;
@@ -48,16 +40,6 @@ struct MirrorSummary
    bool pending = false;
 };
 
-Stats GetStats();
-void CountMirror(int32_t count, int64_t bytes);
-void CountInPlace(int32_t count, int64_t saved_bytes, bool resized);
-bool HasAnyInPlace();
-bool HasAnyResizedInPlace();
-void CountView(int32_t count);
-void LogCreationFailure(std::string_view what, HRESULT result);
-uint64_t EstimateBytes(const Upgrade::TextureInfo& info);
-DXGI_FORMAT GetResolveFormat(DXGI_FORMAT game_format, DXGI_FORMAT original_format, DXGI_FORMAT mirror_format);
-
 #if DEVELOPMENT
 struct Info
 {
@@ -69,7 +51,50 @@ struct Info
    bool is_scaled = false;
    uint64_t frame = 0;
 };
+#endif
 
+template <typename Resource>
+struct OriginalState
+{
+   Resource* original = nullptr;
+};
+
+enum class CopyAction : uint8_t
+{
+   Original,
+   DirectMirrorCopy,
+   NeedsConvertingCopy,
+};
+
+template <typename Resource>
+struct CopyPlan
+{
+   CopyAction action = CopyAction::Original;
+   Resource* destination = nullptr;
+   Resource* source = nullptr;
+   bool destination_mirrored = false;
+   bool source_mirrored = false;
+};
+
+void Register();
+bool IsSupported();
+bool IsNeeded();
+bool IsSwapping();
+bool HasAnyMirrors();
+Hooks::D3D11::Functions GetD3D11Functions();
+Hooks::D3D12::Functions GetD3D12Functions();
+
+Stats GetStats();
+void CountMirror(int32_t count, int64_t bytes);
+void CountInPlace(int32_t count, int64_t saved_bytes, bool resized);
+bool HasAnyInPlace();
+bool HasAnyResizedInPlace();
+void CountView(int32_t count);
+void LogCreationFailure(std::string_view what, HRESULT result);
+uint64_t EstimateBytes(const Upgrade::TextureInfo& info);
+DXGI_FORMAT GetResolveFormat(DXGI_FORMAT game_format, DXGI_FORMAT original_format, DXGI_FORMAT mirror_format);
+
+#if DEVELOPMENT
 void AddInfo(const void* original, Info info);
 void RemoveInfo(const void* original);
 std::vector<Info> GetInfos();
@@ -145,12 +170,6 @@ const Upgrade::TextureInfo* FindSpoofedDesc(Resource* resource)
    return state ? &state->original_info : nullptr;
 }
 
-template <typename Resource>
-struct OriginalState
-{
-   Resource* original = nullptr;
-};
-
 template <typename Resource, typename OwnedResource>
 void AttachMirror(Resource* original, OwnedResource mirror, const Upgrade::TextureInfo& original_info, const Upgrade::TextureInfo& mirror_info,
    Chains::Origin origin = {}, uint64_t generation = 0)
@@ -193,23 +212,6 @@ Resource* FindOriginal(Resource* mirror)
    const auto* state = Hooks::Lifetime::GetState<OriginalState<Resource>>(mirror);
    return state ? state->original : nullptr;
 }
-
-enum class CopyAction : uint8_t
-{
-   Original,
-   DirectMirrorCopy,
-   NeedsConvertingCopy,
-};
-
-template <typename Resource>
-struct CopyPlan
-{
-   CopyAction action = CopyAction::Original;
-   Resource* destination = nullptr;
-   Resource* source = nullptr;
-   bool destination_mirrored = false;
-   bool source_mirrored = false;
-};
 
 template <typename Resource, typename GetFormatFn>
 CopyPlan<Resource> PlanCopy(Resource* destination, Resource* source, Resource* (*get_mirror)(Resource*), GetFormatFn&& get_format)

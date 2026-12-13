@@ -47,6 +47,13 @@ struct InterfaceVersion
    uint32_t method_count;
 };
 
+enum class Method : uint8_t
+{
+   Same,
+   Variant, // Another implementation in the API's own dlls (another runtime, the debug layer): hooks on the recorded one don't see it
+   ThirdParty, // Patched into the vtable from another dll (an overlay), which calls the recorded one
+};
+
 // `method_count` is the interface's LumaMethodCount_ (it needs to be in LUMA_VTABLE_INTERFACES, VtableSlots.h)
 template <typename T>
 InterfaceVersion GetVersion(std::string_view name, uint32_t method_count)
@@ -58,13 +65,6 @@ InterfaceVersion GetVersion(std::string_view name, uint32_t method_count)
 bool Set(Interface interface_type, IUnknown* object, std::span<const InterfaceVersion> versions);
 
 bool Matches(Interface interface_type, IUnknown* object);
-
-enum class Method : uint8_t
-{
-   Same,
-   Variant, // Another implementation in the API's own dlls (another runtime, the debug layer): hooks on the recorded one don't see it
-   ThirdParty, // Patched into the vtable from another dll (an overlay), which calls the recorded one
-};
 
 // Takes the loader lock
 Method ClassifyMethod(const void* recorded, const void* observed);

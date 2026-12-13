@@ -27,7 +27,7 @@ namespace UI {
 namespace Input {
 
 namespace {
-constexpr std::array SETTINGS = {
+const std::array SETTINGS = {
    Settings::Setting{
       .key = UI::Keys::OVERLAY_KEY.key,
       .label = "Overlay Shortcut",

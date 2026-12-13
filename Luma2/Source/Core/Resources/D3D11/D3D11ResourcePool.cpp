@@ -41,14 +41,14 @@ constexpr size_t SHARD_COUNT = 16;
 
 double QpcNowMs()
 {
-   static const double inv_freq_ms = []() {
+   static const double INV_FREQ_MS = []() {
       LARGE_INTEGER freq = {};
       QueryPerformanceFrequency(&freq);
       return freq.QuadPart > 0 ? 1000.0 / double(freq.QuadPart) : 0.0;
    }();
    LARGE_INTEGER now = {};
    QueryPerformanceCounter(&now);
-   return double(now.QuadPart) * inv_freq_ms;
+   return double(now.QuadPart) * INV_FREQ_MS;
 }
 
 enum class ResourceCategory : uint8_t

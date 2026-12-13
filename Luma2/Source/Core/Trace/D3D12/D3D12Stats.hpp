@@ -12,6 +12,13 @@ namespace Luma {
 namespace Trace {
 namespace Stats {
 namespace D3D12 {
+enum class Bind : uint8_t
+{
+   RootSignature = 1,
+   PipelineState = 2,
+   RenderTargets = 3,
+};
+
 // Every function it counts
 Hooks::D3D12::Functions GetD3D12Functions();
 
@@ -23,13 +30,6 @@ void RecordLibraryLoad(HRESULT result);
 void RecordHeap(const D3D12_DESCRIPTOR_HEAP_DESC& desc, ID3D12DescriptorHeap* heap);
 void RecordViewWrite(D3D12_CPU_DESCRIPTOR_HANDLE destination);
 void RecordCopy(D3D12_CPU_DESCRIPTOR_HANDLE destination, UINT count);
-
-enum class Bind : uint8_t
-{
-   RootSignature = 1,
-   PipelineState = 2,
-   RenderTargets = 3,
-};
 
 void RecordReset(ID3D12GraphicsCommandList* command_list);
 void RecordBind(ID3D12GraphicsCommandList* command_list, Bind bind);

@@ -291,15 +291,6 @@ struct Frame
    std::vector<Event> events;
 };
 
-// The shader a call is listed by: the pixel one, else the vertex one (a draw without a pixel shader, as a depth only pass), else the
-// compute one, else the first. Null for a present.
-const Shader* GetPrimaryShader(const Event& event);
-// The instance of the `stage` shader `hash` at `index` in the frame: how many calls of it came before (Track's and readbacks' instance)
-uint32_t GetInstance(const Frame& frame, size_t index, ShaderStage stage, uint32_t hash);
-// The instance of a game draw/dispatch pass at `index` using API-agnostic pipeline/shader identity and optional object/thread filtering
-uint32_t GetPassInstance(const Frame& frame, size_t index, ShaderStage stage, uint64_t pipeline_hash, uint32_t shader_hash, uintptr_t native_object,
-   bool match_native_object, uint32_t thread_id = 0);
-
 // What the trace list shows, in the overlay and through MCP's trace_list. A call is one event with all its stages: the shader
 // conditions match any of them.
 struct Filter
@@ -333,6 +324,21 @@ enum class ResourceUsage : uint8_t
    ReadWrite,
 };
 
+struct Added
+{
+   uint64_t capture = 0;
+   size_t index = 0; // In the frame
+};
+
+// The shader a call is listed by: the pixel one, else the vertex one (a draw without a pixel shader, as a depth only pass), else the
+// compute one, else the first. Null for a present.
+const Shader* GetPrimaryShader(const Event& event);
+// The instance of the `stage` shader `hash` at `index` in the frame: how many calls of it came before (Track's and readbacks' instance)
+uint32_t GetInstance(const Frame& frame, size_t index, ShaderStage stage, uint32_t hash);
+// The instance of a game draw/dispatch pass at `index` using API-agnostic pipeline/shader identity and optional object/thread filtering
+uint32_t GetPassInstance(const Frame& frame, size_t index, ShaderStage stage, uint64_t pipeline_hash, uint32_t shader_hash, uintptr_t native_object,
+   bool match_native_object, uint32_t thread_id = 0);
+
 bool Matches(const Event& event, const Filter& filter);
 bool HasUpgradedResource(const Event& event);
 bool IsScaledEvent(const Event& event);
@@ -356,12 +362,6 @@ void Request();
 void FinishFrame();
 // Presenting thread, after Present/overlay work so the requested frame starts cleanly.
 void StartRequestedFrame();
-
-struct Added
-{
-   uint64_t capture = 0;
-   size_t index = 0; // In the frame
-};
 
 // Any thread, while capturing
 Added Add(Event event);

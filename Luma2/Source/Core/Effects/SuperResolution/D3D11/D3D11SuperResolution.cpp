@@ -101,7 +101,7 @@ void D3D11::UpgradeFeatureLevels([[maybe_unused]] const D3D_FEATURE_LEVEL*& feat
    // Required by FSR 3 on DX11. Only adds 11.1 at the front, never removes the game's levels;
    // D3D11Hooks hides the raised level from the game via GetFeatureLevel.
    // A null list doesn't include 11.1.
-   static constexpr D3D_FEATURE_LEVEL default_levels_11_1[] = {
+   static constexpr D3D_FEATURE_LEVEL DEFAULT_LEVELS_11_1[] = {
       D3D_FEATURE_LEVEL_11_1,
       D3D_FEATURE_LEVEL_11_0,
       D3D_FEATURE_LEVEL_10_1,
@@ -112,8 +112,8 @@ void D3D11::UpgradeFeatureLevels([[maybe_unused]] const D3D_FEATURE_LEVEL*& feat
    };
    if (!feature_levels || feature_level_count == 0)
    {
-      feature_levels = default_levels_11_1;
-      feature_level_count = UINT(std::size(default_levels_11_1));
+      feature_levels = DEFAULT_LEVELS_11_1;
+      feature_level_count = UINT(std::size(DEFAULT_LEVELS_11_1));
       return;
    }
    if (feature_levels[0] == D3D_FEATURE_LEVEL_11_0)

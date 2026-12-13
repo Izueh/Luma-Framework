@@ -38,7 +38,7 @@ struct Variant
    // The sources with a compiled shader, highest priority first, 4 bits each and NO_SOURCE after the last: read at bind
    std::atomic<uint16_t> order = NO_SOURCE;
 
-   explicit Variant(const Database::Shader* shader_) : shader(shader_) {}
+   explicit Variant(const Database::Shader* shader) : shader(shader) {}
 };
 
 // In the device's private data, so its memory outlives every game object pointing into it. Its objects hold the device:

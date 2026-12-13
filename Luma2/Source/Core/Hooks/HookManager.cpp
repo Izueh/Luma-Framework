@@ -659,6 +659,7 @@ Verification Verify()
       Chain chain;
       const void* chained_to;
    };
+
    struct Observed
    {
       size_t index = 0;

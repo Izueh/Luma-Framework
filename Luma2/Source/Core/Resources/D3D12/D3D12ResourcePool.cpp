@@ -58,14 +58,14 @@ uint64_t NextPow2(uint64_t v)
 
 double QpcNowMs()
 {
-   static const double inv_freq_ms = []() {
+   static const double INV_FREQ_MS = []() {
       LARGE_INTEGER freq = {};
       QueryPerformanceFrequency(&freq);
       return freq.QuadPart > 0 ? 1000.0 / double(freq.QuadPart) : 0.0;
    }();
    LARGE_INTEGER now = {};
    QueryPerformanceCounter(&now);
-   return double(now.QuadPart) * inv_freq_ms;
+   return double(now.QuadPart) * INV_FREQ_MS;
 }
 
 enum class BufferCategory : uint8_t
@@ -470,8 +470,8 @@ BufferCategory ClassifyPoolResource(const D3D12_HEAP_PROPERTIES* heap, D3D12_HEA
    else if (desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && opts.pool_streaming_textures && !has_clear_value)
    {
       if (heap->Type == D3D12_HEAP_TYPE_DEFAULT && desc.SampleDesc.Count == 1 && desc.SampleDesc.Quality == 0 &&
-          desc.Layout == D3D12_TEXTURE_LAYOUT_UNKNOWN && desc.Width >= 16 && desc.Height >= 16 &&
-          IsStreamingTextureState(initial_state))
+         desc.Layout == D3D12_TEXTURE_LAYOUT_UNKNOWN && desc.Width >= 16 && desc.Height >= 16 &&
+         IsStreamingTextureState(initial_state))
          return BufferCategory::Texture2D;
    }
    return BufferCategory::None;
@@ -631,7 +631,8 @@ void DecrementDeferredQueued(DevicePool& pool)
 {
    uint32_t prev = pool.deferred_queued.load(std::memory_order_relaxed);
    while (prev > 0 && !pool.deferred_queued.compare_exchange_weak(prev, prev - 1, std::memory_order_relaxed))
-   {}
+   {
+   }
 }
 
 void ReaperThreadMain()
@@ -686,7 +687,7 @@ void ReaperThreadMain()
       else if (prewarm.pool && prewarm.device)
       {
          std::shared_ptr<TextureHeap> th = CreateTextureHeap(prewarm.device.Get(), prewarm.creation_node_mask, prewarm.visible_node_mask);
-         bool keep = false;
+         std::shared_ptr<TextureHeap> unused;
          if (th)
          {
             std::scoped_lock plock(prewarm.pool->mutex);
@@ -697,7 +698,10 @@ void ReaperThreadMain()
                prewarm.pool->pooled_bytes.fetch_add(th->total_bytes, std::memory_order_relaxed);
                prewarm.pool->pooled_buffers.fetch_add(1, std::memory_order_relaxed);
                prewarm.pool->texture_heaps.push_back(std::move(th));
-               keep = true;
+            }
+            else
+            {
+               unused = std::move(th);
             }
             prewarm.pool->prewarm_in_flight = false;
          }
@@ -706,10 +710,10 @@ void ReaperThreadMain()
             std::scoped_lock plock(prewarm.pool->mutex);
             prewarm.pool->prewarm_in_flight = false;
          }
-         if (!keep && th)
+         if (unused)
          {
             Hooks::Scope::Guard scope;
-            th->heap.Reset();
+            unused->heap.Reset();
          }
       }
 
@@ -1023,7 +1027,7 @@ bool TryAcquirePlacedTexture(ID3D12Device* device, const std::shared_ptr<DeviceP
       info = device->GetResourceAllocationInfo(alloc_mask, 1, &desc);
    }
    if (info.SizeInBytes == 0 || info.SizeInBytes == UINT64_MAX || info.SizeInBytes > MAX_PLACED_TEXTURE_BYTES ||
-       info.Alignment > D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)
+      info.Alignment > D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)
       return false;
 
    const uint64_t align = std::max<uint64_t>(info.Alignment, desc.Alignment == 0 ? D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT : 4096ull);
@@ -1078,7 +1082,7 @@ bool TryAcquirePlacedTexture(ID3D12Device* device, const std::shared_ptr<DeviceP
       }
 
       if (pool->texture_heap_free_bytes < PREWARM_FREE_THRESHOLD_BYTES && !pool->under_pressure && !pool->hard_pressure &&
-          !pool->prewarm_in_flight)
+         !pool->prewarm_in_flight)
       {
          pool->prewarm_in_flight = true;
          need_prewarm = true;
@@ -1285,7 +1289,7 @@ void RegisterCommitted(ID3D12Device* device, ID3D12Resource* resource, const D3D
       if (cat == BufferCategory::Texture2D)
       {
          const size_t subresources = size_t(std::max<uint16_t>(1, requested_desc.MipLevels)) *
-                                     size_t(std::max<uint16_t>(1, requested_desc.DepthOrArraySize));
+            size_t(std::max<uint16_t>(1, requested_desc.DepthOrArraySize));
          entry->expected_initial_state = initial_state;
          entry->subresource_states.assign(subresources, initial_state);
          entry->subresource_dirty.assign(subresources, false);
@@ -1434,7 +1438,8 @@ void OnUnmap(ID3D12Resource* resource, UINT subresource)
    {
       int32_t prev = entry->game_map_depth.load(std::memory_order_relaxed);
       while (prev > 0 && !entry->game_map_depth.compare_exchange_weak(prev, prev - 1, std::memory_order_relaxed))
-      {}
+      {
+      }
    }
 }
 
@@ -1454,7 +1459,7 @@ void SpoofDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC& desc)
 {
    const std::shared_ptr<TrackedEntry> entry = FindTracked(resource);
    if (entry && entry->poolable && entry->category != BufferCategory::Texture2D && entry->requested_width > 0 &&
-       entry->key.allocated_width != entry->requested_width)
+      entry->key.allocated_width != entry->requested_width)
       desc.Width = entry->requested_width;
 }
 
@@ -1462,7 +1467,7 @@ void SpoofDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC1& desc)
 {
    const std::shared_ptr<TrackedEntry> entry = FindTracked(resource);
    if (entry && entry->poolable && entry->category != BufferCategory::Texture2D && entry->requested_width > 0 &&
-       entry->key.allocated_width != entry->requested_width)
+      entry->key.allocated_width != entry->requested_width)
       desc.Width = entry->requested_width;
 }
 
@@ -1803,7 +1808,7 @@ void OnPresent(ID3D12Device* device)
          const std::shared_ptr<TextureHeap>& h = pool->texture_heaps[i];
          const bool expired = !active || (heap_idle_threshold > 0 && frame - h->last_used_frame >= heap_idle_threshold);
          const bool keep_spare = active && !pool->under_pressure && !expired &&
-                                 (pool->texture_heap_free_bytes - h->total_bytes) < PREWARM_FREE_THRESHOLD_BYTES;
+            (pool->texture_heap_free_bytes - h->total_bytes) < PREWARM_FREE_THRESHOLD_BYTES;
          if (h->used_bytes == 0 && expired && !keep_spare)
          {
             pool->texture_heap_free_bytes =
@@ -1886,7 +1891,8 @@ void OnPresent(ID3D12Device* device)
    const float elapsed_ms = float(QpcNowMs() - start_ms);
    float prev_worst = pool->worst_drain_ms.load(std::memory_order_relaxed);
    while (elapsed_ms > prev_worst && !pool->worst_drain_ms.compare_exchange_weak(prev_worst, elapsed_ms, std::memory_order_relaxed))
-   {}
+   {
+   }
 }
 
 void FlushDevice(ID3D12Device* device)

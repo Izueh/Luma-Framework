@@ -20,12 +20,6 @@ struct Provider
    State state;
 };
 
-template <typename ProviderT, typename Device>
-bool Init(ProviderT& provider, Device* device)
-{
-   return std::invoke(ProviderT::initialize, provider.state, device);
-}
-
 // Every provider remains resident. Visiting a different type changes neither its object nor its history.
 // Tuple order is initialization order, including D3D12's requirement that FSR 4 initializes before FSR 3.
 template <typename... Providers>
@@ -33,20 +27,27 @@ struct Set
 {
    static_assert(sizeof...(Providers) > 0);
    static_assert([] {
-      constexpr std::array types = {Providers::type...};
-      for (size_t i = 0; i < types.size(); i++)
+      constexpr std::array TYPES = {Providers::type...};
+      for (size_t i = 0; i < TYPES.size(); i++)
       {
-         if (types[i] == Type::None || types[i] == Type::Count)
+         if (TYPES[i] == Type::None || TYPES[i] == Type::Count)
             return false;
          for (size_t j = 0; j < i; j++)
-            if (types[i] == types[j])
+            if (TYPES[i] == TYPES[j])
                return false;
       }
       return true;
-   }(), "SR provider types must be unique and selectable");
+   }(),
+      "SR provider types must be unique and selectable");
 
    std::tuple<Providers...> providers;
 };
+
+template <typename ProviderT, typename Device>
+bool Init(ProviderT& provider, Device* device)
+{
+   return std::invoke(ProviderT::initialize, provider.state, device);
+}
 
 template <typename... Providers, typename Fn>
 void ForEach(Set<Providers...>& set, Fn&& fn)

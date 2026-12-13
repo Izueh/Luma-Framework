@@ -32,8 +32,6 @@ inline constexpr int32_t FILE_PRIORITY = 100;
 // A patch's: below a file's, so a replacement file wins over a patch
 inline constexpr int32_t PATCH_PRIORITY = 50;
 
-std::string_view GetName(Source source);
-
 struct Variant
 {
    uint32_t hash = 0;
@@ -56,16 +54,6 @@ enum class Choice : uint8_t
    Patch,
 };
 
-constexpr Choice GetChoice(Source source)
-{
-   return Choice(uint8_t(Choice::File) + uint8_t(source));
-}
-
-// "auto", "original", "file", "patch"
-std::string_view GetName(Choice choice);
-// "Auto", "Original", "File", "Patch", for the trace's picker
-std::string_view GetLabel(Choice choice);
-
 // A device's variants (Shaders::Store). Lock order: `publish_mutex` before `mutex`.
 struct State
 {
@@ -76,6 +64,18 @@ struct State
    std::unordered_map<uint32_t, std::vector<Variant>> by_hash;
    std::atomic<uint64_t> generation = 0;
 };
+
+std::string_view GetName(Source source);
+
+constexpr Choice GetChoice(Source source)
+{
+   return Choice(uint8_t(Choice::File) + uint8_t(source));
+}
+
+// "auto", "original", "file", "patch"
+std::string_view GetName(Choice choice);
+// "Auto", "Original", "File", "Patch", for the trace's picker
+std::string_view GetLabel(Choice choice);
 
 // The trace picker's options for a hash whose `compiled` variants are these sources, highest priority first: Auto, Original, then each
 std::vector<Choice> GetChoices(std::span<const Source> compiled);

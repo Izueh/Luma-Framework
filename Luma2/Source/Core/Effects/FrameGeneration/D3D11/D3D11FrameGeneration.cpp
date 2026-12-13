@@ -100,14 +100,14 @@ void BeginPresent(ID3D11Device* device, ID3D12CommandQueue* queue, IDXGISwapChai
    const auto constants = state->constants;
    lock.unlock();
    D3D12::BeginPresent(queue, swapchain, {
-      .command_list = command_list,
-      .constants = constants,
-      .depth = depth.Get(),
-      .motion_vectors = motion.Get(),
-      .hudless = hudless.Get(),
-      .ui = ui.Get(),
-      .hdr = hdr,
-   });
+                                            .command_list = command_list,
+                                            .constants = constants,
+                                            .depth = depth.Get(),
+                                            .motion_vectors = motion.Get(),
+                                            .hudless = hudless.Get(),
+                                            .ui = ui.Get(),
+                                            .hdr = hdr,
+                                         });
 }
 
 HRESULT EndPresent(ID3D11Device*, ID3D12CommandQueue* queue, IDXGISwapChain* swapchain)

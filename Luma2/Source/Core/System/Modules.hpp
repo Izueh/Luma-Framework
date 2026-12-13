@@ -9,6 +9,12 @@
 namespace Luma {
 namespace System {
 namespace Modules {
+struct ExportLookup
+{
+   void* address = nullptr;
+   bool waits_for_dll = false;
+};
+
 void SetSelf(HMODULE module);
 std::filesystem::path GetPath(HMODULE module);
 std::filesystem::path GetSelfDirectory();
@@ -18,12 +24,6 @@ HMODULE GetSelf();
 std::filesystem::path GetSystemPath(std::wstring_view name);
 // If it's loaded. Never a dll of the same name elsewhere, like Luma's own proxy.
 HMODULE FindSystemModule(std::wstring_view name);
-
-struct ExportLookup
-{
-   void* address = nullptr;
-   bool waits_for_dll = false;
-};
 
 // Reads the export table to avoid GetProcAddress hooks looping through Luma's proxy (RenderDoc).
 // Loader-lock safe; name may be a MAKEINTRESOURCEA ordinal. Unloaded forwarders return null with waits_for_dll; no DLL is loaded.

@@ -27,6 +27,22 @@ enum class Concurrency : uint8_t
    Burst, // Temporarily raises the pool cap to max(WorkerThreads, hardware_concurrency) at normal priority (for synchronous startup)
 };
 
+struct Status
+{
+   std::string name; // Of the oldest running job, empty when idle
+   uint32_t done = 0;
+   uint32_t total = 0;
+   uint32_t running = 0;
+   uint32_t queued = 0;
+   uint32_t threads = 0;
+};
+
+struct Report
+{
+   uint64_t id = 0; // Counts the reports
+   Outcome outcome;
+};
+
 // `work` runs on a worker, `done` on the presenting thread at the first present after the work finished. Any thread. A job that
 // calls the graphics API opens a Hooks::Scope::Guard in `work`.
 void Queue(std::string name, std::function<void()> work, std::function<Outcome()> done, Priority priority = Priority::Normal);
@@ -40,24 +56,8 @@ void RunFinished();
 // Presenting thread: at most this many jobs run at once (at least 1)
 void SetThreadCount(uint32_t count);
 
-struct Status
-{
-   std::string name; // Of the oldest running job, empty when idle
-   uint32_t done = 0;
-   uint32_t total = 0;
-   uint32_t running = 0;
-   uint32_t queued = 0;
-   uint32_t threads = 0;
-};
-
 // Any thread
 Status GetStatus();
-
-struct Report
-{
-   uint64_t id = 0; // Counts the reports
-   Outcome outcome;
-};
 
 // Any thread: the last outcome with a message
 Report GetLastReport();

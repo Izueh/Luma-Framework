@@ -45,7 +45,7 @@ constexpr std::array RULES = {
       }},
 };
 
-constexpr std::array LUMA_SETTINGS = {
+const std::array LUMA_SETTINGS = {
    Settings::Setting{
       .key = Display::Keys::OUTPUT_MODE.key,
       .label = "Output Format",
@@ -135,7 +135,7 @@ constexpr std::array LUMA_SETTINGS = {
 };
 
 #if DEVELOPMENT
-constexpr std::array DEV_SETTINGS = {
+const std::array DEV_SETTINGS = {
    Settings::Setting{
       .key = Display::Keys::SWAPCHAIN_AUTO_SOURCE.key,
       .label = "Automatic Output Source",

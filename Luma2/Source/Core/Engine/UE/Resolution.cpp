@@ -51,7 +51,7 @@ bool IsResolutionSetting(std::string_view key)
       key == Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE.key || key == Engine::UE::Resolution::Keys::UE_MAX_FPS.key;
 }
 
-constexpr std::array SETTINGS = {
+const std::array SETTINGS = {
    Settings::Setting{
       .key = Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION.key,
       .label = "Dynamic Resolution",

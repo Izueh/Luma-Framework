@@ -23,7 +23,7 @@ std::atomic<int32_t> deferred_queued = 0;
 
 constexpr std::array<std::string_view, 3> MODE_LABELS = {"Off", "Direct", "Direct & Indirect"};
 
-constexpr std::array SETTINGS = {
+const std::array SETTINGS = {
    Settings::Setting{
       .key = Resources::Keys::CHAINS.key,
       .label = "Upgrade Chains",

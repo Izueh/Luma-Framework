@@ -47,30 +47,12 @@ struct Compiled
    bool failed = false;
 };
 
-bool IsDxilTarget(std::string_view target);
-bool IsSignedDxil(std::span<const uint8_t> bytecode);
-std::expected<Bytecode, std::string> SignDxil(std::span<const uint8_t> bytecode);
-DxcStatus GetDxcStatus();
-
-Preprocessed Preprocess(std::span<const std::filesystem::path> roots, std::string_view file, std::span<const Define> defines, std::string_view target = {});
-Compiled Compile(std::span<const std::filesystem::path> roots, std::string_view file, std::span<const Define> defines, std::string_view target,
-   std::string_view entry);
-
-// D3DReflect: `iid` is the API's reflection interface. False if FXC isn't there or the bytecode has no reflection data.
-bool Reflect(std::span<const uint8_t> bytecode, REFIID iid, void** reflector);
-bool ReflectDxil(std::span<const uint8_t> bytecode, REFIID iid, void** reflector);
-std::optional<std::string> Disassemble(std::span<const uint8_t> bytecode);
-
 struct Binding
 {
    std::string name;
    uint32_t slot = 0;
    uint32_t space = 0;
 };
-
-// The cbuffers DXBC or DXIL bytecode declares (the ones it reads: the compiler drops the others), by name. Empty when stripped.
-std::vector<Binding> ReflectConstantBufferBindings(std::span<const uint8_t> bytecode);
-std::vector<Binding> ReflectTextureBindings(std::span<const uint8_t> bytecode);
 
 #if DEVELOPMENT
 struct Variable
@@ -102,7 +84,27 @@ struct ConstantBuffer
    uint32_t size = 0;
    std::vector<Variable> variables;
 };
+#endif
 
+bool IsDxilTarget(std::string_view target);
+bool IsSignedDxil(std::span<const uint8_t> bytecode);
+std::expected<Bytecode, std::string> SignDxil(std::span<const uint8_t> bytecode);
+DxcStatus GetDxcStatus();
+
+Preprocessed Preprocess(std::span<const std::filesystem::path> roots, std::string_view file, std::span<const Define> defines, std::string_view target = {});
+Compiled Compile(std::span<const std::filesystem::path> roots, std::string_view file, std::span<const Define> defines, std::string_view target,
+   std::string_view entry);
+
+// D3DReflect: `iid` is the API's reflection interface. False if FXC isn't there or the bytecode has no reflection data.
+bool Reflect(std::span<const uint8_t> bytecode, REFIID iid, void** reflector);
+bool ReflectDxil(std::span<const uint8_t> bytecode, REFIID iid, void** reflector);
+std::optional<std::string> Disassemble(std::span<const uint8_t> bytecode);
+
+// The cbuffers DXBC or DXIL bytecode declares (the ones it reads: the compiler drops the others), by name. Empty when stripped.
+std::vector<Binding> ReflectConstantBufferBindings(std::span<const uint8_t> bytecode);
+std::vector<Binding> ReflectTextureBindings(std::span<const uint8_t> bytecode);
+
+#if DEVELOPMENT
 // The cbuffers of DXBC bytecode, from its reflection data: empty when it was stripped
 std::vector<ConstantBuffer> ReflectConstantBuffers(std::span<const uint8_t> bytecode);
 #endif

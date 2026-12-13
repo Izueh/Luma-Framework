@@ -29,6 +29,17 @@ struct WriteTarget;
 } // namespace Database
 
 namespace LumaCBuffers {
+constexpr uint32_t SETTINGS_SIZE = (sizeof(CB::LumaGlobalSettings) + 15) / 16 * 16;
+constexpr uint32_t DATA_SIZE = (sizeof(CB::LumaInstanceData) + 15) / 16 * 16;
+
+struct DevSetting
+{
+   float default_value = 0.f;
+   float min = 0.f;
+   float max = 1.f;
+   std::string name;
+};
+
 // Init only (Game::SetOptions)
 void SetOptions(const Options& options);
 const Options& GetOptions();
@@ -48,21 +59,10 @@ std::vector<Shaders::Compiler::Define> GetDefines(Api api = Api::D3D11);
 // LumaSettings 0, LumaData 1, other entries none: D3D12 binds them at Luma's root parameters, in this order
 std::optional<uint32_t> GetRootIndex(uint32_t entry);
 
-constexpr uint32_t SETTINGS_SIZE = (sizeof(CB::LumaGlobalSettings) + 15) / 16 * 16;
-constexpr uint32_t DATA_SIZE = (sizeof(CB::LumaInstanceData) + 15) / 16 * 16;
-
 // Their contents now for the context's device: the published LumaSettings, LumaData with a pass's custom values and the game's
 // part. Any thread.
 void WriteSettings(std::span<std::byte> destination, const Database::CustomData& custom, const Database::WriteTarget& target);
 void WriteData(std::span<std::byte> destination, const Database::CustomData& custom, const Database::WriteTarget& target);
-
-struct DevSetting
-{
-   float default_value = 0.f;
-   float min = 0.f;
-   float max = 1.f;
-   std::string name;
-};
 
 // The "float DevSetting01; // Default, Min, Max, Name" lines of CBuffers.hlsl, each part optional
 std::vector<DevSetting> ParseDevSettings(std::string_view text);

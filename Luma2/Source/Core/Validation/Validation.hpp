@@ -40,6 +40,21 @@ struct Counts
    uint64_t warnings = 0;
 };
 
+template <typename InfoQueue>
+struct InfoQueueReader
+{
+   InfoQueue* info_queue = nullptr;
+   uint64_t next = 0;
+};
+
+template <typename Device, typename InfoQueue>
+struct InfoQueueStore
+{
+   std::mutex mutex;
+   std::unordered_map<Device*, InfoQueueReader<InfoQueue>> readers;
+   std::atomic<uint32_t> count = 0;
+};
+
 void Register();
 // Whether the debug layer / GPU validation is requested for new devices (build prop or setting)
 bool WantsDebugLayer();
@@ -80,21 +95,6 @@ void ReadMessages(Api api, InfoQueue* info_queue, uint64_t& next)
       next = 0;
    }
 }
-
-template <typename InfoQueue>
-struct InfoQueueReader
-{
-   InfoQueue* info_queue = nullptr;
-   uint64_t next = 0;
-};
-
-template <typename Device, typename InfoQueue>
-struct InfoQueueStore
-{
-   std::mutex mutex;
-   std::unordered_map<Device*, InfoQueueReader<InfoQueue>> readers;
-   std::atomic<uint32_t> count = 0;
-};
 
 template <Api api, typename InfoQueue, typename Device>
 bool WatchInfoQueue(InfoQueueStore<Device, InfoQueue>& store, Device* device)

@@ -27,7 +27,7 @@ struct Holder final : IUnknown
    void* state;
    StateDestroy destroy;
 
-   Holder(void* state_, StateDestroy destroy_) : state(state_), destroy(destroy_) {}
+   Holder(void* state, StateDestroy destroy) : state(state), destroy(destroy) {}
 
    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** result) override
    {

@@ -36,7 +36,7 @@ DeviceBias* FindBias(Device device)
    return device_biases.Find(Hooks::DeviceProxy::GetDeviceKey(device));
 }
 
-constexpr std::array SETTINGS = {
+const std::array SETTINGS = {
    Settings::Setting{
       .key = Resources::Keys::SAMPLERS.key,
       .label = "Sampler Upgrades",
@@ -48,7 +48,7 @@ constexpr std::array SETTINGS = {
    },
 };
 
-constexpr std::array DEVELOPMENT_SETTINGS = {
+const std::array DEVELOPMENT_SETTINGS = {
    Settings::Setting{
       .key = Resources::Keys::SAMPLERS_CUSTOM_BIAS.key,
       .label = "Override Sampler LOD Bias",

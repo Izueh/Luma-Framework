@@ -29,6 +29,25 @@ struct Built
    IUnknown* object = nullptr; // The variant pipeline, to compare only
 };
 
+// What the list runs: the game's pipeline it bound (null for none, or a state object) and its record, and the variant in its place
+struct BoundPipeline
+{
+   ID3D12PipelineState* game = nullptr;
+   const Database::D3D12::Pipeline* tracked = nullptr; // Null for one Luma didn't see created
+   const Built* built = nullptr; // Null when the game's pipeline runs
+};
+
+struct Stats
+{
+   uint32_t pipelines = 0; // With a desc copy
+   uint32_t ready = 0;
+   uint32_t pending = 0;
+   uint32_t failed = 0;
+   uint32_t format_variants = 0;
+   uint32_t warmed_format_variants = 0;
+   uint32_t draws_without_desc = 0;
+};
+
 // ---- Pipeline creation and variant attachment ----
 
 // Whether a pipeline's desc is copied at its creation: always in Development (files can be added while the game runs), otherwise
@@ -47,14 +66,6 @@ void ForgetBound(ID3D12GraphicsCommandList* command_list);
 // The variant bound on the list, null for none. Valid until the list's next bind.
 const Built* GetBound(ID3D12GraphicsCommandList* command_list);
 
-// What the list runs: the game's pipeline it bound (null for none, or a state object) and its record, and the variant in its place
-struct BoundPipeline
-{
-   ID3D12PipelineState* game = nullptr;
-   const Database::D3D12::Pipeline* tracked = nullptr; // Null for one Luma didn't see created
-   const Built* built = nullptr; // Null when the game's pipeline runs
-};
-
 BoundPipeline GetBoundPipeline(ID3D12GraphicsCommandList* command_list);
 void RestorePipeline(ID3D12GraphicsCommandList* command_list);
 void SetTargetFormats(ID3D12GraphicsCommandList* command_list, const Database::D3D12::TargetFormats& formats);
@@ -64,17 +75,6 @@ void BindFormatVariant(ID3D12GraphicsCommandList* command_list);
 
 // Presenting thread
 void UpdateVariants();
-
-struct Stats
-{
-   uint32_t pipelines = 0; // With a desc copy
-   uint32_t ready = 0;
-   uint32_t pending = 0;
-   uint32_t failed = 0;
-   uint32_t format_variants = 0;
-   uint32_t warmed_format_variants = 0;
-   uint32_t draws_without_desc = 0;
-};
 
 // Any thread
 Stats GetStats();

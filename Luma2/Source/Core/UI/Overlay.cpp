@@ -44,7 +44,7 @@ struct Window
    bool detached = false;
 };
 
-constexpr std::array SETTINGS = {
+const std::array SETTINGS = {
    Settings::Setting{
       .key = UI::Keys::OVERLAY_FONT_SIZE.key,
       .label = "Font Size",

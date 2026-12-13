@@ -18,25 +18,25 @@ namespace FF7R {
 namespace SeData {
 namespace {
 // Verified FF7R Steam (ff7remake_.exe) RVAs
-constexpr uintptr_t RVA_FNAME_GET_ENTRY = 0x1CE88E0;    // FName::GetDisplayNameEntry(const uint32_t*)
+constexpr uintptr_t RVA_FNAME_GET_ENTRY = 0x1CE88E0; // FName::GetDisplayNameEntry(const uint32_t*)
 constexpr uintptr_t RVA_FNAME_PARSE_NUMBER = 0x1CEFDB0; // strips a trailing "_N" from an ANSI name view, returns N+1 (0 = none)
-constexpr uintptr_t RVA_FNAME_INIT = 0x1CE8460;         // FName::Init(FName* out, view*, EFindName, number)
-constexpr uintptr_t RVA_FMEMORY_FREE = 0x16C0370;       // FMemory::Free(void*)
-constexpr uintptr_t RVA_DT_GET_ROW_KEYS = 0x0B61F40;    // collect all row keys of a UEndDataTable*[3]
-constexpr uintptr_t RVA_GAME_MANAGER = 0x57E99D0;       // SE game manager singleton (qword)
-constexpr uintptr_t RVA_PARTY_MANAGER = 0x0657AC0;      // returns the party manager singleton
-constexpr uintptr_t RVA_PARTY_GET_ACTOR = 0x15F1CE0;    // (party_mgr, 0) -> controlled player character
-constexpr uintptr_t RVA_OBJECT_ID = 0x113E030;          // (object_world, FName*, 0) -> object id
-constexpr uintptr_t RVA_OBJECT_TRANSFORM = 0x1142900;   // (object_world, FTransform* out, id, 0, bool* found)
-constexpr uintptr_t RVA_IS_STORY_FLAG = 0xB05060;       // bool(const FName*): the StoryFlag row's bit in the save (BP IsStoryFlag)
+constexpr uintptr_t RVA_FNAME_INIT = 0x1CE8460; // FName::Init(FName* out, view*, EFindName, number)
+constexpr uintptr_t RVA_FMEMORY_FREE = 0x16C0370; // FMemory::Free(void*)
+constexpr uintptr_t RVA_DT_GET_ROW_KEYS = 0x0B61F40; // collect all row keys of a UEndDataTable*[3]
+constexpr uintptr_t RVA_GAME_MANAGER = 0x57E99D0; // SE game manager singleton (qword)
+constexpr uintptr_t RVA_PARTY_MANAGER = 0x0657AC0; // returns the party manager singleton
+constexpr uintptr_t RVA_PARTY_GET_ACTOR = 0x15F1CE0; // (party_mgr, 0) -> controlled player character
+constexpr uintptr_t RVA_OBJECT_ID = 0x113E030; // (object_world, FName*, 0) -> object id
+constexpr uintptr_t RVA_OBJECT_TRANSFORM = 0x1142900; // (object_world, FTransform* out, id, 0, bool* found)
+constexpr uintptr_t RVA_IS_STORY_FLAG = 0xB05060; // bool(const FName*): the StoryFlag row's bit in the save (BP IsStoryFlag)
 
-constexpr uintptr_t OFF_GM_LOCATION = 0x78;         // FName of the active Location (story step)
-constexpr uintptr_t OFF_GM_OBJECT_WORLD = 0x138;    // object world (also used by the object-world tick 0x1411563C0)
+constexpr uintptr_t OFF_GM_LOCATION = 0x78; // FName of the active Location (story step)
+constexpr uintptr_t OFF_GM_OBJECT_WORLD = 0x138; // object world (also used by the object-world tick 0x1411563C0)
 constexpr uintptr_t OFF_UOBJECT_OUTER = 0x20;
 constexpr uintptr_t OFF_ACTOR_ROOT_COMPONENT = 0x160;
 constexpr uintptr_t OFF_SCENE_COMPONENT_LOCATION = 0x1B0; // ComponentToWorld translation
-constexpr uintptr_t OFF_ULEVEL_ACTORS = 0xA0;             // actor array offset inside ULevel
-constexpr uintptr_t OFF_DT_FIND_ROW_VTABLE = 592;         // UEndDataTable::FindRow(FName)
+constexpr uintptr_t OFF_ULEVEL_ACTORS = 0xA0; // actor array offset inside ULevel
+constexpr uintptr_t OFF_DT_FIND_ROW_VTABLE = 592; // UEndDataTable::FindRow(FName)
 // EnvironmentSetWrapper registry array; 0x141662800 resolves a requested set name through it (row +8 =
 // EnvironmentSetId) before EnvironmentSet. Its keys ("SLU5A_EnvSet_..._Day") don't share a prefix to find it by.
 constexpr uintptr_t RVA_ENVSET_WRAPPER_ARRAY = 0x5840A70;
@@ -88,21 +88,54 @@ struct TableState
    std::vector<FNameKey> keys;
    std::unordered_set<FNameKey> key_set;
 };
+
 std::array<TableState, size_t(Table::Count)> g_tables;
 std::array<int32_t, size_t(Field::Count)> g_offsets;
 std::array<size_t, size_t(Table::Count)> g_candidate_counts = {};
 std::array<bool, size_t(Field::Count)> g_string_field = {}; // FString in the row (SE stores some row references as text)
-std::unordered_map<std::string, FNameKey> g_find_cache;      // FString -> existing FName (game thread)
+std::unordered_map<std::string, FNameKey> g_find_cache; // FString -> existing FName (game thread)
 bool g_level_bounds_broken = false;
 
 constexpr const char* TABLE_NAMES[] = {
-   "EnvironmentSet", "EnvironmentSetWrapper", "PlannerLevelSet", "ObjectEnvironmentSet", "StateChange", "Location", "ObjectActor", "CharaPopPack",
-   "CharaPopAsset", "StateCondition",
+   "EnvironmentSet",
+   "EnvironmentSetWrapper",
+   "PlannerLevelSet",
+   "ObjectEnvironmentSet",
+   "StateChange",
+   "Location",
+   "ObjectActor",
+   "CharaPopPack",
+   "CharaPopAsset",
+   "StateCondition",
 };
 constexpr const char* FIELD_NAMES[] = {
-   "EnvAdditional", "EnvUnvisible", "EnvLevels", "WrapEnvironmentSet", "PlvLevels", "OesPlacement", "OesStart", "OesPlvStart", "ScSwapCondNot", "ScSwapCond", "ScSwap", "ScNext", "ScStatus",
-   "LocEntries", "LocChildren", "LocNext", "ActorCharaSpec", "PopPackAssets", "PopAssetPhysBytes", "CondStartBracket", "CondTargetType",
-   "CondTarget", "CondOperator", "CondRightType", "CondValue", "CondEndBracket", "CondLogic",
+   "EnvAdditional",
+   "EnvUnvisible",
+   "EnvLevels",
+   "WrapEnvironmentSet",
+   "PlvLevels",
+   "OesPlacement",
+   "OesStart",
+   "OesPlvStart",
+   "ScSwapCondNot",
+   "ScSwapCond",
+   "ScSwap",
+   "ScNext",
+   "ScStatus",
+   "LocEntries",
+   "LocChildren",
+   "LocNext",
+   "ActorCharaSpec",
+   "PopPackAssets",
+   "PopAssetPhysBytes",
+   "CondStartBracket",
+   "CondTargetType",
+   "CondTarget",
+   "CondOperator",
+   "CondRightType",
+   "CondValue",
+   "CondEndBracket",
+   "CondLogic",
 };
 static_assert(std::size(TABLE_NAMES) == size_t(Table::Count));
 static_assert(std::size(FIELD_NAMES) == size_t(Field::Count));
@@ -300,7 +333,6 @@ bool ObjectPositionRaw(uintptr_t world, FNameKey object, float* out)
 
 // ---- Name helpers ----
 
-
 std::unordered_map<FNameKey, std::string> g_name_cache; // only used during Refresh()
 
 const std::string& CachedString(FNameKey key)
@@ -320,6 +352,7 @@ bool IsDigit(char c)
 {
    return c >= '0' && c <= '9';
 }
+
 bool IsUpper(char c)
 {
    return c >= 'A' && c <= 'Z';
@@ -354,11 +387,10 @@ bool LooksLikeCharaSpecId(std::string_view s)
 bool LooksLikePopAsset(std::string_view s)
 {
    return StartsWith(s, "Character_") || StartsWith(s, "Motion_") || StartsWith(s, "Sound_") || StartsWith(s, "Effect_") ||
-          StartsWith(s, "Weapon_");
+      StartsWith(s, "Weapon_");
 }
 
 // ---- Layout discovery ----
-
 
 using KeyPred = std::function<bool(FNameKey)>;
 
@@ -392,7 +424,7 @@ int32_t DiscoverNameArray(const std::vector<uintptr_t>& rows, int32_t lo, int32_
       {
          RawArray arr;
          if (!ReadArray(row + off, arr) || arr.num < 0 || arr.num > 8192 || arr.max < arr.num || arr.max > (1 << 20) ||
-             (arr.num > 0 && arr.data < 0x10000))
+            (arr.num > 0 && arr.data < 0x10000))
          {
             malformed = true;
             break;
@@ -628,6 +660,7 @@ struct Candidate
    uintptr_t array = 0;
    std::vector<FNameKey> keys;
 };
+
 using Candidates = std::array<std::vector<Candidate>, size_t(Table::Count)>;
 
 // Adopts the first candidate (largest first) for which `discover` finds the table's fields. Offsets a failed
@@ -838,7 +871,8 @@ bool Refresh()
       const auto rows = SampleRows(Table::PlannerLevelSet, 64);
       const int32_t levels = DiscoverNameArray(rows, 8, 0x80, StringPred([](std::string_view s) {
          return LooksLikeLocation(s) || StartsWith(s, "EV_") || StartsWith(s, "CharaSpec_");
-      }), 0.9, 3);
+      }),
+         0.9, 3);
       SetOffset(Field::PlvLevels, levels);
       return levels >= 0;
    });
@@ -847,12 +881,8 @@ bool Refresh()
       const auto rows = SampleRows(Table::ObjectEnvironmentSet, 64);
       const int32_t placement = HasTable(Table::EnvironmentSet) ? DiscoverName(rows, 8, 0x80, KeyIn(Table::EnvironmentSet), 0.8, 3) : -1;
       // StartStateChange / PlannerLevelSetStartStateChange are FStrings (importer 0x140CE4C40).
-      const int32_t plv_start = DiscoverString(rows, 8, 0x80, [](std::string_view s) {
-         return StartsWith(s, "scg") && s.find("plvSet") != std::string_view::npos;
-      }, 0.8, 3);
-      const int32_t start = DiscoverString(rows, 8, 0x80, [](std::string_view s) {
-         return StartsWith(s, "scg") && s.find("plvSet") == std::string_view::npos;
-      }, 0.8, 3);
+      const int32_t plv_start = DiscoverString(rows, 8, 0x80, [](std::string_view s) { return StartsWith(s, "scg") && s.find("plvSet") != std::string_view::npos; }, 0.8, 3);
+      const int32_t start = DiscoverString(rows, 8, 0x80, [](std::string_view s) { return StartsWith(s, "scg") && s.find("plvSet") == std::string_view::npos; }, 0.8, 3);
       SetOffset(Field::OesPlacement, placement);
       SetStringOffset(Field::OesStart, start);
       SetStringOffset(Field::OesPlvStart, plv_start);
@@ -900,8 +930,7 @@ bool Refresh()
                SetStringOffset(Field::ScSwapCondNot,
                   DiscoverStringArray(sample, swap - 0x20, swap - 0x10, [](std::string_view s) { return s.empty() || s == "!"; }, 1.0, 1));
             }
-            SetStringOffset(Field::ScNext, DiscoverStringArray(sample, status + 0x10, status + 0x80,
-                                              [&sc](std::string_view s) { return sc(FindCached(std::string(s))); }, 0.9, 3));
+            SetStringOffset(Field::ScNext, DiscoverStringArray(sample, status + 0x10, status + 0x80, [&sc](std::string_view s) { return sc(FindCached(std::string(s))); }, 0.9, 3));
          }
          return true;
       });
@@ -941,10 +970,7 @@ bool Refresh()
       if (op < 0x38)
          return false;
       auto brackets = [](std::string_view s) { return s.find_first_not_of("() ") == std::string_view::npos; };
-      if (DiscoverNameArray(rows, op - 0x10, op, [](FNameKey) { return true; }, 0.3, 16) != op - 0x10 ||
-          DiscoverStringArray(rows, op - 0x30, op - 0x20, brackets, 1.0, 0) != op - 0x30 ||
-          DiscoverStringArray(rows, op + 0x40, op + 0x50, brackets, 1.0, 0) != op + 0x40 ||
-          DiscoverStringArray(rows, op + 0x50, op + 0x60, [](std::string_view s) { return s.empty() || s == "&&" || s == "||"; }, 1.0, 1) != op + 0x50)
+      if (DiscoverNameArray(rows, op - 0x10, op, [](FNameKey) { return true; }, 0.3, 16) != op - 0x10 || DiscoverStringArray(rows, op - 0x30, op - 0x20, brackets, 1.0, 0) != op - 0x30 || DiscoverStringArray(rows, op + 0x40, op + 0x50, brackets, 1.0, 0) != op + 0x40 || DiscoverStringArray(rows, op + 0x50, op + 0x60, [](std::string_view s) { return s.empty() || s == "&&" || s == "||"; }, 1.0, 1) != op + 0x50)
          return false;
       SetStringOffset(Field::CondStartBracket, op - 0x30);
       SetOffset(Field::CondTargetType, op - 0x20);
@@ -1147,7 +1173,7 @@ std::optional<bool> EvaluateCondition(FNameKey condition)
    const auto right_types = ReadBytes(row, Field::CondRightType);
    const size_t n = types.size();
    if (n == 0 || targets.size() != n || ops.size() != n || values.size() != n ||
-       std::any_of(right_types.begin(), right_types.end(), [](uint8_t r) { return r != 0; }))
+      std::any_of(right_types.begin(), right_types.end(), [](uint8_t r) { return r != 0; }))
       return std::nullopt;
    for (Field brackets : {Field::CondStartBracket, Field::CondEndBracket})
    {

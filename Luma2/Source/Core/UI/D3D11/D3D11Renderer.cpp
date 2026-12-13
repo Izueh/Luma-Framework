@@ -93,11 +93,11 @@ void RenderSecondaryWindow(ImGuiViewport* viewport, void*)
    auto* vd = static_cast<SecondaryViewport*>(viewport->RendererUserData);
    if (!vd || !vd->rtv || !bound_context)
       return;
-   constexpr float clear_color[4] = {0.f, 0.f, 0.f, 1.f};
+   constexpr float CLEAR_COLOR[4] = {0.f, 0.f, 0.f, 1.f};
    ID3D11RenderTargetView* views[] = {vd->rtv.Get()};
    bound_context->OMSetRenderTargets(1, views, nullptr);
    if (!(viewport->Flags & ImGuiViewportFlags_NoRendererClear))
-      bound_context->ClearRenderTargetView(vd->rtv.Get(), clear_color);
+      bound_context->ClearRenderTargetView(vd->rtv.Get(), CLEAR_COLOR);
    ImGui_ImplDX11_RenderDrawData(viewport->DrawData);
 }
 

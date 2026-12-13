@@ -13,14 +13,6 @@ namespace Notifications {
 // The oldest go first past this
 inline constexpr size_t MAX_SHOWN = 5;
 
-void SetSilentAsserts(bool silent);
-bool AreAssertsSilent();
-// Tests and unattended runs: no box ever waits for a click, whatever the options say.
-void ForceSilentAsserts();
-
-// The assert macros (Utils/Debug.hpp). Logged, then: silent mode shows an error toast; with a message, a box where Yes breaks into the debugger; without one, the CRT's dialog in _DEBUG builds and an OK box otherwise.
-void Assert(std::string_view expression, std::string_view message, const char* file, int line);
-
 struct Toast
 {
    uint64_t id = 0;
@@ -31,6 +23,14 @@ struct Toast
    Duration duration = SHORT;
    bool copied = false;
 };
+
+void SetSilentAsserts(bool silent);
+bool AreAssertsSilent();
+// Tests and unattended runs: no box ever waits for a click, whatever the options say.
+void ForceSilentAsserts();
+
+// The assert macros (Utils/Debug.hpp). Logged, then: silent mode shows an error toast; with a message, a box where Yes breaks into the debugger; without one, the CRT's dialog in _DEBUG builds and an OK box otherwise.
+void Assert(std::string_view expression, std::string_view message, const char* file, int line);
 
 // For the overlay, each frame: the toasts still up, oldest first (expired ones are dropped here)
 std::vector<Toast> GetToasts();

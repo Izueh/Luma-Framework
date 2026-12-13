@@ -77,13 +77,13 @@ void BindVariantRequests(ID3D12GraphicsCommandList* command_list)
 template <typename Call>
 bool RunCall(ID3D12GraphicsCommandList* command_list, const Call& call)
 {
-   constexpr bool dispatch = std::is_same_v<Call, Game::D3D12::DispatchCall>;
+   constexpr bool DISPATCH = std::is_same_v<Call, Game::D3D12::DispatchCall>;
 #if DEVELOPMENT
-   Trace::Stats::D3D12::RecordDraw(command_list, dispatch);
+   Trace::Stats::D3D12::RecordDraw(command_list, DISPATCH);
 #endif
 #if DEVELOPMENT
    Game::D3D12::Call original = {.command_list = command_list};
-   if constexpr (dispatch)
+   if constexpr (DISPATCH)
       original.dispatch = &call;
    else
       original.draw = &call;
@@ -95,7 +95,7 @@ bool RunCall(ID3D12GraphicsCommandList* command_list, const Call& call)
    const auto run_draw = [&](Shaders::StageSet stages, Game::DrawResult& result, bool& skipped) {
 #endif
       if (Resources::Mirrors::IsNeeded())
-         Resources::Mirrors::PrepareDrawOrDispatch(command_list, dispatch);
+         Resources::Mirrors::PrepareDrawOrDispatch(command_list, DISPATCH);
       result = Game::Registry::HasDrawCallbacks<Api::D3D12>() ? Game::DrawEvents::D3D12::Run(command_list, call) : Game::DrawResult::None;
 #if DEVELOPMENT
       skipped = result == Game::DrawResult::None && Trace::Capture::D3D12::IsSkipped(command_list, stages);
@@ -105,7 +105,7 @@ bool RunCall(ID3D12GraphicsCommandList* command_list, const Call& call)
       if (result == Game::DrawResult::None && !skipped)
       {
          BindVariantRequests(command_list);
-         if constexpr (!dispatch)
+         if constexpr (!DISPATCH)
             Shaders::Variants::D3D12::BindFormatVariant(command_list);
 #if DEVELOPMENT
          if (recording || tracked_luma)
@@ -120,9 +120,9 @@ bool RunCall(ID3D12GraphicsCommandList* command_list, const Call& call)
       return handled;
    };
 #if DEVELOPMENT
-   return HandleDrawOrDispatch<dispatch>(
+   return HandleDrawOrDispatch<DISPATCH>(
       [&] {
-         if constexpr (dispatch)
+         if constexpr (DISPATCH)
             return Trace::Capture::D3D12::BeginDispatch(command_list, call);
          else
             return Trace::Capture::D3D12::BeginDraw(command_list, call);
@@ -134,7 +134,7 @@ bool RunCall(ID3D12GraphicsCommandList* command_list, const Call& call)
 #else
    Game::DrawResult result = Game::DrawResult::None;
    bool skipped = false;
-   return run_draw(dispatch ? Shaders::COMPUTE_STAGES : Shaders::GRAPHICS_STAGES, result, skipped);
+   return run_draw(DISPATCH ? Shaders::COMPUTE_STAGES : Shaders::GRAPHICS_STAGES, result, skipped);
 #endif
 }
 } // namespace
@@ -750,8 +750,7 @@ bool PreCopyResource(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& d
 bool PreCopyTextureRegion([[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] D3D12_TEXTURE_COPY_LOCATION& destination, [[maybe_unused]] UINT& x,
    [[maybe_unused]] UINT& y, [[maybe_unused]] UINT& z, [[maybe_unused]] D3D12_TEXTURE_COPY_LOCATION& source, [[maybe_unused]] const D3D12_BOX*& box)
 {
-   if (ReportCopy(command_list, {.function = Game::D3D12::CopyFunction::CopyTextureRegion, .destination = destination.pResource, .source = source.pResource,
-            .destination_location = &destination, .source_location = &source, .x = x, .y = y, .z = z, .box = box}))
+   if (ReportCopy(command_list, {.function = Game::D3D12::CopyFunction::CopyTextureRegion, .destination = destination.pResource, .source = source.pResource, .destination_location = &destination, .source_location = &source, .x = x, .y = y, .z = z, .box = box}))
       return true;
 #if DEVELOPMENT
    if (Trace::Capture::IsCapturing())
@@ -799,8 +798,7 @@ bool PreCopyTextureRegion([[maybe_unused]] ID3D12GraphicsCommandList* command_li
 bool PreCopyBufferRegion([[maybe_unused]] ID3D12GraphicsCommandList* command_list, [[maybe_unused]] ID3D12Resource* destination, [[maybe_unused]] UINT64 destination_offset,
    [[maybe_unused]] ID3D12Resource* source, [[maybe_unused]] UINT64 source_offset, [[maybe_unused]] UINT64 size)
 {
-   if (ReportCopy(command_list, {.function = Game::D3D12::CopyFunction::CopyBufferRegion, .destination = destination, .source = source,
-            .destination_offset = destination_offset, .source_offset = source_offset, .size = size}))
+   if (ReportCopy(command_list, {.function = Game::D3D12::CopyFunction::CopyBufferRegion, .destination = destination, .source = source, .destination_offset = destination_offset, .source_offset = source_offset, .size = size}))
       return true;
 #if DEVELOPMENT
    if (Trace::Capture::IsCapturing())
@@ -820,8 +818,7 @@ bool PreCopyBufferRegion([[maybe_unused]] ID3D12GraphicsCommandList* command_lis
 bool PreResolveSubresource(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& destination, UINT destination_subresource, ID3D12Resource*& source,
    UINT source_subresource, DXGI_FORMAT& format)
 {
-   if (ReportCopy(command_list, {.function = Game::D3D12::CopyFunction::ResolveSubresource, .destination = destination, .source = source,
-            .destination_subresource = destination_subresource, .source_subresource = source_subresource, .format = format}))
+   if (ReportCopy(command_list, {.function = Game::D3D12::CopyFunction::ResolveSubresource, .destination = destination, .source = source, .destination_subresource = destination_subresource, .source_subresource = source_subresource, .format = format}))
       return true;
 #if DEVELOPMENT
    if (Trace::Capture::IsCapturing())

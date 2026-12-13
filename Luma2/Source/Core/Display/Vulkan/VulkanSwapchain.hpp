@@ -55,7 +55,7 @@ struct CreationScope
    HWND window = nullptr;
    const void* captured_dxgi_swapchain = nullptr;
 
-   CreationScope(VkDevice device_, HWND window_);
+   CreationScope(VkDevice device, HWND window);
    ~CreationScope();
    CreationScope(const CreationScope&) = delete;
    CreationScope& operator=(const CreationScope&) = delete;

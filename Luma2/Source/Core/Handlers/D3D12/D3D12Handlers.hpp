@@ -15,6 +15,20 @@
 namespace Luma {
 namespace Handlers {
 
+enum class RootDescriptorKind : uint8_t
+{
+   ConstantBuffer,
+   ShaderResource,
+   UnorderedAccess,
+};
+
+// One of the two is set: ClearUnorderedAccessViewUint's or ClearUnorderedAccessViewFloat's
+struct ClearValues
+{
+   const UINT* uint_values = nullptr;
+   const FLOAT* float_values = nullptr;
+};
+
 // ---- Device and queue lifecycle ----
 
 // Enables the debug layer for the device about to be created, when this build asks for it
@@ -84,12 +98,6 @@ void PreSetStateObject(ID3D12GraphicsCommandList* command_list);
 void PreSetRootSignature(ID3D12GraphicsCommandList* command_list, bool compute, ID3D12RootSignature* root_signature);
 // The heaps Luma's table is read from
 void PreSetDescriptorHeaps(ID3D12GraphicsCommandList* command_list, UINT count, ID3D12DescriptorHeap* const* heaps);
-enum class RootDescriptorKind : uint8_t
-{
-   ConstantBuffer,
-   ShaderResource,
-   UnorderedAccess,
-};
 
 // What trace reads a call's state from (Development builds hook them)
 void PreSetRootTable(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_DESCRIPTOR_HANDLE table);
@@ -125,13 +133,6 @@ bool PreResolveSubresource(ID3D12GraphicsCommandList* command_list, ID3D12Resour
 bool PreClearRenderTargetView(ID3D12GraphicsCommandList* command_list, D3D12_CPU_DESCRIPTOR_HANDLE& view, const FLOAT color[4], UINT rect_count, const D3D12_RECT*& rects);
 bool PreClearDepthStencilView(ID3D12GraphicsCommandList* command_list, D3D12_CPU_DESCRIPTOR_HANDLE& view, D3D12_CLEAR_FLAGS flags, FLOAT depth, UINT8 stencil, UINT rect_count,
    const D3D12_RECT*& rects);
-
-// One of the two is set: ClearUnorderedAccessViewUint's or ClearUnorderedAccessViewFloat's
-struct ClearValues
-{
-   const UINT* uint_values = nullptr;
-   const FLOAT* float_values = nullptr;
-};
 
 bool PreClearUnorderedAccessView(ID3D12GraphicsCommandList* command_list, D3D12_GPU_DESCRIPTOR_HANDLE& gpu, D3D12_CPU_DESCRIPTOR_HANDLE& cpu, ID3D12Resource*& resource,
    ClearValues values, UINT rect_count, const D3D12_RECT* rects);

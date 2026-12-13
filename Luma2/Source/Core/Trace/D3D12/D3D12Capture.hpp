@@ -18,6 +18,20 @@ namespace Trace {
 namespace Capture {
 namespace D3D12 {
 
+struct Recording
+{
+   Event event;
+   ID3D12GraphicsCommandList* command_list = nullptr;
+};
+
+struct BoundView
+{
+   ID3D12Resource* resource = nullptr; // Alive: the game's call reads or writes it
+   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN; // The view's, unknown for a view without a desc
+   // The state the resource is in at the call, when the list knows it (a render target and a UAV are in theirs alone)
+   std::optional<D3D12_RESOURCE_STATES> state;
+};
+
 // ---- Command-list state recording ----
 
 void RecordReset(ID3D12GraphicsCommandList* command_list);
@@ -37,12 +51,6 @@ void RecordStencilRef(ID3D12GraphicsCommandList* command_list, UINT stencil_ref)
 void RecordBarrier(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_RESOURCE_BARRIER* barriers);
 
 // ---- Event capture ----
-
-struct Recording
-{
-   Event event;
-   ID3D12GraphicsCommandList* command_list = nullptr;
-};
 
 // While capturing, before the game's draw events
 Recording BeginDraw(ID3D12GraphicsCommandList* command_list, const Game::D3D12::DrawCall& draw);
@@ -67,14 +75,6 @@ void RecordExecuteBundle(ID3D12GraphicsCommandList* command_list, ID3D12Graphics
 void RecordExecute(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* command_lists);
 
 // ---- Readback view queries ----
-
-struct BoundView
-{
-   ID3D12Resource* resource = nullptr; // Alive: the game's call reads or writes it
-   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN; // The view's, unknown for a view without a desc
-   // The state the resource is in at the call, when the list knows it (a render target and a UAV are in theirs alone)
-   std::optional<D3D12_RESOURCE_STATES> state;
-};
 
 // The view of the call about to run on `list` at `slot` (space 0) of `stage`, from the list's record
 std::optional<BoundView> FindBoundView(ID3D12GraphicsCommandList* command_list, Readback::ViewKind view, ShaderStage stage, uint32_t slot);

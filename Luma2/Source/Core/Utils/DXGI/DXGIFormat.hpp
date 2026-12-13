@@ -24,6 +24,14 @@ enum class Encoding : uint8_t
    Other,
 };
 
+// Tightly packed R16G16B16A16_FLOAT for an upgraded texture's mirror, from 8 bit RGBA and BGRA, R10G10B10A2_UNORM and R11G11B10_FLOAT. Empty for a format it can't convert.
+struct Converted
+{
+   std::vector<std::byte> bytes;
+   uint32_t row_pitch = 0;
+   uint32_t depth_pitch = 0;
+};
+
 bool IsBlockCompressed(DXGI_FORMAT format);
 // Block compressed and planar formats: averaged over the block or planes. 0 for UNKNOWN.
 uint32_t GetBitsPerPixel(DXGI_FORMAT format);
@@ -46,14 +54,6 @@ DXGI_FORMAT GetDepthReadFormat(DXGI_FORMAT format, bool stencil);
 bool AreCopyCompatible(DXGI_FORMAT a, DXGI_FORMAT b);
 bool IsInteger(DXGI_FORMAT format);
 bool IsRgba(DXGI_FORMAT format, bool include_rgb = true);
-
-// Tightly packed R16G16B16A16_FLOAT for an upgraded texture's mirror, from 8 bit RGBA and BGRA, R10G10B10A2_UNORM and R11G11B10_FLOAT. Empty for a format it can't convert.
-struct Converted
-{
-   std::vector<std::byte> bytes;
-   uint32_t row_pitch = 0;
-   uint32_t depth_pitch = 0;
-};
 
 // Input pitches are bytes between rows and slices; output is tightly packed. Empty for unsupported formats.
 std::optional<Converted> ConvertToRgba16Float(const void* data, uint32_t row_pitch, uint32_t depth_pitch, DXGI_FORMAT from, uint32_t width, uint32_t height,

@@ -24,6 +24,11 @@ void ReleaseDeviceObjects(ID3D11Device* device);
 void ClearFrameTags(ID3D11Device* device);
 
 namespace D3D11 {
+enum class BindError : uint8_t
+{
+   MissingResource,
+};
+
 // Presenting thread, at the device's present: objects for the shaders published since, replaced ones released when unused
 void UpdateShaderObjects(ID3D11Device* device);
 
@@ -42,10 +47,6 @@ ID3D11Texture2D* CopyBoundRTV(ID3D11DeviceContext* context, UINT slot, uint64_t 
 
 // ---- Luma bindings and upload tracking ----
 
-enum class BindError : uint8_t
-{
-   MissingResource,
-};
 // A missing request fails before any uploads or binds. A successful result says whether anything was bound.
 std::expected<bool, BindError> BindPatchRequests(ID3D11DeviceContext* context, ShaderStage stage, const Shaders::CompiledShader& compiled);
 // The requests of `compiled`, a shader running on `stage` of the context: each entry uploaded where its contents changed for this context

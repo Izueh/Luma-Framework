@@ -36,13 +36,6 @@ struct State
    std::string logged_idle_reason;
 };
 
-std::optional<Capabilities> Load(State& state, ID3D12Device* device);
-bool Unload(State& state);
-std::expected<Microsoft::WRL::ComPtr<IDXGISwapChain1>, HRESULT> CreateSwapchain(State& state, const SwapchainRequest& request);
-bool Configure(State& state, const Config& config);
-bool TagFrame(State& state, Reflex::State& reflex, const FrameInputs& inputs, uint64_t frame_id);
-bool Suspend(State& state);
-
 struct PresentStatus
 {
    uint32_t frames = 0;
@@ -50,6 +43,13 @@ struct PresentStatus
    ID3D12Fence* inputs_ready = nullptr;
    uint64_t inputs_value = 0;
 };
+
+std::optional<Capabilities> Load(State& state, ID3D12Device* device);
+bool Unload(State& state);
+std::expected<Microsoft::WRL::ComPtr<IDXGISwapChain1>, HRESULT> CreateSwapchain(State& state, const SwapchainRequest& request);
+bool Configure(State& state, const Config& config);
+bool TagFrame(State& state, Reflex::State& reflex, const FrameInputs& inputs, uint64_t frame_id);
+bool Suspend(State& state);
 
 std::optional<PresentStatus> GetPresentStatus(State& state);
 // After the present: logs when the reason DLSS-G doesn't generate changes (`state.idle_reason`, or Streamline's own count and status)

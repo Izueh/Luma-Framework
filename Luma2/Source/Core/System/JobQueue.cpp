@@ -163,7 +163,7 @@ struct BurstGuard
    State& state;
    bool active = false;
 
-   BurstGuard(State& state_, bool enable) : state(state_), active(enable)
+   BurstGuard(State& state, bool enable) : state(state), active(enable)
    {
       if (active)
       {

@@ -104,9 +104,9 @@ HRESULT STDMETHODCALLTYPE CreateDevice(DirectInput* direct_input, REFGUID guid, 
    // Only install vtable hooks for mouse and keyboard devices, since others are not all proxied by the Steam overlay and thus would hook both Steam overlay and the original DirectInput entries
    if (kind == DInput::DeviceKind::Other)
       return result;
-   constexpr bool is_wide = std::is_same_v<Device, IDirectInputDevice8W>;
-   DInput::HookMethod(*device, GET_DEVICE_STATE_INDEX, reinterpret_cast<void*>(&GetDeviceState<Device>), is_wide ? "IDirectInputDevice8W::GetDeviceState" : "IDirectInputDevice8A::GetDeviceState");
-   DInput::HookMethod(*device, GET_DEVICE_DATA_INDEX, reinterpret_cast<void*>(&GetDeviceData<Device>), is_wide ? "IDirectInputDevice8W::GetDeviceData" : "IDirectInputDevice8A::GetDeviceData");
+   constexpr bool IS_WIDE = std::is_same_v<Device, IDirectInputDevice8W>;
+   DInput::HookMethod(*device, GET_DEVICE_STATE_INDEX, reinterpret_cast<void*>(&GetDeviceState<Device>), IS_WIDE ? "IDirectInputDevice8W::GetDeviceState" : "IDirectInputDevice8A::GetDeviceState");
+   DInput::HookMethod(*device, GET_DEVICE_DATA_INDEX, reinterpret_cast<void*>(&GetDeviceData<Device>), IS_WIDE ? "IDirectInputDevice8W::GetDeviceData" : "IDirectInputDevice8A::GetDeviceData");
    return result;
 }
 

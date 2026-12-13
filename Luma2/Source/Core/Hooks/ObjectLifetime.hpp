@@ -14,12 +14,13 @@ namespace Lifetime {
 // which can't be used anymore. The object still holds its own references.
 using DestroyCallback = void (*)(IUnknown* device, const IUnknown* object);
 
-// False for an existing tracker or an object without private data.
-bool Track(IUnknown* object, IUnknown* device, DestroyCallback on_destroy);
-
 // A struct attached to the private data of a D3D11, D3D12 or DXGI object, destroyed with the object: the release of the
 // object is the cleanup, there's no map to erase from. One per type and object.
 using StateDestroy = void (*)(void* state);
+
+// False for an existing tracker or an object without private data.
+bool Track(IUnknown* object, IUnknown* device, DestroyCallback on_destroy);
+
 IUnknown* CreateStateHolder(void* state, StateDestroy destroy);
 void* GetStateFromHolder(IUnknown* holder);
 

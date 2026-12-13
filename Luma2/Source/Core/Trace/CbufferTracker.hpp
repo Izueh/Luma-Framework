@@ -45,6 +45,12 @@ struct Reading
    bool stale = false;
 };
 
+struct MatchedCall
+{
+   Target target;
+   const Shaders::Database::Shader* shader = nullptr;
+};
+
 // Presenting thread (the overlay): tracks `target` from the next frame, or nothing
 void SetTarget(std::optional<Target> target);
 std::optional<Target> GetTarget();
@@ -56,12 +62,6 @@ uint32_t CountCall();
 uint32_t AdvanceCalls(uint32_t count);
 // Incremented whenever SetTarget changes the active target, so stale command-list candidates are ignored
 uint64_t GetGeneration();
-
-struct MatchedCall
-{
-   Target target;
-   const Shaders::Database::Shader* shader = nullptr;
-};
 
 // Matches pass identity without advancing `calls` (for D3D12 command lists resolved in ExecuteCommandLists submission order)
 std::optional<MatchedCall> MatchPass(std::span<const Shaders::Database::Shader* const> shaders, Shaders::StageSet stages, uint64_t pipeline_hash = 0);

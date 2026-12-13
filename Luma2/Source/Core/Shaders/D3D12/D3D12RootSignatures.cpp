@@ -225,10 +225,10 @@ Extended Append(const Desc& desc, D3D_ROOT_SIGNATURE_VERSION version, Desc D3D12
    D3D12_VERSIONED_ROOT_SIGNATURE_DESC versioned = {.Version = version};
    versioned.*member = extended_desc;
 
-   static const auto serialize = GetExport<PFN_D3D12_SERIALIZE_VERSIONED_ROOT_SIGNATURE>("D3D12SerializeVersionedRootSignature");
+   static const auto SERIALIZE = GetExport<PFN_D3D12_SERIALIZE_VERSIONED_ROOT_SIGNATURE>("D3D12SerializeVersionedRootSignature");
    ComPtr<ID3DBlob> blob;
    ComPtr<ID3DBlob> errors;
-   if (!serialize || FAILED(serialize(&versioned, &blob, &errors)))
+   if (!SERIALIZE || FAILED(SERIALIZE(&versioned, &blob, &errors)))
    {
       Log::Error("D3D12: an extended root signature couldn't be serialized: {}", errors ? std::string_view(static_cast<const char*>(errors->GetBufferPointer()), errors->GetBufferSize()) : "");
       return {};
@@ -432,9 +432,9 @@ std::vector<D3D12_STATIC_SAMPLER_DESC> GetStaticSamplers()
 
 Extended Extend(std::span<const uint8_t> blob)
 {
-   static const auto create_deserializer = GetExport<PFN_D3D12_CREATE_VERSIONED_ROOT_SIGNATURE_DESERIALIZER>("D3D12CreateVersionedRootSignatureDeserializer");
+   static const auto CREATE_DESERIALIZER = GetExport<PFN_D3D12_CREATE_VERSIONED_ROOT_SIGNATURE_DESERIALIZER>("D3D12CreateVersionedRootSignatureDeserializer");
    ComPtr<ID3D12VersionedRootSignatureDeserializer> deserializer;
-   if (!create_deserializer || FAILED(create_deserializer(blob.data(), blob.size(), IID_PPV_ARGS(&deserializer))))
+   if (!CREATE_DESERIALIZER || FAILED(CREATE_DESERIALIZER(blob.data(), blob.size(), IID_PPV_ARGS(&deserializer))))
       return {};
    const D3D12_VERSIONED_ROOT_SIGNATURE_DESC* desc = deserializer->GetUnconvertedRootSignatureDesc();
    if (!desc)

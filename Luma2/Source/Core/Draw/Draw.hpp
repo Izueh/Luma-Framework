@@ -32,10 +32,6 @@ struct Call;
 
 namespace Luma {
 namespace Draw {
-// From a draw event: the game's call, with what's bound now (on D3D12, Luma's resources for the variant bound included)
-void RunOriginal(const Game::D3D11::Call& call);
-void RunOriginal(const Game::D3D12::Call& call);
-
 struct Range
 {
    uint32_t first = 0;
@@ -60,6 +56,16 @@ struct StateMask
    bool viewports = false; // And scissor rects
    bool input_assembler = false; // Topology and input layout
    bool input_buffers = false; // Vertex and index buffers
+};
+
+// Views and buffers aren't in it: the API unbinds them on its own (a resource bound as an output leaves the input slots it was in), which a record would miss. The shaders bound per stage are Variants' record.
+struct Options
+{
+   bool viewports = false; // And scissor rects
+   bool blend = false;
+   bool depth = false;
+
+   bool Any() const { return viewports || blend || depth; }
 };
 
 inline constexpr Shaders::StageSet VERTEX_AND_PIXEL = {ShaderStage::Vertex, ShaderStage::Pixel};
@@ -122,15 +128,9 @@ inline constexpr StateMask FULLSCREEN_PASS = {.shaders = VERTEX_AND_PIXEL,
    .viewports = true,
    .input_assembler = true};
 
-// Views and buffers aren't in it: the API unbinds them on its own (a resource bound as an output leaves the input slots it was in), which a record would miss. The shaders bound per stage are Variants' record.
-struct Options
-{
-   bool viewports = false; // And scissor rects
-   bool blend = false;
-   bool depth = false;
-
-   bool Any() const { return viewports || blend || depth; }
-};
+// From a draw event: the game's call, with what's bound now (on D3D12, Luma's resources for the variant bound included)
+void RunOriginal(const Game::D3D11::Call& call);
+void RunOriginal(const Game::D3D12::Call& call);
 } // namespace Draw
 } // namespace Luma
 
@@ -187,10 +187,6 @@ struct StateStack
    UINT index_buffer_offset = 0;
 };
 
-// Inside a Luma scope, as everything Luma calls on a context
-void Save(ID3D11DeviceContext* context, StateStack& stack);
-void Restore(ID3D11DeviceContext* context, const StateStack& stack);
-
 // A pass drawing over a whole target with Luma's custom shaders: a 4 vertex strip, `source` at t0, `sampler` at s0, Luma's
 // cbuffers on both stages (LumaData with `custom`). The state of FULLSCREEN_PASS is saved and restored around it.
 struct FullscreenPass
@@ -214,6 +210,10 @@ struct CopyOptions
    // Also while Luma is off (copies of textures upgraded in place, which stay upgraded)
    bool while_off = false;
 };
+
+// Inside a Luma scope, as everything Luma calls on a context
+void Save(ID3D11DeviceContext* context, StateStack& stack);
+void Restore(ID3D11DeviceContext* context, const StateStack& stack);
 
 // Inside a Luma scope. False, drawing nothing, while Luma is off (but `while_off`), a shader isn't compiled or the target isn't a 2D
 // texture's.
@@ -247,9 +247,6 @@ struct FullscreenPass
    std::optional<uint64_t> expected_generation;
 };
 
-// False, drawing nothing, when a shader isn't compiled, a target isn't registered or the game's root signature isn't known.
-bool DrawFullscreen(ID3D12GraphicsCommandList* command_list, const FullscreenPass& pass);
-
 struct CopyOptions
 {
    UINT destination_subresource = 0;
@@ -257,6 +254,9 @@ struct CopyOptions
    D3D12_RESOURCE_STATES destination_state = D3D12_RESOURCE_STATE_COPY_DEST;
    D3D12_RESOURCE_STATES source_state = D3D12_RESOURCE_STATE_COPY_SOURCE;
 };
+
+// False, drawing nothing, when a shader isn't compiled, a target isn't registered or the game's root signature isn't known.
+bool DrawFullscreen(ID3D12GraphicsCommandList* command_list, const FullscreenPass& pass);
 
 // `source` into the whole subresource of `destination`, using "Luma_Copy_VS/Table_PS" (point) or "Luma_Scale_VS/Table_PS" (bilinear).
 // Transitions both resources around the draw and restores the list's recorded state.

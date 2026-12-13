@@ -58,6 +58,13 @@ struct Stats
    uint32_t cross_thread_overlaps = 0;
 };
 
+struct ScaleContext
+{
+   bool active = false;
+   bool from_output_sized_source = false;
+   uint32_t aspect_ratio_pixel_threshold = 1;
+};
+
 void Register();
 void SetOptions(const Options& options);
 const Options& GetOptions();
@@ -78,13 +85,6 @@ bool ShouldDeactivateAt(uint32_t shader_hash);
 
 // Returns true if render or output resolution changed since the last check (triggers scaled mirror invalidation)
 bool ConsumeResolutionChange(Device device, Math::uint2 render, Math::uint2 output);
-
-struct ScaleContext
-{
-   bool active = false;
-   bool from_output_sized_source = false;
-   uint32_t aspect_ratio_pixel_threshold = 1;
-};
 
 // ---- Pure scaling math helpers ----
 

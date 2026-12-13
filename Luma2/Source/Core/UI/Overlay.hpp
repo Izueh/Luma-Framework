@@ -12,16 +12,16 @@ namespace Luma {
 struct DeviceData;
 
 namespace UI {
-// Once at startup, before saved settings are loaded.
-void Initialize();
-// Once after settings load; subsequent edits are saved to this path.
-void SaveSettingsTo(const std::filesystem::path& path);
-
 struct Extent
 {
    uint32_t width = 0;
    uint32_t height = 0;
 };
+
+// Once at startup, before saved settings are loaded.
+void Initialize();
+// Once after settings load; subsequent edits are saved to this path.
+void SaveSettingsTo(const std::filesystem::path& path);
 
 // For the presentation that draws the overlay (UI::DXGI): the lock every ImGui call takes, and one ImGui context for the window
 [[nodiscard]] std::unique_lock<std::recursive_mutex> Lock();

@@ -463,10 +463,8 @@ void InstallD3D11Device(const D3D11::Functions& functions)
                                      DeviceHook<&CreateTexture2D1>(LumaSlot_ID3D11Device3_CreateTexture2D1, "ID3D11Device3::CreateTexture2D1", __uuidof(ID3D11Device3), false),
                                   });
    add(Function::ResourcePool, {
-                                  Hook{VtableTarget{Vtables::Interface::D3D11Buffer, LumaSlot_ID3D11Buffer_Release, "ID3D11Buffer::Release"},
-                                     reinterpret_cast<void*>(&ReleaseBuffer), reinterpret_cast<void**>(&original<&ReleaseBuffer>), true},
-                                  Hook{VtableTarget{Vtables::Interface::D3D11Texture2D, LumaSlot_ID3D11Texture2D_Release, "ID3D11Texture2D::Release"},
-                                     reinterpret_cast<void*>(&ReleaseTexture2D), reinterpret_cast<void**>(&original<&ReleaseTexture2D>), true},
+                                  Hook{VtableTarget{Vtables::Interface::D3D11Buffer, LumaSlot_ID3D11Buffer_Release, "ID3D11Buffer::Release"}, reinterpret_cast<void*>(&ReleaseBuffer), reinterpret_cast<void**>(&original<&ReleaseBuffer>), true},
+                                  Hook{VtableTarget{Vtables::Interface::D3D11Texture2D, LumaSlot_ID3D11Texture2D_Release, "ID3D11Texture2D::Release"}, reinterpret_cast<void*>(&ReleaseTexture2D), reinterpret_cast<void**>(&original<&ReleaseTexture2D>), true},
                                });
    add(Function::CreateTexture3D, {
                                      DeviceHook<&CreateTexture3D>(LumaSlot_ID3D11Device_CreateTexture3D, "ID3D11Device::CreateTexture3D", GUID_NULL, false),

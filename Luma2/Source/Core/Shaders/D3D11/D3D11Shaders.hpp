@@ -16,12 +16,6 @@
 namespace Luma {
 namespace Shaders {
 namespace D3D11 {
-// Inside a Luma scope; null if the device refuses the bytecode.
-// The linkage is the game's (null if it made the shader without one): the variant binds with the same class instances.
-Microsoft::WRL::ComPtr<ID3D11DeviceChild> CreateShader(ID3D11Device* device, ShaderStage stage, std::span<const uint8_t> bytecode, ID3D11ClassLinkage* linkage);
-// Null shader unbinds the stage.
-void Bind(ID3D11DeviceContext* context, ShaderStage stage, ID3D11DeviceChild* shader);
-
 // What a bind reads: the object and the compiled shader it was made from (its requests), replaced together
 struct Live
 {
@@ -42,6 +36,12 @@ struct Retired
 {
    std::vector<std::pair<std::unique_ptr<Live>, uint64_t>> lives;
 };
+
+// Inside a Luma scope; null if the device refuses the bytecode.
+// The linkage is the game's (null if it made the shader without one): the variant binds with the same class instances.
+Microsoft::WRL::ComPtr<ID3D11DeviceChild> CreateShader(ID3D11Device* device, ShaderStage stage, std::span<const uint8_t> bytecode, ID3D11ClassLinkage* linkage);
+// Null shader unbinds the stage.
+void Bind(ID3D11DeviceContext* context, ShaderStage stage, ID3D11DeviceChild* shader);
 
 // Under the owner's lock: publishes the object of `compiled` (null for none). Nothing is created for the bytecode the current
 // object was built from. False, with nothing published, if the device refused it.

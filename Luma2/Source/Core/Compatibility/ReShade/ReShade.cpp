@@ -44,7 +44,7 @@ constexpr const wchar_t* FILE_NAME = L"ReShade32.dll";
 // Without it, an injected ReShade's DllMain fails unless a "ReShade.ini" is in the game's folder
 constexpr const wchar_t* LOADING_CHECK_VARIABLE = L"RESHADE_DISABLE_LOADING_CHECK";
 
-constexpr std::array SETTINGS = {
+const std::array SETTINGS = {
    Settings::Setting{
       .key = Compatibility::ReShade::Keys::LOAD_RESHADE.key,
       .label = "Load ReShade",
@@ -513,8 +513,7 @@ std::string DescribeMirrorSwapchainView()
       return "off, the game holds the real swapchain (no wrapper): ReShade's calls can't be told from the game's";
    if (!status.reshade_reads_real_swapchain)
       return "off, the bridge is off: ReShade gets the game's buffers, its effects draw before Luma's composition";
-   return status.waits_for_resize ? "active, output change pending a completed frame or game resize" :
-      "active, effects draw on the composed image";
+   return status.waits_for_resize ? "active, output change pending a completed frame or game resize" : "active, effects draw on the composed image";
 }
 
 std::string DescribeBridge()

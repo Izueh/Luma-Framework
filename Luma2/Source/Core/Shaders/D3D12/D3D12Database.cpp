@@ -50,7 +50,7 @@ struct PipelineState
    Pipeline pipeline;
    bool mesh = false;
 
-   explicit PipelineState(Pipeline pipeline_) : pipeline(std::move(pipeline_))
+   explicit PipelineState(Pipeline value) : pipeline(std::move(value))
    {
       mesh = pipeline.shaders[size_t(ShaderStage::Amplification)] != nullptr || pipeline.shaders[size_t(ShaderStage::Mesh)] != nullptr;
       live_pipelines++;
@@ -79,7 +79,7 @@ struct StateObjectState
 {
    std::vector<Shader*> libraries;
 
-   explicit StateObjectState(std::vector<Shader*> libraries_) : libraries(std::move(libraries_))
+   explicit StateObjectState(std::vector<Shader*> value) : libraries(std::move(value))
    {
       live_state_objects++;
       for (Shader* shader : libraries)
@@ -152,9 +152,9 @@ uint32_t GetSize(const D3D12_ROOT_PARAMETER1& parameter)
 // From d3d12.dll's export, as the debug layer's: Luma links no D3D12 import library
 PFN_D3D12_CREATE_VERSIONED_ROOT_SIGNATURE_DESERIALIZER GetDeserializerFactory()
 {
-   static const auto factory = reinterpret_cast<PFN_D3D12_CREATE_VERSIONED_ROOT_SIGNATURE_DESERIALIZER>(
+   static const auto FACTORY = reinterpret_cast<PFN_D3D12_CREATE_VERSIONED_ROOT_SIGNATURE_DESERIALIZER>(
       System::Modules::FindExport(System::Modules::FindSystemModule(L"d3d12.dll"), "D3D12CreateVersionedRootSignatureDeserializer"));
-   return factory;
+   return FACTORY;
 }
 
 bool ReadLayout(std::span<const uint8_t> blob, RootLayout& layout)

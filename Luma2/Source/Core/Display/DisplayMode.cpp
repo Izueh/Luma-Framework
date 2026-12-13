@@ -66,7 +66,7 @@ Settings::Value SavePeakWhite(const Settings::Setting& setting, const Settings::
    return value == Settings::Clamp(setting, setting.default_value) ? Settings::Value(0.f) : value;
 }
 
-constexpr Settings::Setting PEAK_WHITE_DESCRIPTOR = {
+const Settings::Setting PEAK_WHITE_DESCRIPTOR = {
    .label = "Peak White (nits)",
    .tooltip = "The brightest your display (TV or monitor) can show, in nits. Defaults to what Windows has for the display (its HDR "
               "calibration, HDR10+ Gaming or EDID): calibrating in Windows is suggested.",

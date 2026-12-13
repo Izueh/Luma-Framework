@@ -36,7 +36,7 @@ std::atomic<uint32_t> scaled_blits = 0;
 std::atomic<uint32_t> cross_thread_overlaps = 0;
 std::atomic<uint32_t> last_active_thread = 0;
 
-constexpr std::array SETTINGS = {
+const std::array SETTINGS = {
    Settings::Setting{
       .key = Resources::Keys::SCALING.key,
       .label = "Resolution Scaling",

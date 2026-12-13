@@ -33,6 +33,36 @@ enum class Tone : uint8_t
    Injected, // What Luma added, in trace
 };
 
+struct ListEntry
+{
+   std::string label;
+   Tone tone = Tone::Info; // Info is plain text
+   std::optional<std::array<float, 4>> color; // Optional explicit RGBA override (e.g. semantic trace colors)
+};
+
+struct PropertyRow
+{
+   std::string name;
+   std::string value;
+   Tone tone = Tone::Info;
+};
+
+struct TableColumn
+{
+   std::string_view name;
+   float width = 0.f; // In pixels at the default font size, 0 to share the room left
+   bool monospace = true;
+};
+
+struct TableCell
+{
+   std::string text;
+   Tone tone = Tone::Info; // Info is plain text
+   std::string tooltip;
+};
+
+using TableRow = std::vector<TableCell>;
+
 // ---- Sections and layout ----
 
 // True while open: draw its rows, then call EndSection().
@@ -50,7 +80,6 @@ void EndFlexItem();
 void EndFlexLayout();
 
 // ---- Properties, prose and links ----
-
 
 void Property(std::string_view name, std::string_view value);
 void Caption(std::string_view text);
@@ -87,41 +116,11 @@ void ProgressBar(float fraction, std::string_view label = {});
 
 // ---- Lists, grids and tables ----
 
-struct ListEntry
-{
-   std::string label;
-   Tone tone = Tone::Info; // Info is plain text
-   std::optional<std::array<float, 4>> color; // Optional explicit RGBA override (e.g. semantic trace colors)
-};
-
 // A list on the left (draggable width), the selected entry's detail on the right drawn by `detail`. `selected` indexes `entries` (out of range: none), `height` 0 uses the room left. `visible` replaces the built-in text filter. `row_action` draws a right-aligned action on each row.
 void ListDetail(std::string_view id, std::span<const ListEntry> entries, size_t& selected, const std::function<void(size_t index)>& detail,
    float height = 0.f, const std::function<bool(size_t index)>& visible = {}, const std::function<void(size_t index)>& row_action = {});
 
-struct PropertyRow
-{
-   std::string name;
-   std::string value;
-   Tone tone = Tone::Info;
-};
-
 void PropertyGrid(std::string_view id, std::span<const PropertyRow> rows);
-
-struct TableColumn
-{
-   std::string_view name;
-   float width = 0.f; // In pixels at the default font size, 0 to share the room left
-   bool monospace = true;
-};
-
-struct TableCell
-{
-   std::string text;
-   Tone tone = Tone::Info; // Info is plain text
-   std::string tooltip;
-};
-
-using TableRow = std::vector<TableCell>;
 
 void DataTable(std::string_view id, std::span<const TableColumn> columns, std::span<const TableRow> rows, float max_height = 0.f);
 

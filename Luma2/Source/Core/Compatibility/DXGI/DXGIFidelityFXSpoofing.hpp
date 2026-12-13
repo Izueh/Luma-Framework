@@ -7,8 +7,6 @@ namespace Luma {
 namespace Compatibility {
 namespace FidelityFX {
 namespace Spoofing {
-bool Init(IDXGIAdapter* adapter);
-
 struct Scope
 {
    // RDNA3 spoofing lets FidelityFX offer FSR 4 INT8 on non-AMD GPUs.
@@ -22,6 +20,8 @@ struct Scope
 private:
    bool active = false;
 };
+
+bool Init(IDXGIAdapter* adapter);
 } // namespace Spoofing
 } // namespace FidelityFX
 } // namespace Compatibility

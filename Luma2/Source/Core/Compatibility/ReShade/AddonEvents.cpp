@@ -216,8 +216,8 @@ HMODULE ModuleOf(const void* address)
 HMODULE SelfModule()
 {
    // Found by an address of Luma's code: System::Modules::GetSelf() is null when Core is linked into an executable (Tests)
-   static const HMODULE self = ModuleOf(reinterpret_cast<const void*>(&ModuleOf));
-   return self;
+   static const HMODULE SELF = ModuleOf(reinterpret_cast<const void*>(&ModuleOf));
+   return SELF;
 }
 
 bool IsAddonFileName(std::wstring_view name)

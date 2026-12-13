@@ -22,27 +22,6 @@ struct Shader;
 }
 
 namespace Patching {
-// Init only (Game::SetOptions)
-void SetOptions(const Options& options);
-const Options& GetOptions();
-
-// After the game's Init and the roots, before the settings load: reads the recipes and registers their settings
-void Register();
-bool IsSupported();
-bool IsNeeded();
-
-// Any thread, at each of the device's shader creations (Database::Track), once per hash: the sync callback runs now, the rest at
-// the next present's job
-void TrackShader(Store& store, const Database::Shader& shader);
-// Presenting thread: queues each device's patch job for the shaders it created since, or for all of them after a change
-void PublishCompleted();
-// Presenting thread: the recipes read again from disk (a new file needs a restart: its settings are registered at boot), and
-// every device's shaders patched again
-void Reload();
-// Presenting thread: unloaded, every patch variant goes and new shaders aren't patched; loading patches everything again
-void SetLoaded(bool loaded);
-bool IsLoaded();
-
 // For the dev tools and MCP. Any thread.
 struct EnvValue
 {
@@ -122,6 +101,27 @@ struct Status
    uint32_t broken_recipes = 0; // Didn't parse: their shaders run as the game made them
    uint64_t generation = 0; // Moves with each finished job
 };
+
+// Init only (Game::SetOptions)
+void SetOptions(const Options& options);
+const Options& GetOptions();
+
+// After the game's Init and the roots, before the settings load: reads the recipes and registers their settings
+void Register();
+bool IsSupported();
+bool IsNeeded();
+
+// Any thread, at each of the device's shader creations (Database::Track), once per hash: the sync callback runs now, the rest at
+// the next present's job
+void TrackShader(Store& store, const Database::Shader& shader);
+// Presenting thread: queues each device's patch job for the shaders it created since, or for all of them after a change
+void PublishCompleted();
+// Presenting thread: the recipes read again from disk (a new file needs a restart: its settings are registered at boot), and
+// every device's shaders patched again
+void Reload();
+// Presenting thread: unloaded, every patch variant goes and new shaders aren't patched; loading patches everything again
+void SetLoaded(bool loaded);
+bool IsLoaded();
 
 // Null store reports recipes alone, before a device exists.
 Status GetStatus(const Store* store);

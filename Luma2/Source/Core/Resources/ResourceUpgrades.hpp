@@ -11,9 +11,6 @@
 namespace Luma {
 namespace Resources {
 namespace Upgrade {
-const Rules& GetRules();
-bool IsNeeded();
-
 enum class Dimension : uint8_t
 {
    Texture1D,
@@ -71,9 +68,6 @@ struct UpgradeInfo
    bool resized = false;
 };
 
-// None: the rules leave the texture as the game asked
-std::optional<UpgradeInfo> GetUpgradeInfo(const TextureInfo& game, const FrameState& state, const UpgradeOptions& options = {});
-uint32_t GetMipSize(uint32_t size, uint32_t level);
 enum class ViewKind : uint8_t
 {
    ShaderResource,
@@ -81,6 +75,12 @@ enum class ViewKind : uint8_t
    UnorderedAccess,
    DepthStencil,
 };
+
+const Rules& GetRules();
+bool IsNeeded();
+// None: the rules leave the texture as the game asked
+std::optional<UpgradeInfo> GetUpgradeInfo(const TextureInfo& game, const FrameState& state, const UpgradeOptions& options = {});
+uint32_t GetMipSize(uint32_t size, uint32_t level);
 // The format of the mirror's view for a game's view of the original. An unknown view format
 // (the resource's default view) stays unknown.
 DXGI_FORMAT GetBestViewFormat(DXGI_FORMAT view_format, ViewKind kind, DXGI_FORMAT original_format, DXGI_FORMAT mirror_format);
