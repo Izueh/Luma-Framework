@@ -216,8 +216,7 @@ void ReadExports(Module& module)
 {
    module.exports_read = true;
    HMODULE pinned = nullptr;
-   if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(module.base), &pinned) ||
-       uint64_t(pinned) != module.base)
+   if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(module.base), &pinned) || uint64_t(pinned) != module.base)
    {
       if (pinned)
          FreeLibrary(pinned);

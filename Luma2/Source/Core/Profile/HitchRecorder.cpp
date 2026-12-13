@@ -771,8 +771,7 @@ std::shared_ptr<Report> BuildReport(Session& state, const Request& request)
       for (uint32_t i = 0; i < event.stack_depth; i++)
       {
          const StackWalk::Function function = StackWalk::Resolve(state.modules, event.stack[i], true);
-         if (function.module >= 0 && size_t(function.module) < state.modules.modules.size() &&
-             EqualsIgnoreCase(state.modules.modules[size_t(function.module)].name, LUMA_MODULE))
+         if (function.module >= 0 && size_t(function.module) < state.modules.modules.size() && EqualsIgnoreCase(state.modules.modules[size_t(function.module)].name, LUMA_MODULE))
             continue;
          described.stack.push_back(StackWalk::DescribeAddress(state.modules, event.stack[i], true));
       }

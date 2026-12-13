@@ -61,7 +61,6 @@ constexpr std::array<uint32_t, 1> EXAMPLE_HASHES = {0xDEADBEEF};
 
 // ---- Cbuffers and per-frame events ----
 
-
 // Called at every draw with a Luma shader: fills the game's part of LumaData ("Resources/<Game>/Shaders/Includes/GameCBuffers.hlsl").
 // LumaData is uploaded only when its bytes change. Any thread.
 void UpdateLumaInstanceData(CB::LumaInstanceData& data, const GameDeviceData* game_data, const Resolutions& resolutions)
@@ -282,7 +281,6 @@ Game::DrawResult OnDrawOrDispatch(const Call&)
 
 // ---- D3D11 events ----
 
-
 namespace D3D11Events {
 void OnCreateShader(ID3D11Device* /*device*/, ShaderStage /*stage*/, uint32_t /*hash*/, std::span<const uint8_t> /*bytecode*/, ID3D11DeviceChild* /*shader*/) {}
 
@@ -356,13 +354,11 @@ bool OnExecuteCommandList(ID3D11DeviceContext*, ID3D11CommandList* /*command_lis
 
 // ---- D3D12 events ----
 
-
 namespace D3D12Events {
 void OnPresent(IDXGISwapChain* /*swapchain*/, ID3D12CommandQueue* /*queue*/) {}
 } // namespace D3D12Events
 
 // ---- Optional D3D11 events ----
-
 
 namespace D3D11Events {
 void OnCreateBlendState(ID3D11Device*, D3D11_BLEND_DESC1& /*desc*/) {}
@@ -379,7 +375,6 @@ void OnDeferredContextDestroyed(ID3D11Device*, const ID3D11DeviceContext* /*cont
 } // namespace D3D11Events
 
 // ---- Bytecode patching ----
-
 
 std::optional<std::vector<uint8_t>> PatchShader(ShaderStage /*stage*/, uint32_t /*hash*/, std::span<const uint8_t> /*code*/, std::span<const uint8_t> /*container*/)
 {
