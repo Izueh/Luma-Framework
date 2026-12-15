@@ -71,6 +71,17 @@ namespace {
 // The env variable a recipe takes Luma's space from (DXP's docs/sm51_upgrade.md)
 constexpr std::string_view LUMA_SPACE = "LUMA_SPACE";
 Options options;
+// Written only by Game::Init, before Register.
+std::unordered_set<std::string> global_recipes;
+
+struct RecipeOptions
+{
+   std::optional<bool> default_enabled;
+   Mode mode = Mode::Async;
+};
+
+std::unordered_map<std::string, RecipeOptions> recipe_options;
+bool has_sync_recipes = false;
 bool needed = false;
 std::atomic<bool> loaded = true;
 
@@ -150,6 +161,7 @@ struct Recipe
    bool registered = false;
    Settings::Visibility visibility = Settings::Visibility::Development;
    bool default_enabled = true;
+   Mode mode = Mode::Async;
    std::vector<Env> env;
    // The recipe's LUMA_SPACE, typed by its default: the host's value, not a setting (Luma's space on D3D12, 0 on D3D11)
    std::optional<dxp::PrimitiveValue> luma_space;
@@ -166,11 +178,13 @@ std::deque<Recipe> recipes;
 std::mutex index_mutex;
 std::unordered_map<std::string, IndexEntry> index;
 bool index_loaded = false;
-bool index_dirty = false;
+std::atomic<bool> index_dirty = false;
+bool saving_index = false; // Presenting thread
 
-// The enabled recipes as a job sees them: copied on the presenting thread when it's queued
+// A parsed recipe and its environment as of the snapshot.
 struct Link
 {
+   Mode mode = Mode::Async;
    std::string identity;
    ShaderModel model = ShaderModel::Sm5;
    std::optional<ShaderStage> stage;
@@ -180,6 +194,8 @@ struct Link
 };
 
 using Chain = std::vector<Link>;
+// Immutable snapshots shared by creation threads and workers. Invalidated under recipes_mutex.
+std::map<Api, std::shared_ptr<const Chain>> chains;
 
 constexpr std::pair<std::string_view, ShaderStage> SM5_STAGE_FOLDERS[] = {{"VS", ShaderStage::Vertex}, {"HS", ShaderStage::Hull}, {"DS", ShaderStage::Domain},
    {"GS", ShaderStage::Geometry}, {"PS", ShaderStage::Pixel}, {"CS", ShaderStage::Compute}};
@@ -311,9 +327,12 @@ void Scan(std::deque<Recipe>& found, const std::filesystem::path& root, std::str
       std::ranges::sort(files, {}, [](const std::filesystem::path& path) { return path.filename().wstring(); });
       for (const std::filesystem::path& path : files)
       {
+         std::string identity(prefix);
+         identity += Utils::Strings::ToUtf8(std::filesystem::path(path.lexically_relative(root).generic_wstring()));
+         if (!prefix.empty() && !global_recipes.contains(identity))
+            continue;
          Recipe& recipe = found.emplace_back();
-         recipe.identity = prefix;
-         recipe.identity += Utils::Strings::ToUtf8(std::filesystem::path(path.lexically_relative(root).generic_wstring()));
+         recipe.identity = std::move(identity);
          recipe.path = path;
          recipe.model = model;
          recipe.stage = stage;
@@ -424,11 +443,12 @@ void RegisterSettings(Recipe& recipe, std::vector<const Settings::Setting*>& add
 std::vector<const Settings::Setting*> ReadRecipes()
 {
    std::deque<Recipe> scanned;
-   if (options.load_global_recipes)
+   if (!global_recipes.empty())
       Scan(scanned, System::Paths::GetGlobalRecipes(), "Global/");
    Scan(scanned, System::Paths::GetRecipes(), {});
    std::vector<const Settings::Setting*> added_settings;
    std::scoped_lock lock(recipes_mutex);
+   chains.clear();
    for (Recipe& recipe : recipes)
    {
       recipe.parsed.reset();
@@ -442,6 +462,11 @@ std::vector<const Settings::Setting*> ReadRecipes()
       if (recipe.key.empty())
       {
          ReadMeta(recipe);
+         if (const auto it = recipe_options.find(recipe.identity); it != recipe_options.end())
+         {
+            recipe.default_enabled = it->second.default_enabled.value_or(recipe.default_enabled);
+            recipe.mode = it->second.mode;
+         }
          if (recipe.parsed)
             RegisterSettings(recipe, added_settings);
       }
@@ -449,16 +474,19 @@ std::vector<const Settings::Setting*> ReadRecipes()
    return added_settings;
 }
 
-// Presenting thread: the enabled recipes and their environment as set now, for a device of `api`
-Chain MakeChain(Api api)
+std::shared_ptr<const Chain> MakeChain(Api api)
 {
-   Chain chain;
    std::scoped_lock lock(recipes_mutex);
+   auto& snapshot = chains[api];
+   if (snapshot)
+      return snapshot;
+   Chain chain;
    for (const Recipe& recipe : recipes)
    {
       if (!recipe.parsed || !Settings::Get<bool>(recipe.key))
          continue;
       Link& link = chain.emplace_back();
+      link.mode = recipe.mode;
       link.identity = recipe.identity;
       link.model = recipe.model;
       link.stage = recipe.stage;
@@ -484,7 +512,8 @@ Chain MakeChain(Api api)
    std::ranges::sort(chain, {}, [](const Link& link) {
       return std::tuple(!link.identity.starts_with("Global/"), link.stage.has_value(), std::string_view(link.identity));
    });
-   return chain;
+   snapshot = std::make_shared<const Chain>(std::move(chain));
+   return snapshot;
 }
 
 std::string_view GetKindName(dxp::BindingClass kind)
@@ -541,13 +570,14 @@ struct ChainResult
 {
    std::vector<uint8_t> bytecode; // Empty when no recipe changed it
    IndexEntry entry;
+   bool has_async = false;
    bool ran = false; // A recipe applies to the shader's stage
    bool cached = false;
    std::string error;
    std::string report;
 };
 
-ChainResult RunChain(const Database::Shader& shader, const Chain& chain, bool dxil)
+ChainResult RunChain(const Database::Shader& shader, const Chain& chain, bool dxil, bool sync)
 {
    ChainResult result;
    const ShaderModel target_model = dxil ? ShaderModel::Sm6 : ShaderModel::Sm5;
@@ -557,12 +587,18 @@ ChainResult RunChain(const Database::Shader& shader, const Chain& chain, bool dx
    {
       if (link.model != target_model || (link.stage && *link.stage != shader.stage))
          continue;
+      if (sync && link.mode == Mode::Async)
+      {
+         result.has_async = true;
+         continue;
+      }
       links.push_back(&link);
       chain_key += "|" + link.key;
    }
    if (links.empty())
       return result;
    result.ran = true;
+   LoadIndex();
    const uint64_t key = Cache::GetPatchKey(shader.hash, chain_key);
    const std::string key_text = std::format("{:016X}", key);
    {
@@ -661,6 +697,7 @@ ChainResult RunChain(const Database::Shader& shader, const Chain& chain, bool dx
 struct Outcome
 {
    PatchInfo info;
+   bool has_async = false;
    bool considered = false; // A callback or a recipe applied: it has an entry in the dev tools
    std::shared_ptr<const CompiledShader> compiled; // Null when it isn't patched (or can't be used)
 };
@@ -671,8 +708,9 @@ struct Job
    Api api = Api::D3D11;
    std::vector<const Database::Shader*> shaders;
    bool all = false;
+   bool sync = false;
 #if LUMA_USE_DXP
-   Chain chain;
+   std::shared_ptr<const Chain> chain;
 #endif
    std::vector<Outcome> outcomes;
 };
@@ -744,7 +782,7 @@ bool ResolveBindings(PatchInfo& info, std::vector<Request>& requests, bool d3d12
    return usable;
 }
 
-// Worker thread
+// Creation thread for the immediate subset, worker for the full ordered chain.
 Outcome Patch(const Database::Shader& shader, const Job& job)
 {
    Outcome outcome;
@@ -755,19 +793,19 @@ Outcome Patch(const Database::Shader& shader, const Job& job)
       return outcome;
    // The game's patches win over recipes. The sync one runs here too when everything is patched again (a load).
    std::vector<uint8_t> bytecode;
-   for (const BytecodePatcher patcher : {options.patch_sync, options.patch_async})
-   {
-      if (patcher && bytecode.empty())
-         bytecode = RunCallback(patcher, shader);
-   }
+   if (options.patch_sync)
+      bytecode = RunCallback(options.patch_sync, shader);
+   if (bytecode.empty() && !job.sync && options.patch_async)
+      bytecode = RunCallback(options.patch_async, shader);
    info.callback = !bytecode.empty();
    outcome.considered = info.callback;
 #if LUMA_USE_DXP
-   if (bytecode.empty() && !job.chain.empty())
+   if (bytecode.empty() && job.chain && !job.chain->empty())
    {
       const std::optional<Container::Program> program = Container::GetProgram(shader.bytecode);
       const bool dxil = program && program->dxil;
-      ChainResult result = RunChain(shader, job.chain, dxil);
+      ChainResult result = RunChain(shader, *job.chain, dxil, job.sync);
+      outcome.has_async = result.has_async;
       outcome.considered = result.ran;
       info.cached = result.cached;
       info.recipes = std::move(result.entry.recipes);
@@ -791,11 +829,10 @@ Outcome Patch(const Database::Shader& shader, const Job& job)
    compiled->bytecode = std::move(bytecode);
    compiled->requests = std::move(requests);
    outcome.compiled = std::move(compiled);
-   info.patched = true;
    return outcome;
 }
 
-// Presenting thread
+// Creation or presenting thread. No patching lock spans Variants::Update.
 System::Jobs::Outcome Publish(Store& store, Job& job)
 {
    State& state = store.patching;
@@ -804,6 +841,19 @@ System::Jobs::Outcome Publish(Store& store, Job& job)
    uint32_t patched = 0;
    uint32_t cached = 0;
    uint32_t failed = 0;
+#if DEVELOPMENT || TEST
+   for (Outcome& outcome : job.outcomes)
+   {
+      if (!outcome.compiled)
+         continue;
+      if (std::string errors = Invariants::CheckVariant(store.api, outcome.info.hash, outcome.info.callback ? "the game's bytecode patch" : "a recipe's patch", *outcome.compiled);
+         !errors.empty())
+      {
+         outcome.compiled.reset();
+         outcome.info.error = std::move(errors);
+      }
+   }
+#endif
    {
       std::scoped_lock lock(state.patches_mutex);
       for (Outcome& outcome : job.outcomes)
@@ -811,20 +861,11 @@ System::Jobs::Outcome Publish(Store& store, Job& job)
          const uint32_t hash = outcome.info.hash;
          if (state.sync_patched.contains(hash))
             continue;
+         if (job.sync && outcome.info.callback && loaded)
+            state.sync_patched.insert(hash);
          const bool considered = outcome.considered;
-#if DEVELOPMENT || TEST
-         if (outcome.compiled)
-         {
-            if (std::string errors = Invariants::CheckVariant(store.api, hash, outcome.info.callback ? "the game's bytecode patch" : "a recipe's patch", *outcome.compiled);
-               !errors.empty())
-            {
-               outcome.compiled.reset();
-               outcome.info.patched = false;
-               outcome.info.error = std::move(errors);
-            }
-         }
-#endif
-         if (outcome.compiled && loaded)
+         outcome.info.patched = outcome.compiled && loaded;
+         if (outcome.info.patched)
          {
             std::string file = outcome.info.callback ? "the game's bytecode patch" : "";
             for (const std::string& recipe : outcome.info.recipes)
@@ -846,6 +887,8 @@ System::Jobs::Outcome Publish(Store& store, Job& job)
    }
    Variants::Update(store, Variants::Source::Patch, std::move(changed), removed);
    state.generation.fetch_add(1, std::memory_order_release);
+   if (job.sync)
+      return {};
    state.running = false;
    if (failed)
       return {true, std::format("{} shader patch{} failed, see the Patches tab", failed, failed == 1 ? "" : "es")};
@@ -858,13 +901,25 @@ System::Jobs::Outcome Publish(Store& store, Job& job)
 void PatchAllAgain()
 {
    for (const std::shared_ptr<Store>& store : GetStores())
+   {
+      std::scoped_lock lock(store->patching.shaders_mutex);
+      ++store->patching.revision;
       store->patching.patch_all = true;
+   }
 }
 
 void OnSettingChanged(const Settings::Setting& setting, const Settings::Value&)
 {
    if (std::holds_alternative<Settings::Sources::Recipe>(setting.source))
+   {
+#if LUMA_USE_DXP
+      {
+         std::scoped_lock lock(recipes_mutex);
+         chains.clear();
+      }
+#endif
       PatchAllAgain();
+   }
 }
 
 // Presenting thread
@@ -902,9 +957,6 @@ void QueueJob(const std::shared_ptr<Store>& store)
    System::Jobs::Queue(
       "Patching shaders",
       [job] {
-#if LUMA_USE_DXP
-         LoadIndex();
-#endif
          const uint32_t total = uint32_t(job->shaders.size());
          System::Jobs::SetProgress(0, total);
          job->outcomes.reserve(total);
@@ -915,9 +967,6 @@ void QueueJob(const std::shared_ptr<Store>& store)
             job->outcomes.push_back(Patch(*shader, *job));
             System::Jobs::SetProgress(uint32_t(job->outcomes.size()), total);
          }
-#if LUMA_USE_DXP
-         SaveIndex();
-#endif
       },
       [job] {
          const std::shared_ptr<Store> store = job->store.lock();
@@ -936,9 +985,30 @@ const Options& GetOptions()
    return options;
 }
 
+void UseGlobalRecipe(std::string_view identity)
+{
+   if (!identity.starts_with("Global/"))
+   {
+      Log::Warning("Shaders: global recipe identity {} must start with Global/", identity);
+      return;
+   }
+   global_recipes.emplace(identity);
+}
+
+void SetRecipeDefaultEnabled(std::string_view identity, bool enabled)
+{
+   recipe_options[std::string(identity)].default_enabled = enabled;
+}
+
+void SetRecipeMode(std::string_view identity, Mode mode)
+{
+   recipe_options[std::string(identity)].mode = mode;
+}
+
 void Register()
 {
 #if LUMA_USE_DXP
+   has_sync_recipes = std::ranges::any_of(recipe_options, [](const auto& item) { return item.second.mode == Mode::Sync; });
    ReadRecipes();
    if (!recipes.empty())
       Log::Info("Shaders: found {} recipe{}", recipes.size(), recipes.size() == 1 ? "" : "s");
@@ -973,47 +1043,68 @@ void TrackShader(Store& store, const Database::Shader& shader)
    if (!needed || shader.bytecode.empty())
       return;
    State& state = store.patching;
+   std::unique_lock lock(state.shaders_mutex);
+   const auto [it, inserted] = state.creators.try_emplace(shader.hash);
+   // References survive a rehash while the lock is released. Don't wait on a reentrant call from the callback.
+   std::thread::id& creator = it->second;
+   if (!inserted)
    {
-      std::scoped_lock lock(state.shaders_mutex);
-      if (!state.created_hashes.insert(shader.hash).second)
-         return;
+      if (creator != std::this_thread::get_id())
+         state.published.wait(lock, [&] { return creator == std::thread::id{}; });
+      return;
+   }
+   if (!loaded || (!options.patch_sync && !has_sync_recipes))
+   {
       state.created.push_back(&shader);
+      state.pending.push_back(&shader);
+      return;
    }
-   if (options.patch_sync && loaded)
+   creator = std::this_thread::get_id();
+   const uint64_t revision = state.revision;
+   lock.unlock();
+
+   Job job;
+   job.api = store.api;
+   job.sync = true;
+#if LUMA_USE_DXP
+   if (has_sync_recipes)
+      job.chain = MakeChain(store.api);
+#endif
+   Outcome outcome = Patch(shader, job);
+   // Only the game's callback permanently wins. A mixed chain starts again from the original on the worker.
+   const bool pending = !outcome.info.callback && (!has_sync_recipes || options.patch_async || outcome.has_async);
+   if (outcome.considered)
    {
-      std::vector<uint8_t> bytecode = RunCallback(options.patch_sync, shader);
-      if (!bytecode.empty())
-      {
-#if DEVELOPMENT || TEST
-         Dump(shader, bytecode);
-#endif
-         auto compiled = std::make_shared<CompiledShader>();
-         compiled->bytecode = std::move(bytecode);
-#if DEVELOPMENT || TEST
-         if (std::string errors = Invariants::CheckVariant(store.api, shader.hash, "the game's bytecode patch", *compiled); !errors.empty())
-         {
-            std::scoped_lock lock(state.patches_mutex);
-            state.sync_patched.insert(shader.hash);
-            state.patches.insert_or_assign(shader.hash, PatchInfo{.hash = shader.hash, .stage = shader.stage, .callback = true, .error = std::move(errors)});
-            return;
-         }
-#endif
-         {
-            std::scoped_lock lock(state.patches_mutex);
-            state.sync_patched.insert(shader.hash);
-            state.patches.insert_or_assign(shader.hash, PatchInfo{.hash = shader.hash, .stage = shader.stage, .patched = true, .callback = true});
-         }
-         // Now, in the creation call: the variant is there when the object attaches to its hash's variants
-         Variants::Update(store, Variants::Source::Patch, {MakeVariant(shader.hash, "the game's bytecode patch", std::move(compiled))}, {});
-         return;
-      }
+      job.outcomes.push_back(std::move(outcome));
+      Publish(store, job);
+      // An unload may have removed this hash between recording it and publishing the variant.
+      if (!loaded)
+         Variants::Update(store, Variants::Source::Patch, {}, std::span(&shader.hash, 1));
    }
-   std::scoped_lock lock(state.shaders_mutex);
-   state.pending.push_back(&shader);
+
+   // A full job must never race the immediate publication for this hash. Catch up if it already took its snapshot.
+   lock.lock();
+   state.created.push_back(&shader);
+   if (pending || revision != state.revision)
+      state.pending.push_back(&shader);
+   creator = {};
+   lock.unlock();
+   state.published.notify_all();
 }
 
 void PublishCompleted()
 {
+#if LUMA_USE_DXP
+   // One writer across devices, including frames with only creation-time patches.
+   if (index_dirty && !saving_index)
+   {
+      saving_index = true;
+      System::Jobs::Queue("Saving patch index", SaveIndex, [] {
+         saving_index = false;
+         return System::Jobs::Outcome{};
+      });
+   }
+#endif
    if (!needed || !loaded)
       return;
    for (const std::shared_ptr<Store>& store : GetStores())
@@ -1025,6 +1116,10 @@ void Reload()
 #if LUMA_USE_DXP
    for (const Settings::Setting* setting : ReadRecipes())
       Settings::Storage::ApplySaved(*setting);
+   {
+      std::scoped_lock lock(recipes_mutex);
+      chains.clear();
+   }
 #endif
    PatchAllAgain();
    Log::Info("Shaders: reloading the patches");
@@ -1113,6 +1208,7 @@ std::vector<RecipeInfo> GetRecipes([[maybe_unused]] const Store* store)
          info.shader_model = recipe.model == ShaderModel::Sm6 ? "SM6" : "SM5";
          info.stage = recipe.stage_name;
          info.key = recipe.key;
+         info.mode = recipe.mode;
          info.enabled = Settings::Get<bool>(recipe.key);
          info.registered = recipe.registered;
          info.error = recipe.error;

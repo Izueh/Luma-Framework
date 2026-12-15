@@ -89,9 +89,20 @@ struct Options
    BytecodePatcher patch_sync = nullptr;
    // On a job, after the creation
    BytecodePatcher patch_async = nullptr;
-   // With UseLumaDXP, run enabled Global recipes before the game's recipes.
-   bool load_global_recipes = false;
 };
+
+enum class Mode : uint8_t
+{
+   Async,
+   Sync,
+};
+
+// Init only. Identities are copied and match [Recipes]: "SM5/PS/example.recipe.yml" for a game, "Global/..." for Core.
+// Global recipes require explicit opt-in, independent of their default and mode. Saved settings override the default.
+void UseGlobalRecipe(std::string_view identity);
+void SetRecipeDefaultEnabled(std::string_view identity, bool enabled);
+// Async by default. Sync runs at creation. Mixed chains run again in full order on a worker, as do reloads.
+void SetRecipeMode(std::string_view identity, Mode mode);
 } // namespace Patching
 } // namespace Shaders
 } // namespace Luma

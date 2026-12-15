@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -8,6 +9,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -42,6 +45,7 @@ struct RecipeInfo
    std::string shader_model; // "SM5" or "SM6"
    std::string stage; // Its stage folder, empty for any stage
    std::string key; // Its switch's setting
+   Mode mode = Mode::Async;
    bool enabled = false;
    bool registered = false; // It has a `meta:` name (otherwise it's shown in Development builds only)
    std::string error; // Didn't parse, or the file is gone since boot
@@ -76,10 +80,13 @@ struct State
 {
    mutable std::mutex shaders_mutex;
    std::vector<const Database::Shader*> created;
-   std::unordered_set<uint32_t> created_hashes;
+   // A nonempty id owns the immediate patch until its variant is ready. Entries are never erased.
+   std::unordered_map<uint32_t, std::thread::id> creators;
+   std::condition_variable published;
    std::vector<const Database::Shader*> pending;
    std::atomic<bool> running = false;
    // Set on any thread by recipe setting changes, consumed on the presenting thread
+   uint64_t revision = 0; // Under shaders_mutex, also counts changes during a creation call
    std::atomic<bool> patch_all = false;
 
    mutable std::mutex patches_mutex;
@@ -113,12 +120,12 @@ void Register();
 bool IsSupported();
 bool IsNeeded();
 
-// Any thread, at each of the device's shader creations (Database::Track), once per hash: the sync callback runs now, the rest at
+// Any thread, at each of the device's shader creations (Database::Track), once per hash: the sync callback and sync recipes run now, the rest at
 // the next present's job
 void TrackShader(Store& store, const Database::Shader& shader);
 // Presenting thread: queues each device's patch job for the shaders it created since, or for all of them after a change
 void PublishCompleted();
-// Presenting thread: the recipes read again from disk (a new file needs a restart: its settings are registered at boot), and
+// Presenting thread: the recipes read again from disk, new settings registered, and
 // every device's shaders patched again
 void Reload();
 // Presenting thread: unloaded, every patch variant goes and new shaders aren't patched; loading patches everything again
