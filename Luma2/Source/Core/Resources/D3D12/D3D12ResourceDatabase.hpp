@@ -50,6 +50,7 @@ uint32_t RegisterTable(const TextureEntriesBySlot& entries);
 void SetRootSignature(ID3D12GraphicsCommandList* command_list, bool compute, ID3D12RootSignature* root_signature);
 void SetPipelineState(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState* pipeline);
 void SetRootTable(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_DESCRIPTOR_HANDLE table);
+void SetComputeConstants(ID3D12GraphicsCommandList* command_list, UINT index, UINT count, const void* values, UINT offset);
 void SetRootDescriptor(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address);
 void SetRenderTargets(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* render_targets, BOOL single_range,
    const D3D12_CPU_DESCRIPTOR_HANDLE* depth_stencil);

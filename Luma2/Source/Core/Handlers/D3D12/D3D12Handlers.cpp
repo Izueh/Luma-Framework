@@ -8,6 +8,8 @@
 
 #include "DeviceData/DeviceData.hpp"
 #include "Draw/D3D12/D3D12Draw.hpp"
+#include "Effects/XeGTAO/D3D12/D3D12XeGTAO.hpp"
+#include "Effects/XeGTAO/XeGTAOModule.hpp"
 #include "Effects/FrameGeneration/D3D12/D3D12FrameGenerationModule.hpp"
 #include "Effects/FrameGeneration/FrameGenerationModule.hpp"
 #include "Effects/SuperResolution/D3D12/D3D12SuperResolution.hpp"
@@ -172,6 +174,7 @@ void OnDeviceDestroyed(ID3D12Device* device)
          Trace::DebugDraw::ReleaseD3D12(device);
 #endif
          Draw::D3D12::ReleaseDeviceObjects(device);
+         Effects::XeGTAO::D3D12::ReleaseDeviceObjects(device);
          Effects::SR::ReleaseDeviceObjects(device);
          Effects::FG::ReleaseDeviceObjects(device);
          Resources::Database::ReleaseDeviceObjects(device);
@@ -562,7 +565,7 @@ void PreClearState(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState*
 void PreSetPipelineState(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState*& pipeline)
 {
    Shaders::Variants::D3D12::SwapInVariant(command_list, pipeline);
-   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers)
+   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers || Effects::XeGTAO::IsEnabled())
       Resources::Database::D3D12::SetPipelineState(command_list, pipeline);
 #if DEVELOPMENT
    Trace::Stats::D3D12::RecordBind(command_list, Trace::Stats::D3D12::Bind::PipelineState);
@@ -594,7 +597,7 @@ void PreSetDescriptorHeaps(ID3D12GraphicsCommandList* command_list, UINT count, 
 void PreSetRootTable(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_DESCRIPTOR_HANDLE table)
 {
    Game::Registry::Call(Game::Registry::GetD3D12Events().on_set_root_descriptor_table, command_list, compute, index, table);
-   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers)
+   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers || Effects::XeGTAO::IsEnabled())
       Resources::Database::D3D12::SetRootTable(command_list, compute, index, table);
 #if DEVELOPMENT
    Trace::Capture::D3D12::RecordRootTable(command_list, compute, index, table);
@@ -616,7 +619,7 @@ void PreSetRootDescriptor(ID3D12GraphicsCommandList* command_list, bool compute,
       Game::Registry::Call(events.on_set_root_uav, command_list, compute, index, address);
       break;
    }
-   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers)
+   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers || Effects::XeGTAO::IsEnabled())
       Resources::Database::D3D12::SetRootDescriptor(command_list, compute, index, address);
 #if DEVELOPMENT
    Trace::Capture::D3D12::RecordRootDescriptor(command_list, compute, index, address);
@@ -625,6 +628,8 @@ void PreSetRootDescriptor(ID3D12GraphicsCommandList* command_list, bool compute,
 
 void PreSetRootConstants(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, UINT count, const void* values, UINT offset)
 {
+   if (compute && Effects::XeGTAO::IsEnabled())
+      Resources::Database::D3D12::SetComputeConstants(command_list, index, count, values, offset);
    Game::Registry::Call(Game::Registry::GetD3D12Events().on_set_root_constants, command_list, compute, index, count, values, offset);
 #if DEVELOPMENT
    Trace::Capture::D3D12::RecordRootConstants(command_list, compute, index, count, values, offset);

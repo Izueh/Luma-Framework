@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Effects/SMAA/SmaaModule.hpp"
+#include "Effects/XeGTAO/XeGTAOModule.hpp"
 #include "Compatibility/CompatibilityModule.hpp"
 #include "DeviceData/DeviceData.hpp"
 #include "Display/DisplayComposition.hpp"
@@ -113,6 +114,7 @@ void SetOptions(const Options& options)
    declarations.options_set = true;
    Resources::LumaCBuffers::SetOptions(options.cbuffers);
    Effects::SMAA::SetEnabled(options.smaa);
+   Effects::XeGTAO::SetEnabled(options.xegtao);
    auto bindings = options.bindings;
    bindings.static_samplers |= options.smaa;
    Resources::Bindings::SetOptions(bindings);
@@ -196,6 +198,8 @@ Hooks::D3D12::Functions GetRequestedD3D12Functions()
 {
    using enum Hooks::D3D12::Function;
    Hooks::D3D12::Functions functions;
+   if (Effects::XeGTAO::IsEnabled())
+      functions.set(size_t(SetRootArguments));
    if (HasD3D12DrawCallbacks())
    {
       // The calls, and the binds that tell which pipeline they run
@@ -303,6 +307,7 @@ void Reset()
    declarations = {};
    Resources::LumaCBuffers::SetOptions({});
    Effects::SMAA::SetEnabled(false);
+   Effects::XeGTAO::SetEnabled(false);
    Resources::Bindings::SetOptions({});
    Resources::Textures::SetOptions({});
    Shaders::Patching::SetOptions({});

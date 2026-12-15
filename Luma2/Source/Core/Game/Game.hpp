@@ -407,6 +407,8 @@ struct Options
    Resources::Textures::Options textures;
    // Register Core SMAA shaders and LUTs. D3D12 uses Luma's static clamp samplers.
    bool smaa = false;
+   // Register the Core XeGTAO and GTVBAO passes. Scratch textures are created on the first Draw.
+   bool xegtao = false;
    // The game's anisotropic samplers get Luma's mirrors (16x, SR's LOD bias)
    Resources::Samplers::Options samplers;
    // Indirect mirror propagation across copies, draws and shader-hash seeds

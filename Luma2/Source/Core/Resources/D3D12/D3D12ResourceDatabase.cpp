@@ -136,6 +136,7 @@ struct CommandListBindingState
    std::array<ID3D12RootSignature*, 2> root_signatures = {};
    std::array<const Shaders::Database::D3D12::RootLayout*, 2> root_layouts = {};
    std::array<std::vector<RootArg>, 2> root_args;
+   std::vector<std::vector<UINT>> compute_constants;
    ID3D12PipelineState* pipeline = nullptr;
    std::array<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT> rtvs = {};
    uint32_t rtv_count = 0;
@@ -570,9 +571,15 @@ void D3D12::SetRootSignature(ID3D12GraphicsCommandList* command_list, bool compu
    if (!bindings)
       return;
    const Shaders::Database::D3D12::RootLayout* layout = Shaders::Database::D3D12::FindRootLayout(root_signature);
+   // Rebinding the same signature preserves its arguments, including partial constant updates.
+   if (bindings->root_signatures[compute] != root_signature)
+   {
+      bindings->root_args[compute].clear();
+      if (compute)
+         bindings->compute_constants.clear();
+   }
    bindings->root_signatures[compute] = root_signature;
    bindings->root_layouts[compute] = layout;
-   bindings->root_args[compute].clear();
    bindings->luma_parameter[compute] = layout ? layout->luma_parameter : UINT32_MAX;
    bindings->luma_table[compute] = layout && layout->luma_table;
    bindings->set[compute] = {};
@@ -594,6 +601,20 @@ void D3D12::SetRootTable(ID3D12GraphicsCommandList* command_list, bool compute, 
    if (index >= args.size())
       args.resize(size_t(index) + 1);
    args[index] = {RootArg::Kind::Table, table.ptr};
+}
+
+void D3D12::SetComputeConstants(ID3D12GraphicsCommandList* command_list, UINT index, UINT count, const void* values, UINT offset)
+{
+   CommandListBindingState* bindings = GetCommandListBindings(command_list);
+   if (!bindings || !values || !count || index >= 64 || offset >= 64 || count > 64 - offset)
+      return;
+   auto& slots = bindings->compute_constants;
+   if (index >= slots.size())
+      slots.resize(size_t(index) + 1);
+   auto& slot = slots[index];
+   if (slot.size() < offset + count)
+      slot.resize(offset + count);
+   std::memcpy(slot.data() + offset, values, count * sizeof(UINT));
 }
 
 void D3D12::SetRootDescriptor(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address)
@@ -654,6 +675,7 @@ void D3D12::ForgetList(ID3D12GraphicsCommandList* command_list)
       bindings->root_layouts = {};
       bindings->root_args[0].clear();
       bindings->root_args[1].clear();
+      bindings->compute_constants.clear();
       bindings->pipeline = nullptr;
       bindings->rtvs = {};
       bindings->rtv_count = 0;
@@ -673,7 +695,9 @@ void D3D12::SetDescriptorHeaps(ID3D12GraphicsCommandList* command_list, UINT cou
    CommandListBindingState* bindings = GetCommandListBindings(command_list);
    if (!bindings)
       return;
-   // Tables set before point into the heaps unbound now
+   // A heap switch invalidates the previous descriptor tables. Replaying a stale handle
+   // after an injected dispatch would point outside the restored heap.
+   const auto previous_heaps = bindings->bound_heaps;
    bindings->table_set = {};
    bindings->heap = nullptr;
    bindings->bound_heaps = {};
@@ -688,6 +712,11 @@ void D3D12::SetDescriptorHeaps(ID3D12GraphicsCommandList* command_list, UINT cou
             bindings->heap = heaps[i];
       }
    }
+   if (previous_heaps != bindings->bound_heaps)
+      for (auto& args : bindings->root_args)
+         for (RootArg& arg : args)
+            if (arg.kind == RootArg::Kind::Table)
+               arg = {};
 }
 
 void D3D12::RestoreListState(ID3D12GraphicsCommandList* command_list)
@@ -696,14 +725,21 @@ void D3D12::RestoreListState(ID3D12GraphicsCommandList* command_list)
    if (!bindings)
       return;
    Hooks::Scope::Guard scope;
-   if (bindings->bound_heap_count > 0)
-      command_list->SetDescriptorHeaps(bindings->bound_heap_count, bindings->bound_heaps.data());
+   command_list->SetDescriptorHeaps(bindings->bound_heap_count, bindings->bound_heaps.data());
    for (int compute = 0; compute < 2; compute++)
    {
       if (!bindings->root_signatures[compute])
          continue;
       if (compute)
+      {
          command_list->SetComputeRootSignature(bindings->root_signatures[compute]);
+         for (UINT i = 0; i < bindings->compute_constants.size(); ++i)
+         {
+            const auto& slot = bindings->compute_constants[i];
+            if (!slot.empty())
+               command_list->SetComputeRoot32BitConstants(i, UINT(slot.size()), slot.data(), 0);
+         }
+      }
       else
          command_list->SetGraphicsRootSignature(bindings->root_signatures[compute]);
       const Shaders::Database::D3D12::RootLayout* layout = bindings->root_layouts[compute];

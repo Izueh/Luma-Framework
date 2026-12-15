@@ -21,6 +21,8 @@
 
 // TODO: Implement this per game. Games with TAA will require much less samples to achive a good quality (less noisy).
 // VB-GTAO may benefit from increased STEPS_PER_SLICE.
+// The caller can also supply the number of slices at runtime.
+#ifndef SLICE_COUNT
 #if XE_GTAO_QUALITY == 0 // Low
 #define SLICE_COUNT 4.0
 #elif XE_GTAO_QUALITY == 1 // Medium
@@ -31,6 +33,7 @@
 #define SLICE_COUNT 13.0
 #elif XE_GTAO_QUALITY == 4 // Ultra
 #define SLICE_COUNT 16.0
+#endif
 #endif
 
 // User configurable
@@ -774,6 +777,9 @@ RWTexture2D<XE_GTAO_DENOISE_OUTPUT_TYPE> final_output : register(u0);
 #define XE_HILBERT_AREA  (XE_HILBERT_WIDTH * XE_HILBERT_WIDTH)
 uint HilbertIndex(uint posX, uint posY)
 {
+#ifdef XE_GTAO_HILBERT_LUT
+   return XE_GTAO_HILBERT_LUT.Load(int3(uint2(posX, posY) & 63u, 0));
+#else
    uint index = 0U;
    [unroll] for (uint curLevel = XE_HILBERT_WIDTH / 2U; curLevel > 0U; curLevel /= 2U)
    {
@@ -793,6 +799,7 @@ uint HilbertIndex(uint posX, uint posY)
       }
    }
    return index;
+#endif
 }
 
 float2 SpatioTemporalNoise(uint2 pixCoord, uint temporalIndex)
