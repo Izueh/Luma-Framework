@@ -18,6 +18,9 @@
     <Project Path="Source/Games/Final Fantasy VII Remake/Final Fantasy VII Remake.vcxproj" Id="f382787c-51ca-4eb8-80b1-f627ce17fe08">
       <Build Solution="*|Win32" Project="false" />
     </Project>
+    <Project Path="Source/Games/Final Fantasy XV/Final Fantasy XV.vcxproj" Id="8ef11f8d-fd8b-45e1-888e-ceea5ffb316e">
+      <Build Solution="*|Win32" Project="false" />
+    </Project>
     <Project Path="Source/Games/Sunset Overdrive/Sunset Overdrive.vcxproj" Id="a71935fa-fb65-43ee-9c96-72e1e56b8670">
       <Build Solution="*|Win32" Project="false" />
     </Project>
