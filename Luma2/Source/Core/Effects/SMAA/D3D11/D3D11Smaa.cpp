@@ -40,7 +40,7 @@ void ReleaseDeviceObjects(ID3D11Device* device)
 }
 
 bool Draw(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11RenderTargetView* target, const Options& options,
-   ID3D11ShaderResourceView* edge_source, ID3D11ShaderResourceView* predication)
+   ID3D11ShaderResourceView* edge_source, ID3D11ShaderResourceView* predication, const TemporalInputs& temporal)
 {
    if (!IsEnabled() || !Settings::IsEnabled() || !context || !source || !target)
       return false;
@@ -52,17 +52,24 @@ bool Draw(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11
    target->GetResource(&output);
    D3D11_TEXTURE2D_DESC size;
    static_cast<ID3D11Texture2D*>(output.Get())->GetDesc(&size);
-   for (auto* input : {source, edge_source, predication})
+   for (auto* input : {source, edge_source, predication, temporal.velocity})
       if (!Matches(input, output.Get(), size))
          return false;
    Microsoft::WRL::ComPtr<ID3D11Device> device;
    context->GetDevice(&device);
    namespace DB = Resources::Database;
-   constexpr uint64_t HASHES[] = {"Luma_SMAA_Edge_VS"_h, "Luma_SMAA_Edge_PS"_h, "Luma_SMAA_Weights_VS"_h, "Luma_SMAA_Weights_PS"_h, "Luma_SMAA_Blend_VS"_h, "Luma_SMAA_Blend_PS"_h};
-   const Shaders::D3D11::Live* shaders[std::size(HASHES)];
-   for (size_t i = 0; i < std::size(HASHES); ++i)
+   const uint64_t hashes[] = {
+      "Luma_SMAA_Edge_VS"_h,
+      "Luma_SMAA_Edge_PS"_h,
+      "Luma_SMAA_Weights_VS"_h,
+      temporal.velocity ? temporal.weights_shader : "Luma_SMAA_Weights_PS"_h,
+      "Luma_SMAA_Blend_VS"_h,
+      temporal.velocity ? temporal.blend_shader : "Luma_SMAA_Blend_PS"_h,
+   };
+   const Shaders::D3D11::Live* shaders[std::size(hashes)];
+   for (size_t i = 0; i < std::size(hashes); ++i)
    {
-      shaders[i] = DB::D3D11::GetShader(device.Get(), HASHES[i]);
+      shaders[i] = DB::D3D11::GetShader(device.Get(), hashes[i]);
       if (!shaders[i] || !shaders[i]->object)
          return false;
    }
@@ -108,20 +115,23 @@ bool Draw(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11
    context->OMSetDepthStencilState(nullptr, 0);
    ID3D11SamplerState* states[] = {samplers->linear.Get(), samplers->point.Get()};
    context->PSSetSamplers(0, 2, states);
-   const auto custom = Parameters(size.Width, size.Height, options, predication != nullptr);
+   const auto parameters = Parameters(size.Width, size.Height, options, predication != nullptr);
    const auto pass = [&](size_t i, ID3D11RenderTargetView* rtv, ID3D11ShaderResourceView* first, ID3D11ShaderResourceView* second, ID3D11ShaderResourceView* third = nullptr) {
       context->OMSetRenderTargets(1, &rtv, nullptr);
       ID3D11ShaderResourceView* inputs[] = {first, second, third};
       context->PSSetShaderResources(0, 3, inputs);
       context->VSSetShader(static_cast<ID3D11VertexShader*>(shaders[i]->object.Get()), nullptr, 0);
       context->PSSetShader(static_cast<ID3D11PixelShader*>(shaders[i + 1]->object.Get()), nullptr, 0);
+      auto custom = parameters;
+      if (temporal.velocity && i == 2)
+         custom.custom_data_4 = temporal.subsample;
       DB::D3D11::BindRequested(context, ShaderStage::Vertex, *shaders[i]->compiled, custom);
       DB::D3D11::BindRequested(context, ShaderStage::Pixel, *shaders[i + 1]->compiled, custom);
       context->Draw(4, 0);
    };
    pass(0, edges->rtv, edge_source ? edge_source : source, predication);
    pass(2, weights->rtv, edges->srv, area->srv, search->srv);
-   pass(4, target, source, weights->srv);
+   pass(4, target, source, weights->srv, temporal.velocity);
    Luma::Draw::D3D11::Restore(context, stack);
    return true;
 }

@@ -120,7 +120,10 @@ void smaa_blending_weight_calculation_vs(uint id : SV_VertexID, out float4 posit
 float4 smaa_blending_weight_calculation_ps(float4 position : SV_Position, float2 texcoord : TEXCOORD0, float2 pixcoord : TEXCOORD1, float4 offset[3] : TEXCOORD2) : SV_Target
 {
    // tex0 = edgesTex, tex1 = areaTex, tex2 = searchTex
-   return SMAABlendingWeightCalculationPS(texcoord, pixcoord, offset, tex0, tex1, tex2, 0);
+#ifndef SMAA_SUBSAMPLE_INDICES
+#define SMAA_SUBSAMPLE_INDICES 0
+#endif
+   return SMAABlendingWeightCalculationPS(texcoord, pixcoord, offset, tex0, tex1, tex2, SMAA_SUBSAMPLE_INDICES);
 }
 
 // SMAANeighborhoodBlending
@@ -133,7 +136,11 @@ void smaa_neighborhood_blending_vs(uint id : SV_VertexID, out float4 position : 
 float4 smaa_neighborhood_blending_ps(float4 position : SV_Position, float2 texcoord : TEXCOORD0, float4 offset : TEXCOORD1) : SV_Target
 {
    // tex0 = colorTex, tex1 = blendTex
+#if SMAA_REPROJECTION
+   float4 color = SMAANeighborhoodBlendingPS(texcoord, offset, tex0, tex1, tex2);
+#else
    float4 color = SMAANeighborhoodBlendingPS(texcoord, offset, tex0, tex1);
+#endif
    SMAA_NEIGHBORHOOD_OUTPUT(color, position)
    return color;
 }
