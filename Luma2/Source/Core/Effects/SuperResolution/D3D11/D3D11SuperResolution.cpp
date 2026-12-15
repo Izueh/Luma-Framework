@@ -5,18 +5,13 @@
 #include <format>
 #include <mutex>
 
-#include "Effects/SuperResolution/SuperResolutionProviders.hpp"
 #include <vector>
 
 #include <wrl/client.h>
 
-#include "Display/D3D11/D3D12Interop.hpp"
 #include "Draw/D3D11/D3D11Draw.hpp"
-#include "Effects/SuperResolution/D3D11/D3D11Dlss.hpp"
-#include "Effects/SuperResolution/D3D11/D3D11Fsr3.hpp"
-#include "Effects/SuperResolution/D3D11/D3D11Fsr4.hpp"
-#include "Effects/SuperResolution/D3D11/D3D11XeSS.hpp"
 #include "DeviceData/DeviceData.hpp"
+#include "Effects/SuperResolution/D3D11/D3D11Providers.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Hooks/ObjectLifetime.hpp"
 #include "Log/Log.hpp"
@@ -36,21 +31,20 @@ namespace Effects {
 namespace SR {
 namespace {
 
-using DlssProvider = Providers::Provider<Type::Dlss, D3D11::Dlss::State, &D3D11::Dlss::Init>;
-using Fsr3Provider = Providers::Provider<Type::Fsr3, D3D11::Fsr3::State, &D3D11::Fsr3::Init>;
-using Fsr4Provider = Providers::Provider<Type::Fsr4, D3D11::Fsr4::State, [](D3D11::Fsr4::State& state, ID3D11Device* device) {
-   return D3D11::Fsr4::Init(state, device, Display::D3D11::D3D12Interop::GetOrCreate(device));
-}>;
-using XeSSProvider = Providers::Provider<Type::XeSS, D3D11::XeSS::State, [](D3D11::XeSS::State& state, ID3D11Device* device) {
-   return D3D11::XeSS::Init(state, device, Display::D3D11::D3D12Interop::GetOrCreate(device));
-}>;
-using Backends = Providers::Set<DlssProvider, Fsr3Provider, Fsr4Provider, XeSSProvider>;
+#if defined(LUMA_USE_SR_BRIDGE) && LUMA_USE_SR_BRIDGE
+using Backends = Providers::BridgeBackends;
+#else
+using Backends = Native::Backends;
+#endif
 
 struct DeviceState
 {
    std::mutex mutex;
    bool initialized = false;
    bool released = false;
+#if defined(LUMA_USE_SR_BRIDGE) && LUMA_USE_SR_BRIDGE
+   std::shared_ptr<Bridge::Session> session;
+#endif
    Backends backends;
    Record record;
 };
@@ -64,7 +58,22 @@ void RefreshCapabilities(DeviceState& state)
 
 void EnsureInitialized(DeviceState& state, ID3D11Device* device)
 {
-   if (state.initialized || state.released || !device)
+   if (state.released || !device)
+      return;
+#if defined(LUMA_USE_SR_BRIDGE) && LUMA_USE_SR_BRIDGE
+   // Probe all capabilities again after a restart, even if no provider was initially available.
+   if (!state.session)
+      state.session = Bridge::CreateSession(device);
+   if (!Bridge::Connected(*state.session))
+   {
+      state.initialized = false;
+      if (!Bridge::Reconnect(*state.session, device))
+         return;
+   }
+   if (!state.initialized)
+      Providers::ForEach(state.backends, [&](auto& provider) { provider.state.session = state.session; });
+#endif
+   if (state.initialized)
       return;
    state.initialized = true;
    Providers::ForEach(state.backends, [&](auto& provider) { Providers::Init(provider, device); });
@@ -97,7 +106,7 @@ ID3D11Resource* EnsureUavOutput(ID3D11Device* device, ID3D11Resource* output_res
 
 void D3D11::UpgradeFeatureLevels([[maybe_unused]] const D3D_FEATURE_LEVEL*& feature_levels, [[maybe_unused]] UINT& feature_level_count)
 {
-#if defined(LUMA_USE_FSR) && LUMA_USE_FSR
+#if (defined(LUMA_USE_FSR) && LUMA_USE_FSR) || (defined(LUMA_USE_SR_BRIDGE) && LUMA_USE_SR_BRIDGE)
    // Required by FSR 3 on DX11. Only adds 11.1 at the front, never removes the game's levels;
    // D3D11Hooks hides the raised level from the game via GetFeatureLevel.
    // A null list doesn't include 11.1.
@@ -141,6 +150,9 @@ void ReleaseDeviceObjects(ID3D11Device* device)
       return;
    std::scoped_lock lock(state->mutex);
    state->released = true;
+#if defined(LUMA_USE_SR_BRIDGE) && LUMA_USE_SR_BRIDGE
+   state->session.reset();
+#endif
    Providers::ForEach(state->backends, [](auto& provider) { Deinit(provider.state); });
 }
 
@@ -198,8 +210,14 @@ bool Draw(ID3D11DeviceContext* context, const DrawOverrides& overrides)
    const bool ok = Providers::Visit(state->backends, record.active_provider, [&](auto& provider) {
       if (!UpdateSettings(provider.state, context, prepared->settings))
          return false;
+#if defined(LUMA_USE_SR_BRIDGE) && LUMA_USE_SR_BRIDGE
+      const bool evaluated = Evaluate(provider.state, context, inputs, prepared->params);
+      record.last_jitter_phases = GetJitterPhases(provider.state);
+      return evaluated;
+#else
       record.last_jitter_phases = GetJitterPhases(provider.state);
       return Evaluate(provider.state, context, inputs, prepared->params);
+#endif
    });
 
    Luma::Draw::D3D11::Restore(context, gfx_stack);

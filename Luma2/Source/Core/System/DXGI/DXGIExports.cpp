@@ -2,6 +2,7 @@
 
 #include <dxgi1_6.h>
 
+#include "Startup.hpp"
 #include "System/Modules.hpp"
 
 // Forwarders resolve to the system dxgi.dll by full path ("dxgi.X" would resolve to Luma itself; 32 bit processes get SysWOW64, the loader doesn't redirect NT paths).
@@ -56,6 +57,8 @@ extern "C" HRESULT WINAPI CreateDXGIFactory(REFIID riid, void** factory)
    const auto function = reinterpret_cast<decltype(&CreateDXGIFactory)>(FindSystemExport("CreateDXGIFactory"));
    if (!function)
       return E_FAIL;
+   // Resolve before startup can take any locks. InstallDXGI patches this address in place.
+   Luma::Startup::Initialize();
    return function(riid, factory);
 }
 
@@ -64,6 +67,7 @@ extern "C" HRESULT WINAPI CreateDXGIFactory1(REFIID riid, void** factory)
    const auto function = reinterpret_cast<decltype(&CreateDXGIFactory1)>(FindSystemExport("CreateDXGIFactory1"));
    if (!function)
       return E_FAIL;
+   Luma::Startup::Initialize();
    return function(riid, factory);
 }
 
@@ -72,6 +76,7 @@ extern "C" HRESULT WINAPI CreateDXGIFactory2(UINT flags, REFIID riid, void** fac
    const auto function = reinterpret_cast<decltype(&CreateDXGIFactory2)>(FindSystemExport("CreateDXGIFactory2"));
    if (!function)
       return E_FAIL;
+   Luma::Startup::Initialize();
    return function(flags, riid, factory);
 }
 
@@ -82,6 +87,7 @@ extern "C" HRESULT WINAPI DXGID3D10CreateDevice(HMODULE module, IDXGIFactory* fa
    const auto function = reinterpret_cast<decltype(&DXGID3D10CreateDevice)>(FindSystemExport("DXGID3D10CreateDevice"));
    if (!function)
       return E_FAIL;
+   Luma::Startup::Initialize();
    return function(module, factory, adapter, flags, feature_levels, feature_level_count, device);
 }
 

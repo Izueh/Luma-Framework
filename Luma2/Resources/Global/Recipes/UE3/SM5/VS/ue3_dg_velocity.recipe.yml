@@ -1,0 +1,291 @@
+version: 1
+# Replay only, dgVoodoo2 2.87.6. Zero the shared velocity/stretch selector.
+# Leave the final clip-space depth MAD (cb4[37].y or cb4[262].y) intact.
+steps:
+  - kind: apply_rule
+    name: velocity_output
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: movc
+          operands: [{type: output, immediates_u32: [11]}, {}, {}, {type: temp}]
+        - opcode: mov
+        - opcode: ret
+  - kind: apply_rule
+    name: trailing_faces
+    rewrite_mode: replace_range
+    range_start_offset: 2
+    range_end_offset: 2
+    rule:
+      match:
+        - opcode: dp3
+        - opcode: lt
+          operands: [{}, {}, {type: immediate32, immediates_u32: [0, 0, 0, 0], capture: zero}]
+        - opcode: and
+          operands:
+            - {type: temp, capture: selector}
+            - {type: temp}
+            - {type: immediate32, immediates_f32: [1, 1, 1, 1]}
+      emit:
+        - opcode: mov
+          operands: [{capture: selector}, {capture: zero}]
+  - kind: apply_rule
+    name: palette
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - {type: temp}
+            - {type: input}
+            - {type: constant_buffer, indices: [{immediate_lo: 4}, {representation: immediate32_plus_relative, immediate_lo: 26, relative_operand: {type: temp}}]}
+  - kind: add_resource
+    name: history
+    condition: {is: palette}
+    cbuffers:
+      - {handle: previous, register_index: 5, elements: 276}
+    temps: [row]
+  - kind: apply_rule
+    name: dynamic_palette
+    condition: {is: history}
+    rule:
+      match:
+        - opcode: dcl_constant_buffer
+          operands: [{type: constant_buffer, immediates_u32: [5, 276]}]
+      emit:
+        - opcode: dcl_constant_buffer
+          access_pattern: dynamic_indexed
+          operands: [{type: constant_buffer, immediates_u32: [5, 276], components: &full {selection_mode: mask, value: xyzw}}]
+  # Blend the first previous row separately. The homogeneous position MAD
+  # may precede the blend or follow it. Leave it in place in either case.
+  - kind: apply_rule
+    name: previous_row26
+    condition: {is: dynamic_palette}
+    rule:
+      match:
+        - opcode: mul
+          capture: blend26y
+          operands:
+            - {}
+            - {type: input, capture: w26y}
+            - type: constant_buffer
+              indices: [{immediate_lo: 4}, {representation: immediate32_plus_relative, immediate_lo: 26, relative_operand: {type: temp}, capture: i26y}]
+        - opcode: mad
+          capture: blend26x
+          operands:
+            - {}
+            - {type: input, capture: w26x}
+            - type: constant_buffer
+              indices: [{immediate_lo: 4}, {representation: immediate32_plus_relative, immediate_lo: 26, relative_operand: {type: temp}, capture: i26x}]
+            - {}
+        - opcode: mad
+          capture: blend26z
+          operands:
+            - {}
+            - {type: input, capture: w26z}
+            - type: constant_buffer
+              indices: [{immediate_lo: 4}, {representation: immediate32_plus_relative, immediate_lo: 26, relative_operand: {type: temp}, capture: i26z}]
+            - {}
+        - opcode: mad
+          capture: blend26w
+          operands:
+            - {}
+            - {type: input, capture: w26w}
+            - type: constant_buffer
+              indices: [{immediate_lo: 4}, {representation: immediate32_plus_relative, immediate_lo: 26, relative_operand: {type: temp}, capture: i26w}]
+            - {}
+      emit:
+        - capture: blend26y
+        - capture: blend26x
+        - capture: blend26z
+        - capture: blend26w
+        - opcode: mul
+          operands:
+            - &dst {type: temp, handle: {name: row}, components: *full}
+            - {capture: w26y}
+            - {type: constant_buffer, indices: [{immediate_lo: 5}, {capture: i26y}], components: &identity {selection_mode: swizzle, value: xyzw}}
+        - opcode: mad
+          operands:
+            - *dst
+            - {capture: w26x}
+            - {type: constant_buffer, indices: [{immediate_lo: 5}, {capture: i26x}], components: *identity}
+            - &src {type: temp, handle: {name: row}, components: *identity}
+        - opcode: mad
+          operands:
+            - *dst
+            - {capture: w26z}
+            - {type: constant_buffer, indices: [{immediate_lo: 5}, {capture: i26z}], components: *identity}
+            - *src
+        - opcode: mad
+          operands:
+            - *dst
+            - {capture: w26w}
+            - {type: constant_buffer, indices: [{immediate_lo: 5}, {capture: i26w}], components: *identity}
+            - *src
+  # Start at the first dot so both schedules share the same transform.
+  # Read the position before each current dot, which can overwrite its input.
+  - kind: apply_rule
+    name: previous_pose
+    condition: {is: previous_row26}
+    rule:
+      match:
+        - opcode: dp4
+          capture: dot26
+          operands: [{}, {capture: pos26}, {}]
+        - opcode: mul
+          operands: [{capture: dest26}, {}, {type: constant_buffer, immediates_u32: [4, 255], capture: world26}]
+        - opcode: mul
+          capture: current26
+          operands: [{}, {}, {type: constant_buffer, immediates_u32: [4, 251]}]
+        - opcode: mul
+          capture: blend25y
+          operands:
+            - {}
+            - {type: input, capture: w25y}
+            - type: constant_buffer
+              indices: [{immediate_lo: 4}, {representation: immediate32_plus_relative, immediate_lo: 25, relative_operand: {type: temp}, capture: i25y}]
+        - opcode: mad
+          capture: blend25x
+          operands:
+            - {}
+            - {type: input, capture: w25x}
+            - type: constant_buffer
+              indices: [{immediate_lo: 4}, {representation: immediate32_plus_relative, immediate_lo: 25, relative_operand: {type: temp}, capture: i25x}]
+            - {}
+        - opcode: mad
+          capture: blend25z
+          operands:
+            - {}
+            - {type: input, capture: w25z}
+            - type: constant_buffer
+              indices: [{immediate_lo: 4}, {representation: immediate32_plus_relative, immediate_lo: 25, relative_operand: {type: temp}, capture: i25z}]
+            - {}
+        - opcode: mad
+          capture: blend25w
+          operands:
+            - {}
+            - {type: input, capture: w25w}
+            - type: constant_buffer
+              indices: [{immediate_lo: 4}, {representation: immediate32_plus_relative, immediate_lo: 25, relative_operand: {type: temp}, capture: i25w}]
+            - {}
+        - opcode: dp4
+          capture: dot25
+          operands: [{}, {capture: pos25}, {}]
+        - opcode: mad
+          operands: [{capture: dest25}, {type: constant_buffer, immediates_u32: [4, 254], capture: world25}, {}, {capture: sum25}]
+        - opcode: mad
+          capture: current25
+          operands: [{}, {type: constant_buffer, immediates_u32: [4, 250]}, {}, {}]
+        - opcode: mul
+          capture: blend27y
+          operands:
+            - {}
+            - {type: input, capture: w27y}
+            - type: constant_buffer
+              indices: [{immediate_lo: 4}, {representation: immediate32_plus_relative, immediate_lo: 27, relative_operand: {type: temp}, capture: i27y}]
+        - opcode: mad
+          capture: blend27x
+          operands:
+            - {}
+            - {type: input, capture: w27x}
+            - type: constant_buffer
+              indices: [{immediate_lo: 4}, {representation: immediate32_plus_relative, immediate_lo: 27, relative_operand: {type: temp}, capture: i27x}]
+            - {}
+        - opcode: mad
+          capture: blend27z
+          operands:
+            - {}
+            - {type: input, capture: w27z}
+            - type: constant_buffer
+              indices: [{immediate_lo: 4}, {representation: immediate32_plus_relative, immediate_lo: 27, relative_operand: {type: temp}, capture: i27z}]
+            - {}
+        - opcode: mad
+          capture: blend27w
+          operands:
+            - {}
+            - {type: input, capture: w27w}
+            - type: constant_buffer
+              indices: [{immediate_lo: 4}, {representation: immediate32_plus_relative, immediate_lo: 27, relative_operand: {type: temp}, capture: i27w}]
+            - {}
+        - opcode: dp4
+          capture: dot27
+          operands: [{}, {capture: pos27}, {}]
+        - opcode: mad
+          operands: [{capture: dest27}, {type: constant_buffer, immediates_u32: [4, 256], capture: world27}, {}, {capture: sum27}]
+        - opcode: mad
+          capture: current27
+          operands: [{}, {type: constant_buffer, immediates_u32: [4, 252]}, {}, {}]
+      emit:
+        - opcode: dp4
+          operands: [*dst, {capture: pos26}, *src]
+        - capture: dot26
+        - opcode: mul
+          operands: [{capture: dest26}, *src, {capture: world26}]
+        - capture: current26
+        - capture: blend25y
+        - capture: blend25x
+        - capture: blend25z
+        - capture: blend25w
+        - opcode: mul
+          operands:
+            - *dst
+            - {capture: w25y}
+            - {type: constant_buffer, indices: [{immediate_lo: 5}, {capture: i25y}], components: *identity}
+        - opcode: mad
+          operands:
+            - *dst
+            - {capture: w25x}
+            - {type: constant_buffer, indices: [{immediate_lo: 5}, {capture: i25x}], components: *identity}
+            - *src
+        - opcode: mad
+          operands:
+            - *dst
+            - {capture: w25z}
+            - {type: constant_buffer, indices: [{immediate_lo: 5}, {capture: i25z}], components: *identity}
+            - *src
+        - opcode: mad
+          operands:
+            - *dst
+            - {capture: w25w}
+            - {type: constant_buffer, indices: [{immediate_lo: 5}, {capture: i25w}], components: *identity}
+            - *src
+        - opcode: dp4
+          operands: [*dst, {capture: pos25}, *src]
+        - capture: dot25
+        - opcode: mad
+          operands: [{capture: dest25}, {capture: world25}, *src, {capture: sum25}]
+        - capture: current25
+        - capture: blend27y
+        - capture: blend27x
+        - capture: blend27z
+        - capture: blend27w
+        - opcode: mul
+          operands:
+            - *dst
+            - {capture: w27y}
+            - {type: constant_buffer, indices: [{immediate_lo: 5}, {capture: i27y}], components: *identity}
+        - opcode: mad
+          operands:
+            - *dst
+            - {capture: w27x}
+            - {type: constant_buffer, indices: [{immediate_lo: 5}, {capture: i27x}], components: *identity}
+            - *src
+        - opcode: mad
+          operands:
+            - *dst
+            - {capture: w27z}
+            - {type: constant_buffer, indices: [{immediate_lo: 5}, {capture: i27z}], components: *identity}
+            - *src
+        - opcode: mad
+          operands:
+            - *dst
+            - {capture: w27w}
+            - {type: constant_buffer, indices: [{immediate_lo: 5}, {capture: i27w}], components: *identity}
+            - *src
+        - opcode: dp4
+          operands: [*dst, {capture: pos27}, *src]
+        - capture: dot27
+        - opcode: mad
+          operands: [{capture: dest27}, {capture: world27}, *src, {capture: sum27}]
+        - capture: current27

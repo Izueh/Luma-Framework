@@ -71,14 +71,20 @@ std::once_flag register_provider_once;
 
 bool ReadExecutableLayout(HMODULE module, ExecutableLayout& out)
 {
+#ifndef _WIN64
+   // The singleton and registration scans below require RIP-relative x64 code.
+   (void)module;
+   (void)out;
+   return false;
+#else
    if (!module)
       return false;
    const auto* base = reinterpret_cast<const uint8_t*>(module);
    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
    if (dos->e_magic != IMAGE_DOS_SIGNATURE)
       return false;
-   const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
-   if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+   const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+   if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR_MAGIC)
       return false;
 
    out.base = base;
@@ -104,6 +110,7 @@ bool ReadExecutableLayout(HMODULE module, ExecutableLayout& out)
          out.data_sections.push_back(section);
    }
    return !out.code_sections.empty() && !out.data_sections.empty();
+#endif
 }
 
 // Finds every exact null-terminated UTF-16LE occurrence of `text` in readable data sections

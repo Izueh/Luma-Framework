@@ -346,7 +346,8 @@ bool CopyInput(Context& context, TextureSlot slot, ID3D11DeviceContext* device_c
    if (!source || !device_context || slot >= TextureSlot::Output)
       return false;
    const size_t index = size_t(slot);
-   const bool is_depth = slot == TextureSlot::Depth;
+   // SRBridgeHelper receives R32_FLOAT from the host, with no game shader database.
+   const bool is_depth = slot == TextureSlot::Depth && !context.depth_already_converted;
    SharedTexture& target = context.textures[index];
    if (!UpdateSharedTextureFrom(context, target, source, is_depth, is_depth))
       return false;

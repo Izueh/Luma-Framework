@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <LumaSupportWin32>true</LumaSupportWin32>
+  </PropertyGroup>
+  <Import Project="..\..\..\Props\Luma2.Configurations.props" />
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <ProjectGuid>{6759E461-5ED5-49CB-9676-72157F81DB41}</ProjectGuid>
+    <RootNamespace>ArkhamEngine</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <UseLumaDXP>true</UseLumaDXP>
+    <LumaDllName>dxgi</LumaDllName>
+    <UseLumaXeSS>true</UseLumaXeSS>
+    <UseLumaXeSSFG>true</UseLumaXeSSFG>
+    <UseLumaNGX>true</UseLumaNGX>
+    <UseLumaStreamline>true</UseLumaStreamline>
+    <UseLumaFSR>true</UseLumaFSR>
+    <UseLumaFSR4>true</UseLumaFSR4>
+    <UseLumaFSRFG>true</UseLumaFSRFG>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+  </PropertyGroup>
+  <Import Project="..\..\..\Props\Luma2.Common.props" />
+  <Import Project="..\..\..\Props\Luma2.Game.props" />
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="Shared">
+    <Import Project="..\..\Core\Core.vcxitems" Label="Shared" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ItemGroup>
+    <ClCompile Include="Main.cpp" />
+    <ClCompile Include="ArkhamClassic.cpp" />
+    <ClCompile Include="ArkhamKnight.cpp" />
+    <ClCompile Include="Adapters\ArkhamKnightAdapter.cpp" />
+    <ClCompile Include="Adapters\ArkhamOriginsAdapter.cpp" />
+    <ClCompile Include="Adapters\ArkhamCityAdapter.cpp" />
+    <ClCompile Include="Adapters\ArkhamAsylumAdapter.cpp" />
+    <ClCompile Include="Adapters\ArkhamApexCape.cpp" />
+    <ClInclude Include="ArkhamAdapter.hpp" />
+    <None Include="vcpkg.json" />
+    <None Include="vcpkg-configuration.json" />
+    <ClInclude Include="Adapters\ArkhamApexCape.hpp" />
+    <ClInclude Include="Adapters\ArkhamKnightJitterPatch.hpp" />
+    <None Include="$(Luma2Root)Resources\$(ProjectName)\**\*">
+      <Link>Resources\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </None>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

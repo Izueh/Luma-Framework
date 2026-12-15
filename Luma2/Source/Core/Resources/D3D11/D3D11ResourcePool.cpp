@@ -80,10 +80,12 @@ struct PoolKey
 
 struct PoolKeyHash
 {
+   static constexpr size_t MIX_CONSTANT = sizeof(size_t) == 8 ? 0x9E3779B97F4A7C15ull : 0x9E3779B9u;
+
    size_t operator()(const PoolKey& k) const noexcept
    {
-      auto mix = [](size_t h, uint64_t v) { return h ^ (size_t(v) + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2)); };
-      size_t h = size_t(k.category) * 0x9E3779B97F4A7C15ull;
+      auto mix = [](size_t h, uint64_t v) { return h ^ (size_t(v) + MIX_CONSTANT + (h << 6) + (h >> 2)); };
+      size_t h = size_t(k.category) * MIX_CONSTANT;
       h = mix(h, k.is_texture ? 1u : 0u);
       h = mix(h, k.usage);
       h = mix(h, k.bind_flags);

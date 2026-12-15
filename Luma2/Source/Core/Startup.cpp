@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <mutex>
 #include <optional>
 #include <thread>
 
@@ -14,6 +15,7 @@
 #include "Game/GameRegistry.hpp"
 #include "Hooks/ThirdPartyModules.hpp"
 #include "Hooks/HookManager.hpp"
+#include "Hooks/DepthGuard.hpp"
 #include "Hooks/InputHooks.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Luma.hpp"
@@ -58,7 +60,15 @@
 namespace Luma {
 namespace Startup {
 namespace {
-std::atomic<bool> initialized = false;
+enum class Phase
+{
+   Idle,
+   InstallingHooks,
+   Ready
+};
+std::atomic<Phase> phase = Phase::Idle;
+std::mutex startup_mutex;
+thread_local uint32_t startup_depth = 0;
 
 const std::array SETTINGS = {
    Settings::Setting{
@@ -155,11 +165,25 @@ void InstallHooks()
       Hooks::InstallVulkan(GetCoreVulkanFunctions());
    Hooks::Input::Install();
 }
-} // namespace
 
-void Initialize()
+void InitializeOnce(bool from_loader)
 {
-   if (initialized.exchange(true))
+   if (IsInitialized())
+      return;
+   // Startup itself can load a graphics DLL or call back through the proxy.
+   Hooks::DepthGuard guard(startup_depth);
+   if (!guard.IsOutermost())
+      return;
+   std::unique_lock lock(startup_mutex, std::defer_lock);
+   if (from_loader)
+   {
+      // The owner may need the loader lock for module lookup. Declare probes already loaded DLLs.
+      if (!lock.try_lock())
+         return;
+   }
+   else
+      lock.lock();
+   if (IsInitialized())
       return;
    System::Modules::Pin();
    System::Paths::Initialize();
@@ -249,16 +273,36 @@ void Initialize()
    if (!Resources::Database::Find(Display::Composition::VERTEX_SHADER) || !Resources::Database::Find(Display::Composition::PIXEL_SHADER))
       Notifications::Post(Notifications::Kind::Error, "Some of the shader files are missing from the \"Luma\" folder, or failed to compile for some unknown reason, "
                                                       "please re-install the mod.");
+   // From here on, loads can satisfy pending declarations. Earlier loads are found by
+   // Declare's initial InstallPending and Compatibility::Start's module scan.
+   phase = Phase::InstallingHooks;
    InstallHooks();
    Compatibility::Start();
 #if DEVELOPMENT
    Mcp::Start();
 #endif
+   phase = Phase::Ready;
+}
+} // namespace
+
+void Initialize()
+{
+   InitializeOnce(false);
+}
+
+void InitializeFromLoader()
+{
+   InitializeOnce(true);
+}
+
+bool CanProcessModuleLoads()
+{
+   return phase != Phase::Idle;
 }
 
 bool IsInitialized()
 {
-   return initialized;
+   return phase == Phase::Ready;
 }
 
 void Unload()
@@ -272,7 +316,7 @@ void Unload()
 }
 } // namespace Startup
 
-BOOL DllMain(HMODULE module, DWORD reason, LPVOID reserved)
+BOOL WINAPI DllMain(HMODULE module, DWORD reason, LPVOID reserved)
 {
    switch (reason)
    {

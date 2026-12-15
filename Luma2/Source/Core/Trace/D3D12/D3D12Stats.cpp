@@ -500,7 +500,7 @@ void RecordHeap(const D3D12_DESCRIPTOR_HEAP_DESC& desc, ID3D12DescriptorHeap* he
       state->begin = begin;
    constexpr std::array<std::string_view, 4> TYPES = {"CBV_SRV_UAV", "SAMPLER", "RTV", "DSV"};
    std::scoped_lock lock(mutex);
-   heap_counts[std::format("{} {} {}", desc.Type < TYPES.size() ? TYPES[desc.Type] : "?", visible ? "visible" : "cpu", desc.NumDescriptors)]++;
+   heap_counts[std::format("{} {} {}", size_t(desc.Type) < TYPES.size() ? TYPES[desc.Type] : "?", visible ? "visible" : "cpu", desc.NumDescriptors)]++;
 }
 
 void RecordViewWrite(D3D12_CPU_DESCRIPTOR_HANDLE destination)

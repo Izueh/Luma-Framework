@@ -67,6 +67,7 @@ struct Context
 
    uint32_t logged_errors = 0;
    bool poisoned = false;
+   bool depth_already_converted = false;
 };
 
 // Borrowed, per-device context shared by SR and FG; released with the device.

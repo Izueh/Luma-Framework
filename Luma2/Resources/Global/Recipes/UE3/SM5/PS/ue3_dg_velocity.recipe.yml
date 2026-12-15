@@ -1,0 +1,34 @@
+version: 1
+# Replay only, dgVoodoo2 2.87.6. Keep the material sample, alpha test,
+# zero ZW and return. Replace just the blur scaling and UNORM encoding.
+steps:
+  - kind: apply_rule
+    name: raw_velocity
+    rewrite_mode: replace_range
+    range_start_offset: 1
+    range_end_offset: 12
+    rule:
+      match:
+        - opcode: discard
+        - opcode: mul
+          operands: [{}, {type: constant_buffer, immediates_u32: [4, 8]}, {type: input, immediates_u32: [11], capture: delta}]
+        - opcode: mul
+        - opcode: dp2
+        - opcode: add
+        - opcode: max
+        - opcode: rsq
+        - opcode: ieq
+        - opcode: movc
+        - opcode: mul
+        - opcode: mad
+        - opcode: max
+        - opcode: min
+          operands: [{type: output, immediates_u32: [0], components: {selection_mode: mask, value: xy}, capture: target}, {}, {}]
+        - opcode: mov
+          operands:
+            - {type: output, immediates_u32: [0], components: {selection_mode: mask, value: zw}}
+            - {type: immediate32, immediates_u32: [0, 0, 0, 0]}
+        - opcode: ret
+      emit:
+        - opcode: mov
+          operands: [{capture: target}, {capture: delta}]

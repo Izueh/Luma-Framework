@@ -43,6 +43,7 @@ struct DrawOverrides
    std::optional<bool> reset;
    std::optional<float> pre_exposure;
    std::optional<float> user_sharpness;
+   std::optional<bool> auto_exposure;
 };
 
 // Whether SR replaces the game's TAA now (a game's settings hide what it makes useless, such as its own sharpening)

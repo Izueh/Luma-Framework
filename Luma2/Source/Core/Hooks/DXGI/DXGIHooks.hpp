@@ -53,6 +53,8 @@ SwapchainProxy::ReShadeSwapchainView GetReShadeSwapchainView(IDXGISwapChain* swa
 // ReShade's present event ran the present work of this swapchain on this thread, and Luma's Present hasn't come yet
 bool IsThirdPartyWorkWindowOpenFor(IDXGISwapChain* swapchain);
 
+// Recover a factory created before the DXGI export hooks were installed.
+void ObserveDevice(IUnknown* device);
 void InitializeD3D11OverlayFactory();
 
 // Direct calls into System32 dxgi.dll (below Luma and third-party overlay hooks) for Luma's own detached UI swapchains

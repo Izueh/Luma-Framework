@@ -221,6 +221,7 @@ ID3D11Device* OnDeviceCreated(HRESULT result, ID3D11Device** device_pointer, ID3
       return nullptr;
    }
    ID3D11Device* device = *device_pointer;
+   DXGI::ObserveDevice(device);
    if (!vtables_resolved.exchange(true))
    {
       ResolveVtables(device);

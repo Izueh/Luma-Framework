@@ -21,7 +21,9 @@
 #include <dxp/RecipeReport.hpp>
 #include <dxp/Version.hpp>
 #include <dxp/sm5/Recipe.hpp>
+#ifdef _WIN64
 #include <dxp/sm6/Recipe.hpp>
+#endif
 #endif
 
 #include "Resources/ResourceBindings.hpp"
@@ -118,7 +120,11 @@ enum class ShaderModel : uint8_t
    Sm6,
 };
 
+#ifdef _WIN64
 using ParsedRecipe = std::variant<std::shared_ptr<const dxp::sm5::Recipe>, std::shared_ptr<const dxp::sm6::Recipe>>;
+#else
+using ParsedRecipe = std::variant<std::shared_ptr<const dxp::sm5::Recipe>>;
+#endif
 
 // Recipe settings point at these strings. Keep each recipe in the deque, including when its file is removed.
 struct Recipe
@@ -255,6 +261,7 @@ void Parse(Recipe& recipe)
    }
    // Before DXP runs: a crash inside it (it can't report one) then names the recipe
    Log::Info("Shaders: parsing {} recipe {}", recipe.model == ShaderModel::Sm6 ? "SM6" : "SM5", recipe.identity);
+#ifdef _WIN64
    if (recipe.model == ShaderModel::Sm6)
    {
       auto parsed = dxp::sm6::Recipe::ParseFromText(*text, recipe.identity);
@@ -268,6 +275,7 @@ void Parse(Recipe& recipe)
       recipe.parsed = std::make_shared<const dxp::sm6::Recipe>(std::move(*parsed));
    }
    else
+#endif
    {
       auto parsed = dxp::sm5::Recipe::ParseFromText(*text, recipe.identity);
       if (!parsed)
@@ -325,7 +333,9 @@ void Scan(std::deque<Recipe>& found)
       }
    };
    scan_model(root / "SM5", ShaderModel::Sm5, SM5_STAGE_FOLDERS);
+#ifdef _WIN64
    scan_model(root / "SM6", ShaderModel::Sm6, SM6_STAGE_FOLDERS);
+#endif
    std::error_code error;
    for (std::filesystem::directory_iterator it(root, error), end; !error && it != end; it.increment(error))
    {

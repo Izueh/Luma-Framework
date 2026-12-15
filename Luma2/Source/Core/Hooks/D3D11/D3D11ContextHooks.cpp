@@ -65,7 +65,7 @@ template <auto Detour, auto Pre, size_t Max, typename Context, typename T, typen
 void SetArray(const void* caller, Context* context, UINT start, UINT count, T* const* items, Extra... extra)
 {
    DepthGuard guard(context_depth);
-   if (!Detours::IsGameCall(guard, caller) || !items || count > Max)
+   if (!Detours::IsGameCall(guard, caller) || !items || start >= Max || count > Max - start)
       return original<Detour>(context, start, count, items, extra...);
    std::array<T*, Max> game_items;
    std::copy_n(items, count, game_items.begin());
@@ -78,7 +78,7 @@ template <auto Detour, auto Pre, ShaderStage Stage, size_t Max, typename Context
 void SetStageArray(const void* caller, Context* context, UINT start, UINT count, T* const* items, Extra... extra)
 {
    DepthGuard guard(context_depth);
-   if (!Detours::IsGameCall(guard, caller) || !items || count > Max)
+   if (!Detours::IsGameCall(guard, caller) || !items || start >= Max || count > Max - start)
       return original<Detour>(context, start, count, items, extra...);
    std::array<T*, Max> game_items;
    std::copy_n(items, count, game_items.begin());

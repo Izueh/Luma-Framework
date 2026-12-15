@@ -43,7 +43,7 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)**\*.cpp;$(MSBuildThisFileDirectory)**\*.c" Exclude="$(MSBuildThisFileDirectory)System\*\*Exports.cpp">
       <ObjectFileName>$(IntDir)Core\</ObjectFileName>
     </ClCompile>
-    <ClCompile Include="$(MSBuildThisFileDirectory)System\$(LumaDllFolder)\$(LumaDllFolder)Exports.cpp">
+    <ClCompile Condition="'$(ConfigurationType)'=='DynamicLibrary'" Include="$(MSBuildThisFileDirectory)System\$(LumaDllFolder)\$(LumaDllFolder)Exports.cpp">
       <ObjectFileName>$(IntDir)Core\</ObjectFileName>
     </ClCompile>
     <!-- The overlay's fonts -->

@@ -108,7 +108,7 @@ SettingsData BuildSettingsData(const Options& opts, const Resolutions& resolutio
    data.mvs_jittered = opts.mvs_jittered;
    data.mvs_x_scale = opts.mvs_x_scale;
    data.mvs_y_scale = opts.mvs_y_scale;
-   data.auto_exposure = opts.auto_exposure;
+   data.auto_exposure = overrides.auto_exposure.value_or(opts.auto_exposure);
 #if DEVELOPMENT
    const int32_t ae_override = Settings::Get(Effects::SR::Keys::SR_AUTO_EXPOSURE).value;
    if (ae_override == 1)

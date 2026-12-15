@@ -241,16 +241,10 @@ GameSwapchainDesc ToGameDesc(const DXGI_SWAP_CHAIN_DESC1& desc, const DXGI_SWAP_
    return game_desc;
 }
 
-void OnFactoryCreated(HRESULT result, void** factory_pointer)
+void ObserveFactory(IDXGIFactory* factory)
 {
-   if (FAILED(result) || !factory_pointer || !*factory_pointer)
-      return;
-   // Also inside a scope: a game may only ever use the factory D3D11CreateDevice made, through IDXGIAdapter::GetParent
-   ComPtr<IDXGIFactory> factory;
-   if (FAILED(static_cast<IUnknown*>(*factory_pointer)->QueryInterface(IID_PPV_ARGS(&factory))))
-      return;
    const bool is_first = !Vtables::Get(Vtables::Interface::DXGIFactory);
-   Vtables::Set(Vtables::Interface::DXGIFactory, factory.Get(), FACTORY_VERSIONS);
+   Vtables::Set(Vtables::Interface::DXGIFactory, factory, FACTORY_VERSIONS);
    // An output's, which the display spoofing hooks: games ask about the display before they create a swapchain
    bool is_first_output = false;
    ComPtr<IDXGIAdapter> adapter;
@@ -262,6 +256,17 @@ void OnFactoryCreated(HRESULT result, void** factory_pointer)
    }
    if (is_first || is_first_output)
       InstallPending();
+}
+
+void OnFactoryCreated(HRESULT result, void** factory_pointer)
+{
+   if (FAILED(result) || !factory_pointer || !*factory_pointer)
+      return;
+   // Also observe factories created inside the D3D11 runtime's scope.
+   Scope::Guard scope;
+   ComPtr<IDXGIFactory> factory;
+   if (SUCCEEDED(static_cast<IUnknown*>(*factory_pointer)->QueryInterface(IID_PPV_ARGS(&factory))))
+      ObserveFactory(factory.Get());
 }
 
 HRESULT WINAPI CreateFactory(REFIID riid, void** factory)
@@ -811,6 +816,22 @@ HRESULT STDMETHODCALLTYPE SetHDRMetaData(IDXGISwapChain4* swapchain, DXGI_HDR_ME
 } // namespace
 
 namespace DXGI {
+void ObserveDevice(IUnknown* device)
+{
+   if (!device || Vtables::Get(Vtables::Interface::DXGIFactory))
+      return;
+   DepthGuard guard(create_depth);
+   if (!guard.IsOutermost())
+      return;
+   Scope::Guard scope;
+   ComPtr<IDXGIDevice> dxgi_device;
+   ComPtr<IDXGIAdapter> adapter;
+   ComPtr<IDXGIFactory> factory;
+   if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi_device))) && SUCCEEDED(dxgi_device->GetAdapter(&adapter)) &&
+      SUCCEEDED(adapter->GetParent(IID_PPV_ARGS(&factory))))
+      ObserveFactory(factory.Get());
+}
+
 bool IsPresentIdle(IDXGISwapChain* swapchain)
 {
    return !WasStillDrawing(swapchain) && present_work_swapchain != swapchain;
