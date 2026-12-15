@@ -44,6 +44,10 @@ constexpr std::array<uint32_t, 1> SHADER_HASHES_FXAA = {0x900968FF};
 // The vertex shader of the marked enemy and night vision outlines ("tpp3dfw_TargetMaker", sic)
 constexpr std::array<uint32_t, 1> SHADER_HASHES_OUTLINES = {0x3D3E9DE2};
 
+// SR's motion vectors (R16G16_FLOAT) and depth (R32_FLOAT), at render size, written by "MGSV_DecodeMotionVectors"
+constexpr uint64_t MOTION_VECTORS_TEXTURE = "mgsv_motion_vectors"_h;
+constexpr uint64_t DEPTH_TEXTURE = "mgsv_depth"_h;
+
 #if DEVELOPMENT
 constexpr Settings::Id<bool> SKIP_FXAA = {"SkipFXAA"};
 constexpr Settings::Id<bool> JITTER_WITHOUT_SR = {"JitterWithoutSR"}; // To see it with FXAA
@@ -376,13 +380,9 @@ constexpr uint32_t MAX_SR_PAUSE_DOUBLINGS = 6; // About 5 minutes
 
 struct Luma::Game::GameDeviceData
 {
-   // SR's motion vectors (R16G16_FLOAT) and depth (R32_FLOAT), at render size, written by "MGSV_DecodeMotionVectors". Not Core's
-   // (Db::GetTexture): it could drop them on another thread while a recording thread binds them.
+   // Held while asking Core for the motion vectors and depth: another thread's decode replaces them at a new render size, and the two have to
+   // match
    std::mutex textures_mutex;
-   ComPtr<ID3D11Texture2D> motion_vectors;
-   ComPtr<ID3D11UnorderedAccessView> motion_vectors_uav;
-   ComPtr<ID3D11Texture2D> depth;
-   ComPtr<ID3D11UnorderedAccessView> depth_uav;
 
    // SR leaves its target's alpha as it is: before bloom, it holds data that depth of field and motion blur read
    ComPtr<ID3D11BlendState> color_only_blend_state;
@@ -399,27 +399,6 @@ struct Luma::Game::GameDeviceData
 };
 
 namespace {
-bool EnsureTexture(ID3D11Device* device, ComPtr<ID3D11Texture2D>& texture, ComPtr<ID3D11UnorderedAccessView>& uav, UINT width, UINT height, DXGI_FORMAT format)
-{
-   if (texture)
-   {
-      D3D11_TEXTURE2D_DESC desc;
-      texture->GetDesc(&desc);
-      if (desc.Width == width && desc.Height == height)
-         return true;
-   }
-   uav.Reset();
-   const CD3D11_TEXTURE2D_DESC desc(format, width, height, 1, 1, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
-   if (FAILED(device->CreateTexture2D(&desc, nullptr, texture.ReleaseAndGetAddressOf())))
-      return false;
-   if (FAILED(device->CreateUnorderedAccessView(texture.Get(), nullptr, &uav)))
-   {
-      texture.Reset();
-      return false;
-   }
-   return true;
-}
-
 // Recorded in the game's own deferred command list, right before its velocity pass draws: its depth and object velocity are bound there
 bool DecodeMotionVectors(const Game::D3D11::Call& call)
 {
@@ -435,11 +414,13 @@ bool DecodeMotionVectors(const Game::D3D11::Call& call)
    ComPtr<ID3D11UnorderedAccessView> uavs[2];
    {
       const std::lock_guard lock(game.textures_mutex);
-      if (!EnsureTexture(call.device, game.motion_vectors, game.motion_vectors_uav, width, height, DXGI_FORMAT_R16G16_FLOAT) ||
-         !EnsureTexture(call.device, game.depth, game.depth_uav, width, height, DXGI_FORMAT_R32_FLOAT))
+      constexpr UINT BIND_FLAGS = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+      const auto motion_vectors = Db::GetTexture(call.device, MOTION_VECTORS_TEXTURE, width, height, DXGI_FORMAT_R16G16_FLOAT, BIND_FLAGS);
+      const auto depth = Db::GetTexture(call.device, DEPTH_TEXTURE, width, height, DXGI_FORMAT_R32_FLOAT, BIND_FLAGS);
+      if (!motion_vectors || !motion_vectors->uav || !depth || !depth->uav)
          return false;
-      uavs[0] = game.motion_vectors_uav;
-      uavs[1] = game.depth_uav;
+      uavs[0] = motion_vectors->uav;
+      uavs[1] = depth->uav;
    }
 
    Draw::D3D11::StateStack compute_state{.mask = Draw::COMPUTE};
@@ -483,8 +464,12 @@ bool SplitCommandList(const Game::D3D11::Call& call, ComPtr<ID3D11ShaderResource
    {
       Game::GameDeviceData& game = *call.device_data->game;
       const std::lock_guard lock(game.textures_mutex);
-      job.motion_vectors = game.motion_vectors;
-      job.depth = game.depth;
+      const auto motion_vectors = Db::FindTexture(call.device, MOTION_VECTORS_TEXTURE);
+      const auto depth = Db::FindTexture(call.device, DEPTH_TEXTURE);
+      if (!motion_vectors || !depth)
+         return false;
+      job.motion_vectors = motion_vectors->resource;
+      job.depth = depth->resource;
    }
    if (FAILED(call.context->FinishCommandList(TRUE, &job.first_half)))
       return false;
@@ -744,9 +729,10 @@ void OnPresent(DeviceData& device_data, IDXGISwapChain*)
       Log::Warning("MGSV: SR paused for {} frames, FXAA meanwhile: {}, {} frames in a row", game.sr_pause_presents_left, failure, FAILURES_TO_PAUSE_SR);
    }
 
-   // Players on FXAA, or without an SR point, keep the game's own behaviour and cost
-   const bool velocity_drawn = g_velocity_drawn.exchange(false);
-   const bool sr_point_drawn = g_sr_point_drawn.exchange(false);
+   // Players on FXAA, or without an SR point, keep the game's own behaviour and cost. A frame that got SR had both passes: after a slow
+   // present they can count for the present before its own, as the game records ahead.
+   const bool velocity_drawn = g_velocity_drawn.exchange(false) || sr_drawn;
+   const bool sr_point_drawn = g_sr_point_drawn.exchange(false) || sr_drawn;
    g_follow_camera = SrActive() && game.sr_pause_presents_left == 0;
    g_request_velocity = g_follow_camera && sr_point_drawn;
    g_run_sr = g_request_velocity && velocity_drawn;
@@ -815,6 +801,9 @@ void Luma::Game::Init()
 #if DEVELOPMENT
    Settings::Register(DEV_SETTINGS);
 #endif
+   // Only the decode replaces them. If Core dropped them on a resolution change, a frame could lose its own between its decode and its split.
+   Db::RegisterRuntimeTexture("mgsv_motion_vectors", Db::Invalidation::None);
+   Db::RegisterRuntimeTexture("mgsv_depth", Db::Invalidation::None);
 
    SetOptions({
       // We replace no shaders. Luma's per pass data cbuffer carries the camera to our own passes (b12, free in the game).
