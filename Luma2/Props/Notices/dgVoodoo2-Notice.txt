@@ -1,0 +1,4 @@
+D3D9.dll is part of dgVoodoo2 by Dege (dgVoodoo2).
+Luma targets dgVoodoo2 2.87.6 (D3D9.dll ProductVersion 2.8.7.6).
+Official site and distribution terms
+https://dege.freeweb.hu/dgVoodoo2/dgVoodoo2/

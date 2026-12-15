@@ -50,13 +50,14 @@ bool IsGraphicsModule(std::wstring_view name)
 
 void OnGraphicsModule(std::wstring_view name, void* base, bool was_already_loaded)
 {
-   // Emulators often LoadLibrary/FreeLibrary vulkan-1.dll between GPU probing and emulation; pinning keeps our export hooks valid.
-   if (Utils::Strings::EqualsIgnoreCase(name, L"vulkan-1.dll") && base)
+   // Emulators and API wrappers (e.g. dgVoodoo2) often LoadLibrary/FreeLibrary graphics DLLs between GPU probing and rendering;
+   // pinning keeps our export and vtable hooks valid across probe teardown.
+   if (base)
    {
       HMODULE pinned = nullptr;
       GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, static_cast<LPCWSTR>(base), &pinned);
    }
-   Startup::Initialize();
+   Startup::InitializeFromLoader();
    Log::Info("Core: {} {} at {}", Utils::Strings::ToUtf8(name), was_already_loaded ? "was already loaded" : "loaded", base);
 }
 
@@ -78,7 +79,7 @@ VOID CALLBACK OnDllNotification(ULONG reason, const LdrDllNotificationData* data
    Compatibility::ReShade::AddonEvents::OnModuleLoaded(name, data->dll_base, data->size_of_image);
    if (IsGraphicsModule(name))
       OnGraphicsModule(name, data->dll_base, false);
-   if (Startup::IsInitialized())
+   if (Startup::CanProcessModuleLoads())
    {
       Hooks::OnModuleLoaded(name);
       Compatibility::OnModuleLoaded(name, data->dll_base);

@@ -88,3 +88,4 @@ compile_commands.json
 # Python bytecode cache
 __pycache__/
 *.py[cod]
+/Luma2/External/dgVoodoo2/

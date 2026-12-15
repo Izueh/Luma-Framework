@@ -67,6 +67,8 @@ void ForgetContextState(ID3D11DeviceContext* context)
       Resources::LumaCBuffers::D3D11::ForgetGameBuffers(context);
    if (Resources::Mirrors::IsNeeded())
       Resources::Mirrors::D3D11::ForgetContextState(context);
+   if (Resources::Samplers::IsNeeded())
+      Resources::Samplers::D3D11::ForgetContextState(context);
 }
 
 // With the game's buffers restored after draws, after Luma's cbuffers were bound on `stages`
@@ -148,6 +150,11 @@ void PrepareView(ID3D11Resource* resource, std::optional<Desc>& desc)
 
 void PreCreateDevice(UINT& flags, const D3D_FEATURE_LEVEL*& feature_levels, UINT& feature_level_count)
 {
+   if (flags & D3D11_CREATE_DEVICE_SINGLETHREADED)
+   {
+      Log::Info("D3D11: stripping D3D11_CREATE_DEVICE_SINGLETHREADED (flags 0x{:X})", flags);
+      flags &= ~D3D11_CREATE_DEVICE_SINGLETHREADED;
+   }
    flags = Validation::D3D11::GetCreateFlags(flags);
    if (Effects::SR::IsNeeded())
       Effects::SR::D3D11::UpgradeFeatureLevels(feature_levels, feature_level_count);
@@ -461,10 +468,10 @@ bool PreSetConstantBuffers(ID3D11DeviceContext* context, ShaderStage stage, UINT
    return false;
 }
 
-bool PreSetSamplers(ID3D11DeviceContext*, ShaderStage, UINT, UINT count, ID3D11SamplerState** samplers)
+bool PreSetSamplers(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11SamplerState** samplers)
 {
    if (Resources::Samplers::IsNeeded() && Resources::Samplers::IsSwapping())
-      Resources::Samplers::D3D11::SwapSamplers(samplers, count);
+      Resources::Samplers::D3D11::SwapSamplers(context, stage, start, count, samplers);
    return false;
 }
 
@@ -725,6 +732,9 @@ bool PreClearRenderTargetView(ID3D11DeviceContext* context, ID3D11RenderTargetVi
 bool PreClearDepthStencilView([[maybe_unused]] ID3D11DeviceContext* context, [[maybe_unused]] ID3D11DepthStencilView* view, [[maybe_unused]] UINT flags,
    [[maybe_unused]] FLOAT depth, [[maybe_unused]] UINT8 stencil)
 {
+   ID3D11DepthStencilView* effective_view = Resources::Mirrors::IsNeeded() ? Resources::Mirrors::D3D11::GetEffectiveView(view) : view;
+   if (Game::Registry::Call(GameEvents().on_clear_depth_stencil_view, context, effective_view, flags, depth, stencil))
+      return true;
 #if DEVELOPMENT
    if (Trace::Capture::IsCapturing())
       Trace::Capture::D3D11::AddClear(context, "ClearDepthStencilView", view,

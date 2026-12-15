@@ -1,9 +1,12 @@
 #include "Resources/D3D11/D3D11Samplers.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <optional>
 #include <mutex>
+#include <shared_mutex>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -24,6 +27,16 @@ namespace {
 constexpr uint32_t NO_GENERATION = UINT32_MAX;
 
 struct SamplerState;
+
+// Mirror substitution replaces the pointer passed to D3D11, so the context never AddRefs the game's sampler.
+// Wrappers like dgVoodoo2 keep raw cached pointers expecting that binding ref, so we hold it here per stage/slot.
+struct BoundSamplers
+{
+   std::array<std::array<ComPtr<ID3D11SamplerState>, D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT>, 6> slots = {};
+};
+
+std::shared_mutex sampler_map_mutex;
+std::unordered_map<ID3D11SamplerState*, SamplerState*> sampler_map;
 
 // In the device's private data: its tracked samplers, for the present after its offset changed. Its samplers hold the device, so
 // it outlives them.
@@ -57,12 +70,21 @@ struct SamplerState
    SamplerState(ID3D11SamplerState* sampler, ID3D11Device* device, Registry* registry, const D3D11_SAMPLER_DESC& desc)
        : sampler(sampler), device(device), registry(registry), desc(desc)
    {
-      std::scoped_lock lock(registry->mutex);
-      registry->samplers.push_back(this);
+      {
+         std::scoped_lock lock(registry->mutex);
+         registry->samplers.push_back(this);
+      }
+      std::unique_lock lock(sampler_map_mutex);
+      sampler_map[sampler] = this;
    }
 
    ~SamplerState()
    {
+      {
+         std::unique_lock lock(sampler_map_mutex);
+         if (const auto it = sampler_map.find(sampler); it != sampler_map.end() && it->second == this)
+            sampler_map.erase(it);
+      }
       std::scoped_lock lock(registry->mutex);
       std::erase(registry->samplers, this);
    }
@@ -128,16 +150,55 @@ void RefreshMirrors(ID3D11Device* device)
       Refresh(*state, generation);
 }
 
-void SwapSamplers(ID3D11SamplerState** samplers, UINT count)
+void SwapSamplers(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11SamplerState** samplers)
 {
-   if (!samplers)
+   if (!samplers || count == 0)
       return;
-   for (UINT i = 0; i < count; i++)
+   const UINT capped = std::min<UINT>(count, D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT);
+   std::array<ID3D11SamplerState*, D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT> swapped = {};
+   bool any_swapped = false;
    {
-      const SamplerState* state = samplers[i] ? Hooks::Lifetime::GetState<SamplerState>(samplers[i]) : nullptr;
-      if (ID3D11SamplerState* mirror = state ? state->current.load(std::memory_order_acquire) : nullptr)
-         samplers[i] = mirror;
+      std::shared_lock lock(sampler_map_mutex);
+      for (UINT i = 0; i < capped; i++)
+      {
+         if (!samplers[i])
+            continue;
+         const auto it = sampler_map.find(samplers[i]);
+         if (it == sampler_map.end())
+            continue;
+         if (ID3D11SamplerState* mirror = it->second->current.load(std::memory_order_acquire))
+         {
+            swapped[i] = mirror;
+            any_swapped = true;
+         }
+      }
    }
+   const size_t stage_index = size_t(stage);
+   BoundSamplers* bound = (context && stage_index < 6)
+      ? (any_swapped ? Hooks::Lifetime::GetOrCreateState<BoundSamplers>(context, [] { return new BoundSamplers(); })
+                     : Hooks::Lifetime::GetState<BoundSamplers>(context))
+      : nullptr;
+   for (UINT i = 0; i < capped; i++)
+   {
+      if (swapped[i])
+      {
+         if (bound && start + i < D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT)
+            bound->slots[stage_index][start + i] = samplers[i];
+         samplers[i] = swapped[i];
+      }
+      else if (bound && start + i < D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT)
+         bound->slots[stage_index][start + i].Reset();
+   }
+}
+
+void ForgetContextState(ID3D11DeviceContext* context)
+{
+   BoundSamplers* bound = context ? Hooks::Lifetime::GetState<BoundSamplers>(context) : nullptr;
+   if (!bound)
+      return;
+   for (auto& stage_slots : bound->slots)
+      for (auto& slot : stage_slots)
+         slot.Reset();
 }
 } // namespace D3D11
 } // namespace Samplers

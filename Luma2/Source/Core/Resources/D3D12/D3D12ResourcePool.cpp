@@ -94,15 +94,17 @@ struct PoolKey
 
 struct PoolKeyHash
 {
+   static constexpr size_t MIX_CONSTANT = sizeof(size_t) == 8 ? 0x9E3779B97F4A7C15ull : 0x9E3779B9u;
+
    size_t operator()(const PoolKey& k) const noexcept
    {
-      size_t h = size_t(k.category) * 0x9E3779B97F4A7C15ull;
-      h ^= size_t(k.heap_flags) + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
-      h ^= size_t(k.resource_flags) + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
-      h ^= size_t(k.initial_state) + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
-      h ^= size_t(k.allocated_width) + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
-      h ^= size_t(k.format) + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
-      h ^= (size_t(k.height) << 32) ^ (size_t(k.depth_or_array) << 16) ^ size_t(k.mip_levels);
+      size_t h = size_t(k.category) * MIX_CONSTANT;
+      h ^= size_t(k.heap_flags) + MIX_CONSTANT + (h << 6) + (h >> 2);
+      h ^= size_t(k.resource_flags) + MIX_CONSTANT + (h << 6) + (h >> 2);
+      h ^= size_t(k.initial_state) + MIX_CONSTANT + (h << 6) + (h >> 2);
+      h ^= size_t(k.allocated_width) + MIX_CONSTANT + (h << 6) + (h >> 2);
+      h ^= size_t(k.format) + MIX_CONSTANT + (h << 6) + (h >> 2);
+      h ^= (size_t(k.height) << (sizeof(size_t) == 8 ? 32 : 8)) ^ (size_t(k.depth_or_array) << 16) ^ size_t(k.mip_levels);
       return h;
    }
 };

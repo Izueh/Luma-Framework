@@ -70,6 +70,7 @@ struct ThreadBasicInformation
    LONG base_priority;
 };
 
+#ifdef _WIN64
 struct ExceptionDirectory
 {
    const void* functions = nullptr;
@@ -83,8 +84,8 @@ ExceptionDirectory ReadExceptionDirectory(uint64_t base)
       const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
       if (dos->e_magic != IMAGE_DOS_SIGNATURE)
          return {};
-      const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
-      if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+      const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+      if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR_MAGIC)
          return {};
       const IMAGE_DATA_DIRECTORY& directory = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
       if (directory.VirtualAddress == 0 || directory.Size < sizeof(RUNTIME_FUNCTION))
@@ -97,6 +98,7 @@ ExceptionDirectory ReadExceptionDirectory(uint64_t base)
    }
 }
 
+#endif
 const Module* FindModule(const ModuleTable& table, uint64_t address)
 {
    const std::vector<Module>& modules = table.modules;
@@ -116,6 +118,7 @@ const Module* FindModule(const ModuleTable& table, uint64_t address)
    return address - module.base < module.size ? &module : nullptr;
 }
 
+#ifdef _WIN64
 // Guarded with SEH: a DLL may unload between Refresh() and Resolve()
 const RUNTIME_FUNCTION* FindFunctionSafe(const void* functions_ptr, uint32_t function_count, uint64_t module_base, uint64_t address)
 {
@@ -172,6 +175,7 @@ uint32_t GetFunctionStart(uint64_t base, const RUNTIME_FUNCTION* function)
    }
 }
 
+#endif
 // Runs while target thread is suspended: no locks, no heap allocations
 uint32_t Walk(CONTEXT& context, const NT_TIB* tib, uint64_t* frames, uint32_t max_frames, const ModuleTable& table)
 {
@@ -182,6 +186,7 @@ uint32_t Walk(CONTEXT& context, const NT_TIB* tib, uint64_t* frames, uint32_t ma
       const uint64_t stack_limit = uint64_t(tib->StackLimit);
       while (depth < max_frames)
       {
+#ifdef _WIN64
          const uint64_t pc = context.Rip;
          const uint64_t sp = context.Rsp;
          if (pc < 0x10000 || sp < stack_limit || sp >= stack_base)
@@ -204,6 +209,18 @@ uint32_t Walk(CONTEXT& context, const NT_TIB* tib, uint64_t* frames, uint32_t ma
          }
          if (context.Rsp <= sp)
             break;
+#else
+         // x86 has no x64 unwind table. Follow only increasing, in-stack EBP links.
+         if (!FindModule(table, context.Eip))
+            break;
+         frames[depth++] = context.Eip;
+         if (context.Ebp < std::max<uint64_t>(stack_limit, context.Esp) || context.Ebp > stack_base - 8)
+            break;
+         const auto* frame = reinterpret_cast<const DWORD*>(context.Ebp);
+         context.Esp = context.Ebp + 8;
+         context.Eip = frame[1];
+         context.Ebp = frame[0];
+#endif
       }
    }
    __except (EXCEPTION_EXECUTE_HANDLER)
@@ -223,7 +240,7 @@ void ReadExports(Module& module)
       return;
    }
    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(module.base);
-   const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(module.base + dos->e_lfanew);
+   const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(module.base + dos->e_lfanew);
    const IMAGE_DATA_DIRECTORY& directory = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
    if (directory.VirtualAddress != 0 && directory.Size != 0)
    {
@@ -304,9 +321,11 @@ bool Refresh(ModuleTable& table)
       return false;
    for (Module& module : modules)
    {
+#ifdef _WIN64
       const ExceptionDirectory directory = ReadExceptionDirectory(module.base);
       module.functions = directory.functions;
       module.function_count = directory.count;
+#endif
       std::string lower = module.name;
       std::ranges::transform(lower, lower.begin(), [](char c) { return char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
       module.system = std::ranges::find(SYSTEM_MODULES, std::string_view(lower)) != SYSTEM_MODULES.end();
@@ -352,12 +371,14 @@ Function Resolve(const ModuleTable& table, uint64_t address, bool return_address
    if (!module)
       return {.address = address};
    Function function = {.module = int32_t(module - table.modules.data())};
+#ifdef _WIN64
    if (const RUNTIME_FUNCTION* entry = FindFunction(*module, lookup))
    {
       function.start = GetFunctionStart(module->base, entry);
       function.known = true;
    }
    else
+#endif
       function.start = uint32_t(address - module->base);
    return function;
 }

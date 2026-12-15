@@ -523,4 +523,8 @@ extern "C"
    }
 }
 
+#ifdef _WIN64
 #pragma comment(linker, "/export:vkNegotiateLoaderLayerInterfaceVersion=LumaVulkan_NegotiateLoaderLayerInterfaceVersion")
+#else
+#pragma comment(linker, "/export:vkNegotiateLoaderLayerInterfaceVersion=_LumaVulkan_NegotiateLoaderLayerInterfaceVersion@4")
+#endif
