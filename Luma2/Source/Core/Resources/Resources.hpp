@@ -16,6 +16,8 @@
 #include "Common/Math.hpp"
 #include "Common/Device.hpp"
 #include "Common/ShaderStage.hpp"
+#include "Resources/D3D11/D3D11CBufferReadback.hpp"
+#include "Resources/D3D12/D3D12CBufferReadback.hpp"
 #include "Resources/ResourceTypes.hpp"
 
 namespace Luma {

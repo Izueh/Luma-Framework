@@ -18,6 +18,7 @@
 #include "Handlers/Handlers.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Hooks/ObjectLifetime.hpp"
+#include "Resources/D3D11/D3D11CBufferReadback.hpp"
 #include "Resources/D3D11/D3D11LumaCBuffers.hpp"
 #include "Resources/D3D11/D3D11Mirrors.hpp"
 #include "Resources/D3D11/D3D11Samplers.hpp"
@@ -191,6 +192,7 @@ void OnDeviceDestroyed(ID3D11Device* device)
          if (Shaders::IsNeeded())
             Shaders::Variants::D3D11::ReleaseVariants(device);
          Resources::Mirrors::ReleaseDeviceObjects(device);
+         Resources::CBufferReadback::D3D11::ReleaseDeviceObjects(device);
          Resources::Pool::D3D11::ReleaseDeviceObjects(device);
          Resources::Database::ReleaseDeviceObjects(device);
          Resources::Allocator::D3D11::ReleaseDeviceObjects(device);
