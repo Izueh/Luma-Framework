@@ -908,13 +908,23 @@ bool Wraps(IDXGISwapChain* swapchain)
    return Find(swapchain) && Swapchain::Wraps();
 }
 
-void MarkWrapped(IDXGISwapChain* swapchain)
+IDXGISwapChain* MarkWrapped(IDXGISwapChain* swapchain)
 {
    State* state = Find(swapchain);
    if (!state)
-      return;
+      return nullptr;
    state->wrapped = true;
    Log::Info("Swapchain: the game gets a proxy of {}", static_cast<void*>(swapchain));
+
+   // Mirror owns game buffer rotation. Other modes expose the carrier's buffers, and a waitable
+   // chain must still signal its own latency handle. The visible output may be plain or provider-owned.
+   if (state->mode != Mode::Mirror || !IsD3D11(*state) || (state->real.flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT))
+      return nullptr;
+
+   auto* visible = Display::D3D11::D3D12SwapchainProxy::GetD3D12Swapchain(swapchain);
+   if (visible)
+      Log::Info("Swapchain: presenting only on {} with D3D11 carrier {} idle", static_cast<void*>(visible), static_cast<void*>(swapchain));
+   return visible;
 }
 
 Hooks::SwapchainProxy::ReShadeSwapchainView GetReShadeSwapchainView(IDXGISwapChain* swapchain)

@@ -13,11 +13,17 @@ struct PresentFrame
 {
    IDXGISwapChain* swapchain;
    bool is_game;
+   bool visible_only = false;
    bool staged = false;
    bool visible_retry = false;
    UINT sync_interval = 0;
    UINT flags = 0;
+
+   // Only a successful interop stage can replace the native call. TEST and nested presents pass through.
+   constexpr bool NeedsNativePresent() const { return !staged || (!visible_only && !visible_retry); }
 };
+
+bool UsesRealBuffers(const void* caller);
 
 // Its last Present finished and its present work isn't running here
 bool IsPresentIdle(IDXGISwapChain* swapchain);
@@ -57,7 +63,8 @@ bool IsThirdPartyWorkWindowOpenFor(IDXGISwapChain* swapchain);
 void ObserveDevice(IUnknown* device);
 void InitializeD3D11OverlayFactory();
 
-// Direct calls into System32 dxgi.dll (below Luma and third-party overlay hooks) for Luma's own detached UI swapchains
+// Bypass Luma's own hook via its saved target. Earlier hooks can still be in the chain.
+// Use direct swapchain creation and presentation for the detached UI only.
 HRESULT CreateFactory1Direct(REFIID riid, void** factory);
 HRESULT CreateSwapChainDirect(IDXGIFactory* factory, IUnknown* device, DXGI_SWAP_CHAIN_DESC* desc, IDXGISwapChain** swapchain);
 HRESULT CreateSwapChainForHwndDirect(IDXGIFactory2* factory, IUnknown* device, HWND hwnd, const DXGI_SWAP_CHAIN_DESC1* desc,

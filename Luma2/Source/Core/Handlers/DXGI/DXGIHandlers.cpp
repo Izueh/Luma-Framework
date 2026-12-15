@@ -393,10 +393,10 @@ ID3D12CommandQueue* FindSwapchainQueue(IDXGISwapChain* swapchain)
    return nullptr;
 }
 
-void OnSwapchainProxyCreated(IDXGISwapChain* real)
+IDXGISwapChain* OnSwapchainProxyCreated(IDXGISwapChain* real)
 {
    Hooks::Scope::Guard scope;
-   Display::Swapchain::DXGI::MarkWrapped(real);
+   return Display::Swapchain::DXGI::MarkWrapped(real);
 }
 
 void ReleaseRealSwapchain(IDXGISwapChain* real, bool frame_generation)

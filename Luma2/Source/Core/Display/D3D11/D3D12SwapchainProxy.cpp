@@ -133,8 +133,9 @@ std::expected<Created, HRESULT> CreateSwapchain(ID3D11Device* device, D3D12Inter
          wrapped = true;
       }
    }
+   // Let overlays observe creation of a plain visible output too. The guard keeps it out of game creation.
    if (!wrapped)
-      hr = Hooks::DXGI::CreateSwapChainForHwndDirect(factory.Get(), interop.command_queue.Get(), game_window, &desc, nullptr, nullptr, &sc1);
+      hr = factory->CreateSwapChainForHwnd(interop.command_queue.Get(), game_window, &desc, nullptr, nullptr, &sc1);
 
    ComPtr<IDXGISwapChain3> sc3;
    if (SUCCEEDED(hr) && sc1)
@@ -456,9 +457,8 @@ HRESULT PresentStaged(IDXGISwapChain* game_swapchain, UINT sync_interval, UINT f
          return FAILED(removed) ? removed : hr;
       }
    const UINT present_flags = (sync_interval == 0 && state->tearing) ? (flags | DXGI_PRESENT_ALLOW_TEARING) : (flags & ~UINT(DXGI_PRESENT_ALLOW_TEARING));
-   // Wrapped FG swapchains must go through their COM Present vtable (inside Scope::Guard) so FG interpolates
-   const HRESULT hr = state->wrapped_by_fg ? state->swapchain_12->Present(sync_interval, present_flags)
-                                           : Hooks::DXGI::PresentDirect(state->swapchain_12.Get(), sync_interval, present_flags);
+   // The visible output goes through COM for both provider dispatch and the full overlay hook chain.
+   const HRESULT hr = state->swapchain_12->Present(sync_interval, present_flags);
 #if DEVELOPMENT
    if (state->logged_presents < 6 || (FAILED(hr) && state->logged_presents < 12))
    {

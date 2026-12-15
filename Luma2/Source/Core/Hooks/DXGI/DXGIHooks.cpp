@@ -566,22 +566,13 @@ HRESULT CompletePresent(const DXGI::PresentFrame& frame, HRESULT result)
    if (!frame.is_game)
       return result;
    Scope::Guard scope;
-#if DEVELOPMENT
-   if (frame.staged && !frame.visible_retry)
-   {
-      static std::atomic<uint32_t> reports = 0;
-      if (reports.load(std::memory_order_relaxed) < 12 && reports.fetch_add(1, std::memory_order_relaxed) < 12)
-         Log::Verbose("DXGI: carrier {} Present 0x{:08X}, requested sync {}, flags 0x{:X}", static_cast<void*>(frame.swapchain),
-            uint32_t(result), frame.sync_interval, frame.flags);
-   }
-#endif
-   const bool carrier_accepted = frame.staged && SUCCEEDED(result);
-   if (carrier_accepted)
+   const bool present_visible = frame.staged && SUCCEEDED(result);
+   if (present_visible)
       result = Handlers::PresentStaged(frame.swapchain, frame.sync_interval, frame.flags, frame.visible_retry);
    if (result == DXGI_ERROR_WAS_STILL_DRAWING)
    {
-      const auto step = carrier_accepted ? PresentStep::Visible : frame.staged ? PresentStep::Carrier
-                                                                               : PresentStep::Native;
+      const auto step = present_visible ? PresentStep::Visible : frame.staged ? PresentStep::Carrier
+                                                                              : PresentStep::Native;
       SetNextStep(frame.swapchain, step);
       return result;
    }
@@ -911,16 +902,21 @@ bool SuspendFrameGeneration(IDXGISwapChain* swapchain)
    return Handlers::SuspendFrameGeneration(swapchain);
 }
 
+bool UsesRealBuffers(const void* caller)
+{
+   return ThirdPartyModules::FindBase(caller) != 0 || ThirdPartyModules::IsFrameGenMiddleware(caller);
+}
+
 std::optional<HRESULT> GetGameBuffer(IDXGISwapChain* swapchain, UINT index, REFIID riid, void** buffer, const void* caller)
 {
-   const bool third_party = ThirdPartyModules::FindBase(caller) != 0 || ThirdPartyModules::IsFrameGenMiddleware(caller);
+   const bool third_party = UsesRealBuffers(caller);
    Scope::Guard scope;
    return Handlers::GetBuffer(swapchain, index, riid, buffer, third_party);
 }
 
 std::optional<UINT> GetGameBufferIndex(IDXGISwapChain* swapchain, const void* caller)
 {
-   const bool third_party = ThirdPartyModules::FindBase(caller) != 0 || ThirdPartyModules::IsFrameGenMiddleware(caller);
+   const bool third_party = UsesRealBuffers(caller);
    Scope::Guard scope;
    return Handlers::GetCurrentBackBufferIndex(swapchain, third_party);
 }
@@ -1027,7 +1023,8 @@ HRESULT PresentForGame(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags
    if (is_game)
       if (const HRESULT stage = StagePresent(frame, sync_interval, flags); FAILED(stage))
          return CompletePresent(frame, stage);
-   if (frame.visible_retry)
+   // Return through any proxy overlay hooks before the provider can present on another thread.
+   if (!frame.NeedsNativePresent())
       return outer ? S_OK : CompletePresent(frame, S_OK);
    if (frame.staged)
       sync_interval = 0;

@@ -19,7 +19,6 @@
 #include "Hooks/DeviceProxy.hpp"
 #include "Hooks/VtableSlots.h"
 #include "Hooks/HookScope.hpp"
-#include "Hooks/ThirdPartyModules.hpp"
 #include "Log/Log.hpp"
 #include "System/Modules.hpp"
 
@@ -86,11 +85,6 @@ thread_local IDXGISwapChain* outer_proxy = nullptr;
 // Only a submitted frame between this thread's two ReShade callbacks can authorize a reset.
 thread_local IDXGISwapChain* presented_proxy = nullptr;
 
-bool IsOverlay(const void* caller)
-{
-   return ThirdPartyModules::FindBase(caller) != 0 || ThirdPartyModules::IsFrameGenMiddleware(caller);
-}
-
 struct ForwardingDepthGuard
 {
    ForwardingDepthGuard() { forwarding_depth++; }
@@ -134,7 +128,7 @@ public:
          : real2                            ? 2
          : real1                            ? 1
                                             : 0;
-      Handlers::OnSwapchainProxyCreated(real);
+      visible_output = Handlers::OnSwapchainProxyCreated(real);
       // Its own vtable, Luma's outer Present in its Present slots, the compiler's methods after them
       void* const* compiled = *reinterpret_cast<void* const* const*>(static_cast<IDXGISwapChain4*>(this));
       vtable.assign(compiled, compiled + LumaMethodCount_IDXGISwapChain4);
@@ -253,7 +247,7 @@ public:
       const void* caller = _ReturnAddress();
       if (const std::optional<HRESULT> result = AnswerReShadeCall(caller, [&] { return real->GetBuffer(index, riid, buffer); }))
          return *result;
-      if (IsOverlay(caller))
+      if (DXGI::UsesRealBuffers(caller))
       {
          DXGI::OnOverlayBufferRequest(real);
          return real->GetBuffer(index, riid, buffer);
@@ -312,7 +306,7 @@ public:
       };
       if (const auto result = AnswerReShadeCall(caller, output_desc))
          return *result;
-      if (IsOverlay(caller))
+      if (DXGI::UsesRealBuffers(caller))
       {
          Scope::Guard scope;
          return output_desc();
@@ -423,12 +417,12 @@ public:
 
    HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS* statistics) override
    {
-      return ForwardEndingInitWindow([&] { return real->GetFrameStatistics(statistics); });
+      return ForwardEndingInitWindow([&] { return (visible_output ? visible_output : real)->GetFrameStatistics(statistics); });
    }
 
    HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT* count) override
    {
-      return ForwardEndingInitWindow([&] { return real->GetLastPresentCount(count); });
+      return ForwardEndingInitWindow([&] { return (visible_output ? visible_output : real)->GetLastPresentCount(count); });
    }
 
    HRESULT STDMETHODCALLTYPE GetDesc1(DXGI_SWAP_CHAIN_DESC1* desc) override
@@ -436,7 +430,7 @@ public:
       const void* caller = _ReturnAddress();
       if (const auto result = AnswerReShadeCall(caller, [&] { return real1->GetDesc1(desc); }))
          return *result;
-      if (IsOverlay(caller))
+      if (DXGI::UsesRealBuffers(caller))
       {
          Scope::Guard scope;
          return real1->GetDesc1(desc);
@@ -545,7 +539,7 @@ public:
       const void* caller = _ReturnAddress();
       if (const std::optional<UINT> index = AnswerReShadeCall(caller, [&] { return real3->GetCurrentBackBufferIndex(); }))
          return *index;
-      if (IsOverlay(caller))
+      if (DXGI::UsesRealBuffers(caller))
       {
          DXGI::OnOverlayBufferRequest(real);
          return real3->GetCurrentBackBufferIndex();
@@ -844,7 +838,7 @@ private:
             }
          } scope{std::exchange(outer_proxy, this), std::exchange(outer_frame, nullptr)};
 
-         DXGI::PresentFrame frame{real, DXGI::PresentPrologue(real, sync_interval, flags)};
+         DXGI::PresentFrame frame{real, DXGI::PresentPrologue(real, sync_interval, flags), visible_output != nullptr};
          if (frame.is_game && !attached && DXGI::IsPresentIdle(real))
             Handlers::PublishOverlayColorSpace(real);
          outer_frame = &frame;
@@ -990,6 +984,7 @@ private:
 
    std::atomic<ULONG> references = 1;
    IDXGISwapChain* real = nullptr; // Owned (the reference the creation returned)
+   IDXGISwapChain* visible_output = nullptr; // Borrowed from the interop state attached to real
    // Weak: the same object
    IDXGISwapChain1* real1 = nullptr;
    IDXGISwapChain2* real2 = nullptr;

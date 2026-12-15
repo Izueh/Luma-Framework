@@ -47,7 +47,7 @@ HRESULT Resize(IDXGISwapChain* game_swapchain, UINT buffer_count, UINT width, UI
 bool SetColorSpace(IDXGISwapChain* game_swapchain, DXGI_COLOR_SPACE_TYPE color_space);
 bool SetHdrMetadata(IDXGISwapChain* game_swapchain, DXGI_HDR_METADATA_TYPE type, UINT size, void* metadata);
 
-// S_FALSE for an ordinary swapchain. Copy before the hidden D3D11 flip, submit after overlay hooks unwind.
+// S_FALSE for an ordinary swapchain. Stage before any carrier flip, submit after overlay hooks unwind.
 HRESULT StagePresent(IDXGISwapChain* game_swapchain);
 HRESULT PresentStaged(IDXGISwapChain* game_swapchain, UINT sync_interval, UINT flags, bool submitted);
 } // namespace D3D12SwapchainProxy

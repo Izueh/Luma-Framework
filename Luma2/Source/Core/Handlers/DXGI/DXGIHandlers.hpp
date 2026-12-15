@@ -32,7 +32,8 @@ void NotifyFrameGenerationSwapchainReleased(IDXGISwapChain* swapchain);
 // Before a resize or fullscreen change: the backend stops generating until the next present
 bool SuspendFrameGeneration(IDXGISwapChain* swapchain);
 
-void OnSwapchainProxyCreated(IDXGISwapChain* real);
+// Borrowed output, valid until ReleaseRealSwapchain. Null when the real chain still presents.
+IDXGISwapChain* OnSwapchainProxyCreated(IDXGISwapChain* real);
 // Just before the proxy releases its real swapchain: what Luma attached to it goes first (a D3D11 swapchain's D3D12 presenter).
 void ReleaseRealSwapchain(IDXGISwapChain* real, bool frame_generation);
 void OnSwapChainDestroyed(IDXGISwapChain* swapchain);
