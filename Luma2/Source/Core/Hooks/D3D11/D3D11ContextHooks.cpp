@@ -116,16 +116,61 @@ bool PreSetConstantBuffers(ID3D11DeviceContext* context, ShaderStage stage, UINT
 }
 
 template <ShaderStage Stage, size_t V>
+void STDMETHODCALLTYPE StageGetShader(ID3D11DeviceContext* context, typename D3D11::StageTraits<Stage>::Shader** shader, ID3D11ClassInstance** instances, UINT* count)
+{
+   DepthGuard guard(context_depth);
+   original<&StageGetShader<Stage, V>>(context, shader, instances, count);
+   if (shader && *shader && Detours::IsGameCall(guard, _ReturnAddress()))
+      *shader = static_cast<typename D3D11::StageTraits<Stage>::Shader*>(Detours::Report(&Handlers::PostGetShader, context, Stage, *shader));
+}
+
+template <ShaderStage Stage, size_t V>
+void STDMETHODCALLTYPE StageGetShaderResources(ID3D11DeviceContext* context, UINT start, UINT count, ID3D11ShaderResourceView** views)
+{
+   DepthGuard guard(context_depth);
+   original<&StageGetShaderResources<Stage, V>>(context, start, count, views);
+   if (Detours::IsGameCall(guard, _ReturnAddress()))
+      Detours::Report(&Handlers::PostGetShaderResources, context, Stage, start, count, views);
+}
+
+template <ShaderStage Stage, size_t V>
+void STDMETHODCALLTYPE StageGetSamplers(ID3D11DeviceContext* context, UINT start, UINT count, ID3D11SamplerState** samplers)
+{
+   DepthGuard guard(context_depth);
+   original<&StageGetSamplers<Stage, V>>(context, start, count, samplers);
+   if (Detours::IsGameCall(guard, _ReturnAddress()))
+      Detours::Report(&Handlers::PostGetSamplers, context, Stage, start, count, samplers);
+}
+
+template <size_t V>
+void STDMETHODCALLTYPE CSGetUnorderedAccessViews(ID3D11DeviceContext* context, UINT start, UINT count, ID3D11UnorderedAccessView** views)
+{
+   ReportAfter<&CSGetUnorderedAccessViews<V>, &Handlers::PostCSGetUnorderedAccessViews>(_ReturnAddress(), context, start, count, views);
+}
+
+template <size_t V>
+void STDMETHODCALLTYPE OMGetRenderTargets(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView** views, ID3D11DepthStencilView** depth)
+{
+   ReportAfter<&OMGetRenderTargets<V>, &Handlers::PostOMGetRenderTargets>(_ReturnAddress(), context, count, views, depth);
+}
+
+template <size_t V>
+void STDMETHODCALLTYPE OMGetRenderTargetsAndUnorderedAccessViews(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView** views, ID3D11DepthStencilView** depth, UINT start, UINT uav_count, ID3D11UnorderedAccessView** uavs)
+{
+   ReportAfter<&OMGetRenderTargetsAndUnorderedAccessViews<V>, &Handlers::PostOMGetRenderTargetsAndUnorderedAccessViews>(_ReturnAddress(), context, count, views, depth, start, uav_count, uavs);
+}
+
+template <ShaderStage Stage, size_t V>
 void STDMETHODCALLTYPE StageSetShader(ID3D11DeviceContext* context, typename D3D11::StageTraits<Stage>::Shader* shader, ID3D11ClassInstance* const* instances,
    UINT count)
 {
    SetShader<&StageSetShader<Stage, V>, Stage>(_ReturnAddress(), context, shader, instances, count);
 }
 
-template <ShaderStage Stage, size_t V>
+template <ShaderStage Stage, size_t V, auto Pre>
 void STDMETHODCALLTYPE StageSetShaderResources(ID3D11DeviceContext* context, UINT start, UINT count, ID3D11ShaderResourceView* const* views)
 {
-   SetStageArray<&StageSetShaderResources<Stage, V>, &Handlers::PreSetShaderResources, Stage, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT>(_ReturnAddress(), context, start,
+   SetStageArray<&StageSetShaderResources<Stage, V, Pre>, Pre, Stage, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT>(_ReturnAddress(), context, start,
       count, views);
 }
 
@@ -144,25 +189,25 @@ void STDMETHODCALLTYPE StageSetConstantBuffers1(ID3D11DeviceContext1* context, U
       buffers, first_constant, num_constants);
 }
 
-template <ShaderStage Stage, size_t V>
+template <ShaderStage Stage, size_t V, auto Pre>
 void STDMETHODCALLTYPE StageSetSamplers(ID3D11DeviceContext* context, UINT start, UINT count, ID3D11SamplerState* const* samplers)
 {
-   SetStageArray<&StageSetSamplers<Stage, V>, &Handlers::PreSetSamplers, Stage, D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT>(_ReturnAddress(), context, start, count, samplers);
+   SetStageArray<&StageSetSamplers<Stage, V, Pre>, Pre, Stage, D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT>(_ReturnAddress(), context, start, count, samplers);
 }
 
-template <size_t V>
+template <size_t V, auto Pre>
 void STDMETHODCALLTYPE CSSetUnorderedAccessViews(ID3D11DeviceContext* context, UINT start, UINT count, ID3D11UnorderedAccessView* const* views,
    const UINT* initial_counts)
 {
-   SetArray<&CSSetUnorderedAccessViews<V>, &Handlers::PreCSSetUnorderedAccessViews, D3D11_1_UAV_SLOT_COUNT>(_ReturnAddress(), context, start, count, views, initial_counts);
+   SetArray<&CSSetUnorderedAccessViews<V, Pre>, Pre, D3D11_1_UAV_SLOT_COUNT>(_ReturnAddress(), context, start, count, views, initial_counts);
 }
 
-template <size_t V>
+template <size_t V, auto Pre>
 void STDMETHODCALLTYPE OMSetRenderTargets(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView* const* views, ID3D11DepthStencilView* depth_stencil)
 {
    DepthGuard guard(context_depth);
    if (!Detours::IsGameCall(guard, _ReturnAddress()) || count > D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT)
-      return original<&OMSetRenderTargets<V>>(context, count, views, depth_stencil);
+      return original<&OMSetRenderTargets<V, Pre>>(context, count, views, depth_stencil);
    std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> game_views;
    ID3D11RenderTargetView** edited_views = nullptr;
    if (views)
@@ -170,12 +215,12 @@ void STDMETHODCALLTYPE OMSetRenderTargets(ID3D11DeviceContext* context, UINT cou
       std::copy_n(views, count, game_views.begin());
       edited_views = game_views.data();
    }
-   if (Detours::Report(&Handlers::PreOMSetRenderTargets, context, count, edited_views, depth_stencil))
+   if (Detours::Report(Pre, context, count, edited_views, depth_stencil))
       return;
-   original<&OMSetRenderTargets<V>>(context, count, edited_views, depth_stencil);
+   original<&OMSetRenderTargets<V, Pre>>(context, count, edited_views, depth_stencil);
 }
 
-template <size_t V>
+template <size_t V, auto Pre>
 void STDMETHODCALLTYPE OMSetRenderTargetsAndUnorderedAccessViews(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView* const* views,
    ID3D11DepthStencilView* depth_stencil, UINT uav_start, UINT uav_count, ID3D11UnorderedAccessView* const* uavs, const UINT* initial_counts)
 {
@@ -183,7 +228,7 @@ void STDMETHODCALLTYPE OMSetRenderTargetsAndUnorderedAccessViews(ID3D11DeviceCon
    const bool keep_views = count == D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL;
    const bool keep_uavs = uav_count == D3D11_KEEP_UNORDERED_ACCESS_VIEWS;
    if (!Detours::IsGameCall(guard, _ReturnAddress()) || (!keep_views && count > D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT) || (!keep_uavs && uav_count > D3D11_1_UAV_SLOT_COUNT))
-      return original<&OMSetRenderTargetsAndUnorderedAccessViews<V>>(context, count, views, depth_stencil, uav_start, uav_count, uavs, initial_counts);
+      return original<&OMSetRenderTargetsAndUnorderedAccessViews<V, Pre>>(context, count, views, depth_stencil, uav_start, uav_count, uavs, initial_counts);
    std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> game_views;
    std::array<ID3D11UnorderedAccessView*, D3D11_1_UAV_SLOT_COUNT> game_uavs;
    ID3D11RenderTargetView** edited_views = nullptr;
@@ -198,10 +243,10 @@ void STDMETHODCALLTYPE OMSetRenderTargetsAndUnorderedAccessViews(ID3D11DeviceCon
       std::copy_n(uavs, uav_count, game_uavs.begin());
       edited_uavs = game_uavs.data();
    }
-   if (Detours::Report(&Handlers::PreOMSetRenderTargetsAndUnorderedAccessViews, context, count, edited_views, depth_stencil, uav_start, uav_count,
+   if (Detours::Report(Pre, context, count, edited_views, depth_stencil, uav_start, uav_count,
           edited_uavs, initial_counts))
       return;
-   original<&OMSetRenderTargetsAndUnorderedAccessViews<V>>(context, count, keep_views ? views : edited_views, depth_stencil, uav_start, uav_count,
+   original<&OMSetRenderTargetsAndUnorderedAccessViews<V, Pre>>(context, count, keep_views ? views : edited_views, depth_stencil, uav_start, uav_count,
       keep_uavs ? uavs : edited_uavs, initial_counts);
 }
 
@@ -507,10 +552,21 @@ void AddStageHooks(std::vector<Hook>& hooks, const D3D11::Functions& functions, 
    using Traits = D3D11::StageTraits<Stage>;
    using D3D11::Function;
    const auto wants = [&](Function first) { return functions.test(size_t(first) + size_t(Stage)); };
+   if (wants(Function::VSGetShader))
+      AddContextHook<&StageGetShader<Stage, V>>(hooks, vtable, Traits::GetShaderSlot(), BASE, Traits::NAMES[5]);
+   if (wants(Function::VSGetShaderResources))
+      AddContextHook<&StageGetShaderResources<Stage, V>>(hooks, vtable, Traits::GetShaderResourcesSlot(), BASE, Traits::NAMES[6]);
+   if (wants(Function::VSGetSamplers))
+      AddContextHook<&StageGetSamplers<Stage, V>>(hooks, vtable, Traits::GetSamplersSlot(), BASE, Traits::NAMES[7]);
    if (wants(Function::VSSetShader))
       AddContextHook<&StageSetShader<Stage, V>>(hooks, vtable, Traits::SetShaderSlot(), BASE, Traits::NAMES[0]);
    if (wants(Function::VSSetShaderResources))
-      AddContextHook<&StageSetShaderResources<Stage, V>>(hooks, vtable, Traits::SetShaderResourcesSlot(), BASE, Traits::NAMES[1]);
+   {
+      if (wants(Function::VSGetShaderResources))
+         AddContextHook<&StageSetShaderResources<Stage, V, &Handlers::PreSetShaderResourcesReadback>>(hooks, vtable, Traits::SetShaderResourcesSlot(), BASE, Traits::NAMES[1]);
+      else
+         AddContextHook<&StageSetShaderResources<Stage, V, &Handlers::PreSetShaderResources>>(hooks, vtable, Traits::SetShaderResourcesSlot(), BASE, Traits::NAMES[1]);
+   }
    if (wants(Function::VSSetConstantBuffers))
    {
       AddContextHook<&StageSetConstantBuffers<Stage, V>>(hooks, vtable, Traits::SetConstantBuffersSlot(), BASE, Traits::NAMES[2]);
@@ -518,7 +574,12 @@ void AddStageHooks(std::vector<Hook>& hooks, const D3D11::Functions& functions, 
          Traits::NAMES[3]);
    }
    if (wants(Function::VSSetSamplers))
-      AddContextHook<&StageSetSamplers<Stage, V>>(hooks, vtable, Traits::SetSamplersSlot(), BASE, Traits::NAMES[4]);
+   {
+      if (wants(Function::VSGetSamplers))
+         AddContextHook<&StageSetSamplers<Stage, V, &Handlers::PreSetSamplersReadback>>(hooks, vtable, Traits::SetSamplersSlot(), BASE, Traits::NAMES[4]);
+      else
+         AddContextHook<&StageSetSamplers<Stage, V, &Handlers::PreSetSamplers>>(hooks, vtable, Traits::SetSamplersSlot(), BASE, Traits::NAMES[4]);
+   }
 }
 
 // The context hooks on the methods recorded for `vtable`. Instance 0 is the immediate context's, 1 the deferred one's, the others the variants'.
@@ -536,14 +597,37 @@ void DeclareContextHooks(const D3D11::Functions& functions, const ContextVtable&
    AddStageHooks<ShaderStage::Pixel, V>(hooks, functions, vtable);
    AddStageHooks<ShaderStage::Compute, V>(hooks, functions, vtable);
    const auto wants = [&](Function function) { return functions.test(size_t(function)); };
+   if (wants(Function::CSGetUnorderedAccessViews))
+      AddContextHook<&CSGetUnorderedAccessViews<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_CSGetUnorderedAccessViews, BASE, "CSGetUnorderedAccessViews");
+   if (wants(Function::OMGetRenderTargets))
+      AddContextHook<&OMGetRenderTargets<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_OMGetRenderTargets, BASE, "OMGetRenderTargets");
+   if (wants(Function::OMGetRenderTargetsAndUnorderedAccessViews))
+      AddContextHook<&OMGetRenderTargetsAndUnorderedAccessViews<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_OMGetRenderTargetsAndUnorderedAccessViews, BASE, "OMGetRenderTargetsAndUnorderedAccessViews");
    if (wants(Function::CSSetUnorderedAccessViews))
-      AddContextHook<&CSSetUnorderedAccessViews<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_CSSetUnorderedAccessViews, BASE,
-         "CSSetUnorderedAccessViews");
+   {
+      if (wants(Function::CSGetUnorderedAccessViews))
+         AddContextHook<&CSSetUnorderedAccessViews<V, &Handlers::PreCSSetUnorderedAccessViewsReadback>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_CSSetUnorderedAccessViews, BASE,
+            "CSSetUnorderedAccessViews");
+      else
+         AddContextHook<&CSSetUnorderedAccessViews<V, &Handlers::PreCSSetUnorderedAccessViews>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_CSSetUnorderedAccessViews, BASE,
+            "CSSetUnorderedAccessViews");
+   }
    if (wants(Function::OMSetRenderTargets))
-      AddContextHook<&OMSetRenderTargets<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_OMSetRenderTargets, BASE, "OMSetRenderTargets");
+   {
+      if (wants(Function::OMGetRenderTargets))
+         AddContextHook<&OMSetRenderTargets<V, &Handlers::PreOMSetRenderTargetsReadback>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_OMSetRenderTargets, BASE, "OMSetRenderTargets");
+      else
+         AddContextHook<&OMSetRenderTargets<V, &Handlers::PreOMSetRenderTargets>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_OMSetRenderTargets, BASE, "OMSetRenderTargets");
+   }
    if (wants(Function::OMSetRenderTargetsAndUnorderedAccessViews))
-      AddContextHook<&OMSetRenderTargetsAndUnorderedAccessViews<V>>(hooks, vtable,
-         LumaSlot_ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews, BASE, "OMSetRenderTargetsAndUnorderedAccessViews");
+   {
+      if (wants(Function::OMGetRenderTargetsAndUnorderedAccessViews))
+         AddContextHook<&OMSetRenderTargetsAndUnorderedAccessViews<V, &Handlers::PreOMSetRenderTargetsAndUnorderedAccessViewsReadback>>(hooks, vtable,
+            LumaSlot_ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews, BASE, "OMSetRenderTargetsAndUnorderedAccessViews");
+      else
+         AddContextHook<&OMSetRenderTargetsAndUnorderedAccessViews<V, &Handlers::PreOMSetRenderTargetsAndUnorderedAccessViews>>(hooks, vtable,
+            LumaSlot_ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews, BASE, "OMSetRenderTargetsAndUnorderedAccessViews");
+   }
    if (wants(Function::RSSetViewports))
       AddContextHook<&RSSetViewports<V>>(hooks, vtable, LumaSlot_ID3D11DeviceContext_RSSetViewports, BASE, "RSSetViewports");
    if (wants(Function::RSSetScissorRects))

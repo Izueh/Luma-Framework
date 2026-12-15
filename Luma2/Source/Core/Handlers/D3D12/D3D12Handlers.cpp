@@ -8,6 +8,7 @@
 
 #include "DeviceData/DeviceData.hpp"
 #include "Draw/D3D12/D3D12Draw.hpp"
+#include "Draw/DrawModule.hpp"
 #include "Effects/Bloom/D3D12/D3D12Bloom.hpp"
 #include "Effects/XeGTAO/D3D12/D3D12XeGTAO.hpp"
 #include "Effects/FrameGeneration/D3D12/D3D12FrameGenerationModule.hpp"
@@ -148,6 +149,11 @@ void PreCreateDevice()
 
 void PostCreateDevice(ID3D12Device* device)
 {
+   const Draw::Options options = Draw::GetRecorded();
+   if (options.pipeline_state_readback)
+      LUMA_UNIMPLEMENTED("Pipeline state readback (D3D12)");
+   if (options.preserve_class_instances)
+      LUMA_UNIMPLEMENTED("Shader class instances (D3D12)");
    HandlePostCreateDevice<Api::D3D12>(
       device, {},
       [&] { Validation::D3D12::WatchDeviceMessages(device); },

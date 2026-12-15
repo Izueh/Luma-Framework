@@ -73,6 +73,19 @@ void OnInputLayoutDestroyed(ID3D11Device* device, const ID3D11InputLayout* layou
 
 // ---- Pipeline and state binds ----
 
+bool PreSetSamplersReadback(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11SamplerState** samplers);
+bool PreSetShaderResourcesReadback(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11ShaderResourceView** views);
+bool PreCSSetUnorderedAccessViewsReadback(ID3D11DeviceContext* context, UINT start, UINT count, ID3D11UnorderedAccessView** views, const UINT* initial_counts);
+bool PreOMSetRenderTargetsReadback(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView** views, ID3D11DepthStencilView*& depth_stencil);
+bool PreOMSetRenderTargetsAndUnorderedAccessViewsReadback(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView** views,
+   ID3D11DepthStencilView*& depth_stencil, UINT uav_start, UINT uav_count, ID3D11UnorderedAccessView** uavs, const UINT* initial_counts);
+ID3D11DeviceChild* PostGetShader(ID3D11DeviceContext* context, ShaderStage stage, ID3D11DeviceChild* shader);
+void PostGetSamplers(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11SamplerState** samplers);
+void PostGetShaderResources(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11ShaderResourceView** views);
+void PostCSGetUnorderedAccessViews(ID3D11DeviceContext* context, UINT start, UINT count, ID3D11UnorderedAccessView** views);
+void PostOMGetRenderTargets(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView** views, ID3D11DepthStencilView** depth);
+void PostOMGetRenderTargetsAndUnorderedAccessViews(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView** views, ID3D11DepthStencilView** depth, UINT start, UINT uav_count, ID3D11UnorderedAccessView** uavs);
+
 // The arrays are the detour's copies, which can be edited.
 bool PreSetShader(ID3D11DeviceContext* context, ShaderStage stage, ID3D11DeviceChild*& shader);
 bool PreSetShaderResources(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11ShaderResourceView** views);

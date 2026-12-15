@@ -27,7 +27,13 @@ struct StageTraits<ShaderStage::Vertex>
    static constexpr auto SetConstantBuffers1 = &ID3D11DeviceContext1::VSSetConstantBuffers1;
    static constexpr auto GetSamplers = &ID3D11DeviceContext::VSGetSamplers;
    static constexpr auto SetSamplers = &ID3D11DeviceContext::VSSetSamplers;
-   static constexpr const char* NAMES[] = {"VSSetShader", "VSSetShaderResources", "VSSetConstantBuffers", "VSSetConstantBuffers1", "VSSetSamplers"};
+   static constexpr const char* NAMES[] = {"VSSetShader", "VSSetShaderResources", "VSSetConstantBuffers", "VSSetConstantBuffers1", "VSSetSamplers", "VSGetShader", "VSGetShaderResources", "VSGetSamplers"};
+
+   static const uint32_t& GetShaderSlot() { return LumaSlot_ID3D11DeviceContext_VSGetShader; }
+
+   static const uint32_t& GetShaderResourcesSlot() { return LumaSlot_ID3D11DeviceContext_VSGetShaderResources; }
+
+   static const uint32_t& GetSamplersSlot() { return LumaSlot_ID3D11DeviceContext_VSGetSamplers; }
 
    static const uint32_t& SetShaderSlot() { return LumaSlot_ID3D11DeviceContext_VSSetShader; }
 
@@ -54,7 +60,13 @@ struct StageTraits<ShaderStage::Hull>
    static constexpr auto SetConstantBuffers1 = &ID3D11DeviceContext1::HSSetConstantBuffers1;
    static constexpr auto GetSamplers = &ID3D11DeviceContext::HSGetSamplers;
    static constexpr auto SetSamplers = &ID3D11DeviceContext::HSSetSamplers;
-   static constexpr const char* NAMES[] = {"HSSetShader", "HSSetShaderResources", "HSSetConstantBuffers", "HSSetConstantBuffers1", "HSSetSamplers"};
+   static constexpr const char* NAMES[] = {"HSSetShader", "HSSetShaderResources", "HSSetConstantBuffers", "HSSetConstantBuffers1", "HSSetSamplers", "HSGetShader", "HSGetShaderResources", "HSGetSamplers"};
+
+   static const uint32_t& GetShaderSlot() { return LumaSlot_ID3D11DeviceContext_HSGetShader; }
+
+   static const uint32_t& GetShaderResourcesSlot() { return LumaSlot_ID3D11DeviceContext_HSGetShaderResources; }
+
+   static const uint32_t& GetSamplersSlot() { return LumaSlot_ID3D11DeviceContext_HSGetSamplers; }
 
    static const uint32_t& SetShaderSlot() { return LumaSlot_ID3D11DeviceContext_HSSetShader; }
 
@@ -81,7 +93,13 @@ struct StageTraits<ShaderStage::Domain>
    static constexpr auto SetConstantBuffers1 = &ID3D11DeviceContext1::DSSetConstantBuffers1;
    static constexpr auto GetSamplers = &ID3D11DeviceContext::DSGetSamplers;
    static constexpr auto SetSamplers = &ID3D11DeviceContext::DSSetSamplers;
-   static constexpr const char* NAMES[] = {"DSSetShader", "DSSetShaderResources", "DSSetConstantBuffers", "DSSetConstantBuffers1", "DSSetSamplers"};
+   static constexpr const char* NAMES[] = {"DSSetShader", "DSSetShaderResources", "DSSetConstantBuffers", "DSSetConstantBuffers1", "DSSetSamplers", "DSGetShader", "DSGetShaderResources", "DSGetSamplers"};
+
+   static const uint32_t& GetShaderSlot() { return LumaSlot_ID3D11DeviceContext_DSGetShader; }
+
+   static const uint32_t& GetShaderResourcesSlot() { return LumaSlot_ID3D11DeviceContext_DSGetShaderResources; }
+
+   static const uint32_t& GetSamplersSlot() { return LumaSlot_ID3D11DeviceContext_DSGetSamplers; }
 
    static const uint32_t& SetShaderSlot() { return LumaSlot_ID3D11DeviceContext_DSSetShader; }
 
@@ -108,7 +126,13 @@ struct StageTraits<ShaderStage::Geometry>
    static constexpr auto SetConstantBuffers1 = &ID3D11DeviceContext1::GSSetConstantBuffers1;
    static constexpr auto GetSamplers = &ID3D11DeviceContext::GSGetSamplers;
    static constexpr auto SetSamplers = &ID3D11DeviceContext::GSSetSamplers;
-   static constexpr const char* NAMES[] = {"GSSetShader", "GSSetShaderResources", "GSSetConstantBuffers", "GSSetConstantBuffers1", "GSSetSamplers"};
+   static constexpr const char* NAMES[] = {"GSSetShader", "GSSetShaderResources", "GSSetConstantBuffers", "GSSetConstantBuffers1", "GSSetSamplers", "GSGetShader", "GSGetShaderResources", "GSGetSamplers"};
+
+   static const uint32_t& GetShaderSlot() { return LumaSlot_ID3D11DeviceContext_GSGetShader; }
+
+   static const uint32_t& GetShaderResourcesSlot() { return LumaSlot_ID3D11DeviceContext_GSGetShaderResources; }
+
+   static const uint32_t& GetSamplersSlot() { return LumaSlot_ID3D11DeviceContext_GSGetSamplers; }
 
    static const uint32_t& SetShaderSlot() { return LumaSlot_ID3D11DeviceContext_GSSetShader; }
 
@@ -135,7 +159,13 @@ struct StageTraits<ShaderStage::Pixel>
    static constexpr auto SetConstantBuffers1 = &ID3D11DeviceContext1::PSSetConstantBuffers1;
    static constexpr auto GetSamplers = &ID3D11DeviceContext::PSGetSamplers;
    static constexpr auto SetSamplers = &ID3D11DeviceContext::PSSetSamplers;
-   static constexpr const char* NAMES[] = {"PSSetShader", "PSSetShaderResources", "PSSetConstantBuffers", "PSSetConstantBuffers1", "PSSetSamplers"};
+   static constexpr const char* NAMES[] = {"PSSetShader", "PSSetShaderResources", "PSSetConstantBuffers", "PSSetConstantBuffers1", "PSSetSamplers", "PSGetShader", "PSGetShaderResources", "PSGetSamplers"};
+
+   static const uint32_t& GetShaderSlot() { return LumaSlot_ID3D11DeviceContext_PSGetShader; }
+
+   static const uint32_t& GetShaderResourcesSlot() { return LumaSlot_ID3D11DeviceContext_PSGetShaderResources; }
+
+   static const uint32_t& GetSamplersSlot() { return LumaSlot_ID3D11DeviceContext_PSGetSamplers; }
 
    static const uint32_t& SetShaderSlot() { return LumaSlot_ID3D11DeviceContext_PSSetShader; }
 
@@ -162,7 +192,13 @@ struct StageTraits<ShaderStage::Compute>
    static constexpr auto SetConstantBuffers1 = &ID3D11DeviceContext1::CSSetConstantBuffers1;
    static constexpr auto GetSamplers = &ID3D11DeviceContext::CSGetSamplers;
    static constexpr auto SetSamplers = &ID3D11DeviceContext::CSSetSamplers;
-   static constexpr const char* NAMES[] = {"CSSetShader", "CSSetShaderResources", "CSSetConstantBuffers", "CSSetConstantBuffers1", "CSSetSamplers"};
+   static constexpr const char* NAMES[] = {"CSSetShader", "CSSetShaderResources", "CSSetConstantBuffers", "CSSetConstantBuffers1", "CSSetSamplers", "CSGetShader", "CSGetShaderResources", "CSGetSamplers"};
+
+   static const uint32_t& GetShaderSlot() { return LumaSlot_ID3D11DeviceContext_CSGetShader; }
+
+   static const uint32_t& GetShaderResourcesSlot() { return LumaSlot_ID3D11DeviceContext_CSGetShaderResources; }
+
+   static const uint32_t& GetSamplersSlot() { return LumaSlot_ID3D11DeviceContext_CSGetSamplers; }
 
    static const uint32_t& SetShaderSlot() { return LumaSlot_ID3D11DeviceContext_CSSetShader; }
 

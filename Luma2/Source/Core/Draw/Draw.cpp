@@ -15,11 +15,11 @@ void SetOptions(const Options& options)
 
 Options GetRecorded()
 {
+   Options groups = recorded;
 #if DEVELOPMENT
-   return {.viewports = true, .blend = true, .depth = true};
-#else
-   return recorded;
+   groups.viewports = groups.blend = groups.depth = true;
 #endif
+   return groups;
 }
 
 Hooks::D3D11::Functions GetD3D11Functions()
@@ -37,7 +37,12 @@ Hooks::D3D11::Functions GetD3D11Functions()
       request({OMSetBlendState});
    if (groups.depth)
       request({OMSetDepthStencilState});
-   if (groups.Any())
+   if (groups.pipeline_state_readback)
+      request({VSGetShader, HSGetShader, DSGetShader, GSGetShader, PSGetShader, CSGetShader,
+         VSGetShaderResources, HSGetShaderResources, DSGetShaderResources, GSGetShaderResources, PSGetShaderResources, CSGetShaderResources,
+         VSGetSamplers, HSGetSamplers, DSGetSamplers, GSGetSamplers, PSGetSamplers, CSGetSamplers,
+         CSGetUnorderedAccessViews, OMGetRenderTargets, OMGetRenderTargetsAndUnorderedAccessViews});
+   if (groups.Any() || groups.pipeline_state_readback)
       request({ClearState, FinishCommandList, ExecuteCommandList});
    return functions;
 }

@@ -1,5 +1,7 @@
 #include "Shaders/D3D11/D3D11Shaders.hpp"
 
+#include "Draw/DrawModule.hpp"
+#include "Hooks/D3D11/D3D11Stages.hpp"
 #include "Hooks/HookScope.hpp"
 
 using Microsoft::WRL::ComPtr;
@@ -36,18 +38,35 @@ ComPtr<ID3D11DeviceChild> CreateShader(ID3D11Device* device, ShaderStage stage, 
    return nullptr;
 }
 
-// COM interfaces are single inheritance: a shader is its ID3D11DeviceChild
-void Bind(ID3D11DeviceContext* context, ShaderStage stage, ID3D11DeviceChild* shader)
+ComPtr<ID3D11DeviceChild> GetBoundShader(ID3D11DeviceContext* context, ShaderStage stage, std::vector<ComPtr<ID3D11ClassInstance>>& instances)
 {
-   switch (stage)
-   {
-   case ShaderStage::Vertex: context->VSSetShader(static_cast<ID3D11VertexShader*>(shader), nullptr, 0); break;
-   case ShaderStage::Hull: context->HSSetShader(static_cast<ID3D11HullShader*>(shader), nullptr, 0); break;
-   case ShaderStage::Domain: context->DSSetShader(static_cast<ID3D11DomainShader*>(shader), nullptr, 0); break;
-   case ShaderStage::Geometry: context->GSSetShader(static_cast<ID3D11GeometryShader*>(shader), nullptr, 0); break;
-   case ShaderStage::Pixel: context->PSSetShader(static_cast<ID3D11PixelShader*>(shader), nullptr, 0); break;
-   case ShaderStage::Compute: context->CSSetShader(static_cast<ID3D11ComputeShader*>(shader), nullptr, 0); break;
-   }
+   Hooks::Scope::Guard scope;
+   const bool preserve = Draw::GetRecorded().preserve_class_instances;
+   instances.clear();
+   return Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() -> ComPtr<ID3D11DeviceChild> {
+      using Traits = Hooks::D3D11::StageTraits<Stage>;
+      ComPtr<typename Traits::Shader> shader;
+      if (preserve)
+      {
+         ID3D11ClassInstance* raw[D3D11_SHADER_MAX_INTERFACES] = {};
+         UINT count = D3D11_SHADER_MAX_INTERFACES;
+         (context->*Traits::GetShader)(&shader, raw, &count);
+         instances.resize(count);
+         for (UINT i = 0; i < count; ++i)
+            instances[i].Attach(raw[i]);
+      }
+      else
+         (context->*Traits::GetShader)(&shader, nullptr, nullptr);
+      return shader;
+   });
+}
+
+void Bind(ID3D11DeviceContext* context, ShaderStage stage, ID3D11DeviceChild* shader, ID3D11ClassInstance* const* instances, UINT count)
+{
+   Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() {
+      using Traits = Hooks::D3D11::StageTraits<Stage>;
+      (context->*Traits::SetShader)(static_cast<typename Traits::Shader*>(shader), instances, count);
+   });
 }
 
 bool Publish(ID3D11Device* device, ShaderStage stage, Published& published, std::shared_ptr<const CompiledShader> compiled, Retired& retired,

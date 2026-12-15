@@ -61,11 +61,80 @@ bool IsRestoringGameBuffers()
    return Resources::LumaCBuffers::GetOptions().restore_after_draw;
 }
 
+// The mirror owns no reference back to the original (the original owns the mirror).
+// Keep the reference D3D11 would have taken on the game's view until the slot is rebound or cleared.
+struct ReadbackViews
+{
+   template <typename View, size_t N>
+   struct Slots
+   {
+      std::array<Microsoft::WRL::ComPtr<View>, N> originals;
+
+      void Record(UINT start, UINT count, View** views)
+      {
+         if (start >= N || count > N - start)
+            return;
+         for (UINT i = 0; i < count; ++i)
+            originals[start + i] = views ? Resources::Mirrors::D3D11::FindOriginalView(views[i]) : nullptr;
+      }
+
+      void Read(UINT start, UINT count, View** views) const;
+   };
+
+   Slots<ID3D11ShaderResourceView, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT> resources[6];
+   Slots<ID3D11UnorderedAccessView, D3D11_1_UAV_SLOT_COUNT> compute, pixel;
+   Slots<ID3D11RenderTargetView, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targets;
+   Slots<ID3D11DepthStencilView, 1> depth;
+
+   void RecordTargets(UINT count, ID3D11RenderTargetView** views, ID3D11DepthStencilView* dsv)
+   {
+      targets.Record(0, count, views);
+      targets.Record(count, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT - count, nullptr);
+      depth.Record(0, 1, &dsv);
+   }
+};
+
+ReadbackViews* GetReadbackViews(ID3D11DeviceContext* context)
+{
+   return Hooks::Lifetime::GetOrCreateStateCached<ReadbackViews>(context);
+}
+
+// A Get call transfers one reference per non-null output to the caller.
+template <typename T>
+T* ReturnOriginal(T* bound, T* game)
+{
+   if (!bound || !game || game == bound)
+      return bound;
+   game->AddRef();
+   bound->Release();
+   return game;
+}
+
+template <typename View, size_t N>
+void ReadbackViews::Slots<View, N>::Read(UINT start, UINT count, View** views) const
+{
+   if (!views || start >= N || count > N - start)
+      return;
+   for (UINT i = 0; i < count; ++i)
+   {
+      // The runtime can implicitly unbind conflicting views. Only translate the actual mirror.
+      View* game = originals[start + i].Get();
+      if (game && Resources::Mirrors::D3D11::FindOriginalView(views[i]) == game)
+         views[i] = ReturnOriginal(views[i], game);
+   }
+}
+
 void ForgetContextState(ID3D11DeviceContext* context)
 {
+   const auto groups = Draw::GetRecorded();
+   if (groups.pipeline_state_readback)
+   {
+      if (auto* state = Hooks::Lifetime::GetState<ReadbackViews>(context))
+         *state = {};
+   }
    if (Shaders::IsNeeded())
       Shaders::Variants::D3D11::ForgetBoundShaders(context);
-   if (Draw::GetRecorded().Any())
+   if (groups.Any())
       Draw::D3D11::ForgetBoundState(context);
    if (IsRestoringGameBuffers())
       Resources::LumaCBuffers::D3D11::ForgetGameBuffers(context);
@@ -452,6 +521,45 @@ void OnInputLayoutDestroyed(ID3D11Device*, const ID3D11InputLayout*) {}
 
 // ---- Pipeline and state binds ----
 
+ID3D11DeviceChild* PostGetShader(ID3D11DeviceContext* context, ShaderStage stage, ID3D11DeviceChild* shader)
+{
+   const auto* state = Shaders::Variants::D3D11::GetBoundShaders(context);
+   return state ? ReturnOriginal(shader, state->originals[size_t(stage)].Get()) : shader;
+}
+
+void PostGetSamplers(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11SamplerState** samplers)
+{
+   Resources::Samplers::D3D11::ReadSamplers(context, stage, start, count, samplers);
+}
+
+void PostGetShaderResources(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11ShaderResourceView** views)
+{
+   if (auto* state = Hooks::Lifetime::GetState<ReadbackViews>(context))
+      state->resources[size_t(stage)].Read(start, count, views);
+}
+
+void PostCSGetUnorderedAccessViews(ID3D11DeviceContext* context, UINT start, UINT count, ID3D11UnorderedAccessView** views)
+{
+   if (auto* state = Hooks::Lifetime::GetState<ReadbackViews>(context))
+      state->compute.Read(start, count, views);
+}
+
+void PostOMGetRenderTargets(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView** views, ID3D11DepthStencilView** depth)
+{
+   if (auto* state = Hooks::Lifetime::GetState<ReadbackViews>(context))
+   {
+      state->targets.Read(0, count, views);
+      state->depth.Read(0, 1, depth);
+   }
+}
+
+void PostOMGetRenderTargetsAndUnorderedAccessViews(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView** views, ID3D11DepthStencilView** depth, UINT start, UINT uav_count, ID3D11UnorderedAccessView** uavs)
+{
+   PostOMGetRenderTargets(context, count, views, depth);
+   if (auto* state = Hooks::Lifetime::GetState<ReadbackViews>(context))
+      state->pixel.Read(start, uav_count, uavs);
+}
+
 bool PreSetShader(ID3D11DeviceContext* context, ShaderStage stage, ID3D11DeviceChild*& shader)
 {
    if (Shaders::IsNeeded())
@@ -463,6 +571,15 @@ bool PreSetShaderResources(ID3D11DeviceContext* context, ShaderStage stage, UINT
 {
    if (Resources::Mirrors::IsNeeded() && Resources::Mirrors::IsSwapping())
       Resources::Mirrors::D3D11::SwapViews(context, stage, start, views, count);
+   return false;
+}
+
+bool PreSetShaderResourcesReadback(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11ShaderResourceView** views)
+{
+   if (PreSetShaderResources(context, stage, start, count, views))
+      return true;
+   if (auto* state = GetReadbackViews(context))
+      state->resources[size_t(stage)].Record(start, count, views);
    return false;
 }
 
@@ -483,10 +600,28 @@ bool PreSetSamplers(ID3D11DeviceContext* context, ShaderStage stage, UINT start,
    return false;
 }
 
+bool PreSetSamplersReadback(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11SamplerState** samplers)
+{
+   if (Resources::Samplers::IsNeeded() && Resources::Samplers::IsSwapping())
+      Resources::Samplers::D3D11::SwapSamplers(context, stage, start, count, samplers);
+   else
+      Resources::Samplers::D3D11::ForgetSamplers(context, stage, start, count);
+   return false;
+}
+
 bool PreCSSetUnorderedAccessViews(ID3D11DeviceContext* context, UINT start, UINT count, ID3D11UnorderedAccessView** views, const UINT*)
 {
    if (Resources::Mirrors::IsNeeded() && Resources::Mirrors::IsSwapping())
       Resources::Mirrors::D3D11::SwapViews(context, ShaderStage::Compute, start, views, count);
+   return false;
+}
+
+bool PreCSSetUnorderedAccessViewsReadback(ID3D11DeviceContext* context, UINT start, UINT count, ID3D11UnorderedAccessView** views, const UINT* initial_counts)
+{
+   if (PreCSSetUnorderedAccessViews(context, start, count, views, initial_counts))
+      return true;
+   if (auto* state = GetReadbackViews(context))
+      state->compute.Record(start, count, views);
    return false;
 }
 
@@ -500,6 +635,15 @@ bool PreOMSetRenderTargets(ID3D11DeviceContext* context, UINT count, ID3D11Rende
       Resources::Mirrors::D3D11::SwapView(depth_stencil);
    }
    return Game::Registry::Call(GameEvents().on_bind_render_targets, context, count, views, depth_stencil);
+}
+
+bool PreOMSetRenderTargetsReadback(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView** views, ID3D11DepthStencilView*& depth_stencil)
+{
+   if (PreOMSetRenderTargets(context, count, views, depth_stencil))
+      return true;
+   if (auto* state = GetReadbackViews(context))
+      state->RecordTargets(count, views, depth_stencil);
+   return false;
 }
 
 bool PreOMSetRenderTargetsAndUnorderedAccessViews(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView** views,
@@ -521,6 +665,21 @@ bool PreOMSetRenderTargetsAndUnorderedAccessViews(ID3D11DeviceContext* context, 
    }
    return Game::Registry::Call(GameEvents().on_bind_render_targets_and_unordered_access_views, context, count, views, depth_stencil, uav_start, uav_count, uavs,
       initial_counts);
+}
+
+bool PreOMSetRenderTargetsAndUnorderedAccessViewsReadback(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView** views,
+   ID3D11DepthStencilView*& depth_stencil, UINT uav_start, UINT uav_count, ID3D11UnorderedAccessView** uavs, const UINT* initial_counts)
+{
+   if (PreOMSetRenderTargetsAndUnorderedAccessViews(context, count, views, depth_stencil, uav_start, uav_count, uavs, initial_counts))
+      return true;
+   if (auto* state = GetReadbackViews(context))
+   {
+      if (count != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL)
+         state->RecordTargets(count, views, depth_stencil);
+      if (uav_count != D3D11_KEEP_UNORDERED_ACCESS_VIEWS)
+         state->pixel.Record(uav_start, uav_count, uavs);
+   }
+   return false;
 }
 
 void PostRSSetViewports(ID3D11DeviceContext* context, UINT count, const D3D11_VIEWPORT* viewports)

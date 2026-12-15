@@ -65,6 +65,10 @@ struct Options
    bool blend = false;
    bool depth = false;
 
+   // D3D11 compatibility. Engines and other mods may read back and rebind state Luma changed.
+   bool pipeline_state_readback = false;
+   bool preserve_class_instances = false; // Dynamic shader linkage across shader restores
+
    bool Any() const { return viewports || blend || depth; }
 };
 
@@ -152,6 +156,7 @@ namespace D3D11 {
 struct StageState
 {
    Microsoft::WRL::ComPtr<ID3D11DeviceChild> shader;
+   std::vector<Microsoft::WRL::ComPtr<ID3D11ClassInstance>> instances;
    std::vector<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>> shader_resources;
    std::vector<Microsoft::WRL::ComPtr<ID3D11Buffer>> constant_buffers;
    std::vector<UINT> first_constants;

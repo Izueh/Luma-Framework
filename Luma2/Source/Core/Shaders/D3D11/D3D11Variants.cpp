@@ -6,6 +6,8 @@
 #include <mutex>
 #include <unordered_map>
 
+#include "Draw/DrawModule.hpp"
+#include "Hooks/D3D11/D3D11Stages.hpp"
 #include "Hooks/ObjectLifetime.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
@@ -306,7 +308,24 @@ void UseOriginal(ID3D11DeviceContext* context, ShaderStage stage)
    if (!state || !state->variant_stages.Has(stage))
       return;
    Hooks::Scope::Guard scope;
-   Shaders::D3D11::Bind(context, stage, state->originals[size_t(stage)].Get());
+   ID3D11DeviceChild* shader = state->originals[size_t(stage)].Get();
+   if (Draw::GetRecorded().preserve_class_instances)
+   {
+      Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() {
+         using Traits = Hooks::D3D11::StageTraits<Stage>;
+         ID3D11ClassInstance* instances[D3D11_SHADER_MAX_INTERFACES] = {};
+         UINT count = D3D11_SHADER_MAX_INTERFACES;
+         // WARP requires a shader output even when only the class instances are needed.
+         Microsoft::WRL::ComPtr<typename Traits::Shader> previous;
+         (context->*Traits::GetShader)(&previous, instances, &count);
+         (context->*Traits::SetShader)(static_cast<typename Traits::Shader*>(shader), instances, count);
+         for (UINT i = 0; i < count; ++i)
+            if (instances[i])
+               instances[i]->Release();
+      });
+   }
+   else
+      Shaders::D3D11::Bind(context, stage, shader);
    state->originals[size_t(stage)].Reset();
    state->compiled[size_t(stage)] = nullptr;
    state->variant_stages.Remove(stage);

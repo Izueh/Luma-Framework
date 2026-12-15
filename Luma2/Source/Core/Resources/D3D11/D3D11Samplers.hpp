@@ -12,6 +12,8 @@ void TrackSampler(ID3D11Device* device, const D3D11_SAMPLER_DESC& desc, ID3D11Sa
 // Presenting thread
 void RefreshMirrors(ID3D11Device* device);
 void SwapSamplers(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11SamplerState** samplers);
+void ForgetSamplers(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count);
+void ReadSamplers(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11SamplerState** samplers);
 void ForgetContextState(ID3D11DeviceContext* context);
 } // namespace D3D11
 } // namespace Samplers

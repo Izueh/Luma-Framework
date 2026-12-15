@@ -47,6 +47,27 @@
    SLOT(ID3D11Device3, CreateDeferredContext3)                          \
    SLOT(ID3D11DeviceContext, GetDevice)                                 \
    SLOT(ID3D11DeviceContext, VSSetConstantBuffers)                      \
+   SLOT(ID3D11DeviceContext, VSGetShader)                              \
+   SLOT(ID3D11DeviceContext, HSGetShader)                              \
+   SLOT(ID3D11DeviceContext, DSGetShader)                              \
+   SLOT(ID3D11DeviceContext, GSGetShader)                              \
+   SLOT(ID3D11DeviceContext, PSGetShader)                              \
+   SLOT(ID3D11DeviceContext, CSGetShader)                              \
+   SLOT(ID3D11DeviceContext, VSGetShaderResources)                     \
+   SLOT(ID3D11DeviceContext, HSGetShaderResources)                     \
+   SLOT(ID3D11DeviceContext, DSGetShaderResources)                     \
+   SLOT(ID3D11DeviceContext, GSGetShaderResources)                     \
+   SLOT(ID3D11DeviceContext, PSGetShaderResources)                     \
+   SLOT(ID3D11DeviceContext, CSGetShaderResources)                     \
+   SLOT(ID3D11DeviceContext, VSGetSamplers)                            \
+   SLOT(ID3D11DeviceContext, HSGetSamplers)                            \
+   SLOT(ID3D11DeviceContext, DSGetSamplers)                            \
+   SLOT(ID3D11DeviceContext, GSGetSamplers)                            \
+   SLOT(ID3D11DeviceContext, PSGetSamplers)                            \
+   SLOT(ID3D11DeviceContext, CSGetSamplers)                            \
+   SLOT(ID3D11DeviceContext, CSGetUnorderedAccessViews)                \
+   SLOT(ID3D11DeviceContext, OMGetRenderTargets)                       \
+   SLOT(ID3D11DeviceContext, OMGetRenderTargetsAndUnorderedAccessViews)\
    SLOT(ID3D11DeviceContext, PSSetShaderResources)                      \
    SLOT(ID3D11DeviceContext, PSSetShader)                               \
    SLOT(ID3D11DeviceContext, PSSetSamplers)                             \

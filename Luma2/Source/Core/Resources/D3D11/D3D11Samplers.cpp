@@ -191,6 +191,33 @@ void SwapSamplers(ID3D11DeviceContext* context, ShaderStage stage, UINT start, U
    }
 }
 
+void ForgetSamplers(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count)
+{
+   if (auto* bound = Hooks::Lifetime::GetState<BoundSamplers>(context))
+      for (UINT i = 0; i < count; ++i)
+         bound->slots[size_t(stage)][start + i].Reset();
+}
+
+void ReadSamplers(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11SamplerState** samplers)
+{
+   if (!samplers || start >= D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT || count > D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT - start)
+      return;
+   const auto* bound = Hooks::Lifetime::GetState<BoundSamplers>(context);
+   if (!bound)
+      return;
+   // D3D11 deduplicates samplers. Different originals can share a mirror, so use the binding slot.
+   for (UINT i = 0; i < count; ++i)
+   {
+      ID3D11SamplerState* game = bound->slots[size_t(stage)][start + i].Get();
+      if (game && samplers[i] && game != samplers[i])
+      {
+         game->AddRef();
+         samplers[i]->Release();
+         samplers[i] = game;
+      }
+   }
+}
+
 void ForgetContextState(ID3D11DeviceContext* context)
 {
    BoundSamplers* bound = context ? Hooks::Lifetime::GetState<BoundSamplers>(context) : nullptr;

@@ -56,21 +56,6 @@ constexpr std::array<StageFunctions, 6> STAGES = {GetStageFunctions<ShaderStage:
    GetStageFunctions<ShaderStage::Domain>(), GetStageFunctions<ShaderStage::Geometry>(), GetStageFunctions<ShaderStage::Pixel>(),
    GetStageFunctions<ShaderStage::Compute>()};
 
-ComPtr<ID3D11DeviceChild> GetShader(Context* context, ShaderStage stage)
-{
-   ComPtr<ID3D11DeviceChild> shader;
-   switch (stage)
-   {
-   case ShaderStage::Vertex: context->VSGetShader(reinterpret_cast<ID3D11VertexShader**>(shader.GetAddressOf()), nullptr, nullptr); break;
-   case ShaderStage::Hull: context->HSGetShader(reinterpret_cast<ID3D11HullShader**>(shader.GetAddressOf()), nullptr, nullptr); break;
-   case ShaderStage::Domain: context->DSGetShader(reinterpret_cast<ID3D11DomainShader**>(shader.GetAddressOf()), nullptr, nullptr); break;
-   case ShaderStage::Geometry: context->GSGetShader(reinterpret_cast<ID3D11GeometryShader**>(shader.GetAddressOf()), nullptr, nullptr); break;
-   case ShaderStage::Pixel: context->PSGetShader(reinterpret_cast<ID3D11PixelShader**>(shader.GetAddressOf()), nullptr, nullptr); break;
-   case ShaderStage::Compute: context->CSGetShader(reinterpret_cast<ID3D11ComputeShader**>(shader.GetAddressOf()), nullptr, nullptr); break;
-   }
-   return shader;
-}
-
 Range Clamp(Range range, uint32_t slots)
 {
    range.first = std::min(range.first, slots);
@@ -136,7 +121,7 @@ void Save(Context* context, StateStack& stack)
       const StageFunctions& functions = STAGES[index];
       StageState& state = stack.stages[index];
       if (mask.shaders.Has(stage))
-         state.shader = GetShader(context, stage);
+         state.shader = Shaders::D3D11::GetBoundShader(context, stage, state.instances);
       if (mask.shader_resources.Has(stage))
       {
          const Range range = Clamp(mask.shader_resource_slots, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT);
@@ -285,7 +270,7 @@ void Restore(Context* context, const StateStack& stack)
          (context->*functions.set_samplers)(range.first, range.count, AsRaw(state.samplers));
       }
       if (mask.shaders.Has(stage))
-         Shaders::D3D11::Bind(context, stage, state.shader.Get());
+         Shaders::D3D11::Bind(context, stage, state.shader.Get(), AsRaw(state.instances), UINT(state.instances.size()));
    }
    if (mask.unordered_access.Has(ShaderStage::Compute))
    {

@@ -40,8 +40,10 @@ struct Retired
 // Inside a Luma scope; null if the device refuses the bytecode.
 // The linkage is the game's (null if it made the shader without one): the variant binds with the same class instances.
 Microsoft::WRL::ComPtr<ID3D11DeviceChild> CreateShader(ID3D11Device* device, ShaderStage stage, std::span<const uint8_t> bytecode, ID3D11ClassLinkage* linkage);
+Microsoft::WRL::ComPtr<ID3D11DeviceChild> GetBoundShader(ID3D11DeviceContext* context, ShaderStage stage,
+   std::vector<Microsoft::WRL::ComPtr<ID3D11ClassInstance>>& instances);
 // Null shader unbinds the stage.
-void Bind(ID3D11DeviceContext* context, ShaderStage stage, ID3D11DeviceChild* shader);
+void Bind(ID3D11DeviceContext* context, ShaderStage stage, ID3D11DeviceChild* shader, ID3D11ClassInstance* const* instances = nullptr, UINT count = 0);
 
 // Under the owner's lock: publishes the object of `compiled` (null for none). Nothing is created for the bytecode the current
 // object was built from. False, with nothing published, if the device refused it.
