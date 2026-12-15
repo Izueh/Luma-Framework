@@ -10,6 +10,7 @@
 #include <system_error>
 #include <unordered_set>
 
+#include "Effects/SMAA/SmaaModule.hpp"
 #include "Utils/Debug.hpp"
 #include "Utils/Strings.hpp"
 
@@ -198,7 +199,7 @@ std::vector<File> Scan(std::span<const std::filesystem::path> roots, std::vector
             continue;
          }
          std::optional<File> file = Parse(Utils::Strings::ToUtf8(std::wstring_view(relative)), redirects);
-         if (!file)
+         if (!file || (file->path == "Core/Luma_SMAA.hlsl" && !Effects::SMAA::IsEnabled()))
             continue;
          if (file->kind == Kind::Custom)
          {

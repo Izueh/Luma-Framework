@@ -405,6 +405,8 @@ struct Options
    Resources::Bindings::Options bindings;
    // The .dds files of the Textures folders, as Resources::Database entries
    Resources::Textures::Options textures;
+   // Register Core SMAA shaders and LUTs. D3D12 uses Luma's static clamp samplers.
+   bool smaa = false;
    // The game's anisotropic samplers get Luma's mirrors (16x, SR's LOD bias)
    Resources::Samplers::Options samplers;
    // Indirect mirror propagation across copies, draws and shader-hash seeds

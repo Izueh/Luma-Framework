@@ -506,7 +506,11 @@ bool DrawFullscreen(ID3D12GraphicsCommandList* command_list, const FullscreenPas
       add_requests(vs_state->requests);
       add_requests(ps_state->requests);
       if (has_textures)
+      {
          cached->table = Luma::Resources::Database::D3D12::RegisterTable(texture_entries);
+         if (cached->table == Luma::Resources::Database::D3D12::NO_TABLE)
+            return false;
+      }
       Hooks::Lifetime::D3D12::Replace(cached->pso, std::move(pipeline));
       std::scoped_lock lock(cache->mutex);
       if (cache->generation == generation)

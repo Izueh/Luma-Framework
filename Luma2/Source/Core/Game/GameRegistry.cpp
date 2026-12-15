@@ -9,6 +9,7 @@
 #include <variant>
 #include <vector>
 
+#include "Effects/SMAA/SmaaModule.hpp"
 #include "Compatibility/CompatibilityModule.hpp"
 #include "DeviceData/DeviceData.hpp"
 #include "Display/DisplayComposition.hpp"
@@ -111,7 +112,10 @@ void SetOptions(const Options& options)
    }
    declarations.options_set = true;
    Resources::LumaCBuffers::SetOptions(options.cbuffers);
-   Resources::Bindings::SetOptions(options.bindings);
+   Effects::SMAA::SetEnabled(options.smaa);
+   auto bindings = options.bindings;
+   bindings.static_samplers |= options.smaa;
+   Resources::Bindings::SetOptions(bindings);
    Resources::Textures::SetOptions(options.textures);
    Shaders::Patching::SetOptions(options.patching);
    Resources::Samplers::SetOptions(options.samplers);
@@ -298,6 +302,7 @@ void Reset()
 {
    declarations = {};
    Resources::LumaCBuffers::SetOptions({});
+   Effects::SMAA::SetEnabled(false);
    Resources::Bindings::SetOptions({});
    Resources::Textures::SetOptions({});
    Shaders::Patching::SetOptions({});

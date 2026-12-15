@@ -7,6 +7,7 @@
 #include <optional>
 #include <thread>
 
+#include "Effects/SMAA/SmaaModule.hpp"
 #include "Compatibility/CompatibilityModule.hpp"
 #include "Compatibility/ReShade/ReShade.hpp"
 #include "Draw/DrawModule.hpp"
@@ -244,6 +245,7 @@ void InitializeOnce(bool from_loader)
    }
    Display::Composition::RegisterResources();
    // After Core's cbuffers, whose names a file can't take
+   Effects::SMAA::RegisterResources();
    Resources::Textures::Register();
    // The recipes' settings, before the saved values load
    Shaders::Patching::Register();

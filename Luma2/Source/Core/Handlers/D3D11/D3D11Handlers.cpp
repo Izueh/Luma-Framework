@@ -5,6 +5,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "Effects/SMAA/D3D11/D3D11Smaa.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "Draw/D3D11/D3D11Draw.hpp"
 #include "Draw/DrawModule.hpp"
@@ -186,6 +187,7 @@ void OnDeviceDestroyed(ID3D11Device* device)
 #if DEVELOPMENT
          Trace::DebugDraw::ReleaseD3D11(device);
 #endif
+         Effects::SMAA::D3D11::ReleaseDeviceObjects(device);
          Effects::SR::ReleaseDeviceObjects(device);
          Effects::FG::ReleaseDeviceObjects(device);
          Display::D3D11::D3D12Interop::Release(device);

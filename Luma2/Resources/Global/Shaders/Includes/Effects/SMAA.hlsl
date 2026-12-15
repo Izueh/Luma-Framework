@@ -713,8 +713,10 @@ float2 SMAALumaEdgeDetectionPS(float2 texcoord,
     float2 edges = step(threshold, delta.xy);
 
     // Then discard if there is no edge:
+#if !SMAA_WRITE_EMPTY_EDGES
     if (dot(edges, float2(1.0, 1.0)) == 0.0)
         discard;
+#endif
 
     // Calculate right and bottom deltas:
     float Lright = dot(SMAASamplePoint(colorTex, offset[1].xy).rgb, weights);
@@ -775,8 +777,10 @@ float2 SMAAColorEdgeDetectionPS(float2 texcoord,
     float2 edges = step(threshold, delta.xy);
 
     // Then discard if there is no edge:
+#if !SMAA_WRITE_EMPTY_EDGES
     if (dot(edges, float2(1.0, 1.0)) == 0.0)
         discard;
+#endif
 
     // Calculate right and bottom deltas:
     float3 Cright = SMAASamplePoint(colorTex, offset[1].xy).rgb;
@@ -819,8 +823,10 @@ float2 SMAADepthEdgeDetectionPS(float2 texcoord,
     float2 delta = abs(neighbours.xx - float2(neighbours.y, neighbours.z));
     float2 edges = step(SMAA_DEPTH_THRESHOLD, delta);
 
+#if !SMAA_WRITE_EMPTY_EDGES
     if (dot(edges, float2(1.0, 1.0)) == 0.0)
         discard;
+#endif
 
     return edges;
 }
@@ -1249,6 +1255,9 @@ float4 SMAABlendingWeightCalculationPS(float2 texcoord,
 //-----------------------------------------------------------------------------
 // Neighborhood Blending Pixel Shader (Third Pass)
 
+#ifndef SMAA_NEIGHBORHOOD_SAMPLE
+#define SMAA_NEIGHBORHOOD_SAMPLE(tex, coord) SMAASampleLevelZero(tex, coord)
+#endif
 float4 SMAANeighborhoodBlendingPS(float2 texcoord,
                                   float4 offset,
                                   SMAATexture2D(colorTex),
@@ -1266,7 +1275,7 @@ float4 SMAANeighborhoodBlendingPS(float2 texcoord,
     // Is there any blending weight with a value greater than 0.0?
     SMAA_BRANCH
     if (dot(a, float4(1.0, 1.0, 1.0, 1.0)) < 1e-5) {
-        float4 color = SMAASampleLevelZero(colorTex, texcoord);
+        float4 color = SMAA_NEIGHBORHOOD_SAMPLE(colorTex, texcoord);
 
         #if SMAA_REPROJECTION
         float2 velocity = SMAA_DECODE_VELOCITY(SMAASampleLevelZero(velocityTex, texcoord));
@@ -1291,8 +1300,8 @@ float4 SMAANeighborhoodBlendingPS(float2 texcoord,
 
         // We exploit bilinear filtering to mix current pixel with the chosen
         // neighbor:
-        float4 color = blendingWeight.x * SMAASampleLevelZero(colorTex, blendingCoord.xy);
-        color += blendingWeight.y * SMAASampleLevelZero(colorTex, blendingCoord.zw);
+        float4 color = blendingWeight.x * SMAA_NEIGHBORHOOD_SAMPLE(colorTex, blendingCoord.xy);
+        color += blendingWeight.y * SMAA_NEIGHBORHOOD_SAMPLE(colorTex, blendingCoord.zw);
 
         #if SMAA_REPROJECTION
         // Antialias velocity for proper reprojection in a later stage:

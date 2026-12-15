@@ -48,6 +48,9 @@ void Register()
          if (!it->is_regular_file(error) || !IsDds(it->path()))
             continue;
          const std::string name = Utils::Strings::ToUtf8(it->path().stem());
+         // Core registers these separately, even in games that load no other textures.
+         if (name == "smaa_area_tex" || name == "smaa_area_tex_sharp_u" || name == "smaa_search_tex")
+            continue;
          const uint64_t name_hash = Utils::Hash::Name(name);
          if (const std::optional<uint32_t> existing = Database::Find(name_hash))
          {

@@ -9,6 +9,8 @@
 #include "Compatibility/CompatibilityKeys.hpp"
 #include "Compatibility/ReShade/ReShadeKeys.hpp"
 #include "Display/DisplayKeys.hpp"
+#include "Effects/SMAA/D3D11/D3D11Smaa.hpp"
+#include "Effects/SMAA/D3D12/D3D12Smaa.hpp"
 #include "Effects/FrameGeneration/FrameGenerationKeys.hpp"
 #include "Effects/SuperResolution/SuperResolutionKeys.hpp"
 #include "Engine/UE/ResolutionKeys.hpp"
