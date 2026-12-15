@@ -12,6 +12,9 @@
     <UseLumaFSR>true</UseLumaFSR>
     <UseLumaFSR4>true</UseLumaFSR4>
     <UseLumaXeSS>true</UseLumaXeSS>
+    <UseLumaXeSSFG>true</UseLumaXeSSFG>
+    <UseLumaStreamline>true</UseLumaStreamline>
+    <UseLumaFSRFG>true</UseLumaFSRFG>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Label="Configuration">

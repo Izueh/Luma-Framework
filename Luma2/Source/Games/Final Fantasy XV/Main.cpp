@@ -28,7 +28,8 @@ constexpr uint32_t LINEAR_DEPTH[] = {0x2A2468D3};
 constexpr uint32_t AO[] = {0xC86DCBDA};
 constexpr uint32_t LIGHTS[] = {0x2100CE9B, 0xA315F1E7, 0x4B8E0FF8};
 constexpr uint32_t BLUR[] = {0x4F4B7B50, 0xDF1C6BD2};
-constexpr uint32_t POST[] = {0x982A3A44, 0x8D509D86, 0x37FAF8C5, 0x91A3307D, 0xFF665135, 0x75DFE4B0, 0x18EF8C72, 0xDD4C5B74, 0x1B6C8C68};
+constexpr uint32_t POST[] = {0x982A3A44, 0x8D509D86, 0x37FAF8C5, 0x91A3307D, 0xFF665135, 0x75DFE4B0, 0x18EF8C72, 0x1B6C8C68};
+constexpr uint32_t OUTPUT[] = {0xDD4C5B74, 0xD92625B9};
 
 Game::Temporal* GetTemporal(ID3D11DeviceContext* context)
 {
@@ -202,7 +203,7 @@ void EndScaling(DeviceData& data)
    data.game->temporal.scaling = false;
 }
 
-bool Resolve(const Call& call, ID3D11RenderTargetView* target)
+bool Resolve(const Call& call, ID3D11RenderTargetView* target, bool sr)
 {
    auto& data = *call.device_data;
    auto& t = data.game->temporal;
@@ -221,16 +222,19 @@ bool Resolve(const Call& call, ID3D11RenderTargetView* target)
    if (!depth || !velocity || !Input(call, 0)) return false;
    t.camera.jitter_pixels = {rain.jitter_x * size.x, rain.jitter_y * size.y};
    data.SetRenderResolution(size, &t.camera, false);
+   const auto mv = Texture(call, "ffxv_velocity"_h, size, DXGI_FORMAT_R32G32_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
+   if (!mv || !Dispatch(call, "FFXV_MotionVec_Decode"_h, *mv, size, {velocity.Get(), depth.Get()}, cb.Get())) return false;
+   DB::TagBoundSRV(call.context, ShaderStage::Pixel, 3, DB::Scene::DEPTH);
+   DB::TagResource(call.context, DB::Scene::MOTION_VECTORS, mv->resource);
+   // Frame generation alone keeps the game's TAA.
+   if (!sr) return false;
    const auto output = data.GetResolutions().output;
    // Supersampling and DLAA both resolve on the game's grid.
    const bool upscale = size.x < output.x && size.y < output.y && Scaling::IsEnabled();
    const auto dest = upscale ? output : size;
-   const auto mv = Texture(call, "ffxv_velocity"_h, size, DXGI_FORMAT_R32G32_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
    const auto color = Texture(call, "ffxv_resolved"_h, dest, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
-   if (!mv || !color || !Dispatch(call, "FFXV_MotionVec_Decode"_h, *mv, size, {velocity.Get(), depth.Get()}, cb.Get())) return false;
+   if (!color) return false;
    DB::TagBoundSRV(call.context, ShaderStage::Pixel, 0, DB::Sr::COLOR);
-   DB::TagBoundSRV(call.context, ShaderStage::Pixel, 3, DB::Scene::DEPTH);
-   DB::TagResource(call.context, DB::Scene::MOTION_VECTORS, mv->resource);
    DB::TagResource(call.context, DB::Sr::OUTPUT, color->resource);
    if (!Effects::SR::Draw(call.context, {.output_size = dest, .render_size = size, .reset = t.reset || color->created})) return false;
    // SSR reads the original TAA result next frame, even when post passes
@@ -262,7 +266,8 @@ DrawResult Taa(const Call& call)
    rain.capture_closed = true;
    const auto target = Target(call);
    if (!target || data.HasPass(PassMarker::Sr)) return DrawResult::None;
-   const bool resolved = Settings::IsEnabled() && SR::IsActive() && Resolve(call, target.Get());
+   const bool sr = SR::IsActive();
+   const bool resolved = Settings::IsEnabled() && (sr || Effects::FG::ShouldGenerate()) && Resolve(call, target.Get(), sr);
    if (!resolved)
    {
       if (!rain.pending) return DrawResult::None;
@@ -333,6 +338,16 @@ DrawResult Post(const Call& call)
          rain.Composite(call, target.Get(), size);
    }
    return DrawResult::None;
+}
+
+// The scene before the UI, which the game draws over the output.
+DrawResult Output(const Call& call)
+{
+   if (call.hashes[size_t(ShaderStage::Pixel)] == 0xDD4C5B74) Post(call);
+   Shaders::Variants::D3D11::BindRequestedResources(call.context, call.variant_stages);
+   Draw::RunOriginal(call);
+   DB::TagBoundRTV(call.context, 0, DB::Fg::HUDLESS, DB::Tag::Copy);
+   return DrawResult::Replaced;
 }
 
 DrawResult ScreenBlur(const Call& call)
@@ -431,14 +446,15 @@ void Luma::Game::Init()
       .swapchain = {.mode = Display::Swapchain::Mode::Mirror, .hdr_output = Display::Swapchain::OutputMode::ScRgb, .borderless = true},
       .composition = {.post_process_space = 1, .early_display_encoding = false, .vanilla_encoding = 0, .gamma_correction = 0, .gamut_mapping = 1, .ui_draw_type = 2},
       .sr = {.enable = true, .hdr = true, .inverted_depth = false, .mvs_jittered = false, .auto_exposure = true},
+      .fg = {.enable = true},
       .device_data = GameDeviceDataType::Of<GameDeviceData>(),
       .supported_apis = {Api::D3D11},
    });
-   Resources::Upgrade::SetRules({.size_filters = Resources::Upgrade::SizeFilters::All});
+   Resources::Upgrade::SetRules({.formats = {DXGI_FORMAT_R10G10B10A2_UNORM}, .size_filters = Resources::Upgrade::SizeFilters::All});
    for (auto name : {"ffxv_gbuffer", "ffxv_foliage", "ffxv_rain", "ffxv_velocity", "ffxv_resolved"})
       Resources::Database::RegisterRuntimeTexture(name);
    SetEvents(Events{.on_present = OnPresent});
-   SetEvents(D3D11::Events{.on_resource_destroyed = OnDestroyed, .on_map = OnMap, .on_unmap = OnUnmap, .on_update_subresource = OnUpdate, .on_shader_draw = {{TAA, Taa}, {RAIN, CaptureRain}, {LINEAR_DEPTH, LinearDepth}, {AO, Lighting}, {LIGHTS, Lighting}, {BLUR, ScreenBlur}, {POST, Post}}});
+   SetEvents(D3D11::Events{.on_resource_destroyed = OnDestroyed, .on_map = OnMap, .on_unmap = OnUnmap, .on_update_subresource = OnUpdate, .on_shader_draw = {{TAA, Taa}, {RAIN, CaptureRain}, {LINEAR_DEPTH, LinearDepth}, {AO, Lighting}, {LIGHTS, Lighting}, {BLUR, ScreenBlur}, {POST, Post}, {OUTPUT, Output}}});
 #if DEVELOPMENT
    Shaders::Database::SetDebugName("TAA", TAA);
    static constexpr std::pair<uint32_t, std::string_view> NAMES[] = {

@@ -147,7 +147,7 @@ steps:
               handle: { name: noise_uv }
               components: { selection_mode: mask, value: z }
             - type: immediate32
-              immediates_u32: [31]
+              immediates_u32: [63]
             - type: constant_buffer
               handle: { name: LumaSettings, element_index: frame_index_offset }
               components: { selection_mode: select, value: y }
@@ -223,7 +223,7 @@ steps:
               handle: { name: noise_uv }
               components: { selection_mode: mask, value: z }
             - type: immediate32
-              immediates_u32: [31]
+              immediates_u32: [63]
             - type: constant_buffer
               handle: { name: LumaSettings, element_index: frame_index_offset }
               components: { selection_mode: select, value: y }
@@ -319,7 +319,7 @@ steps:
               handle: { name: noise_uv }
               components: { selection_mode: mask, value: z }
             - type: immediate32
-              immediates_u32: [31]
+              immediates_u32: [63]
             - type: constant_buffer
               handle: { name: LumaSettings, element_index: frame_index_offset }
               components: { selection_mode: select, value: y }
@@ -396,7 +396,7 @@ steps:
 
   # Depth cell hash: the bits of min(z, 1 - z) of the device depth (proportional to 1 / view depth with either depth direction)
   # shifted right, so cells are relative to the distance. h is murmur3 finalized (cell times a large prime plus the golden ratio);
-  # the offsets are (h, h >> 7, h >> 14), wrapped to the 128x128 tile and the 32 slices.
+  # the offsets are (h, h >> 7, h >> 14), wrapped to the 128x128 tile and the 64 slices.
   - kind: apply_rule
     name: layer_hash_depth
     required: false
@@ -546,7 +546,7 @@ steps:
               handle: { name: noise_uv }
               components: { selection_mode: swizzle, value: xyzx }
             - type: immediate32
-              immediates_u32: [127, 127, 31, 0]
+              immediates_u32: [127, 127, 63, 0]
         - &clear_w
           opcode: mov
           operands:
