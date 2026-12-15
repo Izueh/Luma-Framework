@@ -134,7 +134,7 @@ void ResetFrame();
 
 Options GetOptions();
 void SetOptions(const Options& options);
-// Packs Options + texture dimension bits into LumaData.CustomData2 for Luma_DisplayComposition.hlsl
+// Packs Options + texture dimension bits into LumaData.CustomData2 for Luma_DisplayComposition.ps_5_0.hlsl
 uint32_t PackFlags(const Options& options, uint32_t dimension_bits);
 // Applies bind-time adjustments (AutoGamma and disabling Tonemap when saturating or viewing non-float formats)
 Options ResolveBindOptions(const Options& options, DXGI_FORMAT view_format);

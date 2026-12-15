@@ -1,4 +1,3 @@
-// Luma: vs_5_0
 Buffer<float4> Current : register(t0);
 Buffer<float4> Previous : register(t1);
 

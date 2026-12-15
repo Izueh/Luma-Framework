@@ -1,4 +1,3 @@
-// Luma: cs_5_0
 #include "Includes/Core/Common.hlsl"
 
 #define USE_UAV_SOURCE 1

@@ -1,5 +1,3 @@
-// Luma: cs_5_0 Luma_FFXV_MotionVec_Decode
-
 cbuffer cbTemporalAA : register(b0)
 {
 	float4 g_screenSize : packoffset(c0);

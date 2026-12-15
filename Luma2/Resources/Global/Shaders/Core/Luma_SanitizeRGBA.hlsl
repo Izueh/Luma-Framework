@@ -1,5 +1,3 @@
-// Luma: cs_5_0 Luma_SanitizeRGBA_CS
-// Luma: ps_5_0 Luma_SanitizeRGBA_PS
 #include "Includes/Core/Common.hlsl"
 
 Texture2D<float4> sourceTexture : register(t0);

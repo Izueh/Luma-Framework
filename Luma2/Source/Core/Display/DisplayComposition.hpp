@@ -12,8 +12,8 @@
 namespace Luma {
 namespace Display {
 namespace Composition {
-inline constexpr uint64_t VERTEX_SHADER = "Luma_Copy_VS"_h;
-inline constexpr uint64_t PIXEL_SHADER = "Luma_DisplayComposition"_h;
+inline constexpr uint64_t VERTEX_SHADER = "Copy_VS"_h;
+inline constexpr uint64_t PIXEL_SHADER = "DisplayComposition"_h;
 
 enum class Encoding : uint32_t
 {
@@ -46,7 +46,7 @@ struct Pass
 };
 
 // Each composition stage can be toggled off independently in Development and becomes an identity when off.
-// The output encode is always the final step. Bits match STAGE_* in Luma_DisplayComposition.hlsl.
+// The output encode is always the final step. Bits match STAGE_* in Luma_DisplayComposition.ps_5_0.hlsl.
 enum class Stage : uint32_t
 {
    Decode, // The game's encoding to linear

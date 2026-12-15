@@ -86,13 +86,13 @@ using Resources::LumaCBuffers::cb_luma_global_settings;
 
 constexpr float PI = 3.14159265358979323846f;
 constexpr uint32_t CB_PER_VIEW_GLOBAL_SIZE = 4096;
-constexpr uint64_t DECODE_MVS_HASH = "Luma_MotionVec_UE4_Decode"_h;
-constexpr uint64_t SSR_FILTER_HASH = "Luma_FF7R_SSR_Filter"_h;
+constexpr uint64_t DECODE_MVS_HASH = "MotionVec_UE4_Decode"_h;
+constexpr uint64_t SSR_FILTER_HASH = "FF7R_SSR_Filter"_h;
 // D3D11 log-compresses the scene around SR; D3D12 caps it, the energy above the cap going to bloom (Luma_FF7R_SR_HDR.hlsl)
-constexpr uint64_t SR_COMPRESS_HASH = "Luma_FF7R_SR_Compress"_h;
-constexpr uint64_t SR_DECOMPRESS_HASH = "Luma_FF7R_SR_Decompress"_h;
-constexpr uint64_t SR_CAP_HASH = "Luma_FF7R_SR_Cap"_h;
-constexpr uint64_t COPY_VS_HASH = "Luma_Copy_VS"_h;
+constexpr uint64_t SR_COMPRESS_HASH = "FF7R_SR_Compress"_h;
+constexpr uint64_t SR_DECOMPRESS_HASH = "FF7R_SR_Decompress"_h;
+constexpr uint64_t SR_CAP_HASH = "FF7R_SR_Cap"_h;
+constexpr uint64_t COPY_VS_HASH = "Copy_VS"_h;
 // The output pass's target (D3D12), tagged for its size and format
 constexpr uint64_t OUTPUT_TARGET = "ff7r_output_target"_h;
 constexpr uint64_t SSR_RAW_TARGET = "ff7r_ssr_raw"_h;
@@ -100,7 +100,7 @@ constexpr uint64_t SSR_FILTERED_TARGET = "ff7r_ssr_filtered"_h;
 constexpr uint64_t SSR_VELOCITY = "ff7r_ssr_velocity"_h;
 constexpr std::array SSR_HISTORY_COLOR = {"ff7r_ssr_history_a"_h, "ff7r_ssr_history_b"_h};
 constexpr std::array SSR_HISTORY_SURFACE = {"ff7r_ssr_surface_a"_h, "ff7r_ssr_surface_b"_h};
-constexpr std::array SSR_FUSED_SHADERS = {"Luma_FF7R_SSR_Fused_A"_h, "Luma_FF7R_SSR_Fused_B"_h};
+constexpr std::array SSR_FUSED_SHADERS = {"FF7R_SSR_Fused_A"_h, "FF7R_SSR_Fused_B"_h};
 #if DEVELOPMENT || TEST
 constexpr Settings::Id<bool> SSR_TEMPORAL_ENABLED = {"TemporalSSR"};
 #endif
@@ -110,7 +110,7 @@ constexpr uint64_t TAA_COLOR_TARGET = "ff7r_taa_color"_h;
 constexpr uint64_t LIGHT_EXCESS_RAW = "ff7r_light_excess_raw"_h;
 constexpr DXGI_FORMAT LIGHT_EXCESS_RAW_FORMAT = DXGI_FORMAT_R11G11B10_FLOAT;
 constexpr std::array<uint64_t, 2> LIGHT_EXCESS_HISTORY = {"ff7r_light_excess_a"_h, "ff7r_light_excess_b"_h};
-constexpr std::array<uint64_t, 2> LIGHT_EXCESS_RESOLVE_SHADERS = {"Luma_FF7R_LightExcess_Resolve_A"_h, "Luma_FF7R_LightExcess_Resolve_B"_h};
+constexpr std::array<uint64_t, 2> LIGHT_EXCESS_RESOLVE_SHADERS = {"FF7R_LightExcess_Resolve_A"_h, "FF7R_LightExcess_Resolve_B"_h};
 // A 10% blend per frame needs more than R11G11B10's 6 mantissa bits to converge
 constexpr DXGI_FORMAT LIGHT_EXCESS_HISTORY_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
 
@@ -153,7 +153,7 @@ constexpr std::array<uint32_t, 1> SHADER_HASHES_VELOCITY_GATHER = {0xFEE03685};
 constexpr std::array<uint32_t, 1> SHADER_HASHES_SSAO_TEMPORAL = {0x04BFE575};
 
 // The final output shader (FPostProcessDevicemapPS), all its permutations. One that writes an sRGB or PQ target can draw its scene
-// into "fg_hudless" first (Luma_FF7R_PostProcess_Scene_<hash>), for FG, and then only add the UI.
+// into "fg_hudless" first (FF7R_PostProcess_Scene_<hash>), for FG, and then only add the UI.
 struct PostProcessPermutation
 {
    uint32_t hash = 0;
@@ -162,7 +162,7 @@ struct PostProcessPermutation
 };
 
 constexpr PostProcessPermutation POSTPROCESS_PERMUTATIONS[] = {
-#define FF7R_POSTPROCESS_SPLIT(hash, is_hdr) {0x##hash, is_hdr, "Luma_FF7R_PostProcess_Scene_" #hash ""_h},
+#define FF7R_POSTPROCESS_SPLIT(hash, is_hdr) {0x##hash, is_hdr, "FF7R_PostProcess_Scene_" #hash ""_h},
 #define FF7R_POSTPROCESS(hash, is_hdr) {0x##hash, is_hdr, 0},
 #include "PostProcessPermutations.inl"
 #undef FF7R_POSTPROCESS_SPLIT
@@ -453,7 +453,7 @@ bool HasSsrHistory(const GameDeviceData::SsrHistory& history, Device* device, ui
 }
 
 // Why the temporal SSR fell back to the spatial filter for a frame. Logged the first time each happens: a trace shows how often
-// (Luma_FF7R_SSR_Filter runs in place of Luma_FF7R_SSR_Fused_*).
+// (FF7R_SSR_Filter runs in place of FF7R_SSR_Fused_*).
 enum class SsrFallback : uint8_t
 {
    NoSsrDraw,
@@ -846,7 +846,7 @@ Game::DrawResult OnDrawDofAndMotionBlur(const Game::D3D11::Call& call)
    return Game::DrawResult::None;
 }
 
-// Call 1 draws the scene into "fg_hudless" (Luma_FF7R_PostProcess_Scene_<hash>). Call 2 is the game's: its shader reads it and adds
+// Call 1 draws the scene into "fg_hudless" (FF7R_PostProcess_Scene_<hash>). Call 2 is the game's: its shader reads it and adds
 // only the UI (LumaData.GameData.HudlessDrawn). Core composes "fg_hudless" for FG at the present.
 Game::DrawResult OnDrawOutputPass(const Game::D3D11::Call& call, bool is_hdr)
 {
@@ -1389,6 +1389,29 @@ void OnGameSettingChanged(const Settings::Setting& setting, const Settings::Valu
    }
 #endif
 }
+
+using ShaderDefine = std::pair<std::string_view, std::string_view>;
+
+void AddCustomShader(std::string_view name, std::string_view file, std::string_view entry, std::span<const ShaderDefine> defines = {})
+{
+   Shaders::Files::AddCustom({.name = name, .file = file, .target = "ps_5_0", .entry = entry, .defines = defines});
+}
+
+void RegisterShaders()
+{
+   AddCustomShader("FF7R_LightExcess_Resolve_A", "Luma_FF7R_LightExcess.hlsl", "resolve_a");
+   AddCustomShader("FF7R_LightExcess_Resolve_B", "Luma_FF7R_LightExcess.hlsl", "resolve_b");
+   AddCustomShader("FF7R_SR_Compress", "Luma_FF7R_SR_HDR.hlsl", "main_compress");
+   AddCustomShader("FF7R_SR_Decompress", "Luma_FF7R_SR_HDR.hlsl", "main_decompress");
+   AddCustomShader("FF7R_SR_Cap", "Luma_FF7R_SR_HDR.hlsl", "main_cap");
+   AddCustomShader("FF7R_SSR_Fused_A", "Luma_FF7R_SSR_Temporal.hlsl", "resolve_a");
+   AddCustomShader("FF7R_SSR_Fused_B", "Luma_FF7R_SSR_Temporal.hlsl", "resolve_b");
+#define FF7R_POSTPROCESS_SPLIT(hash, is_hdr) AddCustomShader("FF7R_PostProcess_Scene_" #hash, "Luma_FF7R_PostProcess.hlsl", "main_scene", std::array<ShaderDefine, 1>{{{"_" #hash, "1"}}});
+#define FF7R_POSTPROCESS(hash, is_hdr)
+#include "PostProcessPermutations.inl"
+#undef FF7R_POSTPROCESS_SPLIT
+#undef FF7R_POSTPROCESS
+}
 } // namespace
 
 void Luma::Game::Init()
@@ -1421,6 +1444,7 @@ void Luma::Game::Init()
    Shaders::Database::SetDebugName("Output HDR", SHADER_HASHES_OUTPUT_HDR);
    Shaders::Database::SetDebugName("Output SDR", SHADER_HASHES_OUTPUT_SDR);
    Shaders::Files::AddRedirect("PostProcess_Final", SHADER_HASHES_OUTPUT);
+   RegisterShaders();
    Resources::Database::RegisterRuntimeTexture("ff7r_output_target");
    Resources::Database::RegisterRuntimeTexture("ff7r_ssr_raw");
    Resources::Database::RegisterRuntimeTexture("ff7r_ssr_filtered");

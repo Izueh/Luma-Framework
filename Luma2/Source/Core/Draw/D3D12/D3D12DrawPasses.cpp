@@ -60,8 +60,8 @@ bool Dispatch(ID3D12GraphicsCommandList* list, uint64_t hash, ID3D12Resource* so
 {
    if (!Resources::Bindings::GetOptions().track_compute || !Settings::IsEnabled() || !list || !target || source == target) return false;
    if (list->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT && list->GetType() != D3D12_COMMAND_LIST_TYPE_COMPUTE) return false;
-   const bool lut = hash == "Luma_NormalizeLUT3D"_h;
-   const bool mips = hash == "Luma_GenerateSanitizedMip_CS"_h;
+   const bool lut = hash == "NormalizeLUT3D"_h;
+   const bool mips = hash == "GenerateSanitizedMip_CS"_h;
    const auto desc = target->GetDesc();
    if (desc.Dimension != (lut ? D3D12_RESOURCE_DIMENSION_TEXTURE3D : D3D12_RESOURCE_DIMENSION_TEXTURE2D) || desc.SampleDesc.Count != 1 ||
       !(desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) || (lut ? (desc.Width < 2 || desc.Height < 2 || desc.DepthOrArraySize < 2) : desc.DepthOrArraySize != 1)) return false;
@@ -160,13 +160,13 @@ bool Dispatch(ID3D12GraphicsCommandList* list, uint64_t hash, ID3D12Resource* so
 
 void D3D12::ReleaseComputeDeviceObjects(ID3D12Device* device) { Hooks::Lifetime::RemoveState<DeviceState>(device); }
 
-bool SanitizeRGBA(ID3D12GraphicsCommandList* list, ID3D12Resource* texture) { return Dispatch(list, "Luma_SanitizeRGBA_CS"_h, nullptr, texture); }
+bool SanitizeRGBA(ID3D12GraphicsCommandList* list, ID3D12Resource* texture) { return Dispatch(list, "SanitizeRGBA_CS"_h, nullptr, texture); }
 
-bool SanitizeAlpha(ID3D12GraphicsCommandList* list, ID3D12Resource* texture) { return Dispatch(list, "Luma_SanitizeAlpha"_h, nullptr, texture); }
+bool SanitizeAlpha(ID3D12GraphicsCommandList* list, ID3D12Resource* texture) { return Dispatch(list, "SanitizeAlpha"_h, nullptr, texture); }
 
-bool GenerateSanitizedMips(ID3D12GraphicsCommandList* list, ID3D12Resource* texture) { return Dispatch(list, "Luma_GenerateSanitizedMip_CS"_h, nullptr, texture); }
+bool GenerateSanitizedMips(ID3D12GraphicsCommandList* list, ID3D12Resource* texture) { return Dispatch(list, "GenerateSanitizedMip_CS"_h, nullptr, texture); }
 
-bool KarisAverage(ID3D12GraphicsCommandList* list, ID3D12Resource* source, ID3D12Resource* target) { return source && Dispatch(list, "Luma_KarisAverage"_h, source, target); }
+bool KarisAverage(ID3D12GraphicsCommandList* list, ID3D12Resource* source, ID3D12Resource* target) { return source && Dispatch(list, "KarisAverage"_h, source, target); }
 
-bool NormalizeLUT3D(ID3D12GraphicsCommandList* list, ID3D12Resource* source, ID3D12Resource* target) { return source && Dispatch(list, "Luma_NormalizeLUT3D"_h, source, target); }
+bool NormalizeLUT3D(ID3D12GraphicsCommandList* list, ID3D12Resource* source, ID3D12Resource* target) { return source && Dispatch(list, "NormalizeLUT3D"_h, source, target); }
 } // namespace Luma::Draw

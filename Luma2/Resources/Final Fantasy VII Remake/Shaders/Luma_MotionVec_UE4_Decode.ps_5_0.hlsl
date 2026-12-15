@@ -1,4 +1,3 @@
-// Luma: ps_5_0
 #include "Includes/Common.hlsl"
 
 Texture2D<float4> MotionVectorTex : register(t4); // Velocity texture

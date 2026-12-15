@@ -1,4 +1,3 @@
-// Luma: cs_5_0
 #include "Includes/Core/Common.hlsl"
 
 Texture2D<float4> Scene : register(t0);

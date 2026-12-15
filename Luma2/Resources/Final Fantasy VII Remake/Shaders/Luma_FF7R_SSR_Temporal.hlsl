@@ -1,6 +1,3 @@
-// Luma: ps_5_0 Luma_FF7R_SSR_Fused_A entry=resolve_a
-// Luma: ps_5_0 Luma_FF7R_SSR_Fused_B entry=resolve_b
-
 #include "Includes/Common.hlsl"
 
 #include "Includes/SSRSpatial.hlsl"

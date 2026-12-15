@@ -5,6 +5,7 @@ namespace Luma::Effects::XeGTAO {
 void SetEnabled(bool value);
 bool IsEnabled();
 void RegisterResources();
+void RegisterShaders();
 std::array<uint16_t, 4096> HilbertLut();
 
 struct Constants

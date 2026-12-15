@@ -2,6 +2,7 @@
 
 #include "Engine/UE3/TemporalView.hpp"
 #include "Resources/Resources.hpp"
+#include "Shaders/Shaders.hpp"
 #include "Utils/DXGI/DXGIFormat.hpp"
 #include <wrl/client.h>
 
@@ -27,6 +28,19 @@ struct SceneMotion
       Resources::Database::RegisterRuntimeTexture("ue3_object_velocity");
       Resources::Database::RegisterRuntimeTexture("ue3_velocity_uv");
       Resources::Database::RegisterRuntimeTexture("ue3_velocity_pixels");
+      using Define = std::pair<std::string_view, std::string_view>;
+      constexpr std::string_view FILE = "UE3/Luma_UE3_ObjectVelocity.hlsl";
+      static constexpr Define SCREEN[] = {{"SCREEN", "1"}};
+      static constexpr Define MASKED[] = {{"SCREEN", "1"}, {"MASKED", "1"}};
+      static constexpr Define DGVOODOO[] = {{"SCREEN", "1"}, {"DGVOODOO", "1"}};
+      constexpr Shaders::Files::CustomShader SHADERS[] = {
+         {.name = "UE3_ObjectVelocity", .file = FILE, .target = "ps_5_0"},
+         {.name = "UE3_ScreenVelocity", .file = FILE, .target = "ps_5_0", .defines = SCREEN},
+         {.name = "UE3_MaskedScreenVelocity", .file = FILE, .target = "ps_5_0", .defines = MASKED},
+         {.name = "UE3_DgVoodooScreenVelocity", .file = FILE, .target = "ps_5_0", .defines = DGVOODOO},
+      };
+      for (const Shaders::Files::CustomShader& shader : SHADERS)
+         Shaders::Files::AddCustom(shader);
    }
 
    static ShaderView ReadView(ID3D11Device* device, ID3D11Resource* texture, DXGI_FORMAT format)
@@ -45,8 +59,8 @@ struct SceneMotion
       ID3D11ShaderResourceView* depth, ID3D11ShaderResourceView* objects, Math::float2 delta, ID3D11ShaderResourceView* screen_mask = nullptr)
    {
       namespace Db = Resources::Database;
-      constexpr auto camera = "Luma_UE3_CameraVelocity"_h;
-      constexpr auto convert = "Luma_UE3_UnjitterMVs"_h;
+      constexpr auto camera = "UE3_CameraVelocity"_h;
+      constexpr auto convert = "UE3_UnjitterMVs"_h;
       constexpr UINT bind = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
       if (!depth || !Db::HasShader(device, camera) || !Db::HasShader(device, convert))
          return false;

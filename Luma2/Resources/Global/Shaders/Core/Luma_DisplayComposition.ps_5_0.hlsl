@@ -1,4 +1,3 @@
-// Luma: ps_5_0
 #include "Includes/Core/Common.hlsl"
 #include "Includes/Color/ColorGradingLUT.hlsl" // Use this as it has some gamma correction helpers
 #include "Includes/Tonemap/Reinhard.hlsl"

@@ -1,6 +1,5 @@
-// Example custom Luma shader (bound via Resources::Database::BindShader).
-// Remove the leading "// " below to enable compilation:
-// // Luma: ps_5_0
+// Example custom Luma shader, bound as "Example_PS" via Resources::Database::BindShader.
+// Rename this file to Luma_Example_PS.ps_5_0.hlsl to enable compilation.
 #include "Includes/Common.hlsl"
 
 Texture2D<float4> source : register(t0);

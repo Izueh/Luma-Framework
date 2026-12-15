@@ -59,12 +59,12 @@ bool Draw(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11
    context->GetDevice(&device);
    namespace DB = Resources::Database;
    const uint64_t hashes[] = {
-      "Luma_SMAA_Edge_VS"_h,
-      "Luma_SMAA_Edge_PS"_h,
-      "Luma_SMAA_Weights_VS"_h,
-      temporal.velocity ? temporal.weights_shader : "Luma_SMAA_Weights_PS"_h,
-      "Luma_SMAA_Blend_VS"_h,
-      temporal.velocity ? temporal.blend_shader : "Luma_SMAA_Blend_PS"_h,
+      "SMAA_Edge_VS"_h,
+      "SMAA_Edge_PS"_h,
+      "SMAA_Weights_VS"_h,
+      temporal.velocity ? temporal.weights_shader : "SMAA_Weights_PS"_h,
+      "SMAA_Blend_VS"_h,
+      temporal.velocity ? temporal.blend_shader : "SMAA_Blend_PS"_h,
    };
    const Shaders::D3D11::Live* shaders[std::size(hashes)];
    for (size_t i = 0; i < std::size(hashes); ++i)

@@ -59,6 +59,19 @@ namespace Shaders {
 namespace Files {
 // Init only: the hashes a "<name>_0x########.ps_5_0.hlsl" replacement file stands for. The span and string must outlive Luma.
 void AddRedirect(std::string_view name, std::span<const uint32_t> hashes);
+
+// A program of one of Luma's own shader files that "Luma_<Name>.<target>.hlsl" can't name: several entry points or defines in one file
+struct CustomShader
+{
+   std::string_view name; // In Resources::Database, without "Luma_"
+   std::string_view file; // From the Shaders root: "Core/Luma_SMAA.hlsl"
+   std::string_view target; // "ps_5_0"
+   std::string_view entry = "main";
+   std::span<const std::pair<std::string_view, std::string_view>> defines = {};
+};
+
+// Init only, before Start. The strings are copied. Only what a game or module uses is worth registering: each one is compiled.
+void AddCustom(const CustomShader& shader);
 } // namespace Files
 } // namespace Shaders
 } // namespace Luma

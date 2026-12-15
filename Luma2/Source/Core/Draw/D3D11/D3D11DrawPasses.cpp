@@ -12,7 +12,7 @@ bool Dispatch(ID3D11DeviceContext* context, uint64_t hash, Texture* target, std:
 {
    if (!Settings::IsEnabled() || !context || !target || source == target) return false;
    constexpr bool lut = std::is_same_v<Texture, ID3D11Texture3D>;
-   const bool mips = hash == "Luma_GenerateSanitizedMip_CS"_h;
+   const bool mips = hash == "GenerateSanitizedMip_CS"_h;
    using Desc = std::conditional_t<lut, D3D11_TEXTURE3D_DESC, D3D11_TEXTURE2D_DESC>;
    Desc desc;
    target->GetDesc(&desc);
@@ -112,13 +112,13 @@ bool Dispatch(ID3D11DeviceContext* context, uint64_t hash, Texture* target, std:
 }
 } // namespace
 
-bool SanitizeRGBA(ID3D11DeviceContext* context, ID3D11Texture2D* texture) { return Dispatch(context, "Luma_SanitizeRGBA_CS"_h, texture); }
+bool SanitizeRGBA(ID3D11DeviceContext* context, ID3D11Texture2D* texture) { return Dispatch(context, "SanitizeRGBA_CS"_h, texture); }
 
-bool SanitizeAlpha(ID3D11DeviceContext* context, ID3D11Texture2D* texture) { return Dispatch(context, "Luma_SanitizeAlpha"_h, texture); }
+bool SanitizeAlpha(ID3D11DeviceContext* context, ID3D11Texture2D* texture) { return Dispatch(context, "SanitizeAlpha"_h, texture); }
 
-bool GenerateSanitizedMips(ID3D11DeviceContext* context, ID3D11Texture2D* texture) { return Dispatch(context, "Luma_GenerateSanitizedMip_CS"_h, texture); }
+bool GenerateSanitizedMips(ID3D11DeviceContext* context, ID3D11Texture2D* texture) { return Dispatch(context, "GenerateSanitizedMip_CS"_h, texture); }
 
-bool KarisAverage(ID3D11DeviceContext* context, ID3D11Texture2D* source, ID3D11Texture2D* target) { return source && Dispatch(context, "Luma_KarisAverage"_h, target, source); }
+bool KarisAverage(ID3D11DeviceContext* context, ID3D11Texture2D* source, ID3D11Texture2D* target) { return source && Dispatch(context, "KarisAverage"_h, target, source); }
 
-bool NormalizeLUT3D(ID3D11DeviceContext* context, ID3D11Texture3D* source, ID3D11Texture3D* target) { return source && Dispatch(context, "Luma_NormalizeLUT3D"_h, target, source); }
+bool NormalizeLUT3D(ID3D11DeviceContext* context, ID3D11Texture3D* source, ID3D11Texture3D* target) { return source && Dispatch(context, "NormalizeLUT3D"_h, target, source); }
 } // namespace Luma::Draw

@@ -143,7 +143,7 @@ namespace Draw {
 struct FullscreenShaders
 {
    std::string_view name; // In trace
-   uint64_t vertex_shader = 0; // "Luma_Copy_VS"_h
+   uint64_t vertex_shader = 0; // "Copy_VS"_h
    uint64_t pixel_shader = 0;
    Resources::Database::CustomData custom;
 };
@@ -223,8 +223,8 @@ void Restore(ID3D11DeviceContext* context, const StateStack& stack);
 // Inside a Luma scope. False, drawing nothing, while Luma is off (but `while_off`), a shader isn't compiled or the target isn't a 2D
 // texture's.
 bool DrawFullscreen(ID3D11DeviceContext* context, const FullscreenPass& pass);
-// `source` into the whole of `target`, at the same size (point, "Luma_Copy_VS/PS") or another one with the same aspect
-// (bilinear, "Luma_Scale_VS/PS").
+// `source` into the whole of `target`, at the same size (point, "Copy_VS/PS") or another one with the same aspect
+// (bilinear, "Scale_VS/PS").
 bool Copy(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11RenderTargetView* target, CopyOptions options = {});
 bool Scale(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11RenderTargetView* target, CopyOptions options = {});
 } // namespace D3D11
@@ -263,7 +263,7 @@ struct CopyOptions
 // False, drawing nothing, when a shader isn't compiled, a target isn't registered or the game's root signature isn't known.
 bool DrawFullscreen(ID3D12GraphicsCommandList* command_list, const FullscreenPass& pass);
 
-// `source` into the whole subresource of `destination`, using "Luma_Copy_VS/Table_PS" (point) or "Luma_Scale_VS/Table_PS" (bilinear).
+// `source` into the whole subresource of `destination`, using "Copy_VS/Table_PS" (point) or "Scale_VS/Table_PS" (bilinear).
 // Transitions both resources around the draw and restores the list's recorded state.
 bool Copy(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source, const CopyOptions& options = {});
 bool Scale(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source, const CopyOptions& options = {});

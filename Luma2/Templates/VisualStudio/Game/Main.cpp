@@ -247,7 +247,7 @@ Game::DrawResult OnExampleDrawD3D11(const Game::D3D11::Call& call)
          Resources::Scaling::SetTargetResolution(call.device, call.device_data->GetResolutions().output);
          Resources::Scaling::Begin(call.device);
       }
-      Resources::Database::BindShader(call.context, "Luma_Example_PS"_h, {.custom_data_3 = 1.f});
+      Resources::Database::BindShader(call.context, "Example_PS"_h, {.custom_data_3 = 1.f});
       Draw::RunOriginal(call);
       if (call.device)
          Resources::Scaling::End(call.device);

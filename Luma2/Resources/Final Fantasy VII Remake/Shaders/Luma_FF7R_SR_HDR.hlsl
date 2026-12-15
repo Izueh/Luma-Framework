@@ -1,7 +1,3 @@
-// Luma: ps_5_0 Luma_FF7R_SR_Compress entry=main_compress
-// Luma: ps_5_0 Luma_FF7R_SR_Decompress entry=main_decompress
-// Luma: ps_5_0 Luma_FF7R_SR_Cap entry=main_cap
-
 #include "Includes/Common.hlsl"
 
 // D3D11, which has no light excess path: reversible C1 log super-white compression around SR (knee = 1.0 = 100 nits diffuse white).

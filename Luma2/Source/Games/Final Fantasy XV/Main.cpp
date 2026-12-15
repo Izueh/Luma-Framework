@@ -159,7 +159,7 @@ ID3D11ShaderResourceView* Foliage(const Call& call)
    if (FAILED(call.device->CreateShaderResourceView(depth.resource, &view, &stencil))) return nullptr;
    const auto size = Size(Target(call).Get());
    const auto mask = Texture(call, "ffxv_foliage"_h, size, DXGI_FORMAT_R8_UINT, D3D11_BIND_UNORDERED_ACCESS);
-   return mask && Dispatch(call, "Luma_FFXV_FoliageMask"_h, *mask, size, {stencil.Get()}) ? mask->srv : nullptr;
+   return mask && Dispatch(call, "FFXV_FoliageMask"_h, *mask, size, {stencil.Get()}) ? mask->srv : nullptr;
 }
 
 DrawResult Lighting(const Call& call)
@@ -169,8 +169,8 @@ DrawResult Lighting(const Call& call)
    if (!Settings::IsEnabled() || (ao ? !call.variant_stages.Has(ShaderStage::Pixel) : !Settings::Get<bool>("DirectionalShadows"))) return DrawResult::None;
    const auto noise = DB::FindTexture(call.device, "fast_noise"_h);
    if (!noise) return DrawResult::None;
-   const auto shader = hash == LIGHTS[0] ? "Luma_Directional_Light"_h : hash == LIGHTS[1] ? "Luma_Directional_Light_CSM"_h
-                                                                                          : "Luma_Directional_Light_CSM_AO"_h;
+   const auto shader = hash == LIGHTS[0] ? "Directional_Light"_h : hash == LIGHTS[1] ? "Directional_Light_CSM"_h
+                                                                                     : "Directional_Light_CSM_AO"_h;
    if (!ao && !DB::HasShader(call.device, shader)) return DrawResult::None;
    Draw::D3D11::StateStack stack{.mask = Draw::FULL_GRAPHICS};
    Draw::D3D11::Save(call.context, stack);
@@ -227,7 +227,7 @@ bool Resolve(const Call& call, ID3D11RenderTargetView* target)
    const auto dest = upscale ? output : size;
    const auto mv = Texture(call, "ffxv_velocity"_h, size, DXGI_FORMAT_R32G32_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
    const auto color = Texture(call, "ffxv_resolved"_h, dest, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
-   if (!mv || !color || !Dispatch(call, "Luma_FFXV_MotionVec_Decode"_h, *mv, size, {velocity.Get(), depth.Get()}, cb.Get())) return false;
+   if (!mv || !color || !Dispatch(call, "FFXV_MotionVec_Decode"_h, *mv, size, {velocity.Get(), depth.Get()}, cb.Get())) return false;
    DB::TagBoundSRV(call.context, ShaderStage::Pixel, 0, DB::Sr::COLOR);
    DB::TagBoundSRV(call.context, ShaderStage::Pixel, 3, DB::Scene::DEPTH);
    DB::TagResource(call.context, DB::Scene::MOTION_VECTORS, mv->resource);

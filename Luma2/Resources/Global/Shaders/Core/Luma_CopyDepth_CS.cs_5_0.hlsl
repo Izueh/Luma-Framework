@@ -1,4 +1,3 @@
-// Luma: cs_5_0
 // Copies any (typeless) depth format into a R32_FLOAT texture (e.g. for FSR 4, which can't share depth stencil textures between DX11 and DX12)
 Texture2D<float> sourceTexture : register(t0);
 RWTexture2D<float> targetTexture : register(u0);

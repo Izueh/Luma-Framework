@@ -72,10 +72,10 @@ bool Draw(ID3D12GraphicsCommandList* command_list, ID3D12Resource* source, uint6
                                                                 .expected_generation = generation,
                                                              });
    };
-   const uint64_t weights_ps = options.area_texture == AreaTexture::SharpU ? "Luma_SMAA_SharpU_PS"_h : "Luma_SMAA_Weights_PS"_h;
-   return pass("Luma_SMAA_Edge_VS"_h, "Luma_SMAA_Edge_PS"_h, "smaa_edges"_h, DXGI_FORMAT_R8G8_UNORM) &&
-      pass("Luma_SMAA_Weights_VS"_h, weights_ps, "smaa_weights"_h, DXGI_FORMAT_R8G8B8A8_UNORM) &&
-      pass("Luma_SMAA_Blend_VS"_h, "Luma_SMAA_Blend_PS"_h, target, desc.Format);
+   const uint64_t weights_ps = options.area_texture == AreaTexture::SharpU ? "SMAA_SharpU_PS"_h : "SMAA_Weights_PS"_h;
+   return pass("SMAA_Edge_VS"_h, "SMAA_Edge_PS"_h, "smaa_edges"_h, DXGI_FORMAT_R8G8_UNORM) &&
+      pass("SMAA_Weights_VS"_h, weights_ps, "smaa_weights"_h, DXGI_FORMAT_R8G8B8A8_UNORM) &&
+      pass("SMAA_Blend_VS"_h, "SMAA_Blend_PS"_h, target, desc.Format);
 }
 } // namespace D3D12
 } // namespace SMAA

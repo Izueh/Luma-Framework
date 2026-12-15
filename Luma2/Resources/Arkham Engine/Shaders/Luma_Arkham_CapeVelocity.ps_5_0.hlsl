@@ -1,4 +1,3 @@
-// Luma: ps_5_0
 // Interpolate clip coordinates before dividing, including the previous W.
 void main(float4 current : TEXCOORD0, float4 previous : TEXCOORD1,
           out float2 delta : SV_Target0, out float screen : SV_Target1)

@@ -1,5 +1,6 @@
 #include "Effects/XeGTAO/XeGTAOModule.hpp"
 #include "Resources/ResourceDatabase.hpp"
+#include "Shaders/Shaders.hpp"
 #include "Utils/Hash.hpp"
 #include <cmath>
 
@@ -18,6 +19,27 @@ void RegisterResources()
    using namespace Resources::Database;
    for (const std::string name : {"xegtao_ao", "xegtao_ping"})
       Register({.name_hash = Utils::Hash::Name(name), .name = name, .kind = Kind::RuntimeTexture, .invalidation = Invalidation::SwapchainResize | Invalidation::RenderResolutionChange});
+}
+
+void RegisterShaders()
+{
+   if (!enabled) return;
+   using Define = std::pair<std::string_view, std::string_view>;
+   constexpr std::string_view FILE = "Core/Luma_XeGTAO.hlsl";
+   static constexpr Define INPUT_NORMALS[] = {{"INPUT_NORMALS", "1"}};
+   static constexpr Define FINAL_APPLY[] = {{"XE_GTAO_FINAL_APPLY", "1"}};
+   constexpr Shaders::Files::CustomShader SHADERS[] = {
+      {.name = "XeGTAO_Prefilter", .file = FILE, .target = "cs_5_0", .entry = "prefilter_depths16x16_cs"},
+      {.name = "XeGTAO_Main", .file = FILE, .target = "cs_5_0", .entry = "main_pass_cs"},
+      {.name = "XeGTAO_Normals", .file = FILE, .target = "cs_5_0", .entry = "main_pass_cs", .defines = INPUT_NORMALS},
+      {.name = "GTVBAO_Main", .file = FILE, .target = "cs_5_0", .entry = "gtvbao_main_pass_cs"},
+      {.name = "GTVBAO_Normals", .file = FILE, .target = "cs_5_0", .entry = "gtvbao_main_pass_cs", .defines = INPUT_NORMALS},
+      {.name = "XeGTAO_Denoise", .file = FILE, .target = "cs_5_0", .entry = "denoise_pass_cs"},
+      {.name = "XeGTAO_Final", .file = FILE, .target = "cs_5_0", .entry = "denoise_pass_cs", .defines = FINAL_APPLY},
+      {.name = "XeGTAO_Resolve", .file = FILE, .target = "cs_5_0", .entry = "resolve_cs"},
+   };
+   for (const Shaders::Files::CustomShader& shader : SHADERS)
+      Shaders::Files::AddCustom(shader);
 }
 
 void Params::SetFov(float vertical_radians, float aspect)
@@ -42,8 +64,8 @@ Constants Parameters(const Params& p)
 
 std::array<uint64_t, Count> ShadersFor(const Params& p, bool normals)
 {
-   const auto main = p.mode == Mode::GTVBAO ? (normals ? "Luma_GTVBAO_Normals"_h : "Luma_GTVBAO_Main"_h) : (normals ? "Luma_XeGTAO_Normals"_h : "Luma_XeGTAO_Main"_h);
-   return {"Luma_XeGTAO_Prefilter"_h, main, p.denoise_passes > 1 ? "Luma_XeGTAO_Denoise"_h : 0, p.denoise_passes ? "Luma_XeGTAO_Final"_h : "Luma_XeGTAO_Resolve"_h};
+   const auto main = p.mode == Mode::GTVBAO ? (normals ? "GTVBAO_Normals"_h : "GTVBAO_Main"_h) : (normals ? "XeGTAO_Normals"_h : "XeGTAO_Main"_h);
+   return {"XeGTAO_Prefilter"_h, main, p.denoise_passes > 1 ? "XeGTAO_Denoise"_h : 0, p.denoise_passes ? "XeGTAO_Final"_h : "XeGTAO_Resolve"_h};
 }
 
 std::array<uint16_t, 4096> HilbertLut()

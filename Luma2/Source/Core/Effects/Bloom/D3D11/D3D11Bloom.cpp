@@ -83,7 +83,7 @@ bool Run(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11R
       desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
       if (FAILED(device->CreateSamplerState(&desc, &state->sampler))) return false;
    }
-   const auto* vs = DB::D3D11::GetShader(device.Get(), "Luma_Bloom_VS"_h);
+   const auto* vs = DB::D3D11::GetShader(device.Get(), "Bloom_VS"_h);
    if (!vs || !vs->object) return false;
    std::array<DB::D3D11::Texture, TARGET + 1> textures = {};
    textures[SOURCE].srv = source;

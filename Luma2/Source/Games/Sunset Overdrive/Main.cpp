@@ -104,7 +104,7 @@ constexpr uint32_t SMAA_COMPUTE_WEIGHTS = 0x0CC29EC5;
 constexpr uint32_t SMAA_APPLY_BLEND = 0xD8DB5270;
 // The game's T2x temporal resolve into the tonemap's target. Without a history, "PS_Tex" copies the blend's temp there instead.
 constexpr uint32_t SMAA_RESOLVE_REPROJ = 0xFF745C34;
-// The reactive mask for FSR (see "Luma_SO_ReactiveMask.hlsl")
+// The reactive mask for FSR (see "Luma_SO_ReactiveMask.cs_5_0.hlsl")
 constexpr float SR_REACTIVE_SCALE = 1.f;
 constexpr float SR_REACTIVE_THRESHOLD = 0.2f;
 
@@ -517,13 +517,13 @@ bool PrepareFsr(const Call& call, ID3D11ShaderResourceView* scene)
    {
       const auto opaque = DB::FindTexture(call.device, "so_opaque"_h);
       const auto mask = Texture(call, "so_reactive"_h, size, DXGI_FORMAT_R8_UNORM, D3D11_BIND_UNORDERED_ACCESS);
-      if (opaque && mask && Size(opaque->srv) == size && Dispatch(call, "Luma_SO_ReactiveMask"_h, *mask, size, {opaque->srv, scene, game.exposure.Get()}, {0, 0, SR_REACTIVE_SCALE, SR_REACTIVE_THRESHOLD}))
+      if (opaque && mask && Size(opaque->srv) == size && Dispatch(call, "SO_ReactiveMask"_h, *mask, size, {opaque->srv, scene, game.exposure.Get()}, {0, 0, SR_REACTIVE_SCALE, SR_REACTIVE_THRESHOLD}))
          DB::TagResource(call.context, DB::Sr::REACTIVE, mask->resource);
    }
    if (!game.exposure)
       return false;
    const auto exposure = Texture(call, "so_exposure"_h, {1, 1}, DXGI_FORMAT_R32_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
-   if (!exposure || !Dispatch(call, "Luma_SO_SRExposure"_h, *exposure, {1, 1}, {game.exposure.Get()}))
+   if (!exposure || !Dispatch(call, "SO_SRExposure"_h, *exposure, {1, 1}, {game.exposure.Get()}))
       return false;
    DB::TagResource(call.context, DB::Sr::EXPOSURE, exposure->resource);
    return true;
@@ -651,7 +651,7 @@ DrawResult Bloom(const Call& call)
 DrawResult SkipCompute(const Call& call)
 {
    auto& game = *call.device_data->game;
-   if (!game.smaa || !DB::HasShader(call.device, "Luma_SMAA_Blend_PS"_h))
+   if (!game.smaa || !DB::HasShader(call.device, "SMAA_Blend_PS"_h))
       return DrawResult::None;
    game.skipped_compute = true;
    return DrawResult::Skip;
@@ -676,7 +676,7 @@ bool DrawTemporal(const Call& call, ID3D11ShaderResourceView* source, ID3D11Rend
    if (jitter && jitter->x != 0.f)
       subsample = jitter->x < 0.f ? 1.f : 2.f;
    if (!Effects::SMAA::D3D11::Draw(call.context, source, current->rtv, {.area_texture = Effects::SMAA::AreaTexture::SharpU, .gamma_encoded = true}, nullptr, predication,
-          {"Luma_SO_Weights"_h, "Luma_SO_Blend"_h, velocity->srv, subsample})) return false;
+          {"SO_Weights"_h, "SO_Blend"_h, velocity->srv, subsample})) return false;
 
    if (!game.linear_clamp)
    {
@@ -694,7 +694,7 @@ bool DrawTemporal(const Call& call, ID3D11ShaderResourceView* source, ID3D11Rend
    call.context->PSGetShaderResources(1, 2, &saved[0]);
    call.context->PSSetShaderResources(1, 2, inputs);
    game.resolved = Draw::D3D11::DrawFullscreen(call.context, {
-                                                                .shaders = {.name = "SMAA T2x Resolve", .vertex_shader = "Luma_Copy_VS"_h, .pixel_shader = "Luma_SO_Resolve"_h, .custom = {size.x, size.y}},
+                                                                .shaders = {.name = "SMAA T2x Resolve", .vertex_shader = "Copy_VS"_h, .pixel_shader = "SO_Resolve"_h, .custom = {size.x, size.y}},
                                                                 .source = current->srv,
                                                                 .target = target,
                                                                 .sampler = game.linear_clamp.Get(),
@@ -723,7 +723,7 @@ DrawResult Smaa(const Call& call)
       if (Size(game.depth.Get()) == size)
       {
          const auto edges = Texture(call, "so_predication"_h, size, DXGI_FORMAT_R16_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
-         if (edges && Dispatch(call, "Luma_SO_SMAAPredication"_h, *edges, size, {game.depth.Get()}))
+         if (edges && Dispatch(call, "SO_SMAAPredication"_h, *edges, size, {game.depth.Get()}))
             predication = edges->srv;
       }
       // SharpU keeps the triangular areas for patterns 3 and 12. Sharper text and grills, slightly softer subpixel moire.
@@ -1018,6 +1018,9 @@ void Luma::Game::Init()
    Settings::SetDefault(Display::Keys::LINK_OS_WHITE_LEVEL, false);
    // Preset K for DLAA. L and M crush hues here.
    Settings::SetDefault(Effects::SR::Keys::SR_DLSS_PRESET, Settings::EnumIndex{4});
+   Shaders::Files::AddCustom({.name = "SO_Weights", .file = "Luma_SO_T2x.hlsl", .target = "ps_5_0", .entry = "smaa_blending_weight_calculation_ps"});
+   Shaders::Files::AddCustom({.name = "SO_Blend", .file = "Luma_SO_T2x.hlsl", .target = "ps_5_0", .entry = "smaa_neighborhood_blending_ps"});
+   Shaders::Files::AddCustom({.name = "SO_Resolve", .file = "Luma_SO_T2x.hlsl", .target = "ps_5_0", .entry = "resolve"});
    SetOptions({
       .cbuffers = {.settings_slot = 13, .data_slot = 12, .update_luma_instance_data = UpdateInstanceData},
       .smaa = true,

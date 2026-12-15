@@ -32,7 +32,7 @@ namespace Composition {
 namespace D3D12 {
 // Reuse each in-flight frame's allocator, descriptors and cbuffers only after its fence passes.
 constexpr uint32_t FRAMES = 3;
-// t0 the game's image, t1 the UI, t2 to t8 the debug draw's (Luma_DisplayComposition.hlsl)
+// t0 the game's image, t1 the UI, t2 to t8 the debug draw's (Luma_DisplayComposition.ps_5_0.hlsl)
 constexpr uint32_t VIEWS = 9;
 constexpr uint32_t CBUFFER_SLICE = 4 * D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT * 4;
 

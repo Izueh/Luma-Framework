@@ -1,9 +1,3 @@
-// Luma: vs_5_0 Luma_Bloom_VS entry=bloom_main_vs
-// Luma: ps_5_0 Luma_Bloom_Downsample_PS entry=bloom_downsample_ps
-// Luma: ps_5_0 Luma_Bloom_Prefilter_PS entry=bloom_prefilter_ps
-// Luma: ps_5_0 Luma_Bloom_Upsample_PS entry=upsample
-// Luma: ps_5_0 Luma_Bloom_Combine_PS entry=combine
-
 #include "Includes/Core/Common.hlsl"
 
 #ifdef LUMA_TEXTURE_SPACE

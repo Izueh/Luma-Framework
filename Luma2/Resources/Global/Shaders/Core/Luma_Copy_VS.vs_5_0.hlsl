@@ -1,4 +1,3 @@
-// Luma: vs_5_0
 float4 main(uint vertexIdx : SV_VertexID) : SV_Position
 {
 	float2 texcoord = float2(vertexIdx & 1, vertexIdx >> 1);

@@ -61,7 +61,7 @@ bool Run(ID3D12GraphicsCommandList* list, ID3D12Resource* source, uint64_t targe
       if (pass.second != SOURCE) DB::TagResource(list, "bloom_detail"_h, inputs[pass.second], READ);
       // Each scratch texture is retained as a target before it is sampled. DrawFullscreen returns it
       // to shader read, restores the game's bindings and retains the PSO on the command list.
-      if (!Luma::Draw::D3D12::DrawFullscreen(list, {.shaders = {.vertex_shader = "Luma_Bloom_VS"_h, .pixel_shader = pass.shader, .custom = pass.custom}, .target = {key, pass.output == TARGET ? format : FORMAT}, .viewport_size = pass.size, .expected_generation = generation})) return false;
+      if (!Luma::Draw::D3D12::DrawFullscreen(list, {.shaders = {.vertex_shader = "Bloom_VS"_h, .pixel_shader = pass.shader, .custom = pass.custom}, .target = {key, pass.output == TARGET ? format : FORMAT}, .viewport_size = pass.size, .expected_generation = generation})) return false;
    }
    if (result)
    {

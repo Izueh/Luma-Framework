@@ -1,11 +1,3 @@
-// Luma: vs_5_0 Luma_SMAA_Edge_VS entry=smaa_edge_detection_vs
-// Luma: ps_5_0 Luma_SMAA_Edge_PS entry=smaa_edge_detection_ps
-// Luma: vs_5_0 Luma_SMAA_Weights_VS entry=smaa_blending_weight_calculation_vs
-// Luma: ps_5_0 Luma_SMAA_Weights_PS entry=smaa_blending_weight_calculation_ps WEIGHTS=1
-// Luma: ps_5_0 Luma_SMAA_SharpU_PS entry=smaa_blending_weight_calculation_ps WEIGHTS=1 SHARP_U=1
-// Luma: vs_5_0 Luma_SMAA_Blend_VS entry=smaa_neighborhood_blending_vs
-// Luma: ps_5_0 Luma_SMAA_Blend_PS entry=smaa_neighborhood_blending_ps BLEND_PASS=1
-
 #include "Includes/Core/Common.hlsl"
 
 // The render resolution can be independent of the window. Use the actual target size on all three passes.

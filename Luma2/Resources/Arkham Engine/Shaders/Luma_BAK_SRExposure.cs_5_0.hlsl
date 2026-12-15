@@ -1,4 +1,3 @@
-// Luma: cs_5_0
 // Batman: Arkham Knight - super resolution exposure.
 // The game's eye adaptation writes a 1x1 exposure divisor (the tonemapper input is scene color / value),
 // DLSS/FSR want the multiplier instead.

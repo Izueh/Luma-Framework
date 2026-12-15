@@ -8,6 +8,7 @@ namespace Luma::Effects::Bloom {
 void SetEnabled(bool enabled);
 bool IsEnabled();
 void RegisterResources();
+void RegisterShaders();
 
 inline constexpr DXGI_FORMAT FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
 inline constexpr unsigned SOURCE = MAX_MIPS * 3;

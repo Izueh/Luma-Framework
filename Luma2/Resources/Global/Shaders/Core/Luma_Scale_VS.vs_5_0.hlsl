@@ -1,4 +1,3 @@
-// Luma: vs_5_0
 // Full-screen triangle that also outputs normalized UVs (0..1), so a pixel shader
 // can bilinearly sample a source texture into a different-sized render target.
 struct VS_OUT

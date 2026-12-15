@@ -18,7 +18,7 @@ constexpr uint32_t DIM_BIT_ARRAY = 1u << 12;
 constexpr uint32_t DIM_BIT_2D = 1u << 13;
 constexpr uint32_t DIM_BIT_3D = 1u << 14;
 
-// Matches Luma_DisplayComposition.hlsl t2..t8
+// Matches Luma_DisplayComposition.ps_5_0.hlsl t2..t8
 enum class Slot : uint32_t
 {
    Texture2D = 2,

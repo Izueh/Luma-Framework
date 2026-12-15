@@ -1,7 +1,3 @@
-// Luma: ps_5_0 Luma_SO_Weights entry=smaa_blending_weight_calculation_ps
-// Luma: ps_5_0 Luma_SO_Blend entry=smaa_neighborhood_blending_ps
-// Luma: ps_5_0 Luma_SO_Resolve entry=resolve
-
 #include "Includes/Common.hlsl"
 
 // The scene jitters by a quarter pixel diagonally in two phases. Select the corresponding

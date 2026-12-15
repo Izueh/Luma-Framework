@@ -469,7 +469,7 @@ Shader& Track(Store* store, ShaderStage stage, std::span<const uint8_t> bytecode
    {
       if (!variant.compiled)
          continue;
-      Signatures::Check(hash, kept.stage, kept.signature, variant.compiled->bytecode, variant.file);
+      Signatures::Check(hash, kept.stage, store->api, kept.signature, variant.compiled->bytecode, variant.file);
       if (const std::string errors = Invariants::CheckVariant(store->api, hash, variant.file, *variant.compiled); !errors.empty())
          Variants::Reject(*store, hash, variant.source, errors);
    }

@@ -1,5 +1,3 @@
-// Luma: ps_5_0 Luma_Directional_Light_CSM_AO
-
 //FFXV_Directional_Light_CSM_AO.hlsl 0x4B8E0FF8
 
 //|||||||||||||||||||||||||| CONFIGURATION ||||||||||||||||||||||||||

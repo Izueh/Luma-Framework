@@ -1,12 +1,3 @@
-// Luma: cs_5_0 Luma_XeGTAO_Prefilter entry=prefilter_depths16x16_cs
-// Luma: cs_5_0 Luma_XeGTAO_Main entry=main_pass_cs
-// Luma: cs_5_0 Luma_XeGTAO_Normals entry=main_pass_cs INPUT_NORMALS=1
-// Luma: cs_5_0 Luma_GTVBAO_Main entry=gtvbao_main_pass_cs
-// Luma: cs_5_0 Luma_GTVBAO_Normals entry=gtvbao_main_pass_cs INPUT_NORMALS=1
-// Luma: cs_5_0 Luma_XeGTAO_Denoise entry=denoise_pass_cs
-// Luma: cs_5_0 Luma_XeGTAO_Final entry=denoise_pass_cs XE_GTAO_FINAL_APPLY=1
-// Luma: cs_5_0 Luma_XeGTAO_Resolve entry=resolve_cs
-
 // Matches Effects::XeGTAO::Constants. The projection operates on pixel-center UVs.
 cbuffer LumaXeGTAO : register(b0)
 {

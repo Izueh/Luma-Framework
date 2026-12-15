@@ -1,5 +1,3 @@
-// Luma: cs_5_0 Luma_DrawPurple_CS COLOR=float4(1.0,0.0,1.0,1.0)
-// Luma: cs_5_0 Luma_DrawNaN_CS COLOR=FLT_NAN
 #include "Includes/Core/Common.hlsl"
 
 // TODO: we just assume that the target UV is 0? Should we do all of them instead? We still wouldn't know what pixels the original shader was writing.

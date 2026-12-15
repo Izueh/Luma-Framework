@@ -1,5 +1,3 @@
-// Luma: ps_5_0 Luma_Directional_Light_CSM
-
 //FFXV_Directional_Light_CSM.hlsl 0xA315F1E7
 
 //from luma

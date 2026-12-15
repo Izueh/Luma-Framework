@@ -1,5 +1,3 @@
-// Luma: ps_5_0 Luma_FF7R_SSR_Filter
-
 #include "Includes/Common.hlsl"
 #include "Includes/SSRSpatial.hlsl"
 

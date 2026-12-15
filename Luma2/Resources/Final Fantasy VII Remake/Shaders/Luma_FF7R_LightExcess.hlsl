@@ -1,6 +1,3 @@
-// Luma: ps_5_0 Luma_FF7R_LightExcess_Resolve_A entry=resolve_a
-// Luma: ps_5_0 Luma_FF7R_LightExcess_Resolve_B entry=resolve_b
-
 // Accumulates the light energy Luma_FF7R_SR_Cap took out of SR's input ("ff7r_light_excess_raw") into
 // "ff7r_light_excess_a" / "_b" by frame parity, each reading the other as history. The raw excess is the aliased coverage of
 // thin lights (17% per pixel between frames), which SR no longer smooths. The history is reprojected and capped by the current

@@ -18,4 +18,4 @@
 
 #define UE3_VIEW_RECT LumaData.GameData.CameraVelocityViewRect
 #define UE3_REPROJECTION LumaData.GameData.ReprojectionMatrix
-#include "UE3/Luma_UE3_CameraVelocity.hlsl"
+#include "UE3/Luma_UE3_CameraVelocity.cs_5_0.hlsl"

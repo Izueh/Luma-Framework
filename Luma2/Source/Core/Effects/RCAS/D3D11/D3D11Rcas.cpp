@@ -18,8 +18,8 @@ namespace Effects {
 namespace RCAS {
 namespace D3D11 {
 namespace {
-constexpr uint64_t COPY_VS_HASH = "Luma_Copy_VS"_h;
-constexpr uint64_t RCAS_PS_HASH = "Luma_RCAS_PS"_h;
+constexpr uint64_t COPY_VS_HASH = "Copy_VS"_h;
+constexpr uint64_t RCAS_PS_HASH = "RCAS_PS"_h;
 
 struct DeviceState
 {

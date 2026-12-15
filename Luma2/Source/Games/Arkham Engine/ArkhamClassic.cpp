@@ -226,7 +226,7 @@ bool Reconstruct(ID3D11Device* device, ID3D11DeviceContext* context, DeviceData&
    }
    if (!state.evaluated)
    {
-      constexpr auto fallback = "Luma_UE3_SpatialFallback"_h;
+      constexpr auto fallback = "UE3_SpatialFallback"_h;
       if (size == output || !Db::HasShader(device, fallback))
          return false;
       auto input = Db::GetTexture(device, "arkham_spatial_input"_h, output.x, output.y, state.scene_format, D3D11_BIND_SHADER_RESOURCE);

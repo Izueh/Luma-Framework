@@ -104,7 +104,7 @@ void Publish(Store& store, Source source, std::vector<Variant> published)
       for (const Variant& variant : list)
       {
          if (original && variant.source == source && variant.compiled)
-            Signatures::Check(hash, original->stage, original->signature, variant.compiled->bytecode, variant.file);
+            Signatures::Check(hash, original->stage, store.api, original->signature, variant.compiled->bytecode, variant.file);
       }
    }
 #endif

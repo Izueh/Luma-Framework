@@ -1,4 +1,3 @@
-// Luma: cs_5_0
 RWTexture2D<float4> sourceTargetTexture : register(u0);
 
 [numthreads(8,8,1)]

@@ -382,7 +382,7 @@ bool DrawFullscreen(Context* context, const FullscreenPass& pass)
 
 bool Copy(Context* context, ID3D11ShaderResourceView* source, ID3D11RenderTargetView* target, CopyOptions options)
 {
-   return DrawFullscreen(context, {.shaders = {.name = "Luma Copy", .vertex_shader = "Luma_Copy_VS"_h, .pixel_shader = "Luma_Copy_PS"_h}, .source = source, .target = target, .while_off = options.while_off, .state_mask = options.state_mask});
+   return DrawFullscreen(context, {.shaders = {.name = "Luma Copy", .vertex_shader = "Copy_VS"_h, .pixel_shader = "Copy_PS"_h}, .source = source, .target = target, .while_off = options.while_off, .state_mask = options.state_mask});
 }
 
 bool Scale(Context* context, ID3D11ShaderResourceView* source, ID3D11RenderTargetView* target, CopyOptions options)
@@ -396,7 +396,7 @@ bool Scale(Context* context, ID3D11ShaderResourceView* source, ID3D11RenderTarge
    if (FAILED(device->CreateSamplerState(&desc, &linear_sampler)))
       return false;
    return DrawFullscreen(
-      context, {.shaders = {.name = "Luma Scale", .vertex_shader = "Luma_Scale_VS"_h, .pixel_shader = "Luma_Scale_PS"_h}, .source = source, .target = target, .sampler = linear_sampler.Get(), .while_off = options.while_off, .state_mask = options.state_mask});
+      context, {.shaders = {.name = "Luma Scale", .vertex_shader = "Scale_VS"_h, .pixel_shader = "Scale_PS"_h}, .source = source, .target = target, .sampler = linear_sampler.Get(), .while_off = options.while_off, .state_mask = options.state_mask});
 }
 } // namespace D3D11
 

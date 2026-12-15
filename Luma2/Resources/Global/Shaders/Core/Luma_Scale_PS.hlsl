@@ -1,5 +1,3 @@
-// Luma: ps_5_0
-// Luma: ps_5_0 Luma_Scale_Table_PS TABLE=1
 #if TABLE && defined(LUMA_TABLE_TEXTURE_INDEX)
 Texture2D<float4> sourceTexture : register(LUMA_TABLE_TEXTURE_INDEX);
 #else

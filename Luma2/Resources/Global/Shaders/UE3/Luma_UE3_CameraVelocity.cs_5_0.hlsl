@@ -1,4 +1,3 @@
-// Luma: cs_5_0
 // Previous UV minus current UV. A game shader can supply the same rows and rect from LumaData.
 #ifndef UE3_VIEW_RECT
 cbuffer TemporalView : register(b0)

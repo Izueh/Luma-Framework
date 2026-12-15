@@ -91,8 +91,8 @@ std::shared_ptr<const Shaders::CompiledShader> GetCompiled(ID3D12Device* device,
 ID3D12PipelineState* GetCopyPipeline(ID3D12GraphicsCommandList* command_list, ID3D12Device* device, CopyState& copy, ID3D12RootSignature* root_signature, DXGI_FORMAT format,
    bool scale)
 {
-   std::shared_ptr<const Shaders::CompiledShader> vertex_shader = GetCompiled(device, scale ? "Luma_Scale_VS"_h : "Luma_Copy_VS"_h);
-   std::shared_ptr<const Shaders::CompiledShader> pixel_shader = GetCompiled(device, scale ? "Luma_Scale_Table_PS"_h : "Luma_Copy_Table_PS"_h);
+   std::shared_ptr<const Shaders::CompiledShader> vertex_shader = GetCompiled(device, scale ? "Scale_VS"_h : "Copy_VS"_h);
+   std::shared_ptr<const Shaders::CompiledShader> pixel_shader = GetCompiled(device, scale ? "Scale_Table_PS"_h : "Copy_Table_PS"_h);
    if (!vertex_shader || !pixel_shader)
       return nullptr;
    std::scoped_lock lock(copy.mutex);

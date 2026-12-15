@@ -5,14 +5,9 @@
 #include <charconv>
 #include <cwctype>
 #include <format>
-#include <fstream>
-#include <iterator>
 #include <system_error>
 #include <unordered_set>
 
-#include "Effects/Bloom/BloomModule.hpp"
-#include "Effects/SMAA/SmaaModule.hpp"
-#include "Effects/XeGTAO/XeGTAOModule.hpp"
 #include "Utils/Debug.hpp"
 #include "Utils/Strings.hpp"
 
@@ -49,6 +44,7 @@ bool IsValidTarget(std::string_view target)
 
 // Written while Init runs, read without a lock after
 std::vector<Redirect> redirects;
+std::vector<std::pair<std::string, Declaration>> customs;
 
 std::optional<uint32_t> ParseHash(std::string_view text)
 {
@@ -65,11 +61,25 @@ bool StartsWithIgnoreCase(std::string_view text, std::string_view prefix)
       std::ranges::equal(text.substr(0, prefix.size()), prefix, [](char a, char b) { return std::tolower(uint8_t(a)) == std::tolower(uint8_t(b)); });
 }
 
+bool EqualsIgnoreCase(std::string_view a, std::string_view b)
+{
+   return a.size() == b.size() && StartsWithIgnoreCase(a, b);
+}
+
 } // namespace
 
 void AddRedirect(std::string_view name, std::span<const uint32_t> hashes)
 {
    redirects.push_back({name, hashes});
+}
+
+void AddCustom(const CustomShader& shader)
+{
+   ASSERT_ONCE_MSG(IsValidTarget(shader.target), "A custom shader's target is a shader model, like \"ps_5_0\"");
+   Declaration declaration = {.name = std::string(shader.name), .target = std::string(shader.target), .entry = std::string(shader.entry)};
+   for (const auto& [name, value] : shader.defines)
+      declaration.defines.emplace_back(name, value);
+   customs.emplace_back(std::string(shader.file), std::move(declaration));
 }
 
 std::optional<File> Parse(std::string_view path, std::span<const Redirect> declared)
@@ -84,10 +94,13 @@ std::optional<File> Parse(std::string_view path, std::span<const Redirect> decla
    ASSERT_ONCE_MSG(!is_luma || !has_hash, "Luma's own shaders start with \"Luma_\" and have no hash, a replacement doesn't start with it");
 
    File file = {.path = std::string(path), .name = std::string(name)};
-   // Luma's passes, by their name: anything under Core/, or a game's "Luma_" file
    if (StartsWithIgnoreCase(path, "Core/") || (is_luma && !has_hash))
    {
       file.kind = Kind::Custom;
+      // "Luma_Name.ps_5_0.hlsl" is the program "Name". The samples are there to be copied, not compiled.
+      const size_t target_dot = name.rfind('.');
+      if (is_luma && !StartsWithIgnoreCase(path, "Core/Samples/") && target_dot != std::string_view::npos && target_dot > LUMA_PREFIX.size() && IsValidTarget(name.substr(target_dot + 1)))
+         file.declarations.push_back({.name = std::string(name.substr(LUMA_PREFIX.size(), target_dot - LUMA_PREFIX.size())), .target = std::string(name.substr(target_dot + 1))});
       return file;
    }
    // A name before the hash, the hash, a dot and the target ("_0x12345678.ps_5_0" or ".lib_6_6")
@@ -124,54 +137,6 @@ std::optional<File> Parse(std::string_view path, std::span<const Redirect> decla
    return file;
 }
 
-std::vector<Declaration> ParseDeclarations(std::string_view text, std::string_view name)
-{
-   constexpr std::string_view PREFIX = "// Luma:";
-   std::vector<Declaration> declarations;
-   size_t start = 0;
-   while (start < text.size())
-   {
-      size_t end = text.find('\n', start);
-      if (end == std::string_view::npos)
-         end = text.size();
-      std::string_view line = text.substr(start, end - start);
-      start = end + 1;
-      line.remove_prefix(std::min(line.find_first_not_of(" \t"), line.size()));
-      if (!line.starts_with(PREFIX))
-         continue;
-      line.remove_prefix(PREFIX.size());
-      Declaration declaration;
-      bool named = false;
-      size_t token_start = 0;
-      while ((token_start = line.find_first_not_of(" \t\r", token_start)) != std::string_view::npos)
-      {
-         const size_t token_end = std::min(line.find_first_of(" \t\r", token_start), line.size());
-         const std::string_view token = line.substr(token_start, token_end - token_start);
-         token_start = token_end;
-         const size_t equals = token.find('=');
-         if (declaration.target.empty())
-            declaration.target = token;
-         else if (equals == std::string_view::npos)
-         {
-            declaration.name = token;
-            named = true;
-         }
-         else if (token.substr(0, equals) == "entry")
-            declaration.entry = token.substr(equals + 1);
-         else
-            declaration.defines.emplace_back(token.substr(0, equals), token.substr(equals + 1));
-      }
-      const bool valid = IsValidTarget(declaration.target);
-      ASSERT_ONCE_MSG(valid, "A Luma declaration line starts with its target, like \"// Luma: ps_5_0\"");
-      if (!valid)
-         continue;
-      if (!named)
-         declaration.name = name;
-      declarations.push_back(std::move(declaration));
-   }
-   return declarations;
-}
-
 std::vector<File> Scan(std::span<const std::filesystem::path> roots, std::vector<std::string>* overridden)
 {
    std::vector<File> files;
@@ -201,14 +166,15 @@ std::vector<File> Scan(std::span<const std::filesystem::path> roots, std::vector
             continue;
          }
          std::optional<File> file = Parse(Utils::Strings::ToUtf8(std::wstring_view(relative)), redirects);
-         if (!file || (file->path == "Core/Luma_Bloom.hlsl" && !Effects::Bloom::IsEnabled()) ||
-            (file->path == "Core/Luma_SMAA.hlsl" && !Effects::SMAA::IsEnabled()) ||
-            (file->path == "Core/Luma_XeGTAO.hlsl" && !Effects::XeGTAO::IsEnabled()))
+         if (!file)
             continue;
          if (file->kind == Kind::Custom)
          {
-            std::ifstream stream(it->path(), std::ios::binary);
-            file->declarations = ParseDeclarations(std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()), file->name);
+            for (const auto& [custom_path, declaration] : customs)
+            {
+               if (EqualsIgnoreCase(custom_path, file->path))
+                  file->declarations.push_back(declaration);
+            }
          }
          files.push_back(std::move(*file));
       }

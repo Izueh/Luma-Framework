@@ -170,8 +170,8 @@ ID3D11ShaderResourceView* History::Replay(ID3D11Device* device, ID3D11DeviceCont
 {
    if (!velocity.scene_depth || !std::ranges::any_of(sections, [](const auto& e) { return e.second.seen && e.second.previous.view; }))
       return nullptr;
-   auto* vs = Db::D3D11::GetShader(device, "Luma_Arkham_CapePositions"_h);
-   auto* ps = Db::D3D11::GetShader(device, "Luma_Arkham_CapeVelocity"_h);
+   auto* vs = Db::D3D11::GetShader(device, "Arkham_CapePositions"_h);
+   auto* ps = Db::D3D11::GetShader(device, "Arkham_CapeVelocity"_h);
    Ptr<ID3D11VertexShader> vertex;
    Ptr<ID3D11PixelShader> pixel;
    if (!vs || !ps || FAILED(vs->object.As(&vertex)) || FAILED(ps->object.As(&pixel)))

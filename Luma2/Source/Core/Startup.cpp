@@ -250,6 +250,9 @@ void InitializeOnce(bool from_loader)
    Effects::Bloom::RegisterResources();
    Effects::SMAA::RegisterResources();
    Effects::XeGTAO::RegisterResources();
+   Effects::Bloom::RegisterShaders();
+   Effects::SMAA::RegisterShaders();
+   Effects::XeGTAO::RegisterShaders();
    Resources::Textures::Register();
    // The recipes' settings, before the saved values load
    Shaders::Patching::Register();

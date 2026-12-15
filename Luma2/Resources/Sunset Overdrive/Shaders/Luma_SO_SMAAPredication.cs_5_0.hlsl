@@ -1,5 +1,3 @@
-// Luma: cs_5_0 Luma_SO_SMAAPredication
-
 // SMAA predication signal from the scene depth (D32S8, reversed-Z with near at 1 and the sky at 0), taken from the camera velocity
 // pass.
 // Depth: the projection gives d = near / z minus a far term of ~1e-5, so 1 / d is about proportional to linear view depth.

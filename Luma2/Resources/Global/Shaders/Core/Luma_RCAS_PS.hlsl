@@ -1,4 +1,3 @@
-// Luma: ps_5_0 entry=sharpen_ps
 // RCAS sharpening pass drawn by Core's "DrawRCAS()" (e.g. on the SMAA output). paperWhite = 1.0, the sharpness slider
 // is the knob, and RCAS_LIMIT bounds the lobe so bright pixels don't over-sharpen.
 

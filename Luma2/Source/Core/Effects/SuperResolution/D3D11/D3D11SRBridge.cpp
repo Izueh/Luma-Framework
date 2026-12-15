@@ -21,7 +21,7 @@ using Microsoft::WRL::ComPtr;
 namespace Wrappers = Microsoft::WRL::Wrappers;
 using Handle = Wrappers::HandleT<Wrappers::HandleTraits::HANDLETraits>;
 namespace Format = Utils::Format::DXGI;
-constexpr uint64_t COPY_DEPTH_CS_HASH = "Luma_CopyDepth_CS"_h;
+constexpr uint64_t COPY_DEPTH_CS_HASH = "CopyDepth_CS"_h;
 constexpr auto& BINDINGS = INPUT_BINDINGS<ID3D11Resource>;
 static_assert(BINDINGS.size() == TEXTURES && TYPE_COUNT == PROVIDERS);
 
@@ -224,7 +224,7 @@ struct Connection
             const auto* live_cs = Resources::Database::D3D11::GetShader(device, COPY_DEPTH_CS_HASH);
             if (!live_cs || !live_cs->object)
             {
-               Log::Warning("SR bridge: Luma_CopyDepth_CS is not ready (slot={})", i);
+               Log::Warning("SR bridge: CopyDepth_CS is not ready (slot={})", i);
                return false;
             }
             depth_copy_cs = static_cast<ID3D11ComputeShader*>(live_cs->object.Get());

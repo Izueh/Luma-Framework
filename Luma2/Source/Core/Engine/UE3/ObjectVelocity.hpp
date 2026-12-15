@@ -144,9 +144,9 @@ struct ObjectVelocity
       }
       else
       {
-         const auto shader = Db::D3D11::GetShader(call.device, layout == Layout::Clip ? "Luma_UE3_ObjectVelocity"_h : layout == Layout::Screen ? "Luma_UE3_ScreenVelocity"_h
-               : layout == Layout::MaskedScreen                                                                                                ? "Luma_UE3_MaskedScreenVelocity"_h
-                                                                                                                                               : "Luma_UE3_DgVoodooScreenVelocity"_h);
+         const auto shader = Db::D3D11::GetShader(call.device, layout == Layout::Clip ? "UE3_ObjectVelocity"_h : layout == Layout::Screen ? "UE3_ScreenVelocity"_h
+               : layout == Layout::MaskedScreen                                                                                           ? "UE3_MaskedScreenVelocity"_h
+                                                                                                                                          : "UE3_DgVoodooScreenVelocity"_h);
          if (!shader || FAILED(shader->object.As(&pixel)))
             return;
       }

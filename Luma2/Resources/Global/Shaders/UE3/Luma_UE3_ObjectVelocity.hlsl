@@ -1,8 +1,3 @@
-// Luma: ps_5_0
-// Luma: ps_5_0 Luma_UE3_ScreenVelocity SCREEN=1
-// Luma: ps_5_0 Luma_UE3_MaskedScreenVelocity SCREEN=1 MASKED=1
-// Luma: ps_5_0 Luma_UE3_DgVoodooScreenVelocity SCREEN=1 DGVOODOO=1
-
 #if SCREEN && DGVOODOO
 // dgVoodoo2 translates D3D9 shaders with a fixed semantic-to-register map
 // placing TEXCOORD6 in v11.

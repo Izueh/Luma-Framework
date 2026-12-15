@@ -194,7 +194,7 @@ void SwapInVariant(ID3D11DeviceContext* context, ShaderStage stage, ID3D11Device
    {
       Microsoft::WRL::ComPtr<ID3D11Device> device;
       context->GetDevice(&device);
-      const uint64_t purple_hash = stage == ShaderStage::Pixel ? "Luma_DrawPurple_PS"_h : "Luma_DrawPurple_CS"_h;
+      const uint64_t purple_hash = stage == ShaderStage::Pixel ? "DrawPurple_PS"_h : "DrawPurple_CS"_h;
       if (const Shaders::D3D11::Live* purple = Resources::Database::D3D11::GetShader(device.Get(), purple_hash))
          replacement = purple;
    }

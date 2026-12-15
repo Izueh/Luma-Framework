@@ -1,4 +1,3 @@
-// Luma: ps_5_0
 #include "Includes/Core/Common.hlsl"
 
 Texture2D<float4> sourceTexture : register(t0);

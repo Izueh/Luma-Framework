@@ -1,5 +1,6 @@
 #include "Effects/Bloom/BloomModule.hpp"
 #include "Resources/ResourceDatabase.hpp"
+#include "Shaders/Shaders.hpp"
 #include <algorithm>
 #include <cmath>
 #include <bit>
@@ -33,6 +34,21 @@ void RegisterResources()
    }
 }
 
+void RegisterShaders()
+{
+   if (!enabled) return;
+   constexpr std::string_view FILE = "Core/Luma_Bloom.hlsl";
+   constexpr Shaders::Files::CustomShader SHADERS[] = {
+      {.name = "Bloom_VS", .file = FILE, .target = "vs_5_0", .entry = "bloom_main_vs"},
+      {.name = "Bloom_Downsample_PS", .file = FILE, .target = "ps_5_0", .entry = "bloom_downsample_ps"},
+      {.name = "Bloom_Prefilter_PS", .file = FILE, .target = "ps_5_0", .entry = "bloom_prefilter_ps"},
+      {.name = "Bloom_Upsample_PS", .file = FILE, .target = "ps_5_0", .entry = "upsample"},
+      {.name = "Bloom_Combine_PS", .file = FILE, .target = "ps_5_0", .entry = "combine"},
+   };
+   for (const Shaders::Files::CustomShader& shader : SHADERS)
+      Shaders::Files::AddCustom(shader);
+}
+
 Pyramid Plan(const Params& p, Math::uint2 source, Math::uint2 target)
 {
    Pyramid plan;
@@ -48,8 +64,8 @@ Pyramid Plan(const Params& p, Math::uint2 source, Math::uint2 target)
       const float sigma = levels < p.sigmas.size() ? p.sigmas[levels] : p.sigma;
       if (!(sigma >= 0.25f && sigma <= 16.f)) return {};
       unsigned x = levels, y = MAX_MIPS + levels;
-      plan.passes[plan.count++] = {"Luma_Bloom_Downsample_PS"_h, plan.result, SOURCE, x, {size.x, source.y}, {UINT(!levels && p.karis) * 2, std::bit_cast<UINT>(sigma)}};
-      plan.passes[plan.count++] = {levels ? "Luma_Bloom_Downsample_PS"_h : "Luma_Bloom_Prefilter_PS"_h, x, SOURCE, y, size, {1, std::bit_cast<UINT>(sigma), p.threshold, p.soft_knee}};
+      plan.passes[plan.count++] = {"Bloom_Downsample_PS"_h, plan.result, SOURCE, x, {size.x, source.y}, {UINT(!levels && p.karis) * 2, std::bit_cast<UINT>(sigma)}};
+      plan.passes[plan.count++] = {levels ? "Bloom_Downsample_PS"_h : "Bloom_Prefilter_PS"_h, x, SOURCE, y, size, {1, std::bit_cast<UINT>(sigma), p.threshold, p.soft_knee}};
       plan.result = y;
       ++levels;
       if (size.x == 1 && size.y == 1) break;
@@ -60,11 +76,11 @@ Pyramid Plan(const Params& p, Math::uint2 source, Math::uint2 target)
    while (--levels)
    {
       unsigned i = levels - 1, output = 2 * MAX_MIPS + i;
-      plan.passes[plan.count++] = {"Luma_Bloom_Upsample_PS"_h, plan.result, MAX_MIPS + i, output, plan.passes[2 * i + 1].size, {0, 0, p.filter_radius, p.scatter}};
+      plan.passes[plan.count++] = {"Bloom_Upsample_PS"_h, plan.result, MAX_MIPS + i, output, plan.passes[2 * i + 1].size, {0, 0, p.filter_radius, p.scatter}};
       plan.result = output;
    }
    if (target.x)
-      plan.passes[plan.count++] = {"Luma_Bloom_Combine_PS"_h, SOURCE, plan.result, TARGET, target, {UINT(p.lerp), 0, p.intensity}};
+      plan.passes[plan.count++] = {"Bloom_Combine_PS"_h, SOURCE, plan.result, TARGET, target, {UINT(p.lerp), 0, p.intensity}};
    return plan;
 }
 } // namespace Luma::Effects::Bloom

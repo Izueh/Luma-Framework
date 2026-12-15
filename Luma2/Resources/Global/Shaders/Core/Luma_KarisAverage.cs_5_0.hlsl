@@ -1,4 +1,3 @@
-// Luma: cs_5_0
 #include "Includes/Color/Color.hlsl"
 
 Texture2D tex : register(t0);

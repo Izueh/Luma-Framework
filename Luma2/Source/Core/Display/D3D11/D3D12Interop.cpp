@@ -22,7 +22,7 @@ namespace Display {
 namespace D3D11 {
 namespace D3D12Interop {
 namespace {
-constexpr uint64_t COPY_DEPTH_CS_HASH = "Luma_CopyDepth_CS"_h;
+constexpr uint64_t COPY_DEPTH_CS_HASH = "CopyDepth_CS"_h;
 
 void LogError(Context& context, const std::string& message)
 {

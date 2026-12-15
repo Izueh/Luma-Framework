@@ -1,5 +1,3 @@
-// Luma: cs_5_0 Luma_FFXV_FoliageMask
-
 // Builds the foliage mask of the VBAO pass (AO_SAO_GTVBAO_0xC86DCBDA) from the stencil of the G-buffer depth stencil.
 // The G-buffer shaders write the material class in the high nibble of the stencil: 0xB0 is vegetation (ENV_Grass* / ENV_Leaf* materials, and nothing else).
 // One output texel per AO pixel (half of the render resolution), set if any texel of its full res 2x2 block is foliage:

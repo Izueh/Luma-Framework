@@ -1,5 +1,3 @@
-// Luma: ps_5_0 Luma_Directional_Light
-
 //FFXV_Directional_Light.hlsl 0x2100CE9B
 
 //from luma

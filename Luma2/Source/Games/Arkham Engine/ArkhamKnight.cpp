@@ -42,8 +42,8 @@ namespace FG = Effects::FG;
 namespace SR = Effects::SR;
 
 const Arkham::Adapter* adapter = nullptr;
-constexpr uint64_t MOTION_SHADER = "Luma_UE3_UnjitterMVs"_h;
-constexpr uint64_t EXPOSURE_SHADER = "Luma_BAK_SRExposure"_h;
+constexpr uint64_t MOTION_SHADER = "UE3_UnjitterMVs"_h;
+constexpr uint64_t EXPOSURE_SHADER = "BAK_SRExposure"_h;
 constexpr std::string_view MOTION_TEXTURE_NAME = "arkham_motion_pixels";
 constexpr std::string_view EXPOSURE_TEXTURE_NAME = "arkham_exposure_multiplier";
 constexpr uint64_t MOTION_TEXTURE = "arkham_motion_pixels"_h;

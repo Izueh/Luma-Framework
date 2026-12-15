@@ -4,7 +4,6 @@
 #include <mutex>
 #include <unordered_set>
 
-#include "Utils/Debug.hpp"
 #include "Utils/Hash.hpp"
 #include "Log/Log.hpp"
 
@@ -20,6 +19,7 @@ constexpr uint32_t PRIMITIVE_ID = 7;
 constexpr uint32_t INSTANCE_ID = 8;
 constexpr uint32_t IS_FRONT_FACE = 9;
 constexpr uint32_t SAMPLE_INDEX = 10;
+constexpr uint32_t SV_TARGET = 64;
 
 bool IsGenerated(ShaderStage stage, const Element& element)
 {
@@ -124,14 +124,17 @@ void CompareOutputs(std::vector<std::string>& differences, std::string_view kind
    }
 }
 
-// Render targets and depth: one the original didn't write would change what's bound there
-void CompareTargets(std::vector<std::string>& differences, std::span<const Element> original, std::span<const Element> replacement)
+// Render targets and depth: one the original didn't write would change what's bound there. D3D11 allows extra targets
+// (SV_Target1+, a motion vector or a reactive mask): the game's pass binds a target or doesn't, and the output is dropped otherwise.
+void CompareTargets(std::vector<std::string>& differences, Api api, std::span<const Element> original, std::span<const Element> replacement)
 {
    for (const Element& written : replacement)
    {
       const Element* found = Find(original, written);
       if (!found)
       {
+         if (api == Api::D3D11 && written.system_value == SV_TARGET && written.index > 0)
+            continue;
          differences.push_back(std::format("output {} isn't written by the original", Container::GetName(written)));
          continue;
       }
@@ -147,14 +150,14 @@ std::unordered_set<uint64_t> checked;
 #endif
 } // namespace
 
-std::vector<std::string> Compare(ShaderStage stage, const Container::Signature& original, const Container::Signature& replacement)
+std::vector<std::string> Compare(ShaderStage stage, Api api, const Container::Signature& original, const Container::Signature& replacement)
 {
    std::vector<std::string> differences;
    if (stage == ShaderStage::Compute)
       return differences;
    CompareInputs(differences, "input", stage, original.inputs, replacement.inputs);
    if (stage == ShaderStage::Pixel)
-      CompareTargets(differences, original.outputs, replacement.outputs);
+      CompareTargets(differences, api, original.outputs, replacement.outputs);
    else
       CompareOutputs(differences, "output", original.outputs, replacement.outputs);
    if (stage == ShaderStage::Hull)
@@ -165,21 +168,24 @@ std::vector<std::string> Compare(ShaderStage stage, const Container::Signature& 
 }
 
 #if DEVELOPMENT
-void Check(uint32_t hash, ShaderStage stage, const Container::Signature& original, std::span<const uint8_t> replacement, std::string_view file)
+void Check(uint32_t hash, ShaderStage stage, Api api, const Container::Signature& original, std::span<const uint8_t> replacement, std::string_view file)
 {
    {
       std::scoped_lock lock(checked_mutex);
       if (!checked.insert((uint64_t(hash) << 32) | Utils::Hash::CRC32(replacement)).second)
          return;
    }
-   const std::vector<std::string> differences = Compare(stage, original, Container::GetSignature(replacement));
+   const std::vector<std::string> differences = Compare(stage, api, original, Container::GetSignature(replacement));
    if (differences.empty())
       return;
    std::string text;
    for (const std::string& difference : differences)
       text += std::format("\n  {}", difference);
-   Log::Error("Shaders: {} (0x{:08X}) doesn't link like the original, D3D12 refuses its pipelines and D3D11 reads the wrong data:{}", file, hash, text);
-   ASSERT_ONCE_MSG(false, std::format("{} (0x{:08X}) doesn't link like the original, see the log", file, hash));
+   // D3D12 refuses the pipelines of a replacement that doesn't match, D3D11 only reads the wrong data
+   if (api == Api::D3D12)
+      Log::Error("Shaders: {} (0x{:08X}) input/output signature differs from original:{}", file, hash, text);
+   else
+      Log::Warning("Shaders: {} (0x{:08X}) input/output signature differs from original:{}", file, hash, text);
 }
 #endif
 } // namespace Signatures

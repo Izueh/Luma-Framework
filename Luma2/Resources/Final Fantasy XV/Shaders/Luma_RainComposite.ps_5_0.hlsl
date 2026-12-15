@@ -1,5 +1,3 @@
-// Luma: ps_5_0 Luma_RainComposite
-
 #include "Includes/Common.hlsl"
 
 Texture2D<float4> rainLayer : register(t0);

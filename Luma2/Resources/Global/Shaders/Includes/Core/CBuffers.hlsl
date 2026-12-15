@@ -112,7 +112,7 @@ namespace CB
     CB::LumaGameData GameData;
   };
 
-  // Display composition's own values ("LumaComposition", Luma_DisplayComposition.hlsl), written by c++ before each composition
+  // Display composition's own values ("LumaComposition", Luma_DisplayComposition.ps_5_0.hlsl), written by c++ before each composition
   struct LumaCompositionData
   {
     // How the real back buffer is written: 0 linear scRGB (1 is 80 nits), 1 PQ BT.2020 (HDR10), 2 sRGB (SDR)

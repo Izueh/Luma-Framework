@@ -76,7 +76,7 @@ struct RainLayer
    {
       auto* context = call.context;
       auto* device = call.device;
-      if (capture_closed || !Luma::Resources::Database::HasShader(device, "Luma_RainComposite"_h) || !Luma::Resources::Database::HasShader(device, "Luma_Copy_VS"_h)) return false;
+      if (capture_closed || !Luma::Resources::Database::HasShader(device, "RainComposite"_h) || !Luma::Resources::Database::HasShader(device, "Copy_VS"_h)) return false;
       ComPtr<ID3D11RenderTargetView> originals[8];
       ID3D11RenderTargetView* raw[8] = {};
       ComPtr<ID3D11DepthStencilView> dsv;
@@ -144,7 +144,7 @@ struct RainLayer
    {
       if (!pending || !target) return;
       const auto layer = Luma::Resources::Database::FindTexture(call.device, "ffxv_rain"_h);
-      if (layer && Luma::Draw::D3D11::DrawFullscreen(call.context, {.shaders = {.name = "Rain Composite", .vertex_shader = "Luma_Copy_VS"_h, .pixel_shader = "Luma_RainComposite"_h, .custom = {size.x, size.y, jitter_x, jitter_y}}, .source = layer->srv, .target = target, .sampler = sampler.Get(), .blend = composite_blend.Get(), .state_mask = Luma::Draw::EXTENDED_GRAPHICS}))
+      if (layer && Luma::Draw::D3D11::DrawFullscreen(call.context, {.shaders = {.name = "Rain Composite", .vertex_shader = "Copy_VS"_h, .pixel_shader = "RainComposite"_h, .custom = {size.x, size.y, jitter_x, jitter_y}}, .source = layer->srv, .target = target, .sampler = sampler.Get(), .blend = composite_blend.Get(), .state_mask = Luma::Draw::EXTENDED_GRAPHICS}))
          pending = false;
    }
 };

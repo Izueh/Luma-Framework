@@ -1,5 +1,3 @@
-// Luma: cs_5_0
-
 #include "Includes/Color/ColorGradingLUT.hlsl"
 
 Texture3D<float4> sourceLUT : register(t0);

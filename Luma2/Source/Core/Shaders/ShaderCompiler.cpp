@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 #include <Windows.h>
@@ -187,43 +188,77 @@ const Library& GetLibrary()
    return library;
 }
 
-std::optional<std::string> ReadFile(std::span<const std::filesystem::path> roots, std::string_view file, std::filesystem::path* resolved = nullptr)
+std::optional<std::string> ReadPath(const std::filesystem::path& path)
 {
-   const std::filesystem::path path = System::Paths::Find(roots, std::filesystem::path(std::u8string(file.begin(), file.end())));
-   if (path.empty())
-      return std::nullopt;
    std::ifstream stream(path, std::ios::binary);
    if (!stream)
       return std::nullopt;
-   if (resolved)
-      *resolved = path;
    return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+}
+
+std::optional<std::string> ReadRelative(std::span<const std::filesystem::path> roots, const std::filesystem::path& relative, std::filesystem::path* resolved = nullptr)
+{
+   const std::filesystem::path path = System::Paths::Find(roots, relative);
+   if (path.empty())
+      return std::nullopt;
+   std::optional<std::string> text = ReadPath(path);
+   if (text && resolved)
+      *resolved = path;
+   return text;
+}
+
+std::optional<std::string> ReadFile(std::span<const std::filesystem::path> roots, std::string_view file, std::filesystem::path* resolved = nullptr)
+{
+   return ReadRelative(roots, std::filesystem::path(std::u8string(file.begin(), file.end())), resolved);
+}
+
+bool IsInRoots(std::span<const std::filesystem::path> roots, const std::filesystem::path& path)
+{
+   return std::ranges::any_of(roots, [&](const std::filesystem::path& root) {
+      const std::filesystem::path relative = path.lexically_relative(root.lexically_normal());
+      return !relative.empty() && *relative.begin() != "..";
+   });
 }
 
 struct Include final : ID3DInclude
 {
    std::span<const std::filesystem::path> roots;
    std::vector<std::filesystem::path> dependencies;
+   // Where each open buffer came from: a quoted include is first looked up next to the file that includes it
+   std::unordered_map<LPCVOID, std::filesystem::path> opened;
 
    explicit Include(std::span<const std::filesystem::path> roots) : roots(roots) {}
 
-   HRESULT STDMETHODCALLTYPE Open(D3D_INCLUDE_TYPE, LPCSTR name, LPCVOID, LPCVOID* data, UINT* size) override
+   HRESULT STDMETHODCALLTYPE Open(D3D_INCLUDE_TYPE type, LPCSTR name, LPCVOID parent_data, LPCVOID* data, UINT* size) override
    {
       std::filesystem::path resolved;
-      const std::optional<std::string> text = ReadFile(roots, name, &resolved);
+      std::optional<std::string> text;
+      if (const auto parent = type == D3D_INCLUDE_LOCAL ? opened.find(parent_data) : opened.end(); parent != opened.end())
+      {
+         const std::filesystem::path sibling = (parent->second.parent_path() / std::filesystem::path(std::u8string(name, name + std::strlen(name)))).lexically_normal();
+         if (IsInRoots(roots, sibling) && (text = ReadPath(sibling)))
+            resolved = sibling;
+      }
+      if (!text)
+         text = ReadFile(roots, name, &resolved);
       if (!text)
          return E_FAIL;
-      if (!resolved.empty() && !std::ranges::contains(dependencies, resolved))
-         dependencies.push_back(std::move(resolved));
       char* copy = static_cast<char*>(std::malloc(text->size() + 1));
       std::memcpy(copy, text->c_str(), text->size() + 1);
       *data = copy;
       *size = UINT(text->size());
+      if (!resolved.empty())
+      {
+         if (!std::ranges::contains(dependencies, resolved))
+            dependencies.push_back(resolved);
+         opened[copy] = std::move(resolved);
+      }
       return S_OK;
    }
 
    HRESULT STDMETHODCALLTYPE Close(LPCVOID data) override
    {
+      opened.erase(data);
       std::free(const_cast<void*>(data));
       return S_OK;
    }

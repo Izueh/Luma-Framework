@@ -578,6 +578,34 @@ void StartBuild(const std::shared_ptr<Store>& shared, BuildMode mode)
       });
 }
 
+// Core's own shaders that share a file between entry points or defines. The ones of an optional effect are registered by its module.
+void RegisterCoreShaders()
+{
+   using Define = std::pair<std::string_view, std::string_view>;
+   static constexpr Define TABLE[] = {{"TABLE", "1"}};
+   static constexpr Define COPY_MAX_SAT[] = {{"RGB_MAX_0", "1"}, {"A_SAT", "1"}};
+   static constexpr Define COPY_MAX_SAT_MS[] = {{"MS", "1"}, {"RGB_MAX_0", "1"}, {"A_SAT", "1"}};
+   static constexpr Define PURPLE[] = {{"COLOR", "float4(1.0,0.0,1.0,1.0)"}};
+   static constexpr Define NAN_COLOR[] = {{"COLOR", "FLT_NAN"}};
+   constexpr Files::CustomShader SHADERS[] = {
+      {.name = "Copy_PS", .file = "Core/Luma_Copy_PS.hlsl", .target = "ps_5_0"},
+      {.name = "Copy_RGBMax0_ASat_PS", .file = "Core/Luma_Copy_PS.hlsl", .target = "ps_5_0", .defines = COPY_MAX_SAT},
+      {.name = "Copy_RGBMax0_ASat_MS_PS", .file = "Core/Luma_Copy_PS.hlsl", .target = "ps_5_0", .defines = COPY_MAX_SAT_MS},
+      {.name = "Copy_Table_PS", .file = "Core/Luma_Copy_PS.hlsl", .target = "ps_5_0", .defines = TABLE},
+      {.name = "Scale_PS", .file = "Core/Luma_Scale_PS.hlsl", .target = "ps_5_0"},
+      {.name = "Scale_Table_PS", .file = "Core/Luma_Scale_PS.hlsl", .target = "ps_5_0", .defines = TABLE},
+      {.name = "DrawPurple_CS", .file = "Core/Luma_DrawColor_CS.hlsl", .target = "cs_5_0", .defines = PURPLE},
+      {.name = "DrawNaN_CS", .file = "Core/Luma_DrawColor_CS.hlsl", .target = "cs_5_0", .defines = NAN_COLOR},
+      {.name = "DrawPurple_PS", .file = "Core/Luma_DrawColor_PS.hlsl", .target = "ps_5_0", .defines = PURPLE},
+      {.name = "DrawNaN_PS", .file = "Core/Luma_DrawColor_PS.hlsl", .target = "ps_5_0", .defines = NAN_COLOR},
+      {.name = "SanitizeRGBA_CS", .file = "Core/Luma_SanitizeRGBA.hlsl", .target = "cs_5_0"},
+      {.name = "SanitizeRGBA_PS", .file = "Core/Luma_SanitizeRGBA.hlsl", .target = "ps_5_0"},
+      {.name = "RCAS_PS", .file = "Core/Luma_RCAS_PS.hlsl", .target = "ps_5_0", .entry = "sharpen_ps"},
+   };
+   for (const Files::CustomShader& shader : SHADERS)
+      Files::AddCustom(shader);
+}
+
 void OnSettingChanged(const Settings::Setting& setting, const Settings::Value& value)
 {
    if (!started)
@@ -593,6 +621,7 @@ void Register()
 {
    Defines::Register();
    Database::Register();
+   RegisterCoreShaders();
    Settings::AddChangeListener(&OnSettingChanged);
 }
 

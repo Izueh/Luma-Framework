@@ -294,7 +294,7 @@ bool ShouldForceSDR(float2 UV, bool FlipY /*= false*/, out bool blackBar, float 
 // TODO: rename to ShouldForceVanilla, or add separate modes for SDR/Vanilla.
 bool ShouldForceSDR(float2 UV, bool FlipY = false)
 {
-  bool unused;
+  bool unused = false;
   return ShouldForceSDR(UV, FlipY, unused, 1.0, 0.0);
 }
 
