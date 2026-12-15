@@ -2,7 +2,7 @@
 #ifndef FINAL_FANTASY_XV_COMMON_HLSL
 #define FINAL_FANTASY_XV_COMMON_HLSL
 // Define the game custom cbuffer structs
-#include "GameCBuffers.hlsl"
+#include "Includes/GameCBuffers.hlsl"
 // Global common
 #include "Includes/Core/Common.hlsl"
 

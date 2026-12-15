@@ -1,5 +1,5 @@
-#include "neutwo.hlsl"
-#include "Common.hlsl"
+#include "Includes/neutwo.hlsl"
+#include "Includes/Common.hlsl"
 #include "Includes/Color/ColorGradingLUT.hlsl"
 #include "Includes/Tonemap/CInfinityRolloff.hlsl"
 
