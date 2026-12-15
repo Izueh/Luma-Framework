@@ -16,6 +16,7 @@ std::filesystem::path root;
 std::vector<std::filesystem::path> shader_roots;
 std::vector<std::filesystem::path> texture_roots;
 std::filesystem::path recipes;
+std::filesystem::path global_recipes;
 
 bool IsDirectory(const std::filesystem::path& path)
 {
@@ -36,6 +37,7 @@ void ResolveRoots(std::string_view game_folder)
    shader_roots = {root / L"Shaders"};
    texture_roots = {root / L"Textures"};
    recipes = root / L"Recipes";
+   global_recipes = root / L"Global" / L"Recipes";
 #if DEVELOPMENT && defined(LUMA_RESOURCES_DIR)
    // The repository this build was made from: sources are edited in place
    const std::filesystem::path resources = LUMA_RESOURCES_DIR;
@@ -45,6 +47,7 @@ void ResolveRoots(std::string_view game_folder)
       shader_roots = {game / L"Shaders", resources / L"Global" / L"Shaders"};
       texture_roots = {game / L"Textures", resources / L"Global" / L"Textures"};
       recipes = game / L"Recipes";
+      global_recipes = resources / L"Global" / L"Recipes";
       Log::Info("Paths: shaders, textures and recipes from the repository, {}", Utils::Strings::ToUtf8(resources));
    }
 #else
@@ -110,6 +113,11 @@ std::span<const std::filesystem::path> GetTextureRoots()
 std::filesystem::path GetRecipes()
 {
    return recipes;
+}
+
+std::filesystem::path GetGlobalRecipes()
+{
+   return global_recipes;
 }
 
 std::filesystem::path Find(std::span<const std::filesystem::path> roots, const std::filesystem::path& relative)

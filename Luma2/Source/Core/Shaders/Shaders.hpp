@@ -89,6 +89,8 @@ struct Options
    BytecodePatcher patch_sync = nullptr;
    // On a job, after the creation
    BytecodePatcher patch_async = nullptr;
+   // With UseLumaDXP, run enabled Global recipes before the game's recipes.
+   bool load_global_recipes = false;
 };
 } // namespace Patching
 } // namespace Shaders

@@ -2,7 +2,6 @@
 
 #if DEVELOPMENT
 #include <algorithm>
-#include <array>
 #include <format>
 #include <string>
 #include <tuple>
@@ -14,7 +13,6 @@
 #include "Shaders/ShaderDatabase.hpp"
 #include "Shaders/ShaderPatching.hpp"
 #include "Shaders/ShaderStore.hpp"
-#include "System/Paths.hpp"
 #include "UI/UI.hpp"
 
 namespace Luma {
@@ -46,8 +44,7 @@ void DrawToolbar(const Shaders::Patching::Status& status)
 void DrawRecipe(const Shaders::Patching::RecipeInfo& recipe)
 {
    Widgets::Property("Identity", recipe.identity);
-   const std::array roots = {System::Paths::GetRecipes()};
-   Widgets::SourceFileButton(System::Paths::Find(roots, std::u8string(recipe.identity.begin(), recipe.identity.end())));
+   Widgets::SourceFileButton(recipe.path);
    if (!recipe.description.empty())
       Widgets::Paragraph(recipe.description);
    Widgets::Property("Shader model", recipe.shader_model);

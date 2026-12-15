@@ -297,9 +297,8 @@ void Parse(Recipe& recipe)
 }
 
 // The recipe files under Recipes/SM5 and Recipes/SM6: each model root for any stage, its stage folders for one.
-void Scan(std::deque<Recipe>& found)
+void Scan(std::deque<Recipe>& found, const std::filesystem::path& root, std::string_view prefix)
 {
-   const std::filesystem::path root = System::Paths::GetRecipes();
    const auto scan_folder = [&](const std::filesystem::path& folder, ShaderModel model, std::optional<ShaderStage> stage, std::string_view stage_name) {
       std::error_code error;
       std::vector<std::filesystem::path> files;
@@ -313,7 +312,8 @@ void Scan(std::deque<Recipe>& found)
       for (const std::filesystem::path& path : files)
       {
          Recipe& recipe = found.emplace_back();
-         recipe.identity = Utils::Strings::ToUtf8(std::filesystem::path(std::filesystem::relative(path, root, error).generic_wstring()));
+         recipe.identity = prefix;
+         recipe.identity += Utils::Strings::ToUtf8(std::filesystem::path(path.lexically_relative(root).generic_wstring()));
          recipe.path = path;
          recipe.model = model;
          recipe.stage = stage;
@@ -336,6 +336,9 @@ void Scan(std::deque<Recipe>& found)
 #ifdef _WIN64
    scan_model(root / "SM6", ShaderModel::Sm6, SM6_STAGE_FOLDERS);
 #endif
+   // Global also holds engine-specific recipes loaded directly by their consumers.
+   if (!prefix.empty())
+      return;
    std::error_code error;
    for (std::filesystem::directory_iterator it(root, error), end; !error && it != end; it.increment(error))
    {
@@ -421,7 +424,9 @@ void RegisterSettings(Recipe& recipe, std::vector<const Settings::Setting*>& add
 std::vector<const Settings::Setting*> ReadRecipes()
 {
    std::deque<Recipe> scanned;
-   Scan(scanned);
+   if (options.load_global_recipes)
+      Scan(scanned, System::Paths::GetGlobalRecipes(), "Global/");
+   Scan(scanned, System::Paths::GetRecipes(), {});
    std::vector<const Settings::Setting*> added_settings;
    std::scoped_lock lock(recipes_mutex);
    for (Recipe& recipe : recipes)
@@ -475,8 +480,10 @@ Chain MakeChain(Api api)
          link.key += std::format(";{}={}", LUMA_SPACE, ToText(value));
       }
    }
-   // Match the startup scan's order for any one shader: model-wide recipes first, then stage recipes, by file name.
-   std::ranges::sort(chain, {}, [](const Link& link) { return std::tuple(link.stage.has_value(), std::string_view(link.identity)); });
+   // Keep the same order after reloads. Global first, then game. Within each root, model-wide before stage-specific.
+   std::ranges::sort(chain, {}, [](const Link& link) {
+      return std::tuple(!link.identity.starts_with("Global/"), link.stage.has_value(), std::string_view(link.identity));
+   });
    return chain;
 }
 
@@ -934,7 +941,7 @@ void Register()
 #if LUMA_USE_DXP
    ReadRecipes();
    if (!recipes.empty())
-      Log::Info("Shaders: {} recipe{} in {}", recipes.size(), recipes.size() == 1 ? "" : "s", Utils::Strings::ToUtf8(System::Paths::GetRecipes()));
+      Log::Info("Shaders: found {} recipe{}", recipes.size(), recipes.size() == 1 ? "" : "s");
    // A recipe can be added after startup. Keep original bytecode and pipeline descriptions even with an empty Recipes folder.
    needed = true;
 #else
@@ -1100,6 +1107,7 @@ std::vector<RecipeInfo> GetRecipes([[maybe_unused]] const Store* store)
       {
          RecipeInfo& info = list.emplace_back();
          info.identity = recipe.identity;
+         info.path = recipe.path;
          info.name = recipe.name;
          info.description = recipe.description;
          info.shader_model = recipe.model == ShaderModel::Sm6 ? "SM6" : "SM5";

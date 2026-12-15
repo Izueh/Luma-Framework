@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -34,7 +35,8 @@ struct EnvValue
 
 struct RecipeInfo
 {
-   std::string identity; // From the Recipes folder: "SM5/PS/dithering_fix.recipe.yml"
+   std::string identity; // Relative to Recipes, prefixed with "Global/" for shared recipes
+   std::filesystem::path path;
    std::string name;
    std::string description;
    std::string shader_model; // "SM5" or "SM6"

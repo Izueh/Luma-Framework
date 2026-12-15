@@ -29,6 +29,7 @@ std::span<const std::filesystem::path> GetShaderRoots();
 std::span<const std::filesystem::path> GetTextureRoots();
 // The game's only
 std::filesystem::path GetRecipes();
+std::filesystem::path GetGlobalRecipes();
 // The first root holding `relative` ("Includes/Color/Color.hlsl"), empty if none does
 std::filesystem::path Find(std::span<const std::filesystem::path> roots, const std::filesystem::path& relative);
 } // namespace Paths

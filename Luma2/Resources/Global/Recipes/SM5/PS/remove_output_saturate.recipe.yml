@@ -1,0 +1,27 @@
+version: 2
+upgrade_to_sm51: auto
+env:
+  LUMA_SPACE: 0
+meta:
+  name: Remove RGB Output Clamp
+  description: Removes saturation from direct RGB moves to the first render target. May affect passes that require normalized colors.
+  default_enabled: false
+  visibility: release
+steps:
+  - kind: apply_rule
+    name: remove_rgb_output_saturate
+    rewrite_mode: replace
+    required: false
+    rule:
+      match:
+        - opcode: mov
+          capture: output_move
+          saturate: true
+          operands:
+            - type: output
+              indices: [{immediate_lo: 0}]
+              components: {selection_mode: mask, value: xyz}
+            - {}
+      emit:
+        - capture: output_move
+          saturate: false

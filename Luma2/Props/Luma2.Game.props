@@ -204,11 +204,14 @@
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(_LumaInstallDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_LumaRuntime)" DestinationFiles="@(_LumaRuntime->'$(_LumaInstallDir)%(DirectoryInInstall)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <ItemGroup Condition="'$(_LumaIncludeResources)'=='true'">
-      <_LumaGlobalResource Include="$(Luma2Root)Resources\Global\**\*" Exclude="$(Luma2Root)Resources\Global\dgVoodoo.conf;$(Luma2Root)Resources\Global\**\.gitkeep;$(Luma2Root)Resources\Global\Shaders\**\*.cso;$(Luma2Root)Resources\Global\Shaders\Cache\**\*;$(Luma2Root)Resources\Global\Shaders\Dump\**\*" />
+      <_LumaGlobalResource Include="$(Luma2Root)Resources\Global\**\*" Exclude="$(Luma2Root)Resources\Global\Recipes\SM5\**\*;$(Luma2Root)Resources\Global\Recipes\SM6\**\*;$(Luma2Root)Resources\Global\dgVoodoo.conf;$(Luma2Root)Resources\Global\**\.gitkeep;$(Luma2Root)Resources\Global\Shaders\**\*.cso;$(Luma2Root)Resources\Global\Shaders\Cache\**\*;$(Luma2Root)Resources\Global\Shaders\Dump\**\*" />
+      <_LumaGlobalRecipe Include="$(Luma2Root)Resources\Global\Recipes\SM5\**\*.recipe.yml" Condition="'$(UseLumaDXP)'=='true'" Model="SM5" />
+      <_LumaGlobalRecipe Include="$(Luma2Root)Resources\Global\Recipes\SM6\**\*.recipe.yml" Condition="'$(UseLumaDXP)'=='true'" Model="SM6" />
       <_LumaGameResource Include="$(Luma2Root)Resources\$(ProjectName)\**\*" Exclude="$(Luma2Root)Resources\$(ProjectName)\dgVoodoo.conf;$(Luma2Root)Resources\$(ProjectName)\**\.gitkeep;$(Luma2Root)Resources\$(ProjectName)\Shaders\**\*.cso;$(Luma2Root)Resources\$(ProjectName)\Shaders\Cache\**\*;$(Luma2Root)Resources\$(ProjectName)\Shaders\Dump\**\*" />
     </ItemGroup>
     <!-- Copy game resources second so they override global resources at the same relative path. -->
     <Copy SourceFiles="@(_LumaGlobalResource)" DestinationFiles="@(_LumaGlobalResource->'$(_LumaInstallDir)Luma\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_LumaGlobalRecipe)" DestinationFiles="@(_LumaGlobalRecipe->'$(_LumaInstallDir)Luma\Global\Recipes\%(Model)\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_LumaGameResource)" DestinationFiles="@(_LumaGameResource->'$(_LumaInstallDir)Luma\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
 
