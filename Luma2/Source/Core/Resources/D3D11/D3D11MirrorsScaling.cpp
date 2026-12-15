@@ -252,7 +252,63 @@ void OnGameScissors(ID3D11DeviceContext* context, UINT count, const D3D11_RECT* 
       return;
    state->scissor_scale = NO_SCALE;
 }
+
+// Stencil-only post passes build masks on the enlarged grid. Never use
+// the native depth surface alongside a larger RTV or sample its depth as
+// if it had been rendered at the new size.
+ID3D11DepthStencilView* ScalePostStencil(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11DepthStencilView* view, const Upgrade::TextureInfo& color)
+{
+   ComPtr<ID3D11Resource> resource;
+   view->GetResource(&resource);
+   const auto info = Internal::DescribeResource(resource.Get());
+   if (!info || (info->width == color.width && info->height == color.height))
+      return view;
+   ComPtr<ID3D11DepthStencilState> state;
+   context->OMGetDepthStencilState(&state, nullptr);
+   D3D11_DEPTH_STENCIL_DESC desc{};
+   if (state) state->GetDesc(&desc);
+   D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};
+   view->GetDesc(&dsv);
+   if (desc.DepthEnable || !desc.StencilEnable || dsv.ViewDimension != D3D11_DSV_DIMENSION_TEXTURE2D || dsv.Texture2D.MipSlice ||
+      (dsv.Flags & D3D11_DSV_READ_ONLY_STENCIL) || FindOriginal(resource.Get()))
+      return nullptr;
+   if (auto* mirror = FindMirrorView(view)) return mirror;
+   auto scaled = *info;
+   scaled.width = color.width;
+   scaled.height = color.height;
+   if (!Internal::MaterializeChainMirror(device, resource.Get(), *info, scaled, {Chains::OriginKind::IndirectChain}))
+      return nullptr;
+   auto* mirror = FindMirrorView(view);
+   if (mirror) context->ClearDepthStencilView(mirror, D3D11_CLEAR_STENCIL, 1.f, 0);
+   return mirror;
+}
+
+bool CanScaleSameFormat(const Upgrade::TextureInfo& source, const Upgrade::TextureInfo& target)
+{
+   return target.format == source.format && target.gpu_only && target.depth_or_layers == 1 && !target.cube && target.samples == 1 && !target.depth_stencil;
+}
 } // namespace
+
+ID3D11RenderTargetView* SeedScaledTarget(ID3D11Device* device, ID3D11RenderTargetView* target, uint32_t shader_hash)
+{
+   if (!device || !target || !IsSwapping() || Chains::GetMode() != Chains::Mode::DirectAndIndirect || Scaling::GetOptions().mode != Scaling::Mode::ResourcesAndViewports ||
+      !Scaling::IsEnabled() || !Scaling::IsActiveOnCurrentThread(device))
+      return nullptr;
+   ComPtr<ID3D11Resource> resource;
+   target->GetResource(&resource);
+   const auto info = Internal::DescribeResource(resource.Get());
+   const auto frame = Internal::GetFrameState(device);
+   if (!info || FindOriginal(resource.Get()) || FindMirror(resource.Get()) ||
+      !Scaling::ShouldScaleTexture(*info, frame, {.active = true, .from_output_sized_source = true, .aspect_ratio_pixel_threshold = Upgrade::GetRules().aspect_ratio_pixel_threshold}))
+      return nullptr;
+   auto scaled = *info;
+   const auto size = Scaling::ComputeScaledSize({info->width, info->height}, frame.render, frame.output);
+   scaled.width = size.x;
+   scaled.height = size.y;
+   if (!Internal::MaterializeChainMirror(device, resource.Get(), *info, scaled, {Chains::OriginKind::Seed, shader_hash}))
+      return nullptr;
+   return D3D11::FindMirrorView(target);
+}
 
 namespace D3D11 {
 namespace Internal {
@@ -269,8 +325,6 @@ void TryPropagateDirectChain(ID3D11DeviceContext* context, ID3D11Resource* desti
    if (!dst_info)
       return;
    const Upgrade::Rules& rules = Upgrade::GetRules();
-   if (!Chains::CanPropagate(source_mirror->info, *dst_info, rules.aspect_ratio_pixel_threshold))
-      return;
    ComPtr<ID3D11Device> device;
    context->GetDevice(&device);
    Upgrade::TextureInfo mirror_info = *dst_info;
@@ -285,6 +339,11 @@ void TryPropagateDirectChain(ID3D11DeviceContext* context, ID3D11Resource* desti
       mirror_info.width = scaled.x;
       mirror_info.height = scaled.y;
    }
+   // A same-format copy still needs a mirror when the source was enlarged.
+   const bool resized = mirror_info.width != dst_info->width || mirror_info.height != dst_info->height;
+   if (!(resized && CanScaleSameFormat(source_mirror->info, *dst_info)) &&
+      !Chains::CanPropagate(source_mirror->info, *dst_info, rules.aspect_ratio_pixel_threshold))
+      return;
    const Chains::Origin origin = {.kind = Chains::OriginKind::DirectChain};
    if (context->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE)
    {
@@ -423,7 +482,7 @@ void PrepareDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch)
 
       if (seed || source_mirror)
       {
-         const bool can_scale_here = scaling_active && Scaling::IsActiveOnCurrentThread(device.Get()) &&
+         const bool can_scale_here = scaling_active && Scaling::GetOptions().mode == Scaling::Mode::ResourcesAndViewports && Scaling::IsActiveOnCurrentThread(device.Get()) &&
             (seed ? seed->scale
                   : (source_mirror &&
                        (source_mirror->is_scaled || (source_mirror->info.width == frame_state.output.x && source_mirror->info.height == frame_state.output.y))));
@@ -444,7 +503,9 @@ void PrepareDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch)
             }
             else
             {
-               if (!Chains::CanPropagate(source_mirror->info, *info, rules.aspect_ratio_pixel_threshold))
+               const bool scale_same_format = can_scale_here && CanScaleSameFormat(source_mirror->info, *info) &&
+                  Scaling::ShouldScaleTexture(*info, frame_state, {.active = true, .from_output_sized_source = true, .aspect_ratio_pixel_threshold = rules.aspect_ratio_pixel_threshold});
+               if (!scale_same_format && !Chains::CanPropagate(source_mirror->info, *info, rules.aspect_ratio_pixel_threshold))
                   return false;
                target.format = source_mirror->info.format;
             }
@@ -501,6 +562,12 @@ void PrepareDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch)
                {
                   if (ID3D11RenderTargetView* mirror_rtv = FindMirrorView(rtvs[i].Get()))
                   {
+                     if (dsv && can_scale_here)
+                     {
+                        const auto* mirror = FindMirrorState<OwnedResource>(res.Get());
+                        if (mirror && mirror->is_scaled)
+                           dsv = ScalePostStencil(device.Get(), context, dsv.Get(), mirror->info);
+                     }
                      rtvs[i] = mirror_rtv;
                      rebind = true;
                   }

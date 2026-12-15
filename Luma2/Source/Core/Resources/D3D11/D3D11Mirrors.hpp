@@ -32,6 +32,9 @@ std::optional<MirrorSummary> FindMirrorSummary(ID3D11Resource* resource);
 // Presenting thread, inside a Luma scope: creates mirrors queued by deferred contexts.
 void FlushFrame(ID3D11Device* device);
 void InvalidateScaledMirrors(ID3D11Device* device);
+// For a replacement that only knows it can seed scaling after running (e.g. SR with a native MRT fallback).
+// Returns the borrowed scaled view, leaving the native render targets bound.
+ID3D11RenderTargetView* SeedScaledTarget(ID3D11Device* device, ID3D11RenderTargetView* target, uint32_t shader_hash);
 void ReleaseDeviceObjects(ID3D11Device* device);
 
 void BindViewports(ID3D11DeviceContext* context, UINT count, const D3D11_VIEWPORT* viewports);
