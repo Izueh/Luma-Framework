@@ -30,6 +30,8 @@ bool overrode_operation_mode = false;
 std::optional<float> original_drs_min;
 std::optional<float> original_drs_max;
 bool overrode_drs_bounds = false;
+std::optional<int32_t> original_taa_samples;
+bool overrode_taa_samples = false;
 std::optional<float> original_frame_time_budget;
 bool overrode_frame_time_budget = false;
 // t.MaxFPS before Luma first wrote it, restored when the setting goes back to 0
@@ -266,6 +268,8 @@ ResolutionResult ApplyResolutionControls()
          original_drs_min = Console::Get<float>(L"r.DynamicRes.MinScreenPercentage");
       if (!original_drs_max)
          original_drs_max = Console::Get<float>(L"r.DynamicRes.MaxScreenPercentage");
+      if (!original_taa_samples)
+         original_taa_samples = Console::Get<int32_t>(L"r.TemporalAASamples");
       if (!original_frame_time_budget)
          original_frame_time_budget = Console::Get<float>(L"r.DynamicRes.FrameTimeBudget");
       if (!own_scales && overrode_drs_bounds)
@@ -276,6 +280,12 @@ ResolutionResult ApplyResolutionControls()
             set(L"r.DynamicRes.MaxScreenPercentage", *original_drs_max);
          overrode_drs_bounds = false;
       }
+      if (!(result.drs_active && own_scales) && overrode_taa_samples)
+      {
+         if (original_taa_samples)
+            set(L"r.TemporalAASamples", *original_taa_samples);
+         overrode_taa_samples = false;
+      }
    }
 
    if (result.drs_active)
@@ -285,8 +295,12 @@ ResolutionResult ApplyResolutionControls()
       {
          set(L"r.DynamicRes.MinScreenPercentage", min_scale);
          set(L"r.DynamicRes.MaxScreenPercentage", max_scale);
+         const float floor_ratio = std::max(100.f / min_scale, 1.f);
+         const int32_t taa_samples = int32_t(std::max(8.f, std::ceil(8.f * floor_ratio * floor_ratio)));
+         set(L"r.TemporalAASamples", taa_samples);
          std::scoped_lock lock(state_mutex);
          overrode_drs_bounds = true;
+         overrode_taa_samples = true;
       }
       // The heuristic aims at Luma's frame rate limit when there's one, the game's budget otherwise
       {

@@ -1,0 +1,295 @@
+version: 1
+# Replay only. Preserve the native vertex signature, transforms and material logic.
+steps:
+  - kind: apply_rule
+    name: palette
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: dcl_constant_buffer
+          access_pattern: dynamic_indexed
+          operands:
+            - {type: constant_buffer, indices: [{immediate_lo: 3}, {any: true}]}
+  - kind: apply_rule
+    name: previous_transform
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: endif
+        - opcode: dp4
+        - opcode: dp4
+        - opcode: dp4
+        - opcode: mul
+        - opcode: mad
+        - opcode: mad
+        - opcode: add
+  - kind: apply_rule
+    name: one_bone
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: imul
+          operands: [{}, {type: temp, immediates_u32: [1]}, {type: input}, {}]
+        - opcode: mov
+        - opcode: dp4
+        - opcode: dp4
+        - opcode: dp4
+        - opcode: mul
+        - opcode: mad
+        - opcode: mad
+        - opcode: add
+        - opcode: lt
+        - opcode: if
+        - opcode: mov
+        - opcode: mov
+        - opcode: mov
+        - opcode: else
+        - opcode: mov
+        - opcode: mov
+        - opcode: mov
+        - opcode: endif
+        - opcode: dp4
+  - kind: apply_rule
+    name: weighted
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: imul
+          operands: [{}, {type: temp, immediates_u32: [1]}, {type: input}, {}]
+        - opcode: mul
+          operands:
+            - {type: temp}
+            - {capture: weight0}
+            - {type: constant_buffer, indices: [{immediate_lo: 3}, &y0 {representation: relative, relative_operand: {type: temp, indices: [{immediate_lo: 1}], components: {selection_mode: select, value: y}}}]}
+        - opcode: mul
+          operands:
+            - {type: temp}
+            - {capture: weight1}
+            - {type: constant_buffer, indices: [{immediate_lo: 3}, &y1 {representation: immediate32_plus_relative, immediate_lo: 1, relative_operand: {type: temp, indices: [{immediate_lo: 1}], components: {selection_mode: select, value: y}}}]}
+        - opcode: mul
+          operands:
+            - {type: temp}
+            - {capture: weight2}
+            - {type: constant_buffer, indices: [{immediate_lo: 3}, &y2 {representation: immediate32_plus_relative, immediate_lo: 2, relative_operand: {type: temp, indices: [{immediate_lo: 1}], components: {selection_mode: select, value: y}}}]}
+        - opcode: mad
+          operands:
+            - {type: temp}
+            - {capture: weight3}
+            - {type: constant_buffer, indices: [{immediate_lo: 3}, &x0 {representation: relative, relative_operand: {type: temp, indices: [{immediate_lo: 1}], components: {selection_mode: select, value: x}}}]}
+            - {type: temp}
+        - opcode: mad
+          operands:
+            - {type: temp}
+            - {capture: weight4}
+            - {type: constant_buffer, indices: [{immediate_lo: 3}, &x1 {representation: immediate32_plus_relative, immediate_lo: 1, relative_operand: {type: temp, indices: [{immediate_lo: 1}], components: {selection_mode: select, value: x}}}]}
+            - {type: temp}
+        - opcode: mad
+          operands:
+            - {type: temp}
+            - {capture: weight5}
+            - {type: constant_buffer, indices: [{immediate_lo: 3}, &x2 {representation: immediate32_plus_relative, immediate_lo: 2, relative_operand: {type: temp, indices: [{immediate_lo: 1}], components: {selection_mode: select, value: x}}}]}
+            - {type: temp}
+        - opcode: mad
+          operands:
+            - {type: temp}
+            - {capture: weight6}
+            - {type: constant_buffer, indices: [{immediate_lo: 3}, &z0 {representation: relative, relative_operand: {type: temp, indices: [{immediate_lo: 1}], components: {selection_mode: select, value: z}}}]}
+            - {type: temp}
+        - opcode: mad
+          operands:
+            - {type: temp}
+            - {capture: weight7}
+            - {type: constant_buffer, indices: [{immediate_lo: 3}, &z1 {representation: immediate32_plus_relative, immediate_lo: 1, relative_operand: {type: temp, indices: [{immediate_lo: 1}], components: {selection_mode: select, value: z}}}]}
+            - {type: temp}
+        - opcode: mad
+          operands:
+            - {type: temp}
+            - {capture: weight8}
+            - {type: constant_buffer, indices: [{immediate_lo: 3}, &z2 {representation: immediate32_plus_relative, immediate_lo: 2, relative_operand: {type: temp, indices: [{immediate_lo: 1}], components: {selection_mode: select, value: z}}}]}
+            - {type: temp}
+        - opcode: mad
+          operands:
+            - {type: temp}
+            - {capture: weight9}
+            - {type: constant_buffer, indices: [{immediate_lo: 3}, &w0 {representation: relative, relative_operand: {type: temp, indices: [{immediate_lo: 1}], components: {selection_mode: select, value: w}}}]}
+            - {type: temp}
+        - opcode: mad
+          operands:
+            - {type: temp}
+            - {capture: weight10}
+            - {type: constant_buffer, indices: [{immediate_lo: 3}, &w1 {representation: immediate32_plus_relative, immediate_lo: 1, relative_operand: {type: temp, indices: [{immediate_lo: 1}], components: {selection_mode: select, value: w}}}]}
+            - {type: temp}
+        - opcode: mad
+          operands:
+            - {type: temp}
+            - {capture: weight11}
+            - {type: constant_buffer, indices: [{immediate_lo: 3}, &w2 {representation: immediate32_plus_relative, immediate_lo: 2, relative_operand: {type: temp, indices: [{immediate_lo: 1}], components: {selection_mode: select, value: w}}}]}
+            - {type: temp}
+  - kind: add_resource
+    name: history
+    condition: {or: [{is: weighted}, {is: one_bone}]}
+    cbuffers:
+      - {handle: previous, register_index: 4, elements: 225}
+    temps: [row0, row1, row2]
+  - kind: apply_rule
+    name: dynamic_palette
+    condition: {is: history}
+    rule:
+      match:
+        - opcode: dcl_constant_buffer
+          operands: [{type: constant_buffer, immediates_u32: [4, 225], capture: declaration}]
+      emit:
+        - opcode: dcl_constant_buffer
+          access_pattern: dynamic_indexed
+          operands: [{type: constant_buffer, immediates_u32: [4, 225], components: {selection_mode: mask, value: xyzw}}]
+  - kind: apply_rule
+    name: single_previous
+    condition: {is: one_bone}
+    match_mode: match_all
+    rule:
+      match:
+        - opcode: mov
+          operands:
+            - {capture: dest0}
+            - {type: constant_buffer, indices: [{immediate_lo: 3}, *x0]}
+        - opcode: mov
+          operands:
+            - {capture: dest1}
+            - {type: constant_buffer, indices: [{immediate_lo: 3}, *x1]}
+        - opcode: mov
+          operands:
+            - {capture: dest2}
+            - {type: constant_buffer, indices: [{immediate_lo: 3}, *x2]}
+      emit:
+        - opcode: mov
+          operands:
+            - {capture: dest0}
+            - {type: constant_buffer, indices: [{immediate_lo: 4}, *x0], components: {selection_mode: swizzle, value: xyzw}}
+        - opcode: mov
+          operands:
+            - {capture: dest1}
+            - {type: constant_buffer, indices: [{immediate_lo: 4}, *x1], components: {selection_mode: swizzle, value: xyzw}}
+        - opcode: mov
+          operands:
+            - {capture: dest2}
+            - {type: constant_buffer, indices: [{immediate_lo: 4}, *x2], components: {selection_mode: swizzle, value: xyzw}}
+  # Reblend while the relative index vector is still live. FXC overwrites
+  # the indices during the last MAD and reuses the current rows for both poses.
+  - kind: apply_rule
+    name: blend_previous
+    condition: {is: weighted}
+    rule:
+      match:
+        - opcode: imul
+          operands: [{}, {type: temp, immediates_u32: [1]}, {type: input}, {}]
+          capture: indices
+      emit:
+        - capture: indices
+        - opcode: mul
+          operands:
+            - {type: temp, handle: {name: row0}, components: {selection_mode: mask, value: xyzw}}
+            - {capture: weight0}
+            - {type: constant_buffer, indices: [{immediate_lo: 4}, *y0], components: {selection_mode: swizzle, value: xyzw}}
+        - opcode: mul
+          operands:
+            - {type: temp, handle: {name: row1}, components: {selection_mode: mask, value: xyzw}}
+            - {capture: weight1}
+            - {type: constant_buffer, indices: [{immediate_lo: 4}, *y1], components: {selection_mode: swizzle, value: xyzw}}
+        - opcode: mul
+          operands:
+            - {type: temp, handle: {name: row2}, components: {selection_mode: mask, value: xyzw}}
+            - {capture: weight2}
+            - {type: constant_buffer, indices: [{immediate_lo: 4}, *y2], components: {selection_mode: swizzle, value: xyzw}}
+        - opcode: mad
+          operands:
+            - {type: temp, handle: {name: row0}, components: {selection_mode: mask, value: xyzw}}
+            - {capture: weight3}
+            - {type: constant_buffer, indices: [{immediate_lo: 4}, *x0], components: {selection_mode: swizzle, value: xyzw}}
+            - {type: temp, handle: {name: row0}, components: {selection_mode: swizzle, value: xyzw}}
+        - opcode: mad
+          operands:
+            - {type: temp, handle: {name: row1}, components: {selection_mode: mask, value: xyzw}}
+            - {capture: weight4}
+            - {type: constant_buffer, indices: [{immediate_lo: 4}, *x1], components: {selection_mode: swizzle, value: xyzw}}
+            - {type: temp, handle: {name: row1}, components: {selection_mode: swizzle, value: xyzw}}
+        - opcode: mad
+          operands:
+            - {type: temp, handle: {name: row2}, components: {selection_mode: mask, value: xyzw}}
+            - {capture: weight5}
+            - {type: constant_buffer, indices: [{immediate_lo: 4}, *x2], components: {selection_mode: swizzle, value: xyzw}}
+            - {type: temp, handle: {name: row2}, components: {selection_mode: swizzle, value: xyzw}}
+        - opcode: mad
+          operands:
+            - {type: temp, handle: {name: row0}, components: {selection_mode: mask, value: xyzw}}
+            - {capture: weight6}
+            - {type: constant_buffer, indices: [{immediate_lo: 4}, *z0], components: {selection_mode: swizzle, value: xyzw}}
+            - {type: temp, handle: {name: row0}, components: {selection_mode: swizzle, value: xyzw}}
+        - opcode: mad
+          operands:
+            - {type: temp, handle: {name: row1}, components: {selection_mode: mask, value: xyzw}}
+            - {capture: weight7}
+            - {type: constant_buffer, indices: [{immediate_lo: 4}, *z1], components: {selection_mode: swizzle, value: xyzw}}
+            - {type: temp, handle: {name: row1}, components: {selection_mode: swizzle, value: xyzw}}
+        - opcode: mad
+          operands:
+            - {type: temp, handle: {name: row2}, components: {selection_mode: mask, value: xyzw}}
+            - {capture: weight8}
+            - {type: constant_buffer, indices: [{immediate_lo: 4}, *z2], components: {selection_mode: swizzle, value: xyzw}}
+            - {type: temp, handle: {name: row2}, components: {selection_mode: swizzle, value: xyzw}}
+        - opcode: mad
+          operands:
+            - {type: temp, handle: {name: row0}, components: {selection_mode: mask, value: xyzw}}
+            - {capture: weight9}
+            - {type: constant_buffer, indices: [{immediate_lo: 4}, *w0], components: {selection_mode: swizzle, value: xyzw}}
+            - {type: temp, handle: {name: row0}, components: {selection_mode: swizzle, value: xyzw}}
+        - opcode: mad
+          operands:
+            - {type: temp, handle: {name: row1}, components: {selection_mode: mask, value: xyzw}}
+            - {capture: weight10}
+            - {type: constant_buffer, indices: [{immediate_lo: 4}, *w1], components: {selection_mode: swizzle, value: xyzw}}
+            - {type: temp, handle: {name: row1}, components: {selection_mode: swizzle, value: xyzw}}
+        - opcode: mad
+          operands:
+            - {type: temp, handle: {name: row2}, components: {selection_mode: mask, value: xyzw}}
+            - {capture: weight11}
+            - {type: constant_buffer, indices: [{immediate_lo: 4}, *w2], components: {selection_mode: swizzle, value: xyzw}}
+            - {type: temp, handle: {name: row2}, components: {selection_mode: swizzle, value: xyzw}}
+  - kind: apply_rule
+    name: weighted_previous
+    condition: {is: weighted}
+    rewrite_mode: replace_range
+    range_start_offset: 1
+    range_end_offset: 3
+    rule:
+      match:
+        - opcode: endif
+        - opcode: dp4
+          operands: [{capture: dst0}, {capture: src0}, {type: temp}]
+        - opcode: dp4
+          operands: [{capture: dst1}, {capture: src1}, {type: temp}]
+        - opcode: dp4
+          operands: [{capture: dst2}, {capture: src2}, {type: temp}]
+      emit:
+        - opcode: dp4
+          operands:
+            - {capture: dst0}
+            - {capture: src0}
+            - {type: temp, handle: {name: row0}, components: {selection_mode: swizzle, value: xyzw}}
+        - opcode: dp4
+          operands:
+            - {capture: dst1}
+            - {capture: src1}
+            - {type: temp, handle: {name: row1}, components: {selection_mode: swizzle, value: xyzw}}
+        - opcode: dp4
+          operands:
+            - {capture: dst2}
+            - {capture: src2}
+            - {type: temp, handle: {name: row2}, components: {selection_mode: swizzle, value: xyzw}}
+
+
+
+
+
+
