@@ -8,7 +8,7 @@ namespace CB
 		float dummy; // HLSL does not allow empty structs
 	};
 
-	// The velocity pass's camera of the frame, without our jitter (see "Luma_MGSV_DecodeMotionVectors.cs_5_0.hlsl")
+	// The camera of the frame's velocity pass (see "Luma_MGSV_DecodeMotionVectors.cs_5_0.hlsl")
 	struct LumaGameData
 	{
 		float4 ViewToPrevClip[4];     // View to previous clip rows: the velocity pass's previous view projection ("m_view") times its view to world ("m_shadowProjection2")
