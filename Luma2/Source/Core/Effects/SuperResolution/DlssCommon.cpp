@@ -89,11 +89,11 @@ void ApplyRuntimeParams([[maybe_unused]] NVSDK_NGX_Parameter* runtime_params, [[
 
 int ComputeJitterPhases(const SettingsData& settings)
 {
-   if (settings.render_height == 0)
-      return GetDefaultJitterPhases();
+   const int base = GetDefaultJitterPhases();
+   if (settings.render_height == 0 || settings.output_height == 0)
+      return base;
    const float ratio = std::max(float(settings.output_height) / float(settings.render_height), 1.f);
-   const float raw = std::clamp(float(GetDefaultJitterPhases()) * ratio * ratio, 8.f, 64.f);
-   return 1 << int(std::lround(std::log2(raw)));
+   return int(std::max(float(base), std::ceil(float(base) * ratio * ratio)));
 }
 } // namespace DlssCommon
 } // namespace SR
