@@ -3,6 +3,7 @@
 
 #include "Includes/Color/Color.hlsl"
 
+#ifndef LUMA_CORE_BLOOM
 cbuffer LumaBloom : register(b11)
 {
     float2 src_size;
@@ -14,6 +15,7 @@ cbuffer LumaBloom : register(b11)
 
 SamplerState smp : register(s0);
 Texture2D tex : register(t0);
+#endif
 
 // User configurable
 //
@@ -46,7 +48,12 @@ Texture2D tex : register(t0);
 // Fullscreen triangle VS.
 void bloom_main_vs(uint vid : SV_VertexID, out float4 pos : SV_Position, out float2 texcoord : TEXCOORD)
 {
+#ifdef LUMA_CORE_BLOOM
+    // Core's fullscreen passes draw a four-vertex strip.
+    texcoord = float2(vid & 1, vid >> 1);
+#else
     texcoord = float2((vid << 1) & 2, vid & 2);
+#endif
     pos = float4(texcoord * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
 }
 
@@ -74,8 +81,14 @@ float get_gaussian_weight(float x)
     return exp(-x * x * rcp(2.0 * sigma * sigma));
 }
 
-float4 bloom_prefilter_ps(float4 pos : SV_Position, float2 texcoord : TEXCOORD) : SV_Target
+float3 bloom_filter(float2 texcoord)
 {
+#ifdef LUMA_CORE_BLOOM
+    float2 src_size;
+    tex.GetDimensions(src_size.x, src_size.y);
+    float2 inv_src_size = rcp(src_size);
+    float2 axis = (LumaData.CustomData1 & 1) ? float2(0, 1) : float2(1, 0);
+#endif
     // Calculate fractional part and texel center.
     const float f = dot(frac(texcoord * src_size - 0.5), axis);
     const float2 tc = texcoord - f * inv_src_size * axis;
@@ -92,13 +105,25 @@ float4 bloom_prefilter_ps(float4 pos : SV_Position, float2 texcoord : TEXCOORD) 
         const float w2 = get_gaussian_weight(i + 1.0 - f);
         const float w12 = w1 + w2;
         const float offset = (i * w1 + (i + 1.0) * w2) / w12;
-        csum += tex.SampleLevel(smp, tc + offset * inv_src_size * axis, 0.0).rgb * w12;
-        wsum += w12;
+        float3 sampleColor = tex.SampleLevel(smp, tc + offset * inv_src_size * axis, 0.0).rgb;
+        float weight = w12;
+#ifdef LUMA_CORE_BLOOM
+        if (LumaData.CustomData1 & 2)
+            weight *= rcp(1.0 + max(0.0, GetLuminance(sampleColor)));
+#endif
+        csum += sampleColor * weight;
+        wsum += weight;
     }
 
     // Normalize.
     csum *= rcp(wsum);
 
+    return csum;
+}
+
+float4 bloom_prefilter_ps(float4 pos : SV_Position, float2 texcoord : TEXCOORD) : SV_Target
+{
+    float3 csum = bloom_filter(texcoord);
     // Apply threshold.
     float3 color = LUMA_BLOOM_THRESHOLD_FUNCTION(csum);
 
@@ -112,32 +137,10 @@ float4 bloom_prefilter_ps(float4 pos : SV_Position, float2 texcoord : TEXCOORD) 
 
 float4 bloom_downsample_ps(float4 pos : SV_Position, float2 texcoord : TEXCOORD) : SV_Target
 {
-    // Calculate fractional part and texel center.
-    const float f = dot(frac(texcoord * src_size - 0.5), axis);
-    const float2 tc = texcoord - f * inv_src_size * axis;
-
-    float3 csum = 0.0;
-    float wsum = 0.0;
-
-    // Calculate kernel radius.
-    const float radius = ceil(sigma * 3.0);
-
-    // Optimized, we are processing 2 samples per linear texture fetch.
-    for (float i = 1.0 - radius; i <= radius; i += 2.0) {
-        const float w1 = get_gaussian_weight(i - f);
-        const float w2 = get_gaussian_weight(i + 1.0 - f);
-        const float w12 = w1 + w2;
-        const float offset = (i * w1 + (i + 1.0) * w2) / w12;
-        csum += tex.SampleLevel(smp, tc + offset * inv_src_size * axis, 0.0).rgb * w12;
-        wsum += w12;
-    }
-
-    // Normalize.
-    csum *= rcp(wsum);
-
-    return float4(csum, 1.0);
+    return float4(bloom_filter(texcoord), 1.0);
 }
 
+#ifndef LUMA_CORE_BLOOM
 // Bicubic upsampling in 4 texture fetches.
 //
 // f(x) = (4 + 3 * |x|^3 – 6 * |x|^2) / 6 for 0 <= |x| <= 1
@@ -178,3 +181,4 @@ float4 bloom_upsample_ps(float4 pos : SV_Position, float2 texcoord : TEXCOORD) :
     // weigh along the x-direction
     return float4(lerp(tex10, tex00, g0.x), 1.0);
 }
+#endif

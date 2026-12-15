@@ -9,6 +9,7 @@
 #include <variant>
 #include <vector>
 
+#include "Effects/Bloom/BloomModule.hpp"
 #include "Effects/SMAA/SmaaModule.hpp"
 #include "Effects/XeGTAO/XeGTAOModule.hpp"
 #include "Compatibility/CompatibilityModule.hpp"
@@ -113,10 +114,12 @@ void SetOptions(const Options& options)
    }
    declarations.options_set = true;
    Resources::LumaCBuffers::SetOptions(options.cbuffers);
+   Effects::Bloom::SetEnabled(options.bloom);
    Effects::SMAA::SetEnabled(options.smaa);
    Effects::XeGTAO::SetEnabled(options.xegtao);
    auto bindings = options.bindings;
-   bindings.static_samplers |= options.smaa;
+   bindings.static_samplers |= options.smaa || options.bloom;
+   bindings.track_compute |= options.xegtao;
    Resources::Bindings::SetOptions(bindings);
    Resources::Textures::SetOptions(options.textures);
    Shaders::Patching::SetOptions(options.patching);
@@ -198,7 +201,7 @@ Hooks::D3D12::Functions GetRequestedD3D12Functions()
 {
    using enum Hooks::D3D12::Function;
    Hooks::D3D12::Functions functions;
-   if (Effects::XeGTAO::IsEnabled())
+   if (Resources::Bindings::GetOptions().track_compute)
       functions.set(size_t(SetRootArguments));
    if (HasD3D12DrawCallbacks())
    {
@@ -306,6 +309,7 @@ void Reset()
 {
    declarations = {};
    Resources::LumaCBuffers::SetOptions({});
+   Effects::Bloom::SetEnabled(false);
    Effects::SMAA::SetEnabled(false);
    Effects::XeGTAO::SetEnabled(false);
    Resources::Bindings::SetOptions({});

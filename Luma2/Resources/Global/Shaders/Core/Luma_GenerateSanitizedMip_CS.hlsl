@@ -24,10 +24,14 @@ void main(uint3 vDispatchThreadId : SV_DispatchThreadID)
 
   // 2x2 box downsample
 #if USE_UAV_SOURCE
+  // Rectangular mip chains can reach one texel along one axis before the other.
+  uint2 sourceSize;
+  sourceMip.GetDimensions(sourceSize.x, sourceSize.y);
+  uint2 offset = min(sourceSize - 1, 1u);
   float4 c0 = sourceMip[pixelPos.xy * 2];
-  float4 c1 = sourceMip[pixelPos.xy * 2 + int2(1,0)];
-  float4 c2 = sourceMip[pixelPos.xy * 2 + int2(0,1)];
-  float4 c3 = sourceMip[pixelPos.xy * 2 + int2(1,1)];
+  float4 c1 = sourceMip[pixelPos.xy * 2 + uint2(offset.x,0)];
+  float4 c2 = sourceMip[pixelPos.xy * 2 + uint2(0,offset.y)];
+  float4 c3 = sourceMip[pixelPos.xy * 2 + offset];
 #else
   float4 c0 = sourceMip.Load(int3(pixelPos.xy * 2, 0));
   float4 c1 = sourceMip.Load(int3(pixelPos.xy * 2 + int2(1,0), 0));

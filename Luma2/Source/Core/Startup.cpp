@@ -7,6 +7,7 @@
 #include <optional>
 #include <thread>
 
+#include "Effects/Bloom/BloomModule.hpp"
 #include "Effects/SMAA/SmaaModule.hpp"
 #include "Effects/XeGTAO/XeGTAOModule.hpp"
 #include "Compatibility/CompatibilityModule.hpp"
@@ -246,6 +247,7 @@ void InitializeOnce(bool from_loader)
    }
    Display::Composition::RegisterResources();
    // After Core's cbuffers, whose names a file can't take
+   Effects::Bloom::RegisterResources();
    Effects::SMAA::RegisterResources();
    Effects::XeGTAO::RegisterResources();
    Resources::Textures::Register();

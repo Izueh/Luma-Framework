@@ -19,6 +19,7 @@
 #include "Resources/D3D11/D3D11CBufferReadback.hpp"
 #include "Resources/D3D12/D3D12CBufferReadback.hpp"
 #include "Resources/ResourceTypes.hpp"
+#include "Resources/ResourceUtilities.hpp"
 
 namespace Luma {
 namespace Resources {
@@ -338,6 +339,7 @@ struct Options
    uint32_t d3d12_space = 100; // 0 falls back to space 0 at D3D11's slots
    bool static_samplers = false; // Opt-in: alters every extended root signature
    bool track_cbuffers = false; // D3D12: track upload-heap cbuffers and descriptors for Resources::Database::ReadBoundCBuffer
+   bool track_compute = false; // D3D12: replay root arguments after Resources::Utilities compute passes
 };
 } // namespace Bindings
 } // namespace Resources

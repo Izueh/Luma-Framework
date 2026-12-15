@@ -1244,9 +1244,9 @@ float3 SampleLUTWithExtrapolation(LUT_TEXTURE_TYPE lut, SamplerState samplerStat
 #else //TODOFT4: new rgb method...
 			float3 rgbRatioSpeeds[3];
       [unroll]
-			for (uint i = 0; i < 3; i++)
+			for (uint channel = 0; channel < 3; channel++)
 			{
-		    rgbRatioSpeeds[i] = safeDivision(clampedSample_PQ - centeredSamples_PQ[i], clampedUV_PQ[i] - centeredUV_PQ[i]);
+		    rgbRatioSpeeds[channel] = safeDivision(clampedSample_PQ - centeredSamples_PQ[channel], clampedUV_PQ[channel] - centeredUV_PQ[channel]);
       }
       float3 rgbRatioAccelerations[3] = { float3(0, 0, 0), float3(0, 0, 0), float3(0, 0, 0) };
       if (settings.extrapolationQuality >= 2)

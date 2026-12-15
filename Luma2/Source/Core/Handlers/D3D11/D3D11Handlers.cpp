@@ -5,6 +5,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "Effects/Bloom/D3D11/D3D11Bloom.hpp"
 #include "Effects/XeGTAO/D3D11/D3D11XeGTAO.hpp"
 #include "Effects/SMAA/D3D11/D3D11Smaa.hpp"
 #include "Settings/SettingsRegistry.hpp"
@@ -189,6 +190,7 @@ void OnDeviceDestroyed(ID3D11Device* device)
          Trace::DebugDraw::ReleaseD3D11(device);
 #endif
          Effects::SMAA::D3D11::ReleaseDeviceObjects(device);
+         Effects::Bloom::D3D11::ReleaseDeviceObjects(device);
          Effects::XeGTAO::D3D11::ReleaseDeviceObjects(device);
          Effects::SR::ReleaseDeviceObjects(device);
          Effects::FG::ReleaseDeviceObjects(device);

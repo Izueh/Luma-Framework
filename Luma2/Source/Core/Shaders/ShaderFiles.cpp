@@ -10,6 +10,7 @@
 #include <system_error>
 #include <unordered_set>
 
+#include "Effects/Bloom/BloomModule.hpp"
 #include "Effects/SMAA/SmaaModule.hpp"
 #include "Effects/XeGTAO/XeGTAOModule.hpp"
 #include "Utils/Debug.hpp"
@@ -200,7 +201,9 @@ std::vector<File> Scan(std::span<const std::filesystem::path> roots, std::vector
             continue;
          }
          std::optional<File> file = Parse(Utils::Strings::ToUtf8(std::wstring_view(relative)), redirects);
-         if (!file || (file->path == "Core/Luma_SMAA.hlsl" && !Effects::SMAA::IsEnabled()) || (file->path == "Core/Luma_XeGTAO.hlsl" && !Effects::XeGTAO::IsEnabled()))
+         if (!file || (file->path == "Core/Luma_Bloom.hlsl" && !Effects::Bloom::IsEnabled()) ||
+            (file->path == "Core/Luma_SMAA.hlsl" && !Effects::SMAA::IsEnabled()) ||
+            (file->path == "Core/Luma_XeGTAO.hlsl" && !Effects::XeGTAO::IsEnabled()))
             continue;
          if (file->kind == Kind::Custom)
          {

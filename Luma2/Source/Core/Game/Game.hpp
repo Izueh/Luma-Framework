@@ -409,6 +409,8 @@ struct Options
    bool smaa = false;
    // Register the Core XeGTAO and GTVBAO passes. Scratch textures are created on the first Draw.
    bool xegtao = false;
+   // Register Core bloom shaders. Allocate the pyramid on first use.
+   bool bloom = false;
    // The game's anisotropic samplers get Luma's mirrors (16x, SR's LOD bias)
    Resources::Samplers::Options samplers;
    // Indirect mirror propagation across copies, draws and shader-hash seeds
