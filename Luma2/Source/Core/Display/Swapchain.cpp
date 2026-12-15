@@ -108,7 +108,7 @@ const std::array LUMA_SETTINGS = {
       .label = "Suppress Focus Loss",
       .tooltip = "Keeps the game from pausing when Alt-Tabbed by hiding focus-loss messages from its window.",
       .section = Settings::Section::Swapchain,
-      .default_value = true,
+      .default_value = false,
       .is_visible = &IsSupported,
    },
    Settings::Setting{

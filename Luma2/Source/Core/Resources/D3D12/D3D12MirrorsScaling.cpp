@@ -380,7 +380,7 @@ void TryQueueDirectChain(ID3D12GraphicsCommandList* command_list, ID3D12Resource
    if (FAILED(command_list->GetDevice(IID_PPV_ARGS(&device))))
       return;
    Upgrade::TextureInfo mirror_info = dst_info;
-   mirror_info.format = source_mirror->info.format;
+   mirror_info.format = Chains::GetPropagatedFormat(source_mirror->info.format, dst_info.format);
    const Upgrade::FrameState frame_state = GetFrameState(device.Get());
    const bool source_at_output = source_mirror->is_scaled || (source_mirror->info.width == frame_state.output.x && source_mirror->info.height == frame_state.output.y);
    if (Scaling::IsEnabled() && Scaling::GetOptions().mode == Scaling::Mode::ResourcesAndViewports &&

@@ -328,7 +328,7 @@ void TryPropagateDirectChain(ID3D11DeviceContext* context, ID3D11Resource* desti
    ComPtr<ID3D11Device> device;
    context->GetDevice(&device);
    Upgrade::TextureInfo mirror_info = *dst_info;
-   mirror_info.format = source_mirror->info.format;
+   mirror_info.format = Chains::GetPropagatedFormat(source_mirror->info.format, dst_info->format);
    const Upgrade::FrameState frame_state = GetFrameState(device.Get());
    const bool source_at_output = source_mirror->is_scaled || (source_mirror->info.width == frame_state.output.x && source_mirror->info.height == frame_state.output.y);
    if (Scaling::IsEnabled() && Scaling::GetOptions().mode == Scaling::Mode::ResourcesAndViewports &&
@@ -507,7 +507,7 @@ void PrepareDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch)
                   Scaling::ShouldScaleTexture(*info, frame_state, {.active = true, .from_output_sized_source = true, .aspect_ratio_pixel_threshold = rules.aspect_ratio_pixel_threshold});
                if (!scale_same_format && !Chains::CanPropagate(source_mirror->info, *info, rules.aspect_ratio_pixel_threshold))
                   return false;
-               target.format = source_mirror->info.format;
+               target.format = Chains::GetPropagatedFormat(source_mirror->info.format, info->format);
             }
             if (can_scale_here &&
                Scaling::ShouldScaleTexture(target, frame_state, {.active = true, .from_output_sized_source = true, .aspect_ratio_pixel_threshold = rules.aspect_ratio_pixel_threshold}))

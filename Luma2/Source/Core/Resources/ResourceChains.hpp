@@ -46,6 +46,8 @@ bool IsNeeded();
 const Seed* FindSeed(uint32_t shader_hash);
 bool HasScaleSeeds();
 bool CanPropagate(const Upgrade::TextureInfo& source, const Upgrade::TextureInfo& target, uint32_t aspect_ratio_pixel_threshold = 1);
+// The mirror format of a target chained from a source mirror: the source's, but never narrower than the target (a wide float target is kept, R11G11B10 becomes RGBA16F).
+DXGI_FORMAT GetPropagatedFormat(DXGI_FORMAT source, DXGI_FORMAT target);
 std::string_view GetModeName(Mode mode);
 std::string_view GetOriginName(OriginKind kind);
 Hooks::D3D11::Functions GetD3D11Functions();

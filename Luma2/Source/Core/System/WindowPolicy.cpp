@@ -68,7 +68,7 @@ LRESULT WINAPI CustomWndProc(HWND window, UINT message, WPARAM wparam, LPARAM lp
    }
    if (suppress_focus_loss.load(std::memory_order_relaxed))
    {
-      if (message == WM_KILLFOCUS || (message == WM_ACTIVATE && LOWORD(wparam) == WA_INACTIVE) || (message == WM_ACTIVATEAPP && wparam == FALSE))
+      if (message == WM_KILLFOCUS || (message == WM_ACTIVATE && LOWORD(wparam) == WA_INACTIVE))
          return 0;
    }
    return subclassed.unicode ? CallWindowProcW(subclassed.original_proc, window, message, wparam, lparam)

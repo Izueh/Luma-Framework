@@ -106,6 +106,16 @@ bool CanPropagate(const Upgrade::TextureInfo& source, const Upgrade::TextureInfo
    return source_ratio >= min_ratio - FLT_EPSILON && source_ratio <= max_ratio + FLT_EPSILON;
 }
 
+DXGI_FORMAT GetPropagatedFormat(DXGI_FORMAT source, DXGI_FORMAT target)
+{
+   using namespace Utils::Format::DXGI;
+   const auto is_wide_float = [](DXGI_FORMAT format) { return GetEncoding(format) == Encoding::SFloat && GetBitsPerPixel(format) >= 64; };
+   if (is_wide_float(target) && (!is_wide_float(source) || GetBitsPerPixel(target) >= GetBitsPerPixel(source)))
+      return target;
+   // No alpha and no negative values
+   return source == DXGI_FORMAT_R11G11B10_FLOAT ? DXGI_FORMAT_R16G16B16A16_FLOAT : source;
+}
+
 std::string_view GetModeName(Mode mode)
 {
    switch (mode)
