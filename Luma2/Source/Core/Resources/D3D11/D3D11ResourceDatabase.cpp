@@ -282,7 +282,7 @@ ID3D11Texture2D* CopyResourceIntoSlot(ID3D11DeviceContext* context, ID3D11Resour
       managed = copy ? copy->resource : nullptr;
    }
    else if (const std::optional<D3D11::Texture> texture = GetTexture(device.Get(), name_hash, desc.Width, desc.Height, format, bind_flags))
-      managed = texture->resource;
+      managed = texture->resource.Get();
    if (!managed)
       return nullptr;
    Hooks::Scope::Guard scope;
@@ -418,6 +418,7 @@ ID3D11Texture2D* D3D11::CopyBoundRTV(ID3D11DeviceContext* context, UINT slot, ui
 }
 
 namespace {
+// With the device resources locked: the references are taken before another thread can drop the texture
 D3D11::Texture ToTexture(const Allocator::D3D11::Texture& texture)
 {
    return {.resource = texture.resource, .srv = texture.srv, .rtv = texture.rtv, .uav = texture.uav, .dsv = texture.dsv, .created = texture.created};

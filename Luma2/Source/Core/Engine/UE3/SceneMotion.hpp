@@ -79,15 +79,15 @@ struct SceneMotion
       context->CSSetConstantBuffers(0, 1, constants.GetAddressOf());
       ID3D11ShaderResourceView* sources[] = {depth, objects, screen_mask};
       context->CSSetShaderResources(0, 3, sources);
-      context->CSSetUnorderedAccessViews(0, 1, &uv->uav, nullptr);
+      context->CSSetUnorderedAccessViews(0, 1, uv->uav.GetAddressOf(), nullptr);
       context->Dispatch((size.x + 15) / 16, (size.y + 15) / 16, 1);
-      context->CSSetUnorderedAccessViews(0, 1, &pixels->uav, nullptr);
+      context->CSSetUnorderedAccessViews(0, 1, pixels->uav.GetAddressOf(), nullptr);
       Db::BindShader(context, convert, {.custom_data_1 = size.x, .custom_data_2 = size.y, .custom_data_3 = delta.x, .custom_data_4 = delta.y});
-      context->CSSetShaderResources(0, 1, &uv->srv);
+      context->CSSetShaderResources(0, 1, uv->srv.GetAddressOf());
       context->Dispatch((size.x + 7) / 8, (size.y + 7) / 8, 1);
       ID3D11UnorderedAccessView* empty = nullptr;
       context->CSSetUnorderedAccessViews(0, 1, &empty, nullptr);
-      Db::TagResource(context, Db::Scene::MOTION_VECTORS, pixels->resource);
+      Db::TagResource(context, Db::Scene::MOTION_VECTORS, pixels->resource.Get());
       return true;
    }
 };

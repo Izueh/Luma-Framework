@@ -11,6 +11,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
+#include <wrl/client.h>
 
 #include "Utils/Hash.hpp"
 #include "Common/Math.hpp"
@@ -66,15 +67,16 @@ struct EntryResource
    bool reference = false;
 };
 
-// Luma's own texture for an entry (GetTexture, FindTexture) and its views. Held by Luma: valid until the entry's texture is made again
-// (another size or format), invalidated, or the device is released. A Textures-folder file that isn't 2D has no `resource`, only `srv`.
+// Luma's own texture for an entry (GetTexture, FindTexture) and its views. Its holder keeps it alive, on any thread: Luma may make the
+// entry's texture again (another size or format) or invalidate it meanwhile. A Textures-folder file that isn't 2D has no `resource`,
+// only `srv`.
 struct Texture
 {
-   ID3D11Texture2D* resource = nullptr;
-   ID3D11ShaderResourceView* srv = nullptr;
-   ID3D11RenderTargetView* rtv = nullptr;
-   ID3D11UnorderedAccessView* uav = nullptr;
-   ID3D11DepthStencilView* dsv = nullptr;
+   Microsoft::WRL::ComPtr<ID3D11Texture2D> resource;
+   Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
+   Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+   Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> uav;
+   Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
    // Made by this call: its contents are undefined
    bool created = false;
 };

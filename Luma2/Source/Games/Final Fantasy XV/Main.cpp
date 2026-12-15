@@ -131,7 +131,7 @@ bool Dispatch(const Call& call, uint64_t shader, const DB::D3D11::Texture& outpu
    call.context->OMSetRenderTargets(0, nullptr, nullptr);
    DB::BindShader(call.context, shader);
    if (cb) call.context->CSSetConstantBuffers(0, 1, &cb);
-   call.context->CSSetUnorderedAccessViews(0, 1, &output.uav, nullptr);
+   call.context->CSSetUnorderedAccessViews(0, 1, output.uav.GetAddressOf(), nullptr);
    call.context->CSSetShaderResources(0, UINT(inputs.size()), inputs.begin());
    call.context->Dispatch((size.x + 7) / 8, (size.y + 7) / 8, 1);
    Draw::D3D11::Restore(call.context, stack);
@@ -160,7 +160,7 @@ ID3D11ShaderResourceView* Foliage(const Call& call)
    if (FAILED(call.device->CreateShaderResourceView(depth.resource, &view, &stencil))) return nullptr;
    const auto size = Size(Target(call).Get());
    const auto mask = Texture(call, "ffxv_foliage"_h, size, DXGI_FORMAT_R8_UINT, D3D11_BIND_UNORDERED_ACCESS);
-   return mask && Dispatch(call, "FFXV_FoliageMask"_h, *mask, size, {stencil.Get()}) ? mask->srv : nullptr;
+   return mask && Dispatch(call, "FFXV_FoliageMask"_h, *mask, size, {stencil.Get()}) ? mask->srv.Get() : nullptr;
 }
 
 DrawResult Lighting(const Call& call)
@@ -183,7 +183,7 @@ DrawResult Lighting(const Call& call)
    }
    else
       DB::BindShader(call.context, shader);
-   call.context->PSSetShaderResources(ao ? 6 : 42, 1, &noise->srv);
+   call.context->PSSetShaderResources(ao ? 6 : 42, 1, noise->srv.GetAddressOf());
    Draw::RunOriginal(call);
    Draw::D3D11::Restore(call.context, stack);
    return DrawResult::Replaced;
@@ -225,7 +225,7 @@ bool Resolve(const Call& call, ID3D11RenderTargetView* target, bool sr)
    const auto mv = Texture(call, "ffxv_velocity"_h, size, DXGI_FORMAT_R32G32_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
    if (!mv || !Dispatch(call, "FFXV_MotionVec_Decode"_h, *mv, size, {velocity.Get(), depth.Get()}, cb.Get())) return false;
    DB::TagBoundSRV(call.context, ShaderStage::Pixel, 3, DB::Scene::DEPTH);
-   DB::TagResource(call.context, DB::Scene::MOTION_VECTORS, mv->resource);
+   DB::TagResource(call.context, DB::Scene::MOTION_VECTORS, mv->resource.Get());
    // Frame generation alone keeps the game's TAA.
    if (!sr) return false;
    const auto output = data.GetResolutions().output;
@@ -235,11 +235,11 @@ bool Resolve(const Call& call, ID3D11RenderTargetView* target, bool sr)
    const auto color = Texture(call, "ffxv_resolved"_h, dest, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
    if (!color) return false;
    DB::TagBoundSRV(call.context, ShaderStage::Pixel, 0, DB::Sr::COLOR);
-   DB::TagResource(call.context, DB::Sr::OUTPUT, color->resource);
+   DB::TagResource(call.context, DB::Sr::OUTPUT, color->resource.Get());
    if (!Effects::SR::Draw(call.context, {.output_size = dest, .render_size = size, .reset = t.reset || color->created})) return false;
    // SSR reads the original TAA result next frame, even when post passes
    // consume a larger mirror. Never resize the integer history MRT.
-   if (!(upscale ? Draw::D3D11::Scale(call.context, color->srv, target) : Draw::D3D11::Copy(call.context, color->srv, target)))
+   if (!(upscale ? Draw::D3D11::Scale(call.context, color->srv.Get(), target) : Draw::D3D11::Copy(call.context, color->srv.Get(), target)))
       return false;
    t.jitter_uv = {rain.jitter_x, rain.jitter_y};
    if (upscale)
@@ -247,7 +247,7 @@ bool Resolve(const Call& call, ID3D11RenderTargetView* target, bool sr)
       Scaling::SetTargetResolution(call.device, output);
       Scaling::Begin(call.device);
       auto* scaled = Mirrors::SeedScaledTarget(call.device, target, TAA[0]);
-      if (scaled && Draw::D3D11::Copy(call.context, color->srv, scaled))
+      if (scaled && Draw::D3D11::Copy(call.context, color->srv.Get(), scaled))
       {
          t.scaling = true;
          data.MarkPass(PassMarker::Upscaling);

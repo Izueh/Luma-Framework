@@ -110,13 +110,13 @@ struct ObjectVelocity
          D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
       if (!target || !target->rtv || !target->srv)
          return nullptr;
-      if (objects.Get() != target->srv)
+      if (objects != target->srv)
       {
          constexpr float clear[4] = {8.f, 8.f, 0.f, 0.f};
-         context->ClearRenderTargetView(target->rtv, clear);
+         context->ClearRenderTargetView(target->rtv.Get(), clear);
          objects = target->srv;
       }
-      return target->rtv;
+      return target->rtv.Get();
    }
 
    void Replay(const Game::D3D11::Call& call, Math::uint2 output, Math::float4 rect, bool screen,

@@ -216,10 +216,10 @@ bool ConvertMotionVectors(const D3D11::Call& call, GameDeviceData& state, uint2 
    const auto converted = Db::GetTexture(call.device, MOTION_TEXTURE, size.x, size.y, DXGI_FORMAT_R16G16_FLOAT, COMPUTE_TEXTURE);
    if (!converted || !converted->uav || !state.motion_srv || !Db::HasShader(call.device, MOTION_SHADER))
       return false;
-   DispatchTexture(call, MOTION_SHADER, state.motion_srv.Get(), converted->uav,
+   DispatchTexture(call, MOTION_SHADER, state.motion_srv.Get(), converted->uav.Get(),
       {(size.x + 7) / 8, (size.y + 7) / 8},
       {.custom_data_1 = size.x, .custom_data_2 = size.y, .custom_data_3 = jitter_delta.x, .custom_data_4 = jitter_delta.y});
-   Db::TagResource(call.context, Db::Scene::MOTION_VECTORS, converted->resource);
+   Db::TagResource(call.context, Db::Scene::MOTION_VECTORS, converted->resource.Get());
    return true;
 }
 
@@ -247,8 +247,8 @@ bool Evaluate(const D3D11::Call& call, GameDeviceData& state)
       const auto converted_exposure = Db::GetTexture(call.device, EXPOSURE_TEXTURE, 1, 1, DXGI_FORMAT_R32_FLOAT, COMPUTE_TEXTURE);
       if (converted_exposure && converted_exposure->uav)
       {
-         DispatchTexture(call, EXPOSURE_SHADER, state.eye_adaptation_srv.Get(), converted_exposure->uav, {1, 1});
-         exposure = converted_exposure->resource;
+         DispatchTexture(call, EXPOSURE_SHADER, state.eye_adaptation_srv.Get(), converted_exposure->uav.Get(), {1, 1});
+         exposure = converted_exposure->resource.Get();
       }
    }
    if (exposure)

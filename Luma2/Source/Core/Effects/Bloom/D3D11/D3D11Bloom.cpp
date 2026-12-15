@@ -121,13 +121,13 @@ bool Run(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11R
       if (pass.output != TARGET)
       {
          const auto texture = DB::GetTexture(device.Get(), Entry(pass.output), pass.size.x, pass.size.y, FORMAT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
-         if (!texture || texture->resource == input.Get() || texture->resource == output.Get()) return false;
+         if (!texture || texture->resource.Get() == input.Get() || texture->resource.Get() == output.Get()) return false;
          textures[pass.output] = *texture;
       }
       const D3D11_VIEWPORT viewport = {0, 0, float(pass.size.x), float(pass.size.y), 0, 1};
       context->RSSetViewports(1, &viewport);
-      context->OMSetRenderTargets(1, &textures[pass.output].rtv, nullptr);
-      ID3D11ShaderResourceView* inputs[] = {textures[pass.first].srv, pass.second == SOURCE ? nullptr : textures[pass.second].srv};
+      context->OMSetRenderTargets(1, textures[pass.output].rtv.GetAddressOf(), nullptr);
+      ID3D11ShaderResourceView* inputs[] = {textures[pass.first].srv.Get(), pass.second == SOURCE ? nullptr : textures[pass.second].srv.Get()};
       context->PSSetShaderResources(0, 2, inputs);
       context->PSSetShader(static_cast<ID3D11PixelShader*>(ps->object.Get()), nullptr, 0);
       context->Draw(4, 0);
@@ -139,7 +139,7 @@ bool Run(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11R
    Luma::Draw::D3D11::Restore(context, stack);
    if (ok && result)
    {
-      *result = textures[plan.result].srv;
+      *result = textures[plan.result].srv.Get();
       (*result)->AddRef();
    }
    return ok;

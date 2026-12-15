@@ -220,7 +220,7 @@ bool Reconstruct(ID3D11Device* device, ID3D11DeviceContext* context, DeviceData&
       if (state.motion.Generate(device, context, size, inputs, depth_srv.Get(), objects, delta, screen_mask))
       {
          Db::TagResource(context, Db::Sr::COLOR, color);
-         Db::TagResource(context, Db::Sr::OUTPUT, result->resource);
+         Db::TagResource(context, Db::Sr::OUTPUT, result->resource.Get());
          state.evaluated = SR::Draw(context, {.auto_exposure = true});
       }
    }
@@ -232,19 +232,19 @@ bool Reconstruct(ID3D11Device* device, ID3D11DeviceContext* context, DeviceData&
       auto input = Db::GetTexture(device, "arkham_spatial_input"_h, output.x, output.y, state.scene_format, D3D11_BIND_SHADER_RESOURCE);
       if (!input || !input->srv)
          return false;
-      context->CopySubresourceRegion(input->resource, 0, 0, 0, 0, color, 0, nullptr);
+      context->CopySubresourceRegion(input->resource.Get(), 0, 0, 0, 0, color, 0, nullptr);
       Db::BindShader(context, fallback, {.custom_data_1 = size.x, .custom_data_2 = size.y});
-      context->CSSetShaderResources(0, 1, &input->srv);
-      context->CSSetUnorderedAccessViews(0, 1, &result->uav, nullptr);
+      context->CSSetShaderResources(0, 1, input->srv.GetAddressOf());
+      context->CSSetUnorderedAccessViews(0, 1, result->uav.GetAddressOf(), nullptr);
       context->Dispatch((output.x + 7) / 8, (output.y + 7) / 8, 1);
       ID3D11UnorderedAccessView* empty = nullptr;
       context->CSSetUnorderedAccessViews(0, 1, &empty, nullptr);
    }
    else
       data.MarkPass(PassMarker::Taa);
-   context->CopySubresourceRegion(color, 0, 0, 0, 0, result->resource, 0, nullptr);
+   context->CopySubresourceRegion(color, 0, 0, 0, 0, result->resource.Get(), 0, nullptr);
    if (state.scene.Get() != color)
-      context->CopySubresourceRegion(state.scene.Get(), 0, 0, 0, 0, result->resource, 0, nullptr);
+      context->CopySubresourceRegion(state.scene.Get(), 0, 0, 0, 0, result->resource.Get(), 0, nullptr);
    return true;
 }
 

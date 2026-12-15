@@ -638,7 +638,7 @@ Game::DrawResult OnDrawReflectionEnv(const Game::D3D11::Call& call)
                fits ? Resources::Database::GetTexture(call.device, SSR_HISTORY_SURFACE[index], render_size.x, render_size.y, ssr_desc.Format, BIND) : std::nullopt;
             if (surface && Resources::Database::GetTexture(call.device, SSR_HISTORY_COLOR[index], render_size.x, render_size.y, ssr_desc.Format, BIND))
             {
-               guide = surface->rtv;
+               guide = surface->rtv.Get();
                if (guide)
                {
                   generation = *revision;
@@ -656,8 +656,8 @@ Game::DrawResult OnDrawReflectionEnv(const Game::D3D11::Call& call)
    if (!Resources::Database::HasShader(call.device, shader))
       return Game::DrawResult::None;
    const std::optional<Resources::Database::D3D11::Texture> filtered = Resources::Database::GetTexture(call.device, color, output_size.x, output_size.y, ssr_desc.Format, BIND);
-   ID3D11Texture2D* const filtered_tex = filtered ? filtered->resource : nullptr;
-   ID3D11RenderTargetView* const filtered_rtv = filtered ? filtered->rtv : nullptr;
+   ID3D11Texture2D* const filtered_tex = filtered ? filtered->resource.Get() : nullptr;
+   ID3D11RenderTargetView* const filtered_rtv = filtered ? filtered->rtv.Get() : nullptr;
    if (!filtered_rtv)
       return Game::DrawResult::None;
 
@@ -718,7 +718,7 @@ Game::DrawResult OnDrawTaa(const Game::D3D11::Call& call)
    // Decode UE4 motion vectors into the managed Scene::MOTION_VECTORS texture (SR and FG read it)
    const std::optional<Resources::Database::D3D11::Texture> motion_vectors = Resources::Database::GetTexture(call.device, Resources::Database::Scene::MOTION_VECTORS,
       upscaled_size.x, upscaled_size.y, DXGI_FORMAT_R16G16_FLOAT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
-   ID3D11RenderTargetView* const mv_rtv = motion_vectors ? motion_vectors->rtv : nullptr;
+   ID3D11RenderTargetView* const mv_rtv = motion_vectors ? motion_vectors->rtv.Get() : nullptr;
    if (!mv_rtv)
       return Game::DrawResult::None;
 
@@ -732,8 +732,8 @@ Game::DrawResult OnDrawTaa(const Game::D3D11::Call& call)
       ? Resources::Database::GetTexture(call.device, Resources::Database::Sr::OUTPUT, upscaled_size.x, upscaled_size.y, out_desc.Format,
            D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS)
       : std::nullopt;
-   ID3D11RenderTargetView* const compressed_rtv = compressed_color ? compressed_color->rtv : nullptr;
-   ID3D11ShaderResourceView* const sr_out_srv = sr_output ? sr_output->srv : nullptr;
+   ID3D11RenderTargetView* const compressed_rtv = compressed_color ? compressed_color->rtv.Get() : nullptr;
+   ID3D11ShaderResourceView* const sr_out_srv = sr_output ? sr_output->srv.Get() : nullptr;
    if (!compressed_rtv || !sr_out_srv)
       compressed = false;
    if (!compressed)
@@ -873,8 +873,8 @@ Game::DrawResult OnDrawOutputPass(const Game::D3D11::Call& call, bool is_hdr)
    output_tex->GetDesc(&output_desc);
    const std::optional<Resources::Database::D3D11::Texture> hudless = Resources::Database::GetTexture(call.device, Resources::Database::Fg::HUDLESS,
       output_desc.Width, output_desc.Height, rtv_desc.Format, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
-   ID3D11RenderTargetView* const hudless_rtv = hudless ? hudless->rtv : nullptr;
-   ID3D11ShaderResourceView* const hudless_srv = hudless ? hudless->srv : nullptr;
+   ID3D11RenderTargetView* const hudless_rtv = hudless ? hudless->rtv.Get() : nullptr;
+   ID3D11ShaderResourceView* const hudless_srv = hudless ? hudless->srv.Get() : nullptr;
    if (!hudless_rtv || !hudless_srv)
       return Game::DrawResult::None;
 

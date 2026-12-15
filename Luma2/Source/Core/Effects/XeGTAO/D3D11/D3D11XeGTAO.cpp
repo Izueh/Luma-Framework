@@ -152,14 +152,14 @@ bool Draw(ID3D11DeviceContext* context, ID3D11ShaderResourceView* depth, ID3D11U
       context->CSSetUnorderedAccessViews(0, 5, empty, nullptr);
    };
    dispatch(Prefilter, depth, nullptr, 16, 16);
-   dispatch(Main, scratch.depth.Get(), ao[0].uav, 8, 8);
+   dispatch(Main, scratch.depth.Get(), ao[0].uav.Get(), 8, 8);
    unsigned current = 0;
    for (unsigned i = 1; i < p.denoise_passes; ++i)
    {
-      dispatch(Denoise, ao[current].srv, ao[current ^ 1].uav, 16, 8);
+      dispatch(Denoise, ao[current].srv.Get(), ao[current ^ 1].uav.Get(), 16, 8);
       current ^= 1;
    }
-   dispatch(Final, ao[current].srv, output, p.denoise_passes ? 16 : 8, 8);
+   dispatch(Final, ao[current].srv.Get(), output, p.denoise_passes ? 16 : 8, 8);
    Luma::Draw::D3D11::Restore(context, stack);
    context->CSSetShader(previous.Get(), instances, count);
    for (UINT i = 0; i < count; ++i)

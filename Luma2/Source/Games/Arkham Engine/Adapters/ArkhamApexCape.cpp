@@ -194,8 +194,8 @@ ID3D11ShaderResourceView* History::Replay(ID3D11Device* device, ID3D11DeviceCont
                                     .input_assembler = true}};
    Draw::D3D11::Save(ctx, saved);
    constexpr float clear[4]{};
-   ctx->ClearRenderTargetView(mask->rtv, clear);
-   ID3D11RenderTargetView* targets[] = {rtv, mask->rtv};
+   ctx->ClearRenderTargetView(mask->rtv.Get(), clear);
+   ID3D11RenderTargetView* targets[] = {rtv, mask->rtv.Get()};
    ctx->OMSetRenderTargets(2, targets, velocity.scene_depth.Get());
    ctx->OMSetDepthStencilState(velocity.test.Get(), 0);
    ctx->OMSetBlendState(nullptr, nullptr, ~0u);
@@ -220,7 +220,7 @@ ID3D11ShaderResourceView* History::Replay(ID3D11Device* device, ID3D11DeviceCont
       ctx->Draw(std::get<5>(key), 0);
    }
    Draw::D3D11::Restore(ctx, saved);
-   return mask->srv;
+   return mask->srv.Get();
 }
 } // namespace Luma::Game::Arkham::ApexCape
 #endif
