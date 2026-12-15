@@ -19,7 +19,8 @@ void ForgetList(ID3D12GraphicsCommandList* command_list);
 
 // Inside a Luma scope: restores recorded render targets, viewports, scissors, topology and pipeline only.
 void Restore(ID3D12GraphicsCommandList* command_list);
-// The game released the device: Luma's cached copy/scale pipelines and RTV heap on it go.
+// The game released the device: drop cached graphics and compute objects.
+void ReleaseComputeDeviceObjects(ID3D12Device* device);
 void ReleaseDeviceObjects(ID3D12Device* device);
 } // namespace D3D12
 } // namespace Draw

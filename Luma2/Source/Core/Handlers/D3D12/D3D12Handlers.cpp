@@ -174,8 +174,6 @@ void OnDeviceDestroyed(ID3D12Device* device)
          Trace::DebugDraw::ReleaseD3D12(device);
 #endif
          Draw::D3D12::ReleaseDeviceObjects(device);
-         if (Resources::Bindings::GetOptions().track_compute)
-            Resources::Utilities::D3D12::ReleaseDeviceObjects(device);
          Effects::Bloom::D3D12::ReleaseDeviceObjects(device);
          Effects::XeGTAO::D3D12::ReleaseDeviceObjects(device);
          Effects::SR::ReleaseDeviceObjects(device);

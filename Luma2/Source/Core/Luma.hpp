@@ -19,7 +19,6 @@
 #include "Effects/SuperResolution/SuperResolutionKeys.hpp"
 #include "Engine/UE/ResolutionKeys.hpp"
 #include "Resources/ResourceKeys.hpp"
-#include "Resources/ResourceUtilities.hpp"
 #include "Shaders/ShaderKeys.hpp"
 #include "UI/UIKeys.hpp"
 #include "Validation/ValidationKeys.hpp"

@@ -1,11 +1,9 @@
-#include "Resources/D3D11/D3D11Utilities.hpp"
-
 #include "Draw/D3D11/D3D11Draw.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
 #include "Settings/SettingsRegistry.hpp"
 
-namespace Luma::Resources::Utilities::D3D11 {
+namespace Luma::Draw {
 namespace {
 using Microsoft::WRL::ComPtr;
 
@@ -36,7 +34,7 @@ bool Dispatch(ID3D11DeviceContext* context, uint64_t hash, Texture* target, std:
       if (FAILED(device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &support, sizeof(support))) ||
          !(support.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD)) return false;
    }
-   auto* shader = Database::D3D11::GetShader(device.Get(), hash);
+   auto* shader = Resources::Database::D3D11::GetShader(device.Get(), hash);
    if (!shader || !shader->object) return false;
    ComPtr<ID3D11ShaderResourceView> srv;
    if (source)
@@ -78,7 +76,7 @@ bool Dispatch(ID3D11DeviceContext* context, uint64_t hash, Texture* target, std:
       }
       if (FAILED(device->CreateUnorderedAccessView(target, &view, &views[i]))) return false;
    }
-   Draw::D3D11::StateStack stack{.mask = Draw::COMPUTE};
+   D3D11::StateStack stack{.mask = COMPUTE};
    stack.mask.shader_resources |= Shaders::GRAPHICS_STAGES;
    stack.mask.targets = true;
    stack.mask.unordered_access.Set(ShaderStage::Pixel);
@@ -89,7 +87,7 @@ bool Dispatch(ID3D11DeviceContext* context, uint64_t hash, Texture* target, std:
    ID3D11ClassInstance* instances[D3D11_SHADER_MAX_INTERFACES] = {};
    UINT count = D3D11_SHADER_MAX_INTERFACES;
    context->CSGetShader(&previous, instances, &count);
-   Draw::D3D11::Save(context, stack);
+   D3D11::Save(context, stack);
    // A scene input may still be bound for writing by the game's last dispatch.
    ID3D11UnorderedAccessView* unbound[D3D11_1_UAV_SLOT_COUNT] = {};
    const UINT slots = UINT(stack.stages[size_t(ShaderStage::Compute)].unordered_access.size());
@@ -106,22 +104,13 @@ bool Dispatch(ID3D11DeviceContext* context, uint64_t hash, Texture* target, std:
       ID3D11UnorderedAccessView* empty[2] = {};
       context->CSSetUnorderedAccessViews(0, 2, empty, nullptr);
    }
-   Draw::D3D11::Restore(context, stack);
+   D3D11::Restore(context, stack);
    context->CSSetShader(previous.Get(), instances, count);
    for (UINT i = 0; i < count; ++i)
       if (instances[i]) instances[i]->Release();
    return true;
 }
 } // namespace
-
-bool Copy(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11RenderTargetView* target)
-{
-   Hooks::Scope::Guard scope;
-   auto mask = Draw::FULL_GRAPHICS;
-   mask.shaders = Shaders::GRAPHICS_STAGES;
-   mask.shader_resources = Shaders::GRAPHICS_STAGES | Shaders::COMPUTE_STAGES;
-   return context && source && target && Draw::D3D11::Copy(context, source, target, {.state_mask = mask});
-}
 
 bool SanitizeRGBA(ID3D11DeviceContext* context, ID3D11Texture2D* texture) { return Dispatch(context, "Luma_SanitizeRGBA_CS"_h, texture); }
 
@@ -132,4 +121,4 @@ bool GenerateSanitizedMips(ID3D11DeviceContext* context, ID3D11Texture2D* textur
 bool KarisAverage(ID3D11DeviceContext* context, ID3D11Texture2D* source, ID3D11Texture2D* target) { return source && Dispatch(context, "Luma_KarisAverage"_h, target, source); }
 
 bool NormalizeLUT3D(ID3D11DeviceContext* context, ID3D11Texture3D* source, ID3D11Texture3D* target) { return source && Dispatch(context, "Luma_NormalizeLUT3D"_h, target, source); }
-} // namespace Luma::Resources::Utilities::D3D11
+} // namespace Luma::Draw

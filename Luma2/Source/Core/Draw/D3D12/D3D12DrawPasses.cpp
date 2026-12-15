@@ -1,5 +1,3 @@
-#include "Resources/D3D12/D3D12Utilities.hpp"
-
 #include "Draw/D3D12/D3D12Draw.hpp"
 #include "Hooks/D3D12/D3D12Lifetime.hpp"
 #include "Hooks/HookScope.hpp"
@@ -14,7 +12,7 @@
 #include <mutex>
 #include <unordered_map>
 
-namespace Luma::Resources::Utilities::D3D12 {
+namespace Luma::Draw {
 namespace {
 using Microsoft::WRL::ComPtr;
 namespace Lifetime = Hooks::Lifetime::D3D12;
@@ -60,7 +58,7 @@ bool CreateRoot(ID3D12Device* device, DeviceState& state)
 
 bool Dispatch(ID3D12GraphicsCommandList* list, uint64_t hash, ID3D12Resource* source, ID3D12Resource* target)
 {
-   if (!Bindings::GetOptions().track_compute || !Settings::IsEnabled() || !list || !target || source == target) return false;
+   if (!Resources::Bindings::GetOptions().track_compute || !Settings::IsEnabled() || !list || !target || source == target) return false;
    if (list->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT && list->GetType() != D3D12_COMMAND_LIST_TYPE_COMPUTE) return false;
    const bool lut = hash == "Luma_NormalizeLUT3D"_h;
    const bool mips = hash == "Luma_GenerateSanitizedMip_CS"_h;
@@ -88,9 +86,9 @@ bool Dispatch(ID3D12GraphicsCommandList* list, uint64_t hash, ID3D12Resource* so
          !(support.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_LOAD) || (lut && !(support.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE))) return false;
    }
    const auto store = Shaders::GetStore(device.Get());
-   const auto index = Database::Find(hash);
+   const auto index = Resources::Database::Find(hash);
    if (!store || !index) return false;
-   const auto shader = Database::GetShader(*store, *index).compiled;
+   const auto shader = Resources::Database::GetShader(*store, *index).compiled;
    if (!shader || shader->bytecode.empty()) return false;
    auto* state = Hooks::Lifetime::GetOrCreateStateCached<DeviceState>(device.Get());
    if (!state) return false;
@@ -154,18 +152,13 @@ bool Dispatch(ID3D12GraphicsCommandList* list, uint64_t hash, ID3D12Resource* so
       gpu.ptr += UINT64(STRIDE) * step;
    }
    list->SetComputeRootSignature(nullptr);
-   Database::D3D12::RestoreListState(list);
+   Resources::Database::D3D12::RestoreListState(list);
    Shaders::Variants::D3D12::RestorePipeline(list);
    return true;
 }
 } // namespace
 
-void ReleaseDeviceObjects(ID3D12Device* device) { Hooks::Lifetime::RemoveState<DeviceState>(device); }
-
-bool Copy(ID3D12GraphicsCommandList* list, ID3D12Resource* source, ID3D12Resource* target, D3D12_RESOURCE_STATES source_state, D3D12_RESOURCE_STATES target_state)
-{
-   return Draw::D3D12::Copy(list, target, source, {.destination_state = target_state, .source_state = source_state});
-}
+void D3D12::ReleaseComputeDeviceObjects(ID3D12Device* device) { Hooks::Lifetime::RemoveState<DeviceState>(device); }
 
 bool SanitizeRGBA(ID3D12GraphicsCommandList* list, ID3D12Resource* texture) { return Dispatch(list, "Luma_SanitizeRGBA_CS"_h, nullptr, texture); }
 
@@ -176,4 +169,4 @@ bool GenerateSanitizedMips(ID3D12GraphicsCommandList* list, ID3D12Resource* text
 bool KarisAverage(ID3D12GraphicsCommandList* list, ID3D12Resource* source, ID3D12Resource* target) { return source && Dispatch(list, "Luma_KarisAverage"_h, source, target); }
 
 bool NormalizeLUT3D(ID3D12GraphicsCommandList* list, ID3D12Resource* source, ID3D12Resource* target) { return source && Dispatch(list, "Luma_NormalizeLUT3D"_h, source, target); }
-} // namespace Luma::Resources::Utilities::D3D12
+} // namespace Luma::Draw

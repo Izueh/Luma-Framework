@@ -263,5 +263,26 @@ bool DrawFullscreen(ID3D12GraphicsCommandList* command_list, const FullscreenPas
 bool Copy(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source, const CopyOptions& options = {});
 bool Scale(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source, const CopyOptions& options = {});
 } // namespace D3D12
+
+using D3D11::Copy;
+using D3D12::Copy;
+
+// Compute inputs need SRV binding and outputs UAV binding. In-place operations need typed UAV loads.
+// Single-sample, non-array textures. Mips reads and writes UAVs, starting from level zero.
+bool SanitizeRGBA(ID3D11DeviceContext* context, ID3D11Texture2D* texture);
+bool SanitizeAlpha(ID3D11DeviceContext* context, ID3D11Texture2D* texture);
+bool GenerateSanitizedMips(ID3D11DeviceContext* context, ID3D11Texture2D* texture);
+bool KarisAverage(ID3D11DeviceContext* context, ID3D11Texture2D* source, ID3D11Texture2D* target);
+bool NormalizeLUT3D(ID3D11DeviceContext* context, ID3D11Texture3D* source, ID3D11Texture3D* target);
+
+// Compute helpers require Game::Options::bindings.track_compute, a tracked list and typed resources.
+// Keep inputs in NON_PIXEL_SHADER_RESOURCE and outputs in UNORDERED_ACCESS through the call.
+// In-place operations need typed UAV loads.
+// Single-sample, non-array textures. Mips reads and writes UAVs, starting from level zero.
+bool SanitizeRGBA(ID3D12GraphicsCommandList* list, ID3D12Resource* texture);
+bool SanitizeAlpha(ID3D12GraphicsCommandList* list, ID3D12Resource* texture);
+bool GenerateSanitizedMips(ID3D12GraphicsCommandList* list, ID3D12Resource* texture);
+bool KarisAverage(ID3D12GraphicsCommandList* list, ID3D12Resource* source, ID3D12Resource* target);
+bool NormalizeLUT3D(ID3D12GraphicsCommandList* list, ID3D12Resource* source, ID3D12Resource* target);
 } // namespace Draw
 } // namespace Luma

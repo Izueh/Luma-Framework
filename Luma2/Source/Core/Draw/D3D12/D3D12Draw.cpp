@@ -369,6 +369,8 @@ struct FullscreenPsoCache
 
 void ReleaseDeviceObjects(ID3D12Device* device)
 {
+   if (Resources::Bindings::GetOptions().track_compute)
+      ReleaseComputeDeviceObjects(device);
    if (CopyState* copy = Hooks::Lifetime::GetState<CopyState>(device))
    {
       std::scoped_lock lock(copy->mutex);
