@@ -60,7 +60,12 @@
 namespace Luma {
 namespace Startup {
 namespace {
-enum class Phase { Idle, InstallingHooks, Ready };
+enum class Phase
+{
+   Idle,
+   InstallingHooks,
+   Ready
+};
 std::atomic<Phase> phase = Phase::Idle;
 std::mutex startup_mutex;
 thread_local uint32_t startup_depth = 0;
@@ -160,6 +165,7 @@ void InstallHooks()
       Hooks::InstallVulkan(GetCoreVulkanFunctions());
    Hooks::Input::Install();
 }
+
 void InitializeOnce(bool from_loader)
 {
    if (IsInitialized())

@@ -12,12 +12,14 @@ struct SceneMotion
    using Resource = Microsoft::WRL::ComPtr<ID3D11Resource>;
    using ShaderView = Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>;
    Microsoft::WRL::ComPtr<ID3D11Buffer> constants;
+
    struct Inputs
    {
       ShaderMatrix reprojection;
       Math::float4 rect;
       Math::float4 objects;
    };
+
    static_assert(sizeof(Inputs) == 96);
 
    static void Register()
@@ -66,8 +68,7 @@ struct SceneMotion
       context->CSSetUnorderedAccessViews(0, 1, &uv->uav, nullptr);
       context->Dispatch((size.x + 15) / 16, (size.y + 15) / 16, 1);
       context->CSSetUnorderedAccessViews(0, 1, &pixels->uav, nullptr);
-      Db::BindShader(context, convert, {.custom_data_1 = size.x, .custom_data_2 = size.y,
-         .custom_data_3 = delta.x, .custom_data_4 = delta.y});
+      Db::BindShader(context, convert, {.custom_data_1 = size.x, .custom_data_2 = size.y, .custom_data_3 = delta.x, .custom_data_4 = delta.y});
       context->CSSetShaderResources(0, 1, &uv->srv);
       context->Dispatch((size.x + 7) / 8, (size.y + 7) / 8, 1);
       ID3D11UnorderedAccessView* empty = nullptr;

@@ -9,6 +9,7 @@ inline uint32_t ScaleSize(uint32_t size, float screen_percentage)
    const float scale = std::clamp(screen_percentage * 0.01f, 0.f, 1.f);
    return uint32_t(std::max(1, int(float(size) * scale)));
 }
+
 inline uint32_t UnscaleSize(uint32_t size, float screen_percentage)
 {
    const float scale = std::clamp(screen_percentage * 0.01f, 0.f, 1.f);

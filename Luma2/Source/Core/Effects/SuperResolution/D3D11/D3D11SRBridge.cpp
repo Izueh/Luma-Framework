@@ -169,12 +169,14 @@ struct Connection
       {
          Message* message;
          bool changed = false;
+
          ~GenerationGuard()
          {
             if (changed)
                ++message->generation;
          }
       } guard{message};
+
       for (size_t i = 0; i < TEXTURES; ++i)
       {
          auto& surface = surfaces[i];

@@ -18,6 +18,7 @@ struct PlayerCamera
       uintptr_t state = 0;
       uint64_t serial = 0;
    };
+
    std::array<Sample, 4> pending{};
    uint64_t serial = 0, consumed = 0;
    Math::uint2 output{}, target{}, last_size{};
@@ -60,7 +61,7 @@ struct PlayerCamera
       const Sample* found = nullptr;
       for (const auto& sample : pending)
          if (sample.serial > consumed && sample.state == state && sample.size == size &&
-             (!found || sample.serial < found->serial) && std::equal(sample.projection.begin(), sample.projection.end(), projection))
+            (!found || sample.serial < found->serial) && std::equal(sample.projection.begin(), sample.projection.end(), projection))
             found = &sample;
       if (!found)
          return false;

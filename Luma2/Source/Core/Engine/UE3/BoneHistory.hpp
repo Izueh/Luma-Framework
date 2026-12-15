@@ -90,8 +90,7 @@ public:
       {
          if (previous == result->new_bindings.end() || previous->second.register_index != palette_slot + 1 || !applied("dynamic_palette"))
             return;
-         if (translated ? !applied("previous_pose") :
-             (applied("single_previous") != 2 && (!applied("blend_previous") || !applied("weighted_previous"))))
+         if (translated ? !applied("previous_pose") : (applied("single_previous") != 2 && (!applied("blend_previous") || !applied("weighted_previous"))))
             return;
       }
       else if (previous != result->new_bindings.end())

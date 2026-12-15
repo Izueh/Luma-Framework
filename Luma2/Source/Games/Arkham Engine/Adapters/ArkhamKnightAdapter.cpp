@@ -20,7 +20,6 @@
 #include <utility>
 #include <vector>
 
-
 #include "Log/Log.hpp"
 #include "System/MemoryScan.hpp"
 
@@ -262,6 +261,7 @@ struct Edits
       std::byte* site;
       std::vector<std::byte> bytes;
    };
+
    std::vector<Backup> backups;
    bool committed = false;
 
@@ -342,8 +342,7 @@ bool InstallScaling()
    screen_percentages[0] = 100.f;
    screen_percentages[1] = 100.f;
    // Returns the rip relative displacement from "next_instruction" to "target", if reachable
-   auto GetDisplacement = [](std::byte* next_instruction, const float* target, int32_t& displacement)
-   {
+   auto GetDisplacement = [](std::byte* next_instruction, const float* target, int32_t& displacement) {
       const int64_t offset = reinterpret_cast<int64_t>(target) - reinterpret_cast<int64_t>(next_instruction);
       displacement = static_cast<int32_t>(offset);
       return offset >= INT32_MIN && offset <= INT32_MAX;
@@ -448,8 +447,12 @@ const Adapter knight = {
    .advance_frame = &AdvanceFrame,
    .on_upscaled = [] { std::scoped_lock lock(frame_mutex); upscaled = true; },
    .patch_bytecode = &PatchBytecode,
-   .camera = {0x47811EB4}, .exposure = {0x44283FF8}, .edges = {0x067FF80F},
-   .weights = {0x2F55F98E}, .neighborhood = {0x42C0137E}, .tonemap = {0x978BFB09},
+   .camera = {0x47811EB4},
+   .exposure = {0x44283FF8},
+   .edges = {0x067FF80F},
+   .weights = {0x2F55F98E},
+   .neighborhood = {0x42C0137E},
+   .tonemap = {0x978BFB09},
 };
 } // namespace Luma::Game::Arkham
 #endif
