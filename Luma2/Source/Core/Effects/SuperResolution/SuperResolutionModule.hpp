@@ -248,7 +248,6 @@ Trace::Capture::SrInfo DescribeDraw(const Record& record, const Prepared& prepar
 #endif
 
 float GetMipLODBias(float render_height, float output_height);
-float GetMipLODBias(Type type, float render_height, float output_height);
 
 Type GetAutoProvider(const std::array<Capabilities, TYPE_COUNT>& backends);
 Type ResolveActiveProvider(Provider provider, const std::array<Capabilities, TYPE_COUNT>& backends);
@@ -271,9 +270,6 @@ Hooks::D3D12::Functions GetD3D12Functions();
 void PublishRuntimeInfo(const RuntimeInfo& info);
 RuntimeInfo GetRuntimeInfo();
 std::array<bool, size_t(Provider::Count)> GetD3D11InteropRequirements();
-
-// Updates sampler LOD bias offset from current SR type and resolutions (unless Development custom bias is active)
-void UpdateSamplerLodBias(Device device, Type active_provider, bool taa_detected, uint32_t render_height, uint32_t output_height);
 } // namespace SR
 } // namespace Effects
 } // namespace Luma

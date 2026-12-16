@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <optional>
 
 #include "Common/DeviceTable.hpp"
 #include "Game/GameRegistry.hpp"
@@ -25,8 +26,11 @@ std::atomic<float> shown_offset = 0.f;
 
 struct DeviceBias
 {
-   std::atomic<float> sr_offset = 0.f;
+   std::atomic<float> automatic_offset = 0.f;
+   std::atomic<std::optional<float>> mod_offset;
    std::atomic<uint32_t> generation = 0;
+
+   float GetOffset() const { return mod_offset.load(std::memory_order_relaxed).value_or(automatic_offset.load(std::memory_order_relaxed)); }
 };
 
 DeviceTable<DeviceBias> device_biases;
@@ -40,9 +44,8 @@ const std::array SETTINGS = {
    Settings::Setting{
       .key = Resources::Keys::SAMPLERS.key,
       .label = "Sampler Upgrades",
-      .tooltip = "Luma's 16x anisotropic copies of the game's anisotropic samplers, with the LOD bias super resolution needs, in place of the game's.",
+      .tooltip = "Luma's 16x anisotropic copies of the game's anisotropic samplers, with a LOD bias for the render resolution, in place of the game's.",
       .section = Settings::Section::Resources,
-      .visibility = Settings::Visibility::Development,
       .default_value = true,
       .is_visible = [] { return Game::Registry::HasSupportedApi({Api::D3D11, Api::D3D12}) && IsNeeded(); },
    },
@@ -52,7 +55,7 @@ const std::array DEVELOPMENT_SETTINGS = {
    Settings::Setting{
       .key = Resources::Keys::SAMPLERS_CUSTOM_BIAS.key,
       .label = "Override Sampler LOD Bias",
-      .tooltip = "Replaces the LOD bias offset set by super resolution.",
+      .tooltip = "Replaces the automatic LOD bias offset.",
       .section = Settings::Section::Resources,
       .visibility = Settings::Visibility::Development,
       .default_value = false,
@@ -61,7 +64,7 @@ const std::array DEVELOPMENT_SETTINGS = {
    Settings::Setting{
       .key = Resources::Keys::SAMPLERS_BIAS.key,
       .label = "Sampler LOD Bias",
-      .tooltip = "Added to the upgraded samplers' LOD bias while Custom Sampler LOD Bias is on. Negative sharpens.",
+      .tooltip = "Added to the upgraded samplers' LOD bias while Override Sampler LOD Bias is on. Negative sharpens.",
       .section = Settings::Section::Resources,
       .visibility = Settings::Visibility::Development,
       .default_value = 0.f,
@@ -135,7 +138,7 @@ float GetLodBiasOffset(Device device)
    if (custom_bias.load(std::memory_order_relaxed))
       return custom_offset.load(std::memory_order_relaxed);
    const DeviceBias* bias = FindBias(device);
-   return bias ? bias->sr_offset.load(std::memory_order_relaxed) : 0.f;
+   return bias ? bias->GetOffset() : 0.f;
 }
 
 uint32_t GetGeneration(Device device)
@@ -146,12 +149,19 @@ uint32_t GetGeneration(Device device)
 
 void SetLodBiasOffset(Device device, float offset)
 {
-   shown_offset.store(offset, std::memory_order_relaxed);
    const void* key = Hooks::DeviceProxy::GetDeviceKey(device);
    DeviceBias* bias = device_biases.Find(key);
    if (!bias && offset != 0.f && key)
       bias = device_biases.FindOrCreate(key);
-   if (bias && bias->sr_offset.exchange(offset) != offset)
+   if (bias && bias->automatic_offset.exchange(offset) != offset && !bias->mod_offset.load(std::memory_order_relaxed))
+      bias->generation.fetch_add(1, std::memory_order_relaxed);
+   shown_offset.store(bias ? bias->GetOffset() : offset, std::memory_order_relaxed);
+}
+
+void SetLodBias(Device device, std::optional<float> offset)
+{
+   DeviceBias* bias = device_biases.FindOrCreate(Hooks::DeviceProxy::GetDeviceKey(device));
+   if (bias && bias->mod_offset.exchange(offset) != offset)
       bias->generation.fetch_add(1, std::memory_order_relaxed);
 }
 

@@ -44,13 +44,7 @@ float GetMipLODBias(float render_height, float output_height)
 {
    if (render_height <= 0.f || output_height <= 0.f)
       return 0.f;
-   return std::log2(render_height / std::max(render_height, output_height)) - 1.f;
-}
-
-float GetMipLODBias(Type type, float render_height, float output_height)
-{
-   const float bias = GetMipLODBias(render_height, output_height);
-   return type == Type::XeSS ? (bias + 1.f) : bias;
+   return std::min(std::log2(render_height / output_height) - 1.f, 0.f);
 }
 
 Type GetAutoProvider(const std::array<Capabilities, TYPE_COUNT>& backends)
@@ -365,14 +359,6 @@ bool IsActive()
    return options.enable && GetProvider() != Provider::None && GetRuntimeInfo().active_provider != Type::None;
 }
 
-void UpdateSamplerLodBias(Device device, Type active_provider, bool taa_detected, uint32_t render_height, uint32_t output_height)
-{
-   if (active_provider != Type::None && taa_detected && render_height > 0 && output_height > 0)
-      Resources::Samplers::SetLodBiasOffset(device, GetMipLODBias(active_provider, float(render_height), float(output_height)));
-   else
-      Resources::Samplers::SetLodBiasOffset(device, 0.f);
-}
-
 void PublishRecord(const Record& record)
 {
    PublishRuntimeInfo({.enabled = IsNeeded(),
@@ -407,7 +393,7 @@ void UpdateAtPresent(Record& record, Device device)
    }
    const DeviceData* data = Devices::Find(device);
    const Resolutions resolutions = data ? data->GetResolutions() : Devices::DefaultResolutions();
-   UpdateSamplerLodBias(device, record.active_provider, data && data->HasPass(PassMarker::Taa), resolutions.render.y, resolutions.output.y);
+   Resources::Samplers::SetLodBiasOffset(device, GetMipLODBias(float(resolutions.render.y), float(resolutions.output.y)));
    // Before the draw is forgotten: the dev tools see the frame that just ended
    PublishRecord(record);
    record.drew_this_frame = false;

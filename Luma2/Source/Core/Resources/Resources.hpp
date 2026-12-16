@@ -353,6 +353,8 @@ struct Options
    bool upgrade_comparison = true;
    bool force_upgrade_linear = false;
 };
+
+void SetLodBias(Device device, std::optional<float> offset);
 } // namespace Samplers
 } // namespace Resources
 } // namespace Luma
