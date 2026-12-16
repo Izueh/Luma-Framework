@@ -71,15 +71,16 @@ Utils::Json::Value ToJson(const Settings::Setting& setting, const Settings::Valu
       if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::string>)
          json.data = typed;
       else if constexpr (std::is_same_v<T, int32_t>)
-         json.data = int64_t(typed);
+      {
+         if (typed >= 0 && size_t(typed) < setting.enum_labels.size())
+            json.data = std::string(setting.enum_labels[typed]);
+         else
+            json.data = int64_t(typed);
+      }
       else if constexpr (std::is_same_v<T, float>)
          json.data = double(typed);
-      else if constexpr (std::is_same_v<T, Settings::Key>)
-         json.data = int64_t(typed.code);
-      else if (typed.value >= 0 && size_t(typed.value) < setting.enum_labels.size())
-         json.data = std::string(setting.enum_labels[typed.value]);
       else
-         json.data = int64_t(typed.value);
+         json.data = int64_t(typed.code);
    },
       value);
    return json;
@@ -116,7 +117,7 @@ std::string GetSettings(const Request& request)
       info.tooltip = setting.tooltip;
       info.category = Settings::GetCategory(setting);
       info.kind = Settings::GetKindName(setting.kind);
-      info.type = Settings::GetTypeName(setting.default_value);
+      info.type = Settings::GetTypeName(setting);
       info.visibility = GetVisibilityName(setting.visibility);
       info.visible_in_context = Settings::IsShown(setting);
       info.source = GetSourceName(setting.source);
@@ -160,13 +161,13 @@ std::string SetSetting(const Request& request)
       return Error(std::format("no setting '{}' (see get_settings for the keys)", name->second));
    const std::optional<Settings::Value> value = Settings::Parse(*setting, text->second);
    if (!value)
-      return Error(std::format("'{}' isn't a {} value", text->second, Settings::GetTypeName(setting->default_value)));
+      return Error(std::format("'{}' isn't a {} value", text->second, Settings::GetTypeName(*setting)));
    // As the overlay: a setting or option a compatibility rule blocks can't be picked
    if (const std::optional<std::string> reason = Settings::Compatibility::GetDisabledReason(setting->key))
       return Error(std::format("'{}' can't be changed now: {}", setting->key, *reason));
-   if (const Settings::EnumIndex* option = std::get_if<Settings::EnumIndex>(&*value))
+   if (const int32_t* option = std::get_if<int32_t>(&*value); option && !setting->enum_labels.empty())
    {
-      if (const std::optional<std::string> reason = Settings::Compatibility::GetDisabledReason(setting->key, int32_t(option->value)))
+      if (const std::optional<std::string> reason = Settings::Compatibility::GetDisabledReason(setting->key, *option))
          return Error(std::format("'{}' can't be {} now: {}", setting->key, text->second, *reason));
    }
    Settings::Set(setting->key, *value);

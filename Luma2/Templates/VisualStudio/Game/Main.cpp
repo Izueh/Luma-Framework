@@ -50,7 +50,6 @@ namespace Examples {
 namespace {
 using Game::GameDeviceData;
 using Resources::LumaCBuffers::cb_luma_global_settings;
-using Settings::EnumIndex;
 using Settings::Key;
 using Settings::Range;
 using Settings::Setting;
@@ -108,6 +107,12 @@ const std::array RULES = {
       }},
 };
 
+std::string FormatExampleScale(const Settings::Value& value)
+{
+   const float scale = std::get<float>(value);
+   return scale < 1.f ? std::format("Quality ({:.0f}%)", scale * 100.f) : std::format("{:.2f}x", scale);
+}
+
 // Const, not constexpr: a setting with a string default can't be constexpr
 const std::array SETTINGS = {
    // Float slider bound to LumaSettings cbuffer through `parse` (0-100 on screen, 0-1 in the shader)
@@ -122,6 +127,16 @@ const std::array SETTINGS = {
       .format = "%.0f",
       .source = Binding{&cb_luma_global_settings.GameSettings.dummy, [](float value) { return value * 0.01f; }},
       .live = true,
+   },
+   Setting{
+      .key = "ExampleScale",
+      .label = "Example Scale",
+      .tooltip = "Its text is Quality (67%) below 1 and 1.57x above.",
+      .category = "Example",
+      .game_table = "Example",
+      .default_value = 1.f,
+      .range = Range{0.5f, 2.f},
+      .format = &FormatExampleScale,
    },
    // Bool toggle (0 or 1 in the cbuffer)
    Setting{
@@ -140,7 +155,7 @@ const std::array SETTINGS = {
       .tooltip = "An enum, shown as a combo or as segments. The shader gets the index.",
       .category = "Example",
       .game_table = "Example",
-      .default_value = EnumIndex{1},
+      .default_value = 1,
       .enum_labels = EXAMPLE_MODES,
       .source = Binding{&cb_luma_global_settings.GameSettings.dummy},
    },
@@ -495,7 +510,7 @@ void Luma::Game::Init()
    // Settings::SetDefault(Display::Keys::PAPER_WHITE, 250.f);
    // Settings::SetDefault(Display::Keys::UI_PAPER_WHITE, 250.f);
    // Settings::SetDefault(Display::Keys::HDR_METADATA, true);
-   // Settings::SetDefault(Display::Keys::OUTPUT_MODE, Settings::EnumIndex{1}); // 0 Auto, 1 HDR10, 2 scRGB, 3 SDR
+   // Settings::SetDefault(Display::Keys::OUTPUT_MODE, 1); // 0 Auto, 1 HDR10, 2 scRGB, 3 SDR
    // Settings::SetDefault(Display::Keys::SWAPCHAIN_FLIP_MODEL, true);
    // Settings::SetDefault(Display::Keys::SWAPCHAIN_TEARING, true);
    // Settings::SetDefault(Display::Keys::SUPPRESS_FOCUS_LOSS, false);

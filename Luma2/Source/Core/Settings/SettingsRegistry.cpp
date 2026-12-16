@@ -14,6 +14,7 @@
 
 #include "Settings/Settings.hpp"
 #include "Utils/Debug.hpp"
+#include "Utils/Overloaded.hpp"
 #include "Log/Log.hpp"
 
 namespace Luma {
@@ -147,8 +148,6 @@ uint32_t ToBits(const Value& value)
          return uint32_t(typed);
       else if constexpr (std::is_same_v<T, float>)
          return std::bit_cast<uint32_t>(typed);
-      else if constexpr (std::is_same_v<T, EnumIndex>)
-         return uint32_t(typed.value);
       else if constexpr (std::is_same_v<T, Key>)
          return typed.code;
       else
@@ -167,8 +166,6 @@ Value Load(const Entry& entry)
          return int32_t(bits);
       else if constexpr (std::is_same_v<T, float>)
          return std::bit_cast<float>(bits);
-      else if constexpr (std::is_same_v<T, EnumIndex>)
-         return EnumIndex{int32_t(bits)};
       else if constexpr (std::is_same_v<T, Key>)
          return Key{bits};
       else
@@ -202,17 +199,34 @@ float ToFloat(const Value& value)
       return float(*typed);
    if (const float* typed = std::get_if<float>(&value))
       return *typed;
-   if (const EnumIndex* typed = std::get_if<EnumIndex>(&value))
-      return float(typed->value);
    return 0.f;
+}
+
+int32_t ToInt(const Value& value)
+{
+   if (const bool* typed = std::get_if<bool>(&value))
+      return *typed ? 1 : 0;
+   if (const int32_t* typed = std::get_if<int32_t>(&value))
+      return *typed;
+   return 0;
 }
 
 void ApplySource(const Setting& setting, const Value& value)
 {
    if (const Sources::Binding* binding = std::get_if<Sources::Binding>(&setting.source))
    {
-      if (binding->target)
-         *binding->target = binding->parse ? binding->parse(ToFloat(value)) : ToFloat(value);
+      std::visit(
+         Overloaded{
+            [&](float* target) {
+               if (target)
+                  *target = binding->parse ? binding->parse(ToFloat(value)) : ToFloat(value);
+            },
+            [&](int32_t* target) {
+               if (target)
+                  *target = ToInt(value);
+            },
+         },
+         binding->target);
    }
    // A define's or a recipe's change is Shaders' (a change listener): nothing to write
 }
@@ -242,6 +256,22 @@ bool IsRangeValid(const Setting& setting)
    const bool is_numeric = std::holds_alternative<int32_t>(setting.default_value) || std::holds_alternative<float>(setting.default_value);
    return is_numeric && setting.range->min.index() == setting.default_value.index() && setting.range->max.index() == setting.default_value.index();
 }
+
+bool AreLabelsValid(const Setting& setting)
+{
+   return setting.enum_labels.empty() || (std::holds_alternative<int32_t>(setting.default_value) && !setting.range);
+}
+
+bool IsBindingValid(const Setting& setting)
+{
+   const Sources::Binding* binding = std::get_if<Sources::Binding>(&setting.source);
+   if (!binding)
+      return true;
+   const bool is_integer = std::holds_alternative<int32_t>(setting.default_value) || std::holds_alternative<bool>(setting.default_value);
+   if (std::holds_alternative<float*>(binding->target))
+      return is_integer || std::holds_alternative<float>(setting.default_value);
+   return is_integer && !binding->parse;
+}
 } // namespace
 
 bool Register(std::span<const Setting> settings, Kind kind)
@@ -252,6 +282,18 @@ bool Register(std::span<const Setting> settings, Kind kind)
       if (!IsRangeValid(setting))
       {
          Log::Error("Settings: skipping setting \"{}\", its range doesn't suit its type", setting.key);
+         all_registered = false;
+         continue;
+      }
+      if (!AreLabelsValid(setting))
+      {
+         Log::Error("Settings: skipping setting \"{}\", only an int without a range can have labels", setting.key);
+         all_registered = false;
+         continue;
+      }
+      if (!IsBindingValid(setting))
+      {
+         Log::Error("Settings: skipping setting \"{}\", its binding doesn't suit its type", setting.key);
          all_registered = false;
          continue;
       }
@@ -475,17 +517,17 @@ std::string_view GetKindName(Kind kind)
 Value Clamp(const Setting& setting, const Value& value)
 {
    return std::visit([&setting]<typename T>(T typed) -> Value {
-      if constexpr (std::is_same_v<T, EnumIndex>)
-      {
-         const int32_t max_index = std::max(int32_t(setting.enum_labels.size()) - 1, 0);
-         return EnumIndex{std::clamp(typed.value, 0, max_index)};
-      }
-      else if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::string> || std::is_same_v<T, Key>)
+      if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::string> || std::is_same_v<T, Key>)
       {
          return typed;
       }
       else
       {
+         if constexpr (std::is_same_v<T, int32_t>)
+         {
+            if (!setting.enum_labels.empty())
+               return std::clamp(typed, 0, int32_t(setting.enum_labels.size()) - 1);
+         }
          return (setting.range && setting.range->clamp) ? std::clamp(typed, std::get<T>(setting.range->min), std::get<T>(setting.range->max)) : typed;
       }
    },
@@ -512,11 +554,13 @@ bool IsVisibleInBuild(Visibility visibility)
    }
 }
 
-std::string_view GetTypeName(const Value& value)
+std::string_view GetTypeName(const Setting& setting)
 {
-   constexpr std::string_view NAMES[] = {"bool", "int", "float", "enum", "string", "key"};
+   if (!setting.enum_labels.empty())
+      return "enum";
+   constexpr std::string_view NAMES[] = {"bool", "int", "float", "string", "key"};
    static_assert(std::size(NAMES) == std::variant_size_v<Value>);
-   return NAMES[value.index()];
+   return NAMES[setting.default_value.index()];
 }
 
 std::optional<Value> Parse(const Setting& setting, std::string_view text)
@@ -532,19 +576,16 @@ std::optional<Value> Parse(const Setting& setting, std::string_view text)
       }
       else if constexpr (std::is_same_v<T, int32_t> || std::is_same_v<T, float>)
       {
+         if constexpr (std::is_same_v<T, int32_t>)
+         {
+            for (size_t i = 0; i < setting.enum_labels.size(); i++)
+            {
+               if (setting.enum_labels[i] == text)
+                  return Value(int32_t(i));
+            }
+         }
          if (const std::optional<T> number = ParseNumber<T>(text))
             return Value(*number);
-         return std::nullopt;
-      }
-      else if constexpr (std::is_same_v<T, EnumIndex>)
-      {
-         for (size_t i = 0; i < setting.enum_labels.size(); i++)
-         {
-            if (setting.enum_labels[i] == text)
-               return Value(EnumIndex{int32_t(i)});
-         }
-         if (const std::optional<int32_t> index = ParseNumber<int32_t>(text))
-            return Value(EnumIndex{*index});
          return std::nullopt;
       }
       else if constexpr (std::is_same_v<T, std::string>)

@@ -34,7 +34,7 @@ constexpr std::array<std::string_view, size_t(LowLatencyMode::Count)> LOW_LATENC
 // Each backend's debug views: its setting's options, and what they are
 struct DebugViews
 {
-   Settings::Id<Settings::EnumIndex> setting;
+   Settings::Id<int32_t> setting;
    std::span<const std::string_view> labels;
    std::span<const DebugView> views;
 };
@@ -157,7 +157,7 @@ std::optional<std::string> GetScRgbOutputReason()
 // A provider whose backends can't present the scRGB output picked (frame generation wins when both come from the file)
 std::optional<std::string> GetScRgbProviderReason(Provider provider)
 {
-   if (Settings::Get(Display::Keys::OUTPUT_MODE).value != 2 || GetScRgbBlocker())
+   if (Settings::Get(Display::Keys::OUTPUT_MODE) != 2 || GetScRgbBlocker())
       return std::nullopt;
    for (const Type type : GetCandidates(provider, 0))
       if (IsBuilt(type))
@@ -209,7 +209,7 @@ const std::array SETTINGS = {
       .label = "Frame Generation Provider",
       .tooltip = "Luma's frame generation. Off stops it at once; switching providers requires restarting the game. On DX11, the DX12 presenter and its copy stay active after switching Off until restart.",
       .section = Settings::Section::FrameGeneration,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = PROVIDER_LABELS,
       .requires_restart = &ProviderNeedsRestart,
       .is_visible = &IsNeeded,
@@ -219,7 +219,7 @@ const std::array SETTINGS = {
       .label = "Frame Multiplier",
       .tooltip = "Frames on screen per rendered frame.",
       .section = Settings::Section::FrameGeneration,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = MULTIPLIER_LABELS,
       // Shown once the backend runs and can do more than 2x
       .is_visible = []() {
@@ -232,7 +232,7 @@ const std::array SETTINGS = {
       .label = "Low Latency Mode",
       .tooltip = "NVIDIA Reflex or Intel XeLL, whichever the provider uses. On while generating, whatever this says.",
       .section = Settings::Section::FrameGeneration,
-      .default_value = Settings::EnumIndex{1},
+      .default_value = 1,
       .enum_labels = LOW_LATENCY_LABELS,
       .is_visible = &IsNeeded,
    },
@@ -242,7 +242,7 @@ const std::array SETTINGS = {
       .tooltip = "XeSS-FG's debug features: only its interpolated frames, a mark on them, or the frames whose interpolation failed.",
       .section = Settings::Section::FrameGeneration,
       .visibility = Settings::Visibility::Development,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = XESS_FG_DEBUG_VIEW_LABELS,
       .is_visible = []() { return IsNeeded() && GetRuntimeInfo().active_provider == Type::XeSSFG; },
    },
@@ -252,7 +252,7 @@ const std::array SETTINGS = {
       .tooltip = "DLSS-G's debug feature: only its interpolated frames are presented.",
       .section = Settings::Section::FrameGeneration,
       .visibility = Settings::Visibility::Development,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = DLSS_G_DEBUG_VIEW_LABELS,
       .is_visible = []() { return IsNeeded() && GetRuntimeInfo().active_provider == Type::DlssG; },
    },
@@ -263,7 +263,7 @@ const std::array SETTINGS = {
                  "drawn on the generated frames for tearing, resets and frame pacing.",
       .section = Settings::Section::FrameGeneration,
       .visibility = Settings::Visibility::Development,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = FSR_FG_DEBUG_VIEW_LABELS,
       .is_visible = []() { return IsNeeded() && GetRuntimeInfo().active_provider == Type::FsrFg; },
    },
@@ -341,20 +341,20 @@ bool ShouldGenerate()
 
 Provider GetProvider()
 {
-   const uint32_t value = Settings::Get(Effects::FG::Keys::FG_PROVIDER).value;
+   const uint32_t value = Settings::Get(Effects::FG::Keys::FG_PROVIDER);
    return value < uint32_t(Provider::Count) ? Provider(value) : Provider::Off;
 }
 
 uint32_t GetRequestedGeneratedFrames()
 {
-   const uint32_t requested = std::clamp(Settings::Get(Effects::FG::Keys::FG_MULTIPLIER).value + 1u, 1u, 3u);
+   const uint32_t requested = std::clamp(Settings::Get(Effects::FG::Keys::FG_MULTIPLIER) + 1u, 1u, 3u);
    const std::optional<Capabilities> capabilities = GetActiveCapabilities();
    return capabilities ? ClampGeneratedFrames(requested, *capabilities) : requested;
 }
 
 LowLatencyMode GetLowLatencyMode()
 {
-   const uint32_t value = Settings::Get(Effects::FG::Keys::FG_LOW_LATENCY).value;
+   const uint32_t value = Settings::Get(Effects::FG::Keys::FG_LOW_LATENCY);
    return value < uint32_t(LowLatencyMode::Count) ? LowLatencyMode(value) : LowLatencyMode::Off;
 }
 
@@ -364,7 +364,7 @@ DebugView GetDebugView([[maybe_unused]] Type type)
    const std::optional<DebugViews> views = GetDebugViews(type);
    if (!views)
       return DebugView::Off;
-   const uint32_t value = Settings::Get(views->setting).value;
+   const uint32_t value = Settings::Get(views->setting);
    return value < views->views.size() ? views->views[value] : DebugView::Off;
 #else
    return DebugView::Off;

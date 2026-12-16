@@ -37,7 +37,7 @@ bool HasSeparateUiPaperWhite()
 
 bool IsShaderSdr()
 {
-   return HasHdrOutput() && (forced_shader_sdr || Settings::Get(Display::Keys::DISPLAY_MODE).value != 0);
+   return HasHdrOutput() && (forced_shader_sdr || Settings::Get(Display::Keys::DISPLAY_MODE) != 0);
 }
 
 // ---- Compatibility rules ----
@@ -87,7 +87,7 @@ const std::array SETTINGS = {
                  "HDR - full HDR output\n"
                  "SDR - clamps and scales to SDR at paper white on an HDR swapchain",
       .section = Settings::Section::Display,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = DISPLAY_MODES,
       .live = true,
       .is_visible = [] { return Swapchain::IsSupported() && HasHdrOutput() && !forced_shader_sdr; },

@@ -3,9 +3,13 @@
 
 namespace CB
 {
+	static const int TONEMAP_TYPE_VANILLA = 0;
+	static const int TONEMAP_TYPE_NEUTWO = 1;
+	static const int TONEMAP_TYPE_CINFINITY = 2;
+
 	struct LumaGameSettings
 	{
-		float tonemap_type;
+		int tonemap_type;
 		float custom_bloom;
 		float custom_vignette;
 		float custom_film_grain_strength;

@@ -7,7 +7,6 @@ using namespace Luma;
 
 namespace {
 using Resources::LumaCBuffers::cb_luma_global_settings;
-using Settings::EnumIndex;
 using Settings::Range;
 using Settings::Setting;
 using Settings::Visibility;
@@ -147,7 +146,7 @@ const std::array SETTINGS = {
       .category = "HDR Lighting",
       .game_table = "HDRLighting",
       .visibility = Visibility::Test,
-      .default_value = EnumIndex{1},
+      .default_value = CB::TONEMAP_TYPE_PSYCHOV35,
       .enum_labels = TONEMAP_TYPES,
       .source = Binding{&cb_luma_global_settings.GameSettings.tonemap_type},
       .live = true,

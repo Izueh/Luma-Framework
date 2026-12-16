@@ -7,7 +7,7 @@ namespace Engine {
 namespace UE {
 namespace Resolution {
 namespace Keys {
-inline constexpr Settings::Id<Settings::EnumIndex> UE_DYNAMIC_RESOLUTION = {"Luma.Engine.Unreal.DynamicResolution"};
+inline constexpr Settings::Id<int32_t> UE_DYNAMIC_RESOLUTION = {"Luma.Engine.Unreal.DynamicResolution"};
 
 inline constexpr Settings::Id<float> UE_DRS_MIN_SCALE = {"Luma.Engine.Unreal.MinScale"};
 

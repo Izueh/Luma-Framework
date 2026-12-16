@@ -9,10 +9,10 @@ namespace Keys {
 inline constexpr Settings::Id<float> PEAK_WHITE = {"Luma.Display.PeakWhite"};
 
 // What the real swapchain presents (Display::Swapchain::OutputMode, Auto first): applied at the next present
-inline constexpr Settings::Id<Settings::EnumIndex> OUTPUT_MODE = {"Luma.Display.OutputMode"};
+inline constexpr Settings::Id<int32_t> OUTPUT_MODE = {"Luma.Display.OutputMode"};
 
 // Shader-driven HDR vs SDR mode on an HDR swapchain (0 HDR, 1 SDR): live, without resizing the swapchain
-inline constexpr Settings::Id<Settings::EnumIndex> DISPLAY_MODE = {"Luma.Display.Mode"};
+inline constexpr Settings::Id<int32_t> DISPLAY_MODE = {"Luma.Display.Mode"};
 
 inline constexpr Settings::Id<bool> LINK_OS_WHITE_LEVEL = {"Luma.Display.LinkOsWhiteLevel"};
 
@@ -20,21 +20,21 @@ inline constexpr Settings::Id<float> PAPER_WHITE = {"Luma.Display.PaperWhite"};
 
 inline constexpr Settings::Id<float> UI_PAPER_WHITE = {"Luma.Display.UIPaperWhite"};
 
-inline constexpr Settings::Id<Settings::EnumIndex> COMPOSITION_GAMMA_CORRECTION = {"Luma.Display.GammaCorrectionType"};
+inline constexpr Settings::Id<int32_t> COMPOSITION_GAMMA_CORRECTION = {"Luma.Display.GammaCorrectionType"};
 
-inline constexpr Settings::Id<Settings::EnumIndex> COMPOSITION_POST_PROCESS_SPACE = {"Development.Composition.PostProcessSpaceType"};
+inline constexpr Settings::Id<int32_t> COMPOSITION_POST_PROCESS_SPACE = {"Development.Composition.PostProcessSpaceType"};
 
 inline constexpr Settings::Id<bool> COMPOSITION_EARLY_DISPLAY_ENCODING = {"Development.Composition.EarlyDisplayEncoding"};
 
-inline constexpr Settings::Id<Settings::EnumIndex> COMPOSITION_VANILLA_ENCODING = {"Development.Composition.VanillaEncodingType"};
+inline constexpr Settings::Id<int32_t> COMPOSITION_VANILLA_ENCODING = {"Development.Composition.VanillaEncodingType"};
 
-inline constexpr Settings::Id<Settings::EnumIndex> COMPOSITION_GAMUT_MAPPING = {"Development.Composition.GamutMappingType"};
+inline constexpr Settings::Id<int32_t> COMPOSITION_GAMUT_MAPPING = {"Development.Composition.GamutMappingType"};
 
-inline constexpr Settings::Id<Settings::EnumIndex> COMPOSITION_UI_DRAW_TYPE = {"Development.Composition.UIDrawType"};
+inline constexpr Settings::Id<int32_t> COMPOSITION_UI_DRAW_TYPE = {"Development.Composition.UIDrawType"};
 
 inline constexpr Settings::Id<bool> COMPOSITION_TEST_2X_ZOOM = {"Development.Composition.Test2xZoom"};
 
-inline constexpr Settings::Id<Settings::EnumIndex> COMPOSITION_SPLIT_VIEW_MODE = {"Development.Composition.SplitViewMode"};
+inline constexpr Settings::Id<int32_t> COMPOSITION_SPLIT_VIEW_MODE = {"Development.Composition.SplitViewMode"};
 
 inline constexpr Settings::Id<bool> COMPOSITION_SPLIT_VIEW_NATIVE = {"Development.Composition.SplitViewNativeImpl"};
 
@@ -58,7 +58,7 @@ inline constexpr Settings::Id<bool> HDR_METADATA = {"Luma.Display.HdrMetadata"};
 inline constexpr Settings::Id<bool> SUPPRESS_FOCUS_LOSS = {"Luma.Display.SuppressFocusLoss"};
 
 // Test builds: Display::Swapchain::Mode (the game's choice first), from the game's next swapchain
-inline constexpr Settings::Id<Settings::EnumIndex> SWAPCHAIN_MODE = {"Luma.Swapchain.Mode"};
+inline constexpr Settings::Id<int32_t> SWAPCHAIN_MODE = {"Luma.Swapchain.Mode"};
 
 // Test builds: the real swapchain uses the flip model (HDR needs it), from the game's next swapchain
 inline constexpr Settings::Id<bool> SWAPCHAIN_FLIP_MODEL = {"Luma.Swapchain.FlipModel"};
@@ -70,10 +70,10 @@ inline constexpr Settings::Id<bool> SWAPCHAIN_TEARING = {"Luma.Swapchain.Tearing
 inline constexpr Settings::Id<bool> SWAPCHAIN_WRAP = {"Luma.Swapchain.Wrap"};
 
 // Test builds: exclusive fullscreen replaced by a borderless window (the game's choice first)
-inline constexpr Settings::Id<Settings::EnumIndex> SWAPCHAIN_FULLSCREEN = {"Luma.Swapchain.Fullscreen"};
+inline constexpr Settings::Id<int32_t> SWAPCHAIN_FULLSCREEN = {"Luma.Swapchain.Fullscreen"};
 
 // Development builds: what the Auto output mode follows (Display::Swapchain::AutoSource, the game's choice first)
-inline constexpr Settings::Id<Settings::EnumIndex> SWAPCHAIN_AUTO_SOURCE = {"Development.Swapchain.AutoSource"};
+inline constexpr Settings::Id<int32_t> SWAPCHAIN_AUTO_SOURCE = {"Development.Swapchain.AutoSource"};
 
 // Development builds: the real swapchain's size over the game's (composition scales), from the game's next swapchain or resize
 inline constexpr Settings::Id<float> SWAPCHAIN_SCALE = {"Development.Swapchain.Scale"};

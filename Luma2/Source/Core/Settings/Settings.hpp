@@ -13,13 +13,6 @@
 
 namespace Luma {
 namespace Settings {
-struct EnumIndex
-{
-   int32_t value = 0;
-
-   friend constexpr bool operator==(const EnumIndex&, const EnumIndex&) = default;
-};
-
 // A keyboard key, as a Windows virtual key code
 struct Key
 {
@@ -29,7 +22,7 @@ struct Key
 };
 
 // A setting with a string default can't be in a constexpr array, declare it const
-using Value = std::variant<bool, int32_t, float, EnumIndex, std::string, Key>;
+using Value = std::variant<bool, int32_t, float, std::string, Key>;
 
 // For int32_t and float settings, of the same type as the default value: Range{0, 10} or Range{0.f, 1.f}
 struct Range
@@ -53,11 +46,10 @@ struct Value
 {
 };
 
-// Writes the value (as a float: bools are 0 or 1, enums their index) to a variable, usually a field of the Luma settings
-// cbuffer, through `parse` if set.
+// Writes the value (bools are 0 or 1) to a variable, usually a field of the Luma settings cbuffer, through `parse` if set.
 struct Binding
 {
-   float* target = nullptr;
+   std::variant<float*, int32_t*> target = static_cast<float*>(nullptr);
    float (*parse)(float value) = nullptr;
 };
 
@@ -117,6 +109,8 @@ enum class Section : uint8_t
    Shaders,
 };
 
+using FormatFunction = std::string (*)(const Value& value);
+
 // Declare as static arrays: the registry doesn't copy the strings. The value lives in the registry.
 struct Setting
 {
@@ -131,7 +125,7 @@ struct Setting
    Visibility visibility = Visibility::Release;
    Value default_value = false;
    std::optional<Range> range;
-   std::string_view format = "%.3f"; // Of float sliders
+   std::variant<std::string_view, FormatFunction> format;
    std::span<const std::string_view> enum_labels;
    Source source;
    // Sliders apply while dragging, for a cheap effect worth previewing (paper white). Otherwise on release.
@@ -300,9 +294,9 @@ std::optional<std::string> GetDisabledReason(std::string_view setting, int32_t o
 // Applies a blocked option's fallback without changing its stored value.
 int32_t GetEffectiveOption(std::string_view setting, int32_t option);
 
-inline EnumIndex GetEffective(Id<EnumIndex> id)
+inline int32_t GetEffective(Id<int32_t> id)
 {
-   return {GetEffectiveOption(id.key, Get(id).value)};
+   return GetEffectiveOption(id.key, Get(id));
 }
 
 std::vector<std::string_view> GetRuleIds();

@@ -44,7 +44,7 @@ constexpr float MAX_FPS_LIMIT = 1000.f;
 bool IsDynamicResBoundsVisible()
 {
    // Force On (2) only: Game Default keeps the game's own scales, Force Off has none
-   return Settings::Get(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION).value == 2;
+   return Settings::Get(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION) == 2;
 }
 
 bool IsResolutionSetting(std::string_view key)
@@ -62,7 +62,7 @@ const std::array SETTINGS = {
                  "Force Off: disables dynamic resolution (the game keeps control of its own resolution).\n"
                  "Force On: enables dynamic resolution with improved heuristics.",
       .section = Settings::Section::UnrealEngine,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = DYNAMIC_RES_MODE_LABELS,
    },
    Settings::Setting{
@@ -198,7 +198,7 @@ void EnableResolutionControls(const ResolutionConfig& config)
       Settings::Register(SETTINGS, Settings::Kind::Luma);
       Settings::AddChangeListener(&OnSettingChanged);
    }
-   Settings::SetDefault(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION, Settings::EnumIndex{std::clamp(config.default_dynamic_resolution_mode, 0, 2)});
+   Settings::SetDefault(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION, std::clamp(config.default_dynamic_resolution_mode, 0, 2));
    Settings::SetDefault(Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE, std::clamp(config.default_min_screen_percentage, 50.f, 100.f));
    Settings::SetDefault(Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE, std::clamp(config.default_max_screen_percentage, 50.f, 100.f));
 }
@@ -209,7 +209,7 @@ ResolutionResult ApplyResolutionControls()
    if (!Settings::Find(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION.key))
       return result;
 
-   const int32_t setting_mode = std::clamp(Settings::Get(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION).value, 0, 2);
+   const int32_t setting_mode = std::clamp(Settings::Get(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION), 0, 2);
    const float raw_min = std::clamp(Settings::Get(Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE), 50.f, 100.f);
    const float raw_max = std::clamp(Settings::Get(Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE), 50.f, 100.f);
    const float min_scale = std::min(raw_min, raw_max);

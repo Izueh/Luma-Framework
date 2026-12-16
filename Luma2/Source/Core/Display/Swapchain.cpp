@@ -54,7 +54,7 @@ const std::array LUMA_SETTINGS = {
                  "Auto - Follows Windows HDR by default; the mod can also require the game's HDR option. SDR when HDR is unavailable or disabled\n"
                  "HDR10 - 10 bit PQ, BT.2020\nscRGB - 16 bit float, linear\nSDR - 8 bit gamma 2.2",
       .section = Settings::Section::Display,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = OUTPUT_MODES,
       .is_visible = [] { return IsSupported() && ManagesOutput(GetMode()); },
    },
@@ -66,7 +66,7 @@ const std::array LUMA_SETTINGS = {
                  "output mode; flip model, tearing and fullscreen as below",
       .section = Settings::Section::Swapchain,
       .visibility = Settings::Visibility::Test,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = MODES,
       .requires_restart = &Settings::ChangedSinceLaunch,
       .is_visible = &IsSupported,
@@ -127,7 +127,7 @@ const std::array LUMA_SETTINGS = {
                  "fullscreen is kept",
       .section = Settings::Section::Swapchain,
       .visibility = Settings::Visibility::Test,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = FULLSCREEN,
       .requires_restart = &Settings::ChangedSinceLaunch,
       .is_visible = &IsSupported,
@@ -143,7 +143,7 @@ const std::array DEV_SETTINGS = {
                  "when the game asks for an HDR swapchain (turning Windows HDR on), SDR when it asks for SDR",
       .section = Settings::Section::Swapchain,
       .visibility = Settings::Visibility::Development,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = AUTO_SOURCES,
       .is_visible = &IsSupported,
    },
@@ -164,12 +164,12 @@ const std::array DEV_SETTINGS = {
 void ApplyOptionDefaults()
 {
    if (Settings::Find(Display::Keys::SWAPCHAIN_MODE.key))
-      Settings::SetDefault(Display::Keys::SWAPCHAIN_MODE, Settings::EnumIndex{int32_t(options.mode)});
+      Settings::SetDefault(Display::Keys::SWAPCHAIN_MODE, int32_t(options.mode));
    if (Settings::Find(Display::Keys::SWAPCHAIN_FULLSCREEN.key))
-      Settings::SetDefault(Display::Keys::SWAPCHAIN_FULLSCREEN, Settings::EnumIndex{options.borderless ? 0 : 1});
+      Settings::SetDefault(Display::Keys::SWAPCHAIN_FULLSCREEN, options.borderless ? 0 : 1);
 #if DEVELOPMENT
    if (Settings::Find(Display::Keys::SWAPCHAIN_AUTO_SOURCE.key))
-      Settings::SetDefault(Display::Keys::SWAPCHAIN_AUTO_SOURCE, Settings::EnumIndex{int32_t(options.auto_source)});
+      Settings::SetDefault(Display::Keys::SWAPCHAIN_AUTO_SOURCE, int32_t(options.auto_source));
 #endif
 }
 
@@ -213,7 +213,7 @@ void Register()
 
 Mode GetMode()
 {
-   switch (Settings::Get(Display::Keys::SWAPCHAIN_MODE).value)
+   switch (Settings::Get(Display::Keys::SWAPCHAIN_MODE))
    {
    case 0: return Mode::Mirror;
    case 1: return Mode::InPlace;
@@ -244,7 +244,7 @@ bool AllowsTearing()
 
 bool IsBorderless()
 {
-   return Settings::Get(Display::Keys::SWAPCHAIN_FULLSCREEN).value == 0;
+   return Settings::Get(Display::Keys::SWAPCHAIN_FULLSCREEN) == 0;
 }
 
 bool SuppressesFocusLoss()
@@ -269,7 +269,7 @@ float GetScale()
 AutoSource GetAutoSource()
 {
 #if DEVELOPMENT
-   return Settings::Get(Display::Keys::SWAPCHAIN_AUTO_SOURCE).value == 1 ? AutoSource::Game : AutoSource::Display;
+   return Settings::Get(Display::Keys::SWAPCHAIN_AUTO_SOURCE) == 1 ? AutoSource::Game : AutoSource::Display;
 #else
    return options.auto_source;
 #endif
@@ -279,7 +279,7 @@ OutputMode GetOutputMode(bool display_hdr, bool game_hdr)
 {
    if (!UsesFlipModel() || !display_hdr)
       return OutputMode::Sdr;
-   switch (Settings::Compatibility::GetEffective(Display::Keys::OUTPUT_MODE).value)
+   switch (Settings::Compatibility::GetEffective(Display::Keys::OUTPUT_MODE))
    {
    case 1: return OutputMode::Hdr10;
    case 2: return OutputMode::ScRgb;
@@ -298,7 +298,7 @@ bool RequestsHdr(bool game_hdr)
 {
    if (!UsesFlipModel())
       return false;
-   const int32_t picked = Settings::Get(Display::Keys::OUTPUT_MODE).value;
+   const int32_t picked = Settings::Get(Display::Keys::OUTPUT_MODE);
    return picked == 1 || picked == 2 || (picked == 0 && game_hdr && GetAutoSource() == AutoSource::Game);
 }
 

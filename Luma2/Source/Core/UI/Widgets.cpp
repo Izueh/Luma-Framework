@@ -275,6 +275,19 @@ float GetControlWidth(float right_gutter)
    return std::max(ImGui::GetContentRegionAvail().x - right_gutter, Style::Scale(Style::Sizes::UNIT * 24.f));
 }
 
+std::string GetFormat(const Settings::Setting& setting, const Settings::Value& value, std::string_view empty_format)
+{
+   if (const auto* function = std::get_if<Settings::FormatFunction>(&setting.format))
+   {
+      std::string text = (*function)(value);
+      for (size_t i = text.find('%'); i != std::string::npos; i = text.find('%', i + 2))
+         text.insert(i, 1, '%');
+      return text;
+   }
+   const std::string_view format = std::get<std::string_view>(setting.format);
+   return std::string(format.empty() ? empty_format : format);
+}
+
 bool DrawControl(const Settings::Setting& setting, Settings::Value& value, float control_width)
 {
    const std::string id(setting.key);
@@ -284,22 +297,22 @@ bool DrawControl(const Settings::Setting& setting, Settings::Value& value, float
          return Toggle(id, typed);
       else if constexpr (std::is_same_v<T, int32_t>)
       {
+         if (!setting.enum_labels.empty())
+         {
+            std::vector<std::optional<std::string>> reasons;
+            for (int32_t i = 0; i < int32_t(setting.enum_labels.size()); i++)
+               reasons.push_back(Settings::Compatibility::GetDisabledReason(setting.key, i));
+            return EnumSelector(id, typed, setting.enum_labels, control_width, reasons);
+         }
          if (setting.range)
-            return Slider(id, typed, std::get<int32_t>(setting.range->min), std::get<int32_t>(setting.range->max), setting.range->clamp);
+            return Slider(id, typed, std::get<int32_t>(setting.range->min), std::get<int32_t>(setting.range->max), GetFormat(setting, value, "%d"), setting.range->clamp);
          return ImGui::InputInt(HiddenLabel(id).c_str(), &typed);
       }
       else if constexpr (std::is_same_v<T, float>)
       {
          if (setting.range)
-            return Slider(id, typed, std::get<float>(setting.range->min), std::get<float>(setting.range->max), setting.format, setting.range->clamp);
-         return ImGui::DragFloat(HiddenLabel(id).c_str(), &typed, 0.01f, 0.f, 0.f, Terminated(setting.format).c_str());
-      }
-      else if constexpr (std::is_same_v<T, Settings::EnumIndex>)
-      {
-         std::vector<std::optional<std::string>> reasons;
-         for (int32_t i = 0; i < int32_t(setting.enum_labels.size()); i++)
-            reasons.push_back(Settings::Compatibility::GetDisabledReason(setting.key, i));
-         return EnumSelector(id, typed.value, setting.enum_labels, control_width, reasons);
+            return Slider(id, typed, std::get<float>(setting.range->min), std::get<float>(setting.range->max), GetFormat(setting, value, "%.3f"), setting.range->clamp);
+         return ImGui::DragFloat(HiddenLabel(id).c_str(), &typed, 0.01f, 0.f, 0.f, Terminated(GetFormat(setting, value, "%.3f")).c_str());
       }
       else if constexpr (std::is_same_v<T, std::string>)
          return TextInput(id, typed);
@@ -600,10 +613,9 @@ std::string GetRestartTooltip(const Settings::Setting& setting)
       [&]<typename T>(const T& typed) -> std::string {
          if constexpr (std::is_same_v<T, bool>)
             return typed ? "On" : "Off";
-         else if constexpr (std::is_same_v<T, Settings::EnumIndex>)
-            return typed.value >= 0 && size_t(typed.value) < setting.enum_labels.size() ? std::string(setting.enum_labels[size_t(typed.value)])
-                                                                                        : std::to_string(typed.value);
-         else if constexpr (std::is_same_v<T, int32_t> || std::is_same_v<T, float>)
+         else if constexpr (std::is_same_v<T, int32_t>)
+            return typed >= 0 && size_t(typed) < setting.enum_labels.size() ? std::string(setting.enum_labels[size_t(typed)]) : std::to_string(typed);
+         else if constexpr (std::is_same_v<T, float>)
             return std::format("{}", typed);
          else
             return {};
@@ -670,13 +682,13 @@ bool SettingRow(const Settings::Setting& setting)
       Tag(restart_label, Tone::Error, GetRestartTooltip(setting));
    }
    // A value from the file, or kept from before a rule applied, that is applied as another option
-   if (const Settings::EnumIndex* option = std::get_if<Settings::EnumIndex>(&*current))
+   if (const int32_t* option = std::get_if<int32_t>(&*current); option && !setting.enum_labels.empty())
    {
-      if (const auto status = Settings::Compatibility::EvaluateOption(setting.key, option->value); status.reason)
+      if (const auto status = Settings::Compatibility::EvaluateOption(setting.key, *option); status.reason)
       {
-         const int32_t effective = status.fallback.value_or(option->value);
+         const int32_t effective = status.fallback.value_or(*option);
          ImGui::SameLine();
-         Tag(effective != int32_t(option->value) && size_t(effective) < setting.enum_labels.size()
+         Tag(effective != *option && size_t(effective) < setting.enum_labels.size()
                ? std::format("{} As {}", Icons::WARNING, setting.enum_labels[size_t(effective)])
                : std::format("{} Not applied", Icons::WARNING),
             Tone::Warning, *status.reason);
@@ -717,9 +729,9 @@ bool Slider(std::string_view id, float& value, float min, float max, std::string
    return ImGui::SliderFloat(HiddenLabel(id).c_str(), &value, min, max, Terminated(format).c_str(), clamp ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None);
 }
 
-bool Slider(std::string_view id, int32_t& value, int32_t min, int32_t max, bool clamp)
+bool Slider(std::string_view id, int32_t& value, int32_t min, int32_t max, std::string_view format, bool clamp)
 {
-   return ImGui::SliderInt(HiddenLabel(id).c_str(), &value, min, max, "%d", clamp ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None);
+   return ImGui::SliderInt(HiddenLabel(id).c_str(), &value, min, max, Terminated(format).c_str(), clamp ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None);
 }
 
 bool Combo(std::string_view id, int32_t& index, std::span<const std::string_view> labels, std::span<const std::optional<std::string>> disabled_reasons)

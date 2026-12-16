@@ -224,7 +224,7 @@ std::string SetRecipe(const Request& request)
             {
                const std::optional<Settings::Value> value = Settings::Parse(*setting, text->second);
                if (!value)
-                  return Error(std::format("'{}' isn't a {} value", text->second, Settings::GetTypeName(setting->default_value)));
+                  return Error(std::format("'{}' isn't a {} value", text->second, Settings::GetTypeName(*setting)));
                Settings::Set(variable->key, *value);
             }
             else

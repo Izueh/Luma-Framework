@@ -31,7 +31,7 @@ inline bool IsShown(const Setting& setting)
    return IsVisibleInBuild(setting.visibility) && (!setting.is_visible || setting.is_visible());
 }
 
-std::string_view GetTypeName(const Value& value);
+std::string_view GetTypeName(const Setting& setting);
 // Parses `text` as a value of the setting's type: 0/1/true/false, numbers, an enum label or index, a key code
 std::optional<Value> Parse(const Setting& setting, std::string_view text);
 } // namespace Settings

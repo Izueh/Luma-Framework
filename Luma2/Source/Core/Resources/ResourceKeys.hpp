@@ -11,7 +11,7 @@ inline constexpr Settings::Id<bool> RESOURCE_POOL = {"Luma.Resources.Pool"};
 inline constexpr Settings::Id<bool> UPGRADES = {"Luma.Resources.Upgrades"};
 
 // Chain propagation mode for indirect texture upgrades (Resources::Chains), Development
-inline constexpr Settings::Id<Settings::EnumIndex> CHAINS = {"Luma.Resources.Chains"};
+inline constexpr Settings::Id<int32_t> CHAINS = {"Luma.Resources.Chains"};
 
 // Resolution scaling of mirrors and viewports (Resources::Scaling), Development
 inline constexpr Settings::Id<bool> SCALING = {"Luma.Resources.Scaling"};

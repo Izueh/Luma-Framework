@@ -1017,7 +1017,7 @@ void Luma::Game::Init()
    Settings::Compatibility::Register(RULES);
    Settings::SetDefault(Display::Keys::LINK_OS_WHITE_LEVEL, false);
    // Preset K for DLAA. L and M crush hues here.
-   Settings::SetDefault(Effects::SR::Keys::SR_DLSS_PRESET, Settings::EnumIndex{4});
+   Settings::SetDefault(Effects::SR::Keys::SR_DLSS_PRESET, 4);
    Shaders::Files::AddCustom({.name = "SO_Weights", .file = "Luma_SO_T2x.hlsl", .target = "ps_5_0", .entry = "smaa_blending_weight_calculation_ps"});
    Shaders::Files::AddCustom({.name = "SO_Blend", .file = "Luma_SO_T2x.hlsl", .target = "ps_5_0", .entry = "smaa_neighborhood_blending_ps"});
    Shaders::Files::AddCustom({.name = "SO_Resolve", .file = "Luma_SO_T2x.hlsl", .target = "ps_5_0", .entry = "resolve"});

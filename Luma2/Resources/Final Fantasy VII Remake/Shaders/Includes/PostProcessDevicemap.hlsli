@@ -254,7 +254,7 @@ float3 FetchSceneColor(float2 Pixel, float2 ViewSize)
 	float3 TapBB = PostprocessInput0.SampleLevel(PostprocessInput0Sampler, MirrorToViewTexel(TexelBB, Size, InvSize), 0.0f).rgb * WB.x * WB.y;
 	Sum = (TapBB * InvArea) + Sum;
 #if ENCODE_SDR
-	if (LumaSettings.GameSettings.tonemap_type == 0.f)
+	if (LumaSettings.GameSettings.tonemap_type == CB::TONEMAP_TYPE_VANILLA)
 	{
 		Sum = saturate(Sum);
 	}
@@ -362,7 +362,7 @@ float3 ComputeSceneColor(float4 SvPosition)
 
 	// Grade + ACES (LUT) or the development fallback curve.
 #if CONFIGURATION_LUT
-	const bool bLumaTonemap = (LumaSettings.GameSettings.tonemap_type != 0.f);
+	const bool bLumaTonemap = (LumaSettings.GameSettings.tonemap_type != CB::TONEMAP_TYPE_VANILLA);
 	float3 LutCoord = LinearToPQ(Scene * (100.0f / HDR10_MaxWhiteNits));
 	float3 Graded = SampleFF7RLUT(ColorCorrectionLUTHDR, LutCoord, bLumaTonemap);
 #if ENCODE_SDR
@@ -400,7 +400,7 @@ float3 ComputeSceneColor(float4 SvPosition)
 #else
 	// HDR: only apply 1000->250 LUT & DeviceCorrectContext.z blend in Vanilla mode;
 	// custom tonemappers require pure ColorCorrectionLUTHDR (Stage 1->3) output.
-	if (LumaSettings.GameSettings.tonemap_type == 0.f)
+	if (LumaSettings.GameSettings.tonemap_type == CB::TONEMAP_TYPE_VANILLA)
 	{
 		float3 Nits250 = PQToNits(SampleFF7RLUT(ACESBT2020PQ1000ToACESBT2020PQ250LUT, Color));
 		Color = lerp(Nits250, PQToNits(Color), DeviceCorrectContext.z);

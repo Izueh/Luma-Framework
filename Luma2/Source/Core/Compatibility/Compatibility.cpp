@@ -35,7 +35,7 @@ const std::array SETTINGS = {
       .tooltip = "Override the HDR input flag passed to game-shipped SR (DLSS, FSR, XeSS). Default follows the mod's choice if specified, otherwise the game's. Force Off clears the flag. Force On sets it. This does not transform pixel values. Changes may require the game to recreate the upscaler.",
       .section = Settings::Section::Compatibility,
       .visibility = Settings::Visibility::Test,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = FORCE_HDR_LABELS,
    },
 };
@@ -130,7 +130,7 @@ std::optional<bool> GetForceHdr()
 {
    if (!Settings::IsEnabled())
       return std::nullopt;
-   const uint32_t setting = Settings::Get(Compatibility::Keys::COMPATIBILITY_FORCE_HDR).value;
+   const uint32_t setting = Settings::Get(Compatibility::Keys::COMPATIBILITY_FORCE_HDR);
    if (setting == 1)
       return false;
    if (setting == 2)

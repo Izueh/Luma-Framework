@@ -42,6 +42,14 @@ std::optional<Value> ReadValue(const Setting& setting, const TomlValue& node)
       {
          if (const int64_t* value = std::get_if<int64_t>(&node.data))
             return Value(static_cast<int32_t>(*value));
+         if (const std::string* label = std::get_if<std::string>(&node.data))
+         {
+            for (size_t i = 0; i < setting.enum_labels.size(); i++)
+            {
+               if (setting.enum_labels[i] == *label)
+                  return Value(static_cast<int32_t>(i));
+            }
+         }
       }
       else if constexpr (std::is_same_v<T, float>)
       {
@@ -58,22 +66,6 @@ std::optional<Value> ReadValue(const Setting& setting, const TomlValue& node)
          if (const int64_t* value = std::get_if<int64_t>(&node.data))
             return Value(Key{static_cast<uint32_t>(*value)});
       }
-      else if constexpr (std::is_same_v<T, EnumIndex>)
-      {
-         // Stored by label, indices are accepted too
-         if (const std::string* label = std::get_if<std::string>(&node.data))
-         {
-            for (size_t i = 0; i < setting.enum_labels.size(); i++)
-            {
-               if (setting.enum_labels[i] == *label)
-                  return Value(EnumIndex{static_cast<int32_t>(i)});
-            }
-         }
-         else if (const int64_t* index = std::get_if<int64_t>(&node.data))
-         {
-            return Value(EnumIndex{static_cast<int32_t>(*index)});
-         }
-      }
       return std::nullopt;
    },
       setting.default_value);
@@ -87,20 +79,18 @@ TomlValue WriteValue(const Setting& setting, const Value& value)
       if constexpr (std::is_same_v<T, bool>)
          result.data = typed_value;
       else if constexpr (std::is_same_v<T, int32_t>)
-         result.data = int64_t(typed_value);
+      {
+         if (typed_value >= 0 && static_cast<size_t>(typed_value) < setting.enum_labels.size())
+            result.data = std::string(setting.enum_labels[typed_value]);
+         else
+            result.data = int64_t(typed_value);
+      }
       else if constexpr (std::is_same_v<T, float>)
          result.data = double(typed_value);
       else if constexpr (std::is_same_v<T, std::string>)
          result.data = typed_value;
       else if constexpr (std::is_same_v<T, Key>)
          result.data = int64_t(typed_value.code);
-      else if constexpr (std::is_same_v<T, EnumIndex>)
-      {
-         if (typed_value.value >= 0 && static_cast<size_t>(typed_value.value) < setting.enum_labels.size())
-            result.data = std::string(setting.enum_labels[typed_value.value]);
-         else
-            result.data = int64_t(typed_value.value);
-      }
       return result;
    },
       value);

@@ -30,7 +30,7 @@ const std::array SETTINGS = {
       .tooltip = "Propagates texture mirrors across copies (Direct) or also across draws and dispatches reading a mirror (Direct & Indirect).",
       .section = Settings::Section::Resources,
       .visibility = Settings::Visibility::Development,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = MODE_LABELS,
       .is_visible = [] { return Game::Registry::HasSupportedApi({Api::D3D11, Api::D3D12}) && IsNeeded(); },
    },
@@ -42,7 +42,7 @@ void Register()
    Settings::Register(SETTINGS, Settings::Kind::Luma);
    Settings::AddChangeListener([](const Settings::Setting& setting, const Settings::Value& value) {
       if (setting.key == Resources::Keys::CHAINS.key)
-         active_mode.store(uint8_t(std::clamp(std::get<Settings::EnumIndex>(value).value, 0, 2)), std::memory_order_relaxed);
+         active_mode.store(uint8_t(std::clamp(std::get<int32_t>(value), 0, 2)), std::memory_order_relaxed);
    });
 }
 
@@ -50,7 +50,7 @@ void SetOptions(const Options& value)
 {
    options = value;
    active_mode.store(uint8_t(options.mode), std::memory_order_relaxed);
-   Settings::SetDefault(Resources::Keys::CHAINS, Settings::EnumIndex{int32_t(options.mode)});
+   Settings::SetDefault(Resources::Keys::CHAINS, int32_t(options.mode));
 }
 
 const Options& GetOptions()

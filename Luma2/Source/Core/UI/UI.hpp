@@ -98,7 +98,7 @@ void RowLabel(std::string_view label, std::string_view tooltip = {}, bool emphas
 bool SettingRow(const Settings::Setting& setting);
 bool Toggle(std::string_view id, bool& value);
 bool Slider(std::string_view id, float& value, float min, float max, std::string_view format = "%.3f", bool clamp = true);
-bool Slider(std::string_view id, int32_t& value, int32_t min, int32_t max, bool clamp = true);
+bool Slider(std::string_view id, int32_t& value, int32_t min, int32_t max, std::string_view format = "%d", bool clamp = true);
 // An option with a reason in `disabled_reasons` (by index) can't be picked, and its tooltip says why
 bool Combo(std::string_view id, int32_t& index, std::span<const std::string_view> labels, std::span<const std::optional<std::string>> disabled_reasons = {});
 // A slider labeled with the active option for up to MAX_ENUM_SLIDER_OPTIONS options, a Combo above. `width` 0 sizes it to the widest label.

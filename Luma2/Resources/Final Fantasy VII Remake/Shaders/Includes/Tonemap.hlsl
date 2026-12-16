@@ -140,13 +140,13 @@ float3 FF7R_DirectInvertAndRolloffAP1(float3 lutOutputColor_bt2020, float peak_r
 }
 
 float3 FF7R_ApplyTonemapHDR(float3 lutOutputColor_bt2020, float2 position) {
-  int tm_type = (int)round(LumaSettings.GameSettings.tonemap_type);
-  if (tm_type == 0) {
+  const int tm_type = LumaSettings.GameSettings.tonemap_type;
+  if (tm_type == CB::TONEMAP_TYPE_VANILLA) {
     return lutOutputColor_bt2020 * (LumaSettings.GamePaperWhiteNits / 250.f);
   }
 
   float peak_ratio = max(1.0f, LumaSettings.PeakWhiteNits / LumaSettings.GamePaperWhiteNits);
-  float3 ap1_mapped = FF7R_DirectInvertAndRolloffAP1(lutOutputColor_bt2020, peak_ratio, tm_type == 2);
+  float3 ap1_mapped = FF7R_DirectInvertAndRolloffAP1(lutOutputColor_bt2020, peak_ratio, tm_type == CB::TONEMAP_TYPE_CINFINITY);
 
   float3 out_bt709 = FF7R_Stage3_AP1NitsToBT709Normalized(ap1_mapped * 250.0f);
   if (LumaSettings.GameSettings.custom_film_grain_strength != 0.f) {
@@ -167,8 +167,8 @@ float3 FF7R_ApplyTonemapHDR(float3 lutOutputColor_bt2020, float2 position) {
 }
 
 float3 FF7R_ApplyTonemapSDR(float3 lutOutputColor_bt2020, float2 position) {
-  int tm_type = (int)round(LumaSettings.GameSettings.tonemap_type);
-  float3 ap1_mapped = FF7R_DirectInvertAndRolloffAP1(lutOutputColor_bt2020, 1.0f, tm_type == 2);
+  const int tm_type = LumaSettings.GameSettings.tonemap_type;
+  float3 ap1_mapped = FF7R_DirectInvertAndRolloffAP1(lutOutputColor_bt2020, 1.0f, tm_type == CB::TONEMAP_TYPE_CINFINITY);
 
   // Convert directly to linear BT.709 [0, 1] without Stage 3's 250-nit sRGB->2.2 correction:
   // ComposeUIAndEncode encodes LinearToSRGB, and SDR display / DisplayEncode applies gamma 2.2.

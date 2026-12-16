@@ -84,7 +84,7 @@ void main(
          const float anchor = clamp(LumaSettings.GameSettings.rolloff_anchor, 0.18, peakRatio - 0.01);
          const float compression = max(LumaSettings.GameSettings.rolloff_compression, 1.0);
 
-         [branch] if (LumaSettings.GameSettings.tonemap_type >= 0.5)
+         [branch] if (LumaSettings.GameSettings.tonemap_type == CB::TONEMAP_TYPE_PSYCHOV35)
          {
             linearColor = ApplyPsychoV35(
                linearColor,

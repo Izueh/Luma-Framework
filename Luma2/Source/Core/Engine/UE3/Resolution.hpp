@@ -9,7 +9,7 @@ namespace Engine {
 namespace UE3 {
 namespace Resolution {
 namespace Keys {
-inline constexpr Settings::Id<Settings::EnumIndex> UE3_RENDER_SCALE = {"Luma.Engine.UE3.RenderScale"};
+inline constexpr Settings::Id<int32_t> UE3_RENDER_SCALE = {"Luma.Engine.UE3.RenderScale"};
 } // namespace Keys
 } // namespace Resolution
 

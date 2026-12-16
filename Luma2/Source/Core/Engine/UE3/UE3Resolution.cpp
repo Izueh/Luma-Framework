@@ -19,7 +19,7 @@ const std::array SETTINGS = {
       .label = "Render Scale",
       .tooltip = "Controls UE3 static ScreenPercentage scaling (requires an active super resolution provider).",
       .section = Settings::Section::UnrealEngine,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = QUALITY_LABELS,
    },
 };
@@ -30,12 +30,12 @@ void EnableResolutionControls(int32_t default_quality_index)
    if (!Settings::Find(Resolution::Keys::UE3_RENDER_SCALE.key))
       Settings::Register(SETTINGS, Settings::Kind::Luma);
    Settings::SetDefault(Resolution::Keys::UE3_RENDER_SCALE,
-      Settings::EnumIndex{std::clamp(default_quality_index, 0, int32_t(QUALITY_LABELS.size()) - 1)});
+      std::clamp(default_quality_index, 0, int32_t(QUALITY_LABELS.size()) - 1));
 }
 
 float GetTargetScreenPercentage()
 {
-   const int32_t index = std::clamp(Settings::Get(Resolution::Keys::UE3_RENDER_SCALE).value, 0, int32_t(PERCENTAGES.size()) - 1);
+   const int32_t index = std::clamp(Settings::Get(Resolution::Keys::UE3_RENDER_SCALE), 0, int32_t(PERCENTAGES.size()) - 1);
    return PERCENTAGES[index];
 }
 } // namespace UE3

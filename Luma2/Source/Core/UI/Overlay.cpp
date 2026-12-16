@@ -91,7 +91,7 @@ constexpr std::array RULES = {
    Settings::Compatibility::Rule{.id = "overlay.detached-exclusive",
       .setting = UI::Keys::OVERLAY_DETACHED.key,
       .check = []() -> std::optional<std::string> {
-         if (Settings::Get(Display::Keys::SWAPCHAIN_FULLSCREEN).value != 1)
+         if (Settings::Get(Display::Keys::SWAPCHAIN_FULLSCREEN) != 1)
             return std::nullopt;
          return "Needs a window or borderless fullscreen (Swapchain > Fullscreen Mode)";
       }},

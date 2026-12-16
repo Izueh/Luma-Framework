@@ -61,7 +61,7 @@ const std::array USER_SETTINGS = {
                  "sRGB Hues (By Luminance) - sRGB hues with gamma 2.2 luminance by luminance\n"
                  "Gamma 2.2 Luminance - gamma 2.2 luminance with per-channel chrominance",
       .section = Settings::Section::Display,
-      .default_value = Settings::EnumIndex{1},
+      .default_value = 1,
       .enum_labels = GAMMA_CORRECTION_LABELS,
       .live = true,
       .is_visible = [] { return Swapchain::IsSupported() && DisplayMode::HasHdrOutput(); },
@@ -75,7 +75,7 @@ const std::array DEV_PARAM_SETTINGS = {
       .tooltip = "Encoding of the game's post-processing color buffers.",
       .section = Settings::Section::Composition,
       .visibility = Settings::Visibility::Development,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = POST_PROCESS_SPACE_LABELS,
       .live = true,
       .is_visible = &Swapchain::IsSupported,
@@ -95,7 +95,7 @@ const std::array DEV_PARAM_SETTINGS = {
       .tooltip = "Transfer function the vanilla game wrote.",
       .section = Settings::Section::Composition,
       .visibility = Settings::Visibility::Development,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = VANILLA_ENCODING_LABELS,
       .live = true,
       .is_visible = &Swapchain::IsSupported,
@@ -106,7 +106,7 @@ const std::array DEV_PARAM_SETTINGS = {
       .tooltip = "Maps out-of-gamut colors back into the target gamut.",
       .section = Settings::Section::Composition,
       .visibility = Settings::Visibility::Development,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = GAMUT_MAPPING_LABELS,
       .live = true,
       .is_visible = &Swapchain::IsSupported,
@@ -117,7 +117,7 @@ const std::array DEV_PARAM_SETTINGS = {
       .tooltip = "How the game UI draws (Raw disables separate UI paper white).",
       .section = Settings::Section::Composition,
       .visibility = Settings::Visibility::Development,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = UI_DRAW_TYPE_LABELS,
       .live = true,
       .is_visible = &Swapchain::IsSupported,
@@ -138,7 +138,7 @@ const std::array DEV_PARAM_SETTINGS = {
       .tooltip = "Clamps a portion of the screen to SDR for side-by-side comparison.",
       .section = Settings::Section::Composition,
       .visibility = Settings::Visibility::Development,
-      .default_value = Settings::EnumIndex{0},
+      .default_value = 0,
       .enum_labels = SPLIT_VIEW_MODE_LABELS,
       .live = true,
       .is_visible = &Swapchain::IsSupported,
@@ -187,8 +187,8 @@ uint32_t GetStages()
 void SyncToCBuffer()
 {
    CB::DisplayCompositionSettings& dc = Resources::LumaCBuffers::cb_luma_global_settings.DisplayComposition;
-   auto get_enum = [](const Settings::Id<Settings::EnumIndex>& id, int32_t fallback) -> uint32_t {
-      return uint32_t(Settings::Find(id.key) ? Settings::Get(id).value : fallback);
+   auto get_enum = [](const Settings::Id<int32_t>& id, int32_t fallback) -> uint32_t {
+      return uint32_t(Settings::Find(id.key) ? Settings::Get(id) : fallback);
    };
    auto get_bool = [](const Settings::Id<bool>& id, bool fallback) -> bool {
       return Settings::Find(id.key) ? Settings::Get(id) : fallback;
@@ -215,17 +215,17 @@ void SyncToCBuffer()
 void ApplyOptionDefaults()
 {
    if (Settings::Find(Display::Keys::COMPOSITION_POST_PROCESS_SPACE.key))
-      Settings::SetDefault(Display::Keys::COMPOSITION_POST_PROCESS_SPACE, Settings::EnumIndex{options.post_process_space});
+      Settings::SetDefault(Display::Keys::COMPOSITION_POST_PROCESS_SPACE, options.post_process_space);
    if (Settings::Find(Display::Keys::COMPOSITION_EARLY_DISPLAY_ENCODING.key))
       Settings::SetDefault(Display::Keys::COMPOSITION_EARLY_DISPLAY_ENCODING, options.early_display_encoding);
    if (Settings::Find(Display::Keys::COMPOSITION_VANILLA_ENCODING.key))
-      Settings::SetDefault(Display::Keys::COMPOSITION_VANILLA_ENCODING, Settings::EnumIndex{options.vanilla_encoding});
+      Settings::SetDefault(Display::Keys::COMPOSITION_VANILLA_ENCODING, options.vanilla_encoding);
    if (Settings::Find(Display::Keys::COMPOSITION_GAMMA_CORRECTION.key))
-      Settings::SetDefault(Display::Keys::COMPOSITION_GAMMA_CORRECTION, Settings::EnumIndex{options.gamma_correction});
+      Settings::SetDefault(Display::Keys::COMPOSITION_GAMMA_CORRECTION, options.gamma_correction);
    if (Settings::Find(Display::Keys::COMPOSITION_GAMUT_MAPPING.key))
-      Settings::SetDefault(Display::Keys::COMPOSITION_GAMUT_MAPPING, Settings::EnumIndex{options.gamut_mapping});
+      Settings::SetDefault(Display::Keys::COMPOSITION_GAMUT_MAPPING, options.gamut_mapping);
    if (Settings::Find(Display::Keys::COMPOSITION_UI_DRAW_TYPE.key))
-      Settings::SetDefault(Display::Keys::COMPOSITION_UI_DRAW_TYPE, Settings::EnumIndex{options.ui_draw_type});
+      Settings::SetDefault(Display::Keys::COMPOSITION_UI_DRAW_TYPE, options.ui_draw_type);
    SyncToCBuffer();
    DisplayMode::Refresh();
 }

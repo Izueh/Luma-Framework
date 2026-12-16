@@ -101,7 +101,7 @@ SettingsData BuildSettingsData(const Options& opts, const Resolutions& resolutio
    data.mvs_jittered = opts.mvs_jittered;
    data.auto_exposure = overrides.auto_exposure.value_or(opts.auto_exposure);
 #if DEVELOPMENT
-   const int32_t ae_override = Settings::Get(Effects::SR::Keys::SR_AUTO_EXPOSURE).value;
+   const int32_t ae_override = Settings::Get(Effects::SR::Keys::SR_AUTO_EXPOSURE);
    if (ae_override == 1)
       data.auto_exposure = false;
    else if (ae_override == 2)
@@ -114,13 +114,13 @@ SettingsData BuildSettingsData(const Options& opts, const Resolutions& resolutio
 
 DrawParams BuildDrawParams(const Resolutions& resolutions, const Camera& camera, const Timing& timing, const DrawOverrides& overrides)
 {
-   params.mvs_scale = camera.mvs_scale;
    const Math::uint2 render = overrides.render_size.value_or(resolutions.render);
    DrawParams params;
    params.render_width = std::max(1u, render.x);
    params.render_height = std::max(1u, render.y);
    params.jitter_x = camera.jitter_pixels.x;
    params.jitter_y = camera.jitter_pixels.y;
+   params.mvs_scale = camera.mvs_scale;
    params.vert_fov = camera.vert_fov;
    params.near_plane = camera.near_plane;
    params.far_plane = camera.far_plane;
@@ -219,7 +219,7 @@ void Register()
          .label = "Super Resolution Provider",
          .tooltip = "Temporal anti-aliasing and super_resolution backend replacing the game's TAA.",
          .section = Settings::Section::SuperResolution,
-         .default_value = Settings::EnumIndex{uint32_t(Provider::Auto)},
+         .default_value = int32_t(Provider::Auto),
          .enum_labels = PROVIDER_LABELS,
          .is_visible = []() { return options.enable && Game::Registry::HasSupportedApi({Api::D3D11, Api::D3D12}); },
       },
@@ -228,7 +228,7 @@ void Register()
          .label = "DLSS Preset",
          .tooltip = "DLSS model preset hint (Default lets NVIDIA pick; E/F are legacy CNN, J/K/L/M are Transformer models).",
          .section = Settings::Section::SuperResolution,
-         .default_value = Settings::EnumIndex{0},
+         .default_value = 0,
          .enum_labels = DLSS_PRESET_LABELS,
          .is_visible = []() { return options.enable && GetRuntimeInfo().active_provider == Type::Dlss; },
       },
@@ -237,7 +237,7 @@ void Register()
          .label = "FSR 4 Model",
          .tooltip = "Auto uses the best supported model. An unsupported selection falls back to Auto.",
          .section = Settings::Section::SuperResolution,
-         .default_value = Settings::EnumIndex{0},
+         .default_value = 0,
          .enum_labels = ::FidelityFX::FSR4_MODEL_LABELS,
          .is_visible = []() { return options.enable && GetRuntimeInfo().active_provider == Type::Fsr4; },
       },
@@ -270,7 +270,7 @@ void Register()
          .tooltip = "Overrides the game's SR auto-exposure flag (Default uses the game's setting).",
          .section = Settings::Section::SuperResolution,
          .visibility = Settings::Visibility::Development,
-         .default_value = Settings::EnumIndex{0},
+         .default_value = 0,
          .enum_labels = AUTO_EXPOSURE_LABELS,
          .is_visible = []() { return options.enable && GetRuntimeInfo().active_provider != Type::None; },
       },
@@ -297,13 +297,13 @@ bool IsNeeded()
 
 Provider GetProvider()
 {
-   const int32_t index = Settings::Get(Effects::SR::Keys::SR_PROVIDER).value;
+   const int32_t index = Settings::Get(Effects::SR::Keys::SR_PROVIDER);
    return (index >= 0 && index < int32_t(Provider::Count)) ? Provider(index) : Provider::None;
 }
 
 uint32_t GetDlssRenderPreset()
 {
-   const int32_t index = Settings::Get(Effects::SR::Keys::SR_DLSS_PRESET).value;
+   const int32_t index = Settings::Get(Effects::SR::Keys::SR_DLSS_PRESET);
    return (index >= 0 && size_t(index) < DLSS_PRESET_VALUES.size()) ? DLSS_PRESET_VALUES[size_t(index)] : 0u;
 }
 
@@ -407,7 +407,7 @@ std::optional<Prepared> PrepareDraw(const Record& record, Device device, const D
    const FrameInfo frame = data ? data->GetFrameInfo() : FrameInfo{.resolutions = Devices::DefaultResolutions()};
    Prepared prepared = {BuildSettingsData(GetOptions(), frame.resolutions, overrides), BuildDrawParams(frame.resolutions, frame.camera, frame.timing, overrides)};
    if (record.active_provider == Type::Fsr4)
-      prepared.settings.fsr4_model = ::FidelityFX::GetFsr4Model(uint32_t(Settings::Get(Effects::SR::Keys::SR_FSR4_MODEL).value));
+      prepared.settings.fsr4_model = ::FidelityFX::GetFsr4Model(uint32_t(Settings::Get(Effects::SR::Keys::SR_FSR4_MODEL)));
    prepared.params.reset |= record.force_reset;
    const uint32_t min_res = record.capabilities[size_t(record.active_provider)].min_resolution;
    if (prepared.settings.output_width < min_res || prepared.settings.output_height < min_res || prepared.params.render_width < min_res ||

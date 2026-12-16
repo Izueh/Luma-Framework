@@ -297,7 +297,7 @@ void ApplyLiveSettings()
 {
 #if DEVELOPMENT
    FF7R::LevelStreaming::SetEnabled(Settings::Get<bool>("NeighbourPreload"));
-   FF7R::LevelStreaming::SetMaxRings(Settings::Get<Settings::EnumIndex>("PreloadReach").value);
+   FF7R::LevelStreaming::SetMaxRings(Settings::Get<int32_t>("PreloadReach"));
    FF7R::LevelStreaming::SetPaceVisibility(Settings::Get<bool>("PaceLevelVisibility"));
    FF7R::EngineStalls::SetSkipContendedPageTrim(Settings::Get<bool>("SkipContendedPageTrim"));
 #else
@@ -1199,7 +1199,6 @@ Game::DrawResult OnDrawOutputSdr(const Game::D3D12::Call& call)
 }
 } // namespace D3D12Events
 
-using Settings::EnumIndex;
 using Settings::Range;
 using Settings::Setting;
 using Settings::Sources::Binding;
@@ -1307,7 +1306,7 @@ const std::array SETTINGS = {
       .tooltip = "Tone mapping algorithm to use",
       .category = "Post Processing",
       .game_table = "PostProcessing",
-      .default_value = EnumIndex{1},
+      .default_value = CB::TONEMAP_TYPE_NEUTWO,
       .enum_labels = TONEMAP_TYPES,
       .source = Binding{&cb_luma_global_settings.GameSettings.tonemap_type},
    },
@@ -1329,7 +1328,7 @@ const std::array SETTINGS = {
       .category = "Performance",
       .game_table = "Performance",
       .visibility = Settings::Visibility::Development,
-      .default_value = EnumIndex{3},
+      .default_value = 3,
       .enum_labels = PRELOAD_REACH_MODES,
       .source = Settings::Sources::Value{},
    },
@@ -1374,8 +1373,8 @@ void OnGameSettingChanged(const Settings::Setting& setting, const Settings::Valu
       FF7R::LevelStreaming::SetEnabled(*enabled);
    else if (setting.key == "PreloadReach")
    {
-      if (const auto* reach = std::get_if<EnumIndex>(&value))
-         FF7R::LevelStreaming::SetMaxRings(reach->value);
+      if (const auto* reach = std::get_if<int32_t>(&value))
+         FF7R::LevelStreaming::SetMaxRings(*reach);
    }
    else if (setting.key == "PaceLevelVisibility" && enabled)
       FF7R::LevelStreaming::SetPaceVisibility(*enabled);
