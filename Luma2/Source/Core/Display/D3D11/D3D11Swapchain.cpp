@@ -6,6 +6,7 @@
 #include <d3d11_4.h>
 
 #include "Display/D3D11/D3D11Composition.hpp"
+#include "Hooks/ObjectLifetime.hpp"
 #include "Resources/D3D11/D3D11Mirrors.hpp"
 #include "Resources/D3D11/D3D11ResourceAllocator.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
@@ -32,22 +33,21 @@ void SetKeys(ID3D11Device* device, Composition& composition)
    composition.hudless_key = "display_composed_hudless"_h ^ salt;
 }
 
-std::optional<Resources::Allocator::D3D11::Texture> PrepareCopy(ID3D11Device* device, ID3D11Texture2D* source, Composition& composition)
+std::optional<Resources::Allocator::D3D11::Texture> PrepareCopy(ID3D11Device* device, const D3D11_TEXTURE2D_DESC& desc, Composition& composition)
 {
-   D3D11_TEXTURE2D_DESC desc;
-   source->GetDesc(&desc);
    SetKeys(device, composition);
    return Resources::Allocator::D3D11::Acquire(device, composition.copy_key,
       {.name = "display_composition_source", .width = desc.Width, .height = desc.Height, .format = desc.Format});
 }
 
-ID3D11ShaderResourceView* GetView(ID3D11Device* device, ID3D11Resource* resource, Composition& composition)
+ID3D11ShaderResourceView* GetView(ID3D11Device* device, ID3D11Resource* resource, DXGI_FORMAT format, Composition& composition)
 {
    if (composition.viewed.Get() != resource || !composition.view)
    {
       composition.view.Reset();
       composition.viewed = resource;
-      if (FAILED(device->CreateShaderResourceView(resource, nullptr, &composition.view)))
+      const D3D11_SHADER_RESOURCE_VIEW_DESC desc = {.Format = format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D, .Texture2D = {.MostDetailedMip = 0, .MipLevels = 1}};
+      if (FAILED(device->CreateShaderResourceView(resource, &desc, &composition.view)))
          return nullptr;
    }
    return composition.view.Get();
@@ -73,6 +73,20 @@ void Fallback(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2
       context->ClearRenderTargetView(view.Get(), BLACK);
    }
 }
+
+DXGI_FORMAT GetBufferFormat(const DXGI::BufferDesc& desc)
+{
+   if (desc.flags & DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE)
+      return desc.format;
+   switch (desc.format)
+   {
+   case DXGI_FORMAT_R8G8B8A8_UNORM:
+   case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+   case DXGI_FORMAT_B8G8R8A8_UNORM:
+   case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: return Utils::Format::DXGI::GetTypeless(desc.format);
+   default: return desc.format;
+   }
+}
 } // namespace
 
 ComPtr<ID3D11Texture2D> CreateBuffer(ID3D11Device* device, const DXGI::BufferDesc& desc)
@@ -91,7 +105,8 @@ ComPtr<ID3D11Texture2D> CreateBuffer(ID3D11Device* device, const DXGI::BufferDes
       texture_desc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
    if (desc.flags & DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE)
       texture_desc.MiscFlags |= D3D11_RESOURCE_MISC_GDI_COMPATIBLE;
-   const D3D11_TEXTURE2D_DESC plain_desc = {texture_desc.Width, texture_desc.Height, texture_desc.MipLevels, texture_desc.ArraySize, texture_desc.Format,
+   const DXGI_FORMAT buffer_format = GetBufferFormat(desc);
+   const D3D11_TEXTURE2D_DESC plain_desc = {texture_desc.Width, texture_desc.Height, texture_desc.MipLevels, texture_desc.ArraySize, buffer_format,
       texture_desc.SampleDesc, texture_desc.Usage, texture_desc.BindFlags, texture_desc.CPUAccessFlags, texture_desc.MiscFlags};
    ComPtr<ID3D11Texture2D> texture;
    if (FAILED(device->CreateTexture2D(&plain_desc, nullptr, &texture)))
@@ -100,9 +115,34 @@ ComPtr<ID3D11Texture2D> CreateBuffer(ID3D11Device* device, const DXGI::BufferDes
       return nullptr;
    }
    texture->SetPrivateData(WKPDID_D3DDebugObjectName, sizeof("Luma game back buffer") - 1, "Luma game back buffer");
+   if (buffer_format != desc.format)
+      Hooks::Lifetime::SetState<DXGI_FORMAT>(texture.Get(), desc.format);
    if (Resources::Mirrors::IsNeeded())
       Resources::Mirrors::D3D11::UpgradeTexture(device, texture_desc, nullptr, texture.Get());
    return texture;
+}
+
+void AttachInPlaceBuffer(IDXGISwapChain* swapchain, DXGI_FORMAT game_format)
+{
+   ComPtr<ID3D11Texture2D> buffer;
+   if (FAILED(swapchain->GetBuffer(0, IID_PPV_ARGS(&buffer))))
+   {
+      Log::Warning("Swapchain: the in place buffer of {} wasn't found, its views take the real format", static_cast<void*>(swapchain));
+      return;
+   }
+   D3D11_TEXTURE2D_DESC desc;
+   buffer->GetDesc(&desc);
+   if (Utils::Format::DXGI::GetTypeless(desc.Format) == Utils::Format::DXGI::GetTypeless(game_format))
+      return;
+   const Resources::Upgrade::TextureInfo real = {
+      .width = desc.Width,
+      .height = desc.Height,
+      .samples = desc.SampleDesc.Count,
+      .format = desc.Format,
+   };
+   Resources::Upgrade::TextureInfo original = real;
+   original.format = game_format;
+   Resources::Mirrors::AttachInPlace(buffer.Get(), original, real);
 }
 
 bool Compose(IDXGISwapChain* swapchain, ID3D11Device* device, ID3D11Texture2D* game_buffer, Composition& composition, const Display::Composition::Pass& pass)
@@ -123,11 +163,13 @@ bool Compose(IDXGISwapChain* swapchain, ID3D11Device* device, ID3D11Texture2D* g
    }
    D3D11_TEXTURE2D_DESC source_desc;
    source->GetDesc(&source_desc);
+   if (const DXGI_FORMAT format = Resources::Mirrors::FindBufferFormat(source); format != DXGI_FORMAT_UNKNOWN)
+      source_desc.Format = format;
    ID3D11ShaderResourceView* view = nullptr;
    // In place reads a copy of what it writes; a multisampled image is resolved first
    if (!game_buffer || source_desc.SampleDesc.Count > 1)
    {
-      const std::optional<Resources::Allocator::D3D11::Texture> copy = PrepareCopy(device, source, composition);
+      const std::optional<Resources::Allocator::D3D11::Texture> copy = PrepareCopy(device, source_desc, composition);
       if (!copy)
          return false;
       if (source_desc.SampleDesc.Count > 1)
@@ -137,7 +179,7 @@ bool Compose(IDXGISwapChain* swapchain, ID3D11Device* device, ID3D11Texture2D* g
       view = copy->srv;
    }
    else
-      view = GetView(device, source, composition);
+      view = GetView(device, source, source_desc.Format, composition);
    if (view && Display::Composition::D3D11::Compose(context.Get(), view, target.Get(), pass))
       return true;
    if (game_buffer)
@@ -175,7 +217,9 @@ ID3D11Texture2D* ComposeHudless(IDXGISwapChain* swapchain, ID3D11Device* device,
    {
       composition.hudless_view.Reset();
       composition.hudless_viewed = source;
-      if (FAILED(device->CreateShaderResourceView(source.Get(), nullptr, &composition.hudless_view)))
+      const DXGI_FORMAT format = Resources::Mirrors::FindBufferFormat(source.Get());
+      const D3D11_SHADER_RESOURCE_VIEW_DESC desc = {.Format = format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D, .Texture2D = {.MostDetailedMip = 0, .MipLevels = 1}};
+      if (FAILED(device->CreateShaderResourceView(source.Get(), format != DXGI_FORMAT_UNKNOWN ? &desc : nullptr, &composition.hudless_view)))
          return nullptr;
    }
    ComPtr<ID3D11DeviceContext> context;

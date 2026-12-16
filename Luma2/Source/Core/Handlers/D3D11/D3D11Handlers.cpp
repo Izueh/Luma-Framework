@@ -210,13 +210,6 @@ void UpgradeTexture(ID3D11Device* device, const Desc& desc, const D3D11_SUBRESOU
    Resources::Mirrors::D3D11::UpgradeTexture(device, desc, initial_data, texture);
    TrackMirrorResourceDestruction(device, texture);
 }
-
-template <typename Desc>
-void PrepareView(ID3D11Resource* resource, std::optional<Desc>& desc)
-{
-   if (Resources::Mirrors::IsNeeded())
-      Resources::Mirrors::D3D11::PrepareView(resource, desc);
-}
 } // namespace
 
 // ---- Device lifecycle ----
@@ -367,7 +360,7 @@ void OnResourceDestroyed(ID3D11Device* device, const ID3D11Resource* resource)
 
 void PreCreateShaderResourceView(ID3D11Device*, ID3D11Resource* resource, std::optional<D3D11_SHADER_RESOURCE_VIEW_DESC1>& desc)
 {
-   PrepareView(resource, desc);
+   Resources::Mirrors::D3D11::PrepareView(resource, desc);
 }
 
 void PostCreateShaderResourceView(ID3D11Device* device, ID3D11Resource* resource, const D3D11_SHADER_RESOURCE_VIEW_DESC1* desc, ID3D11ShaderResourceView* view)
@@ -392,7 +385,7 @@ void PostCreateShaderResourceView(ID3D11Device* device, ID3D11Resource* resource
 
 void PreCreateRenderTargetView(ID3D11Device*, ID3D11Resource* resource, std::optional<D3D11_RENDER_TARGET_VIEW_DESC1>& desc)
 {
-   PrepareView(resource, desc);
+   Resources::Mirrors::D3D11::PrepareView(resource, desc);
 }
 
 void PostCreateRenderTargetView(ID3D11Device* device, ID3D11Resource* resource, const D3D11_RENDER_TARGET_VIEW_DESC1* desc, ID3D11RenderTargetView* view)
@@ -417,7 +410,7 @@ void PostCreateRenderTargetView(ID3D11Device* device, ID3D11Resource* resource, 
 
 void PreCreateUnorderedAccessView(ID3D11Device*, ID3D11Resource* resource, std::optional<D3D11_UNORDERED_ACCESS_VIEW_DESC1>& desc)
 {
-   PrepareView(resource, desc);
+   Resources::Mirrors::D3D11::PrepareView(resource, desc);
 }
 
 void PostCreateUnorderedAccessView(ID3D11Device* device, ID3D11Resource* resource, const D3D11_UNORDERED_ACCESS_VIEW_DESC1* desc, ID3D11UnorderedAccessView* view)
@@ -442,7 +435,7 @@ void PostCreateUnorderedAccessView(ID3D11Device* device, ID3D11Resource* resourc
 
 void PreCreateDepthStencilView(ID3D11Device*, ID3D11Resource* resource, std::optional<D3D11_DEPTH_STENCIL_VIEW_DESC>& desc)
 {
-   PrepareView(resource, desc);
+   Resources::Mirrors::D3D11::PrepareView(resource, desc);
 }
 
 void PostCreateDepthStencilView(ID3D11Device* device, ID3D11Resource* resource, const D3D11_DEPTH_STENCIL_VIEW_DESC* desc, ID3D11DepthStencilView* view)

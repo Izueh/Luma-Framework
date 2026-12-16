@@ -356,7 +356,7 @@ void ReadBack(IDXGISwapChain* swapchain, ID3D11Device* device)
       // What the game drew is in its buffer's mirror while mirrors are swapped in
       if (ID3D11Resource* mirror = Resources::Mirrors::IsSwapping() ? Resources::Mirrors::FindMirror(back_buffer.Get()) : nullptr)
          mirror->QueryInterface(IID_PPV_ARGS(back_buffer.ReleaseAndGetAddressOf()));
-      Result result = ReadTexture(context.Get(), back_buffer.Get(), DXGI_FORMAT_UNKNOWN, target->mip);
+      Result result = ReadTexture(context.Get(), back_buffer.Get(), Resources::Mirrors::FindBufferFormat(back_buffer.Get()), target->mip);
       if (result.texture)
          result.texture->resource = Capture::GetObjectId(back_buffer.Get());
       return Finish(std::move(result));

@@ -305,16 +305,37 @@ const Desc* UpgradeCreatedView(ID3D11Device* device, ID3D11Resource* resource, c
 
 void PrepareView(ID3D11Resource* resource, std::optional<D3D11_SHADER_RESOURCE_VIEW_DESC1>& desc)
 {
+   if (const DXGI_FORMAT format = FindBufferFormat(resource); format != DXGI_FORMAT_UNKNOWN)
+   {
+      if (!desc)
+         desc = CD3D11_SHADER_RESOURCE_VIEW_DESC1(Internal::DescribeResource(resource)->samples > 1 ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D, format);
+      else if (desc->Format == DXGI_FORMAT_UNKNOWN)
+         desc->Format = format;
+   }
    game_view_format = MapInPlaceViewFormat(resource, desc);
 }
 
 void PrepareView(ID3D11Resource* resource, std::optional<D3D11_RENDER_TARGET_VIEW_DESC1>& desc)
 {
+   if (const DXGI_FORMAT format = FindBufferFormat(resource); format != DXGI_FORMAT_UNKNOWN)
+   {
+      if (!desc)
+         desc = CD3D11_RENDER_TARGET_VIEW_DESC1(Internal::DescribeResource(resource)->samples > 1 ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D, format);
+      else if (desc->Format == DXGI_FORMAT_UNKNOWN)
+         desc->Format = format;
+   }
    game_view_format = MapInPlaceViewFormat(resource, desc);
 }
 
 void PrepareView(ID3D11Resource* resource, std::optional<D3D11_UNORDERED_ACCESS_VIEW_DESC1>& desc)
 {
+   if (const DXGI_FORMAT format = FindBufferFormat(resource); format != DXGI_FORMAT_UNKNOWN)
+   {
+      if (!desc)
+         desc = CD3D11_UNORDERED_ACCESS_VIEW_DESC1(D3D11_UAV_DIMENSION_TEXTURE2D, format);
+      else if (desc->Format == DXGI_FORMAT_UNKNOWN)
+         desc->Format = format;
+   }
    game_view_format = MapInPlaceViewFormat(resource, desc);
 }
 

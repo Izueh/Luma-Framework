@@ -263,8 +263,12 @@ ID3D11Texture2D* CopyResourceIntoSlot(ID3D11DeviceContext* context, ID3D11Resour
       LUMA_UNIMPLEMENTED("a copy of a texture with samples into a runtime texture");
       return nullptr;
    }
+   DXGI_FORMAT format = format_override;
+   if (format == DXGI_FORMAT_UNKNOWN)
+      format = Mirrors::FindBufferFormat(source);
+   if (format == DXGI_FORMAT_UNKNOWN)
+      format = desc.Format;
    // A depth format can't be a shader resource: its family's typeless one, which copies the same
-   DXGI_FORMAT format = format_override != DXGI_FORMAT_UNKNOWN ? format_override : desc.Format;
    if (Utils::Format::DXGI::IsDepthStencil(format) && !Utils::Format::DXGI::IsTypeless(format))
       format = Utils::Format::DXGI::GetTypeless(format);
    const UINT bind_flags = D3D11_BIND_SHADER_RESOURCE | extra_bind_flags;

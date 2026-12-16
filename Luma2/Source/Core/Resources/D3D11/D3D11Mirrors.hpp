@@ -28,6 +28,7 @@ std::optional<Upgrade::UpgradeInfo> FindUpgrade(ID3D11Resource* resource);
 ID3D11Resource* FindMirror(ID3D11Resource* resource);
 ID3D11Resource* FindOriginal(ID3D11Resource* mirror);
 ID3D11Resource* GetEffectiveResource(ID3D11Resource* resource);
+DXGI_FORMAT FindBufferFormat(ID3D11Resource* resource);
 std::optional<MirrorSummary> FindMirrorSummary(ID3D11Resource* resource);
 // Presenting thread, inside a Luma scope: creates mirrors queued by deferred contexts.
 void FlushFrame(ID3D11Device* device);

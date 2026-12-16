@@ -648,6 +648,12 @@ ID3D11Resource* GetEffectiveResource(ID3D11Resource* resource)
    return resource;
 }
 
+DXGI_FORMAT FindBufferFormat(ID3D11Resource* resource)
+{
+   const DXGI_FORMAT* format = resource ? Hooks::Lifetime::GetState<DXGI_FORMAT>(resource) : nullptr;
+   return format ? *format : DXGI_FORMAT_UNKNOWN;
+}
+
 std::optional<MirrorSummary> FindMirrorSummary(ID3D11Resource* resource)
 {
    if (!resource)
@@ -690,11 +696,15 @@ void SpoofDesc(ID3D11Resource* texture, D3D11_TEXTURE1D_DESC& desc)
 void SpoofDesc(ID3D11Resource* texture, D3D11_TEXTURE2D_DESC& desc)
 {
    SpoofInPlaceDesc(texture, desc);
+   if (const DXGI_FORMAT format = FindBufferFormat(texture); format != DXGI_FORMAT_UNKNOWN)
+      desc.Format = format;
 }
 
 void SpoofDesc(ID3D11Resource* texture, D3D11_TEXTURE2D_DESC1& desc)
 {
    SpoofInPlaceDesc(texture, desc);
+   if (const DXGI_FORMAT format = FindBufferFormat(texture); format != DXGI_FORMAT_UNKNOWN)
+      desc.Format = format;
 }
 
 void SpoofDesc(ID3D11Resource* texture, D3D11_TEXTURE3D_DESC& desc)

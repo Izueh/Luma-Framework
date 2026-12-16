@@ -643,6 +643,8 @@ void TrackCreated(IDXGISwapChain* swapchain, const Presenter& presenter)
    state->game_fullscreen = request.game_fullscreen;
    state->display = request.display;
    ResolveSizes(swapchain, *state);
+   if (state->mode == Mode::InPlace && IsD3D11(*state))
+      D3D11::AttachInPlaceBuffer(swapchain, state->game.format);
    RefreshDisplay(swapchain, *state, true);
    if (state->mode == Mode::Mirror && !CreateBuffers(*state, state->game))
       state->output_error = E_OUTOFMEMORY;
@@ -784,8 +786,13 @@ HRESULT TrackResized(IDXGISwapChain* swapchain, HRESULT result)
       const HRESULT restored = Hooks::SwapchainProxy::ResizeBuffers(swapchain, old.count, old.width, old.height, old.format, old.flags);
       if (FAILED(restored) || FAILED(ResizeVisible(swapchain, old)))
          state->output_error = hr;
-      else if (ManagesOutput(state->mode))
-         ApplyColorSpace(swapchain, *state);
+      else
+      {
+         if (state->mode == Mode::InPlace && IsD3D11(*state))
+            D3D11::AttachInPlaceBuffer(swapchain, state->game.format);
+         if (ManagesOutput(state->mode))
+            ApplyColorSpace(swapchain, *state);
+      }
       Log::Error("Swapchain: resize failed after carrier resize (0x{:08X}), rollback {}", uint32_t(hr), SUCCEEDED(state->output_error));
       return hr;
    }
@@ -798,6 +805,8 @@ HRESULT TrackResized(IDXGISwapChain* swapchain, HRESULT result)
    state->game_color_space = plan.game_color_space;
    ClearColorSpaceOnFormatChange(swapchain, plan.real.format);
    ResolveSizes(swapchain, *state);
+   if (state->mode == Mode::InPlace && IsD3D11(*state))
+      D3D11::AttachInPlaceBuffer(swapchain, state->game.format);
    RefreshDisplay(swapchain, *state, true);
    if (!ManagesOutput(state->mode))
    {

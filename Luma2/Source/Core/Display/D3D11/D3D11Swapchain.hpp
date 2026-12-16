@@ -33,6 +33,7 @@ struct Composition
 
 // The game's back buffer (D3D11 swapchains have one the game writes, whatever their count), with a mirror when the upgrade rules match it
 Microsoft::WRL::ComPtr<ID3D11Texture2D> CreateBuffer(ID3D11Device* device, const DXGI::BufferDesc& desc);
+void AttachInPlaceBuffer(IDXGISwapChain* swapchain, DXGI_FORMAT game_format);
 // `game_buffer` (Mirror) into the real buffer, or the real buffer into itself (in place: null). False when Luma's shaders weren't ready:
 // a Mirror buffer then gets the game's image copied, or black.
 bool Compose(IDXGISwapChain* swapchain, ID3D11Device* device, ID3D11Texture2D* game_buffer, Composition& composition, const Display::Composition::Pass& pass);

@@ -6,6 +6,7 @@
 #include <mutex>
 #include <unordered_map>
 
+#include "Display/Swapchain.hpp"
 #include "Game/GameRegistry.hpp"
 #include "Resources/SamplerMirrors.hpp"
 #include "Settings/Settings.hpp"
@@ -45,6 +46,11 @@ const std::array SETTINGS = {
 std::mutex infos_mutex;
 std::unordered_map<const void*, Info> infos;
 #endif
+
+bool UsesD3D11Swapchain(Display::Swapchain::Mode mode)
+{
+   return Game::Registry::GetSupportedApis().Has(Api::D3D11) && Display::Swapchain::GetMode() == mode;
+}
 } // namespace
 
 bool IsSupported()
@@ -63,7 +69,7 @@ void Register()
 
 bool IsNeeded()
 {
-   return Upgrade::IsNeeded() || Chains::IsNeeded() || Scaling::IsNeeded();
+   return Upgrade::IsNeeded() || Chains::IsNeeded() || Scaling::IsNeeded() || UsesD3D11Swapchain(Display::Swapchain::Mode::InPlace);
 }
 
 bool IsSwapping()
@@ -80,6 +86,11 @@ Hooks::D3D11::Functions GetD3D11Functions()
 {
    using enum Hooks::D3D11::Function;
    Hooks::D3D11::Functions functions;
+   if (UsesD3D11Swapchain(Display::Swapchain::Mode::Mirror))
+   {
+      for (const Hooks::D3D11::Function function : {CreateShaderResourceView, CreateRenderTargetView, CreateUnorderedAccessView, GetTextureDesc})
+         functions.set(size_t(function));
+   }
    if (!IsNeeded())
       return functions;
    // Made with the textures and their views, swapped at every bind of a view, followed by writes, copies and clears
