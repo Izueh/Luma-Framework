@@ -207,15 +207,17 @@ void STDMETHODCALLTYPE ClearRenderTargetView(ID3D12GraphicsCommandList* command_
    original<&ClearRenderTargetView>(command_list, view, color, rect_count, rects);
 }
 
+template <size_t Index>
 void STDMETHODCALLTYPE ClearDepthStencilView(ID3D12GraphicsCommandList* command_list, D3D12_CPU_DESCRIPTOR_HANDLE view, D3D12_CLEAR_FLAGS flags, FLOAT depth,
    UINT8 stencil, UINT rect_count, const D3D12_RECT* rects)
 {
    if (Detours::IsGameCall(_ReturnAddress()) &&
       Detours::Report(&Handlers::PreClearDepthStencilView, command_list, std::ref(view), flags, depth, stencil, rect_count, std::ref(rects)))
       return;
-   original<&ClearDepthStencilView>(command_list, view, flags, depth, stencil, rect_count, rects);
+   original<&ClearDepthStencilView<Index>>(command_list, view, flags, depth, stencil, rect_count, rects);
 }
 
+template <size_t Index>
 void STDMETHODCALLTYPE ClearUnorderedAccessViewUint(ID3D12GraphicsCommandList* command_list, D3D12_GPU_DESCRIPTOR_HANDLE gpu, D3D12_CPU_DESCRIPTOR_HANDLE cpu,
    ID3D12Resource* resource, const UINT values[4], UINT rect_count, const D3D12_RECT* rects)
 {
@@ -223,9 +225,10 @@ void STDMETHODCALLTYPE ClearUnorderedAccessViewUint(ID3D12GraphicsCommandList* c
       Detours::Report(&Handlers::PreClearUnorderedAccessView, command_list, std::ref(gpu), std::ref(cpu), std::ref(resource), Handlers::ClearValues{values, nullptr}, rect_count,
          rects))
       return;
-   original<&ClearUnorderedAccessViewUint>(command_list, gpu, cpu, resource, values, rect_count, rects);
+   original<&ClearUnorderedAccessViewUint<Index>>(command_list, gpu, cpu, resource, values, rect_count, rects);
 }
 
+template <size_t Index>
 void STDMETHODCALLTYPE ClearUnorderedAccessViewFloat(ID3D12GraphicsCommandList* command_list, D3D12_GPU_DESCRIPTOR_HANDLE gpu, D3D12_CPU_DESCRIPTOR_HANDLE cpu,
    ID3D12Resource* resource, const FLOAT values[4], UINT rect_count, const D3D12_RECT* rects)
 {
@@ -233,12 +236,13 @@ void STDMETHODCALLTYPE ClearUnorderedAccessViewFloat(ID3D12GraphicsCommandList* 
       Detours::Report(&Handlers::PreClearUnorderedAccessView, command_list, std::ref(gpu), std::ref(cpu), std::ref(resource), Handlers::ClearValues{nullptr, values}, rect_count,
          rects))
       return;
-   original<&ClearUnorderedAccessViewFloat>(command_list, gpu, cpu, resource, values, rect_count, rects);
+   original<&ClearUnorderedAccessViewFloat<Index>>(command_list, gpu, cpu, resource, values, rect_count, rects);
 }
 
 // ---- Draws, dispatches and bundles ----
 
 // The handler may skip the game's call.
+template <size_t Index>
 void STDMETHODCALLTYPE DrawInstanced(ID3D12GraphicsCommandList* command_list, UINT vertex_count, UINT instance_count, UINT start_vertex, UINT start_instance)
 {
    const bool game_call = Detours::IsGameCall(_ReturnAddress());
@@ -247,11 +251,12 @@ void STDMETHODCALLTYPE DrawInstanced(ID3D12GraphicsCommandList* command_list, UI
       Detours::Report(&Handlers::PreDraw, command_list,
          draw);
    if (!handled)
-      original<&DrawInstanced>(command_list, vertex_count, instance_count, start_vertex, start_instance);
+      original<&DrawInstanced<Index>>(command_list, vertex_count, instance_count, start_vertex, start_instance);
    if (game_call)
       Detours::Report(&Handlers::PostDraw, command_list);
 }
 
+template <size_t Index>
 void STDMETHODCALLTYPE DrawIndexedInstanced(ID3D12GraphicsCommandList* command_list, UINT index_count, UINT instance_count, UINT start_index, INT base_vertex,
    UINT start_instance)
 {
@@ -261,11 +266,12 @@ void STDMETHODCALLTYPE DrawIndexedInstanced(ID3D12GraphicsCommandList* command_l
       Detours::Report(&Handlers::PreDraw, command_list,
          draw);
    if (!handled)
-      original<&DrawIndexedInstanced>(command_list, index_count, instance_count, start_index, base_vertex, start_instance);
+      original<&DrawIndexedInstanced<Index>>(command_list, index_count, instance_count, start_index, base_vertex, start_instance);
    if (game_call)
       Detours::Report(&Handlers::PostDraw, command_list);
 }
 
+template <size_t Index>
 void STDMETHODCALLTYPE DispatchMesh(ID3D12GraphicsCommandList6* command_list, UINT x, UINT y, UINT z)
 {
    const bool game_call = Detours::IsGameCall(_ReturnAddress());
@@ -273,17 +279,18 @@ void STDMETHODCALLTYPE DispatchMesh(ID3D12GraphicsCommandList6* command_list, UI
    const bool handled = game_call &&
       Detours::Report(&Handlers::PreDraw, static_cast<ID3D12GraphicsCommandList*>(command_list), draw);
    if (!handled)
-      original<&DispatchMesh>(command_list, x, y, z);
+      original<&DispatchMesh<Index>>(command_list, x, y, z);
    if (game_call)
       Detours::Report(&Handlers::PostDraw, static_cast<ID3D12GraphicsCommandList*>(command_list));
 }
 
+template <size_t Index>
 void STDMETHODCALLTYPE Dispatch(ID3D12GraphicsCommandList* command_list, UINT x, UINT y, UINT z)
 {
    const bool game_call = Detours::IsGameCall(_ReturnAddress());
    const bool handled = game_call && Detours::Report(&Handlers::PreDispatch, command_list, Game::D3D12::DispatchCall{.x = x, .y = y, .z = z});
    if (!handled)
-      original<&Dispatch>(command_list, x, y, z);
+      original<&Dispatch<Index>>(command_list, x, y, z);
    if (game_call)
       Detours::Report(&Handlers::PostDispatch, command_list);
 }
@@ -308,10 +315,10 @@ void STDMETHODCALLTYPE ExecuteBundle(ID3D12GraphicsCommandList* command_list, ID
    original<&ExecuteBundle>(command_list, bundle);
 }
 
-template <auto Detour>
-Hook ListHook(uint32_t slot, const char* name, const IID& version = GUID_NULL)
+template <auto Detour, Vtables::Interface Vtable = Vtables::Interface::D3D12GraphicsCommandList>
+Hook ListHook(uint32_t slot, const char* name, const IID& version = GUID_NULL, bool interchangeable = false)
 {
-   return {VtableTarget{Vtables::Interface::D3D12GraphicsCommandList, slot, name, version}, reinterpret_cast<void*>(Detour), reinterpret_cast<void**>(&original<Detour>)};
+   return {VtableTarget{Vtable, slot, name, version}, reinterpret_cast<void*>(Detour), reinterpret_cast<void**>(&original<Detour>), interchangeable};
 }
 } // namespace
 
@@ -368,17 +375,26 @@ void InstallD3D12CommandList(const D3D12::Functions& functions)
                        });
    add(Function::Clear, {
                            ListHook<&ClearRenderTargetView>(LumaSlot_ID3D12GraphicsCommandList_ClearRenderTargetView, "ID3D12GraphicsCommandList::ClearRenderTargetView"),
-                           ListHook<&ClearDepthStencilView>(LumaSlot_ID3D12GraphicsCommandList_ClearDepthStencilView, "ID3D12GraphicsCommandList::ClearDepthStencilView"),
-                           ListHook<&ClearUnorderedAccessViewUint>(LumaSlot_ID3D12GraphicsCommandList_ClearUnorderedAccessViewUint, "ID3D12GraphicsCommandList::ClearUnorderedAccessViewUint"),
-                           ListHook<&ClearUnorderedAccessViewFloat>(LumaSlot_ID3D12GraphicsCommandList_ClearUnorderedAccessViewFloat, "ID3D12GraphicsCommandList::ClearUnorderedAccessViewFloat"),
+                           ListHook<&ClearDepthStencilView<0>>(LumaSlot_ID3D12GraphicsCommandList_ClearDepthStencilView, "ID3D12GraphicsCommandList::ClearDepthStencilView", GUID_NULL, true),
+                           ListHook<&ClearDepthStencilView<1>, Vtables::Interface::D3D12GraphicsCommandListVariant>(LumaSlot_ID3D12GraphicsCommandList_ClearDepthStencilView, "ID3D12GraphicsCommandList::ClearDepthStencilView", GUID_NULL, true),
+                           ListHook<&ClearUnorderedAccessViewUint<0>>(LumaSlot_ID3D12GraphicsCommandList_ClearUnorderedAccessViewUint, "ID3D12GraphicsCommandList::ClearUnorderedAccessViewUint", GUID_NULL, true),
+                           ListHook<&ClearUnorderedAccessViewUint<1>, Vtables::Interface::D3D12GraphicsCommandListVariant>(LumaSlot_ID3D12GraphicsCommandList_ClearUnorderedAccessViewUint, "ID3D12GraphicsCommandList::ClearUnorderedAccessViewUint", GUID_NULL, true),
+                           ListHook<&ClearUnorderedAccessViewFloat<0>>(LumaSlot_ID3D12GraphicsCommandList_ClearUnorderedAccessViewFloat, "ID3D12GraphicsCommandList::ClearUnorderedAccessViewFloat", GUID_NULL, true),
+                           ListHook<&ClearUnorderedAccessViewFloat<1>, Vtables::Interface::D3D12GraphicsCommandListVariant>(LumaSlot_ID3D12GraphicsCommandList_ClearUnorderedAccessViewFloat, "ID3D12GraphicsCommandList::ClearUnorderedAccessViewFloat", GUID_NULL, true),
                         });
 
    add(Function::Draw, {
-                          ListHook<&DrawInstanced>(LumaSlot_ID3D12GraphicsCommandList_DrawInstanced, "ID3D12GraphicsCommandList::DrawInstanced"),
-                          ListHook<&DrawIndexedInstanced>(LumaSlot_ID3D12GraphicsCommandList_DrawIndexedInstanced, "ID3D12GraphicsCommandList::DrawIndexedInstanced"),
-                          ListHook<&DispatchMesh>(LumaSlot_ID3D12GraphicsCommandList6_DispatchMesh, "ID3D12GraphicsCommandList6::DispatchMesh", __uuidof(ID3D12GraphicsCommandList6)),
+                          ListHook<&DrawInstanced<0>>(LumaSlot_ID3D12GraphicsCommandList_DrawInstanced, "ID3D12GraphicsCommandList::DrawInstanced", GUID_NULL, true),
+                          ListHook<&DrawInstanced<1>, Vtables::Interface::D3D12GraphicsCommandListVariant>(LumaSlot_ID3D12GraphicsCommandList_DrawInstanced, "ID3D12GraphicsCommandList::DrawInstanced", GUID_NULL, true),
+                          ListHook<&DrawIndexedInstanced<0>>(LumaSlot_ID3D12GraphicsCommandList_DrawIndexedInstanced, "ID3D12GraphicsCommandList::DrawIndexedInstanced", GUID_NULL, true),
+                          ListHook<&DrawIndexedInstanced<1>, Vtables::Interface::D3D12GraphicsCommandListVariant>(LumaSlot_ID3D12GraphicsCommandList_DrawIndexedInstanced, "ID3D12GraphicsCommandList::DrawIndexedInstanced", GUID_NULL, true),
+                          ListHook<&DispatchMesh<0>>(LumaSlot_ID3D12GraphicsCommandList6_DispatchMesh, "ID3D12GraphicsCommandList6::DispatchMesh", __uuidof(ID3D12GraphicsCommandList6), true),
+                          ListHook<&DispatchMesh<1>, Vtables::Interface::D3D12GraphicsCommandListVariant>(LumaSlot_ID3D12GraphicsCommandList6_DispatchMesh, "ID3D12GraphicsCommandList6::DispatchMesh", __uuidof(ID3D12GraphicsCommandList6), true),
                        });
-   add(Function::Dispatch, {ListHook<&Dispatch>(LumaSlot_ID3D12GraphicsCommandList_Dispatch, "ID3D12GraphicsCommandList::Dispatch")});
+   add(Function::Dispatch, {
+                              ListHook<&Dispatch<0>>(LumaSlot_ID3D12GraphicsCommandList_Dispatch, "ID3D12GraphicsCommandList::Dispatch", GUID_NULL, true),
+                              ListHook<&Dispatch<1>, Vtables::Interface::D3D12GraphicsCommandListVariant>(LumaSlot_ID3D12GraphicsCommandList_Dispatch, "ID3D12GraphicsCommandList::Dispatch", GUID_NULL, true),
+                           });
    add(Function::ExecuteIndirect, {ListHook<&ExecuteIndirect>(LumaSlot_ID3D12GraphicsCommandList_ExecuteIndirect, "ID3D12GraphicsCommandList::ExecuteIndirect")});
    add(Function::ExecuteBundle, {ListHook<&ExecuteBundle>(LumaSlot_ID3D12GraphicsCommandList_ExecuteBundle, "ID3D12GraphicsCommandList::ExecuteBundle")});
    if (!hooks.empty())

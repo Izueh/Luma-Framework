@@ -154,6 +154,26 @@ void ResolveVtables(ID3D12Device* device)
    LogSummary();
 }
 
+void ObserveCommandLists(ID3D12Device* device)
+{
+   Scope::Guard scope;
+   ComPtr<ID3D12CommandAllocator> allocator;
+   ComPtr<ID3D12GraphicsCommandList> command_list;
+   if (FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))) ||
+      FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&command_list))))
+      return;
+   command_list->Close();
+   if (Vtables::Matches(Vtables::Interface::D3D12GraphicsCommandList, command_list.Get()) ||
+      Vtables::Matches(Vtables::Interface::D3D12GraphicsCommandListVariant, command_list.Get()))
+      return;
+   Log::Info("D3D12: the command lists of device {} have methods no hook covers, hooking them", static_cast<void*>(device));
+   if (Vtables::Set(Vtables::Interface::D3D12GraphicsCommandListVariant, command_list.Get(), COMMAND_LIST_VERSIONS))
+   {
+      InstallPending();
+      LogSummary();
+   }
+}
+
 void OnDeviceReleased(IUnknown* device)
 {
    Handlers::OnDeviceDestroyed(static_cast<ID3D12Device*>(device));
@@ -169,7 +189,10 @@ void OnDeviceCreated(HRESULT result, REFIID riid, void** device_pointer)
    if (!vtables_resolved.exchange(true))
       ResolveVtables(device.Get());
    else
+   {
       Vtables::Set(Vtables::Interface::D3D12Device, device.Get(), DEVICE_VERSIONS);
+      ObserveCommandLists(device.Get());
+   }
 
    // D3D12CreateDevice returns the adapter's existing device while one is alive
    bool created = false;
