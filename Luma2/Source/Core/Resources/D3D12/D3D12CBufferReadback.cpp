@@ -39,7 +39,7 @@ void OnMap(ID3D12Resource* resource, void* data)
    const std::scoped_lock lock(upload->mutex);
    ++upload->depth;
    if (data)
-      upload->mapped = {static_cast<const std::byte*>(data), size};
+      upload->mapped = {static_cast<const std::byte*>(data), size_t(size)};
 }
 
 void OnUnmap(ID3D12Resource* resource, const D3D12_RANGE* written_range)
