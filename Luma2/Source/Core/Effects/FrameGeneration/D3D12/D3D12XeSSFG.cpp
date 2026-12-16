@@ -300,8 +300,8 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const FrameInputs&
    std::memcpy(data.projectionMatrix, constants.view_to_clip, sizeof(data.projectionMatrix));
    data.jitterOffsetX = constants.jitter_x;
    data.jitterOffsetY = constants.jitter_y;
-   data.motionVectorScaleX = constants.mvs_x_scale;
-   data.motionVectorScaleY = constants.mvs_y_scale;
+   data.motionVectorScaleX = constants.mvs_scale.x;
+   data.motionVectorScaleY = constants.mvs_scale.y;
    data.resetHistory = constants.reset ? 1u : 0u;
    data.frameRenderTime = std::max(constants.time_delta * 1000.f, 0.1f);
    if (const xefg_swapchain_result_t result = api->tag_constants(handle, present_id, &data); result != XEFG_SWAPCHAIN_RESULT_SUCCESS)

@@ -359,7 +359,7 @@ bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsComm
    dispatch.renderSize = {params.render_width ? params.render_width : state.settings.render_width,
       params.render_height ? params.render_height : state.settings.render_height};
    dispatch.jitterOffset = {params.jitter_x, params.jitter_y};
-   dispatch.motionVectorScale = {state.settings.mvs_x_scale, state.settings.mvs_y_scale};
+   dispatch.motionVectorScale = {params.mvs_scale.x, params.mvs_scale.y};
    dispatch.preExposure = params.pre_exposure == 0.f ? 1.f : params.pre_exposure;
    dispatch.cameraFovAngleVertical = params.vert_fov;
    dispatch.cameraNear = state.settings.inverted_depth ? params.far_plane : params.near_plane;

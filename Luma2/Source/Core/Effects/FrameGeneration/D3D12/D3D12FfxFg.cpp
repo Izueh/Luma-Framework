@@ -425,7 +425,7 @@ bool TagFrame([[maybe_unused]] State& state, [[maybe_unused]] const Config& conf
    prepare.commandList = command_list;
    prepare.renderSize = {frame.render_size.x, frame.render_size.y};
    prepare.jitterOffset = {frame.jitter_x, frame.jitter_y};
-   prepare.motionVectorScale = {frame.mvs_x_scale, frame.mvs_y_scale};
+   prepare.motionVectorScale = {frame.mvs_scale.x, frame.mvs_scale.y};
    prepare.frameTimeDelta = std::max(0.1f, frame.time_delta * 1000.f);
    prepare.reset = frame.reset || state.reset;
    prepare.cameraNear = frame.near_plane;

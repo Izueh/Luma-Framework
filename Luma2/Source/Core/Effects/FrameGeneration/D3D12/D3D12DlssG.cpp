@@ -57,7 +57,7 @@ sl::Constants BuildConstants(const FrameConstants& frame, bool reset)
    constants.prevClipToClip = ToStreamlineMatrix(LoadMatrix(frame.prev_clip_to_clip));
    constants.jitterOffset = {frame.jitter_x, frame.jitter_y};
    // Luma's SR vectors are in pixels. Streamline expects a scale that maps them to UV offsets.
-   constants.mvecScale = {frame.mvs_x_scale / float(frame.render_size.x), frame.mvs_y_scale / float(frame.render_size.y)};
+   constants.mvecScale = {frame.mvs_scale.x / float(frame.render_size.x), frame.mvs_scale.y / float(frame.render_size.y)};
    constants.cameraPinholeOffset = {0.f, 0.f};
    constants.cameraPos = ToStreamlineVector(view_to_world.r[3]);
    constants.cameraRight = ToStreamlineVector(DirectX::XMVector3Normalize(view_to_world.r[0]));

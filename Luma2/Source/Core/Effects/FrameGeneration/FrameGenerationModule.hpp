@@ -96,8 +96,6 @@ struct MotionConventions
 {
    bool inverted_depth = false;
    bool mvs_jittered = false;
-   float mvs_x_scale = 1.f;
-   float mvs_y_scale = 1.f;
 };
 
 // What a backend is told at every present
@@ -122,8 +120,7 @@ struct FrameConstants
    float far_plane = 1000.f;
    float jitter_x = 0.f;
    float jitter_y = 0.f;
-   float mvs_x_scale = 1.f;
-   float mvs_y_scale = 1.f;
+   Math::float2 mvs_scale = {1.f, 1.f};
    float time_delta = 1.f / 60.f;
    uint64_t frame_index = 0;
    bool reset = false;

@@ -104,10 +104,10 @@ struct Renderer
          return false;
       const auto& s = message.settings;
       const SettingsData settings = {s.output_width, s.output_height, s.render_width, s.render_height, s.dynamic != 0,
-         s.hdr != 0, s.inverted != 0, s.jittered != 0, s.scale_x, s.scale_y, s.auto_exposure != 0, s.preset,
+         s.hdr != 0, s.inverted != 0, s.jittered != 0, s.auto_exposure != 0, s.preset,
          s.firefly != 0, ::FidelityFX::Fsr4Model(s.model)};
       const auto& f = message.frame;
-      const DrawParams params = {f.width, f.height, f.jitter_x, f.jitter_y, f.fov, f.near_plane, f.far_plane, f.exposure,
+      const DrawParams params = {f.width, f.height, f.jitter_x, f.jitter_y, {f.scale_x, f.scale_y}, f.fov, f.near_plane, f.far_plane, f.exposure,
          f.delta, message.frame_index, f.reset != 0 || generation != message.generation, f.sharpness, f.velocity, f.debug != 0};
       generation = message.generation;
       message.success = Providers::Visit(backends, Type(message.provider), [&](auto& provider) {

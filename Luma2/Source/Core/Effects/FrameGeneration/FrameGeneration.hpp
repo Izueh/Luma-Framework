@@ -13,8 +13,6 @@ struct Options
    bool ui_premultiplied_alpha = true;
    std::optional<bool> inverted_depth;
    std::optional<bool> mvs_jittered;
-   std::optional<float> mvs_x_scale;
-   std::optional<float> mvs_y_scale;
 };
 
 // IsSelected and Luma is on

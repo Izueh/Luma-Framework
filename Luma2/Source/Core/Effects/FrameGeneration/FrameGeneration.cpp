@@ -377,8 +377,6 @@ MotionConventions GetMotionConventions()
    return {
       .inverted_depth = options.inverted_depth.value_or(sr.inverted_depth),
       .mvs_jittered = options.mvs_jittered.value_or(sr.mvs_jittered),
-      .mvs_x_scale = options.mvs_x_scale.value_or(sr.mvs_x_scale),
-      .mvs_y_scale = options.mvs_y_scale.value_or(sr.mvs_y_scale),
    };
 }
 
@@ -434,8 +432,7 @@ FrameConstants BuildFrameConstants(const Resolutions& resolutions, const Camera&
    out.far_plane = camera.far_plane;
    out.jitter_x = camera.jitter_pixels.x;
    out.jitter_y = camera.jitter_pixels.y;
-   out.mvs_x_scale = conventions.mvs_x_scale;
-   out.mvs_y_scale = conventions.mvs_y_scale;
+   out.mvs_scale = camera.mvs_scale;
    out.time_delta = timing.time_delta;
    out.frame_index = timing.frame_index;
    out.reset = camera.camera_cut;

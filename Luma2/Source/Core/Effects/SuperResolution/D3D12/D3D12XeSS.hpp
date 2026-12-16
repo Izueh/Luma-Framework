@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 #include <Windows.h>
 #include <d3d12.h>
@@ -29,6 +30,7 @@ struct State
    void* context = nullptr;
    Hooks::Lifetime::D3D12::RetainedObject context_lifetime;
    bool context_initialized = false;
+   std::optional<Math::float2> velocity_scale;
    uint32_t logged_errors = 0;
 };
 

@@ -221,8 +221,7 @@ bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D11Device
       LogError(state, std::format("XeSS init failed ({})", int(res)));
       return false;
    }
-   reinterpret_cast<decltype(&xessSetVelocityScale)>(state.fn_set_velocity_scale)(
-      static_cast<xess_context_handle_t>(state.context), settings.mvs_x_scale, settings.mvs_y_scale);
+   state.velocity_scale.reset();
    state.context_initialized = true;
    state.settings = settings;
    return true;
@@ -239,6 +238,12 @@ bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D11DeviceContex
    if (!state.capabilities.supported || !state.context_initialized || !inputs.source_color || !inputs.output_color || !inputs.depth_buffer ||
       !inputs.motion_vectors)
       return false;
+   if (state.velocity_scale != params.mvs_scale)
+   {
+      reinterpret_cast<decltype(&xessSetVelocityScale)>(state.fn_set_velocity_scale)(
+         static_cast<xess_context_handle_t>(state.context), params.mvs_scale.x, params.mvs_scale.y);
+      state.velocity_scale = params.mvs_scale;
+   }
 
    const auto fill_common = [&](auto& exec) {
       exec.jitterOffsetX = params.jitter_x;

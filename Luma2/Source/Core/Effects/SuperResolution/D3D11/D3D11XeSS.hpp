@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 #include <Windows.h>
 #include <d3d11.h>
@@ -36,6 +37,7 @@ struct State
    void* fn_set_velocity_scale = nullptr;
    void* context = nullptr;
    bool context_initialized = false;
+   std::optional<Math::float2> velocity_scale;
    uint32_t logged_errors = 0;
 };
 

@@ -28,6 +28,7 @@ struct Resolutions
 struct Camera
 {
    Math::float2 jitter_pixels = {0.f, 0.f}; // Subpixel jitter in [-0.5, 0.5] pixel space
+   Math::float2 mvs_scale = {1.f, 1.f};
    float vert_fov = 0.f; // Radians, 0 if unknown
    float near_plane = 0.01f; // Meters
    float far_plane = 1000.f; // Meters

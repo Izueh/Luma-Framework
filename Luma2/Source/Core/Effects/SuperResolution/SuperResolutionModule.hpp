@@ -78,8 +78,6 @@ struct SettingsData
    bool hdr = true;
    bool inverted_depth = false;
    bool mvs_jittered = false;
-   float mvs_x_scale = 1.f;
-   float mvs_y_scale = 1.f;
    bool auto_exposure = false;
    uint32_t render_preset = 0;
    bool firefly_swatter = false;
@@ -105,6 +103,7 @@ struct DrawParams
    uint32_t render_height = 0;
    float jitter_x = 0.f;
    float jitter_y = 0.f;
+   Math::float2 mvs_scale = {1.f, 1.f};
    float vert_fov = 0.f;
    float near_plane = 0.01f;
    float far_plane = 1000.f;

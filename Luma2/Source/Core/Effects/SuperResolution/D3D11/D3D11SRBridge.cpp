@@ -378,10 +378,10 @@ bool Evaluate(State& state, ID3D11DeviceContext* context, const DrawInputs<ID3D1
    const auto& s = state.settings;
    message.provider = uint32_t(state.type);
    message.settings = {s.output_width, s.output_height, s.render_width, s.render_height, s.dynamic_resolution, s.hdr,
-      s.inverted_depth, s.mvs_jittered, s.mvs_x_scale, s.mvs_y_scale, s.auto_exposure, s.render_preset, s.firefly_swatter, uint32_t(s.fsr4_model)};
+      s.inverted_depth, s.mvs_jittered, s.auto_exposure, s.render_preset, s.firefly_swatter, uint32_t(s.fsr4_model)};
    message.frame_index = params.frame_index;
-   message.frame = {params.render_width, params.render_height, params.jitter_x, params.jitter_y, params.vert_fov, params.near_plane,
-      params.far_plane, params.pre_exposure, params.time_delta, params.reset, params.user_sharpness, params.fsr_velocity_factor, params.debug_view};
+   message.frame = {params.render_width, params.render_height, params.jitter_x, params.jitter_y, params.mvs_scale.x, params.mvs_scale.y,
+      params.vert_fov, params.near_plane, params.far_plane, params.pre_exposure, params.time_delta, params.reset, params.user_sharpness, params.fsr_velocity_factor, params.debug_view};
    if (!connection.Submit(context, inputs))
    {
       const ULONGLONG backoff = (std::min<ULONGLONG>)(15000, 1000ULL << (std::min<uint32_t>)(state.session->consecutive_failures, 4));

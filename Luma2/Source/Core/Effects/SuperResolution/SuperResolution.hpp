@@ -29,8 +29,6 @@ struct Options
    bool inverted_depth = false;
    bool mvs_jittered = false;
    bool auto_exposure = false;
-   float mvs_x_scale = 1.f;
-   float mvs_y_scale = 1.f;
    bool firefly_swatter = false;
 };
 

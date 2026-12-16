@@ -193,8 +193,8 @@ bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D12GraphicsComm
    if (params.pre_exposure != 0.f)
       eval.InPreExposure = params.pre_exposure;
    eval.InReset = params.reset ? 1 : 0;
-   eval.InMVScaleX = state.settings.mvs_x_scale;
-   eval.InMVScaleY = state.settings.mvs_y_scale;
+   eval.InMVScaleX = params.mvs_scale.x;
+   eval.InMVScaleY = params.mvs_scale.y;
    eval.InJitterOffsetX = params.jitter_x;
    eval.InJitterOffsetY = params.jitter_y;
    return NVSDK_NGX_SUCCEED(NGX_D3D12_EVALUATE_DLSS_EXT(command_list, state.feature, state.runtime_params, &eval));
