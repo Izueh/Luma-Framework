@@ -234,6 +234,20 @@ HRESULT STDMETHODCALLTYPE GetDevice(ID3D12DeviceChild* child, REFIID riid, void*
    return result;
 }
 
+using CreateCommandQueueFunction = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device* device, const D3D12_COMMAND_QUEUE_DESC* desc, REFIID riid, void** queue);
+CreateCommandQueueFunction original_create_command_queue = nullptr;
+thread_local ID3D12Device* queue_creation_device = nullptr;
+
+HRESULT STDMETHODCALLTYPE CreateCommandQueue(ID3D12Device* device, const D3D12_COMMAND_QUEUE_DESC* desc, REFIID riid, void** queue)
+{
+   ID3D12Device* const creation_device = std::exchange(queue_creation_device, nullptr);
+   if (!creation_device)
+      return original_create_command_queue(device, desc, riid, queue);
+   const HRESULT result = creation_device->CreateCommandQueue(desc, riid, queue);
+   queue_creation_device = creation_device;
+   return result;
+}
+
 using ExecuteCommandListsFunction = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* command_lists);
 ExecuteCommandListsFunction original_execute_command_lists = nullptr;
 
@@ -251,6 +265,11 @@ constexpr std::array<void*, sizeof...(Indices)> GetDeviceDetours(std::index_sequ
    return {reinterpret_cast<void*>(&GetDevice<Indices>)...};
 }
 } // namespace
+
+void SetQueueCreationDevice(ID3D12Device* device)
+{
+   queue_creation_device = device;
+}
 
 HRESULT CreateInteropDevice(IUnknown* adapter, D3D_FEATURE_LEVEL level, REFIID riid, void** device)
 {
@@ -288,6 +307,12 @@ void InstallD3D12(const D3D12::Functions& functions)
          reinterpret_cast<void*>(&ExecuteCommandLists), reinterpret_cast<void**>(&original_execute_command_lists)},
    };
    Declare(queue_hooks);
+
+   const std::array device_hooks = {
+      Hook{VtableTarget{Vtables::Interface::D3D12Device, LumaSlot_ID3D12Device_CreateCommandQueue, "ID3D12Device::CreateCommandQueue"},
+         reinterpret_cast<void*>(&CreateCommandQueue), reinterpret_cast<void**>(&original_create_command_queue)},
+   };
+   Declare(device_hooks);
 
    InstallD3D12Device(functions);
    InstallD3D12CommandList(functions);

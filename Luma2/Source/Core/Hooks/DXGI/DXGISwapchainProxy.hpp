@@ -19,14 +19,18 @@ enum class ReShadeSwapchainView : uint8_t
    RealInsideWindows, // Mirror, the bridge on: reads inside a window get the real buffers, index, description and color space
 };
 
+inline constexpr IID RESHADE_UNWRAPPED_OBJECT_IID = {0x7f2c9a11, 0x3b4e, 0x4d6a, {0x81, 0x2f, 0x5e, 0x9c, 0xd3, 0x7a, 0x1b, 0x42}};
+
 // `*swapchain` (the real one, just created) replaced by a proxy holding its reference
-void Wrap(IDXGISwapChain** swapchain, bool frame_generation = false);
-void Wrap(IDXGISwapChain1** swapchain, bool frame_generation = false);
+void Wrap(IDXGISwapChain** swapchain, bool frame_generation = false, bool above_reshade = false);
+void Wrap(IDXGISwapChain1** swapchain, bool frame_generation = false, bool above_reshade = false);
 // Hold the physical binding throughout the ReShade event.
 void PresentEvent(IDXGISwapChain* swapchain);
 void FinishPresentEvent(IDXGISwapChain* swapchain);
 // The game holds a proxy of this real swapchain
 bool HasProxy(IDXGISwapChain* swapchain);
+void MarkAboveReShade(IDXGISwapChain* native);
+bool IsAboveReShade(IDXGISwapChain* native);
 bool CanResetReShadeViews(IDXGISwapChain* swapchain);
 // This thread is in a call a proxy forwards: the game's
 bool IsForwarding();
@@ -50,6 +54,7 @@ HRESULT SetHDRMetaData(IDXGISwapChain4* swapchain, DXGI_HDR_METADATA_TYPE type, 
 
 // ReShade's module, once it's known (ReShade::Load), and whether its bridge is on
 void SetReShadeModule(const void* base, size_t size);
+bool IsReShadeCode(const void* address);
 void SetReShadeBridged(bool bridged);
 bool IsReShadeBridged();
 // At ReShade's init_effect_runtime event: this thread's init window ends

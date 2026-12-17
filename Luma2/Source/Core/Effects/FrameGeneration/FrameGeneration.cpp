@@ -1,6 +1,8 @@
 #include "Effects/FrameGeneration/FrameGenerationModule.hpp"
 #include "Display/DisplayKeys.hpp"
+#include "Display/Swapchain.hpp"
 #include "Effects/FrameGeneration/FrameGenerationKeys.hpp"
+#include "Game/GameRegistry.hpp"
 
 #include <algorithm>
 #include <array>
@@ -116,10 +118,17 @@ std::optional<Type> GetScRgbBlocker()
    return std::nullopt;
 }
 
+bool IsD3D11CompatibilityMode()
+{
+   return Game::Registry::HasSupportedApi({Api::D3D11}) && !Game::Registry::HasSupportedApi({Api::D3D12}) && Display::Swapchain::IsCompatibilityMode();
+}
+
 std::optional<std::string> GetOffReason()
 {
    if (IsNeeded() && Compatibility::HasNativeFg())
       return "The game's frame generation is running";
+   if (IsD3D11CompatibilityMode())
+      return "Compatibility Mode is enabled for D3D11 (Swapchain > Compatibility Mode)";
    if (GetProvider() == Provider::Off)
       return "Frame generation is off";
    return std::nullopt;
@@ -166,6 +175,15 @@ std::optional<std::string> GetScRgbProviderReason(Provider provider)
 }
 
 constexpr std::array RULES = {
+   Settings::Compatibility::Rule{
+      .id = "fg.provider-d3d11-compatibility-mode",
+      .setting = Effects::FG::Keys::FG_PROVIDER.key,
+      .check = []() -> std::optional<std::string> {
+         if (IsD3D11CompatibilityMode())
+            return "Off in D3D11 when Compatibility Mode is enabled (Swapchain > Compatibility Mode)";
+         return std::nullopt;
+      },
+      .fallback = int32_t(Provider::Off)},
    Settings::Compatibility::Rule{.id = "fg.multiplier-off", .setting = Effects::FG::Keys::FG_MULTIPLIER.key, .check = &GetOffReason},
    Settings::Compatibility::Rule{.id = "fg.low-latency-off", .setting = Effects::FG::Keys::FG_LOW_LATENCY.key, .check = &GetLowLatencyOffReason},
    Settings::Compatibility::Rule{
@@ -318,6 +336,8 @@ bool IsNeeded()
 
 bool IsSelected()
 {
+   if (IsD3D11CompatibilityMode())
+      return false;
    return IsNeeded() && !Compatibility::HasNativeFg() && GetProvider() != Provider::Off;
 }
 

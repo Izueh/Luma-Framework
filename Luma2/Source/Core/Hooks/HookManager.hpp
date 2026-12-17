@@ -13,6 +13,8 @@
 #include "Hooks/HookFunctions.hpp"
 #include "Hooks/Vtables.hpp"
 
+struct ID3D12Device;
+
 namespace Luma {
 namespace Hooks {
 struct ExportTarget
@@ -114,6 +116,7 @@ void InstallDXGI(const DXGI::Functions& functions);
 void InstallD3D11(const D3D11::Functions& functions);
 HRESULT CreateInteropDevice(IUnknown* adapter, D3D_FEATURE_LEVEL level, REFIID riid, void** device);
 void InstallD3D12(const D3D12::Functions& functions);
+void SetQueueCreationDevice(ID3D12Device* device);
 void InstallVulkan(const Vulkan::Functions& functions);
 uint32_t GetVulkanDeviceCount();
 void InstallD3D11Device(const D3D11::Functions& functions);

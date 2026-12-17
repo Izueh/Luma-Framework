@@ -21,6 +21,7 @@ bool UsesFlipModel();
 bool AllowsTearing();
 // The game gets a proxy of the swapchain (Luma.Swapchain.Wrap, Test builds): Luma presents before every other tool's Present hook
 bool Wraps();
+bool IsCompatibilityMode();
 bool IsBorderless();
 // Focus-loss window messages hidden from the game's window so Alt-Tab doesn't pause it
 bool SuppressesFocusLoss();

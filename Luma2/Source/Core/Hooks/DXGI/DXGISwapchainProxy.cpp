@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <intrin.h>
+#include <wrl/client.h>
 
 #include "Compatibility/ReShade/ReShadeABI.hpp"
 #include "Display/D3D11/D3D12SwapchainProxy.hpp"
@@ -23,11 +24,14 @@
 #include "System/Modules.hpp"
 
 namespace Luma {
+using Microsoft::WRL::ComPtr;
+
 namespace Hooks {
 namespace SwapchainProxy {
 namespace {
 // On the real swapchain: the proxy the game holds (weak), cleared when the proxy goes
 constexpr GUID PROXY_GUID = {0x4c554d41, 0x5357, 0x5052, {0x4f, 0x58, 0x59, 0x00, 0x00, 0x00, 0x00, 0x01}};
+constexpr GUID ABOVE_RESHADE_GUID = {0x4c554d41, 0x5357, 0x5052, {0x4f, 0x58, 0x59, 0x00, 0x00, 0x00, 0x00, 0x02}};
 // DXGI's internal IDXGISwapChainTest: ReShade's SetColorSpace1 reads the previous color space through it
 constexpr GUID SWAPCHAIN_TEST_IID = {0x8c803e30, 0x9e41, 0x4ddf, {0xb2, 0x06, 0x46, 0xf2, 0x8e, 0x90, 0xe4, 0x05}};
 // Special K's color space private data, which ReShade reads and writes
@@ -41,12 +45,6 @@ thread_local bool is_luma_own_call = false;
 std::atomic<uintptr_t> reshade_begin = 0;
 std::atomic<uintptr_t> reshade_end = 0;
 std::atomic<bool> reshade_bridged = false;
-
-bool IsReShadeCode(const void* address)
-{
-   const uintptr_t value = reinterpret_cast<uintptr_t>(address);
-   return value >= reshade_begin.load(std::memory_order_relaxed) && value < reshade_end.load(std::memory_order_relaxed);
-}
 
 // The real swapchain whose init window is open on this thread
 thread_local IDXGISwapChain* init_window_swapchain = nullptr;
@@ -121,14 +119,14 @@ std::vector<IDXGISwapChain*> live_proxies;
 class ProxiedSwapchain final : public IDXGISwapChain4
 {
 public:
-   explicit ProxiedSwapchain(IDXGISwapChain* swapchain, bool frame_generation)
+   explicit ProxiedSwapchain(IDXGISwapChain* swapchain, bool frame_generation, bool above_reshade)
    {
-      BindReal(swapchain, frame_generation);
+      BindReal(swapchain, frame_generation, above_reshade);
       interface_version = real4 ? 4 : real3 ? 3
          : real2                            ? 2
          : real1                            ? 1
                                             : 0;
-      visible_output = Handlers::OnSwapchainProxyCreated(real);
+      visible_output = Handlers::OnSwapchainProxyCreated(real, above_reshade);
       // Its own vtable, Luma's outer Present in its Present slots, the compiler's methods after them
       void* const* compiled = *reinterpret_cast<void* const* const*>(static_cast<IDXGISwapChain4*>(this));
       vtable.assign(compiled, compiled + LumaMethodCount_IDXGISwapChain4);
@@ -252,7 +250,7 @@ public:
          DXGI::OnOverlayBufferRequest(real);
          return real->GetBuffer(index, riid, buffer);
       }
-      if (frame_generation && !Scope::IsActive())
+      if (is_hosted && !Scope::IsActive())
       {
          if (const auto result = DXGI::GetGameBuffer(real, index, riid, buffer, caller))
             return *result;
@@ -271,7 +269,7 @@ public:
 
    HRESULT ForwardSetFullscreenState(BOOL fullscreen, IDXGIOutput* output)
    {
-      if (frame_generation && !Scope::IsActive())
+      if (is_hosted && !Scope::IsActive())
       {
          EndInitWindow();
          return DXGI::SetFrameGenerationFullscreen(real, fullscreen, output);
@@ -281,7 +279,7 @@ public:
 
    HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL* fullscreen, IDXGIOutput** output) override
    {
-      if (frame_generation && !Scope::IsActive())
+      if (is_hosted && !Scope::IsActive())
       {
          const auto game_fullscreen = DXGI::GetGameFullscreen(real);
          Scope::Guard scope;
@@ -311,7 +309,7 @@ public:
          Scope::Guard scope;
          return output_desc();
       }
-      if (frame_generation && !Scope::IsActive())
+      if (is_hosted && !Scope::IsActive())
       {
          Scope::Guard scope;
          const HRESULT result = real->GetDesc(desc);
@@ -363,7 +361,7 @@ public:
    HRESULT FinishResize(HRESULT result, const void* caller)
    {
       // ReShade has dropped its views and will rebuild them when this call returns.
-      if (result == S_OK && !Scope::IsActive() && (!IsReShadeBridged() || IsReShadeCode(caller)))
+      if (result == S_OK && !Scope::IsActive() && (above_reshade || !IsReShadeBridged() || IsReShadeCode(caller)))
       {
          reset_failed = false;
          output_pending.store(false, std::memory_order_relaxed);
@@ -392,7 +390,7 @@ public:
             return DXGI_ERROR_WAS_STILL_DRAWING;
          result = real->ResizeBuffers(count, width, height, format, flags);
       }
-      else if (frame_generation && !Scope::IsActive())
+      else if (is_hosted && !Scope::IsActive())
       {
          EndInitWindow();
          result = DXGI::ResizeFrameGenerationSwapchain(real, count, width, height, format, flags);
@@ -435,7 +433,7 @@ public:
          Scope::Guard scope;
          return real1->GetDesc1(desc);
       }
-      if (frame_generation && !Scope::IsActive())
+      if (is_hosted && !Scope::IsActive())
       {
          Scope::Guard scope;
          const HRESULT result = real1->GetDesc1(desc);
@@ -544,7 +542,7 @@ public:
          DXGI::OnOverlayBufferRequest(real);
          return real3->GetCurrentBackBufferIndex();
       }
-      if (frame_generation && !Scope::IsActive())
+      if (is_hosted && !Scope::IsActive())
       {
          EndInitWindow();
          if (const auto index = DXGI::GetGameBufferIndex(real, caller))
@@ -581,9 +579,9 @@ public:
       {
          EndInitWindow();
          Scope::Guard scope;
-         result = frame_generation ? DXGI::SetFrameGenerationColorSpace(real3, color_space) : real3->SetColorSpace1(color_space);
+         result = is_hosted ? DXGI::SetFrameGenerationColorSpace(real3, color_space) : real3->SetColorSpace1(color_space);
       }
-      else if (frame_generation && !Scope::IsActive())
+      else if (is_hosted && !Scope::IsActive())
       {
          EndInitWindow();
          result = DXGI::SetFrameGenerationColorSpace(real3, color_space);
@@ -613,7 +611,33 @@ public:
    HRESULT ResizeInner1(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags, const UINT* node_masks, IUnknown* const* queues, const void* caller)
    {
       EndInitWindow();
-      const HRESULT result = frame_generation && !Scope::IsActive()
+      std::vector<ComPtr<IUnknown>> unwrapped_refs;
+      std::vector<IUnknown*> unwrapped_queues;
+      if (frame_generation && above_reshade && queues && !Scope::IsActive())
+      {
+         UINT queue_count = count;
+         if (queue_count == 0)
+         {
+            Scope::Guard scope;
+            DXGI_SWAP_CHAIN_DESC1 desc = {};
+            queue_count = (real1 && SUCCEEDED(real1->GetDesc1(&desc))) ? desc.BufferCount : 1;
+         }
+         unwrapped_refs.reserve(queue_count);
+         unwrapped_queues.resize(queue_count);
+         for (UINT i = 0; i < queue_count; ++i)
+         {
+            ComPtr<IUnknown> native_queue;
+            if (queues[i] && SUCCEEDED(queues[i]->QueryInterface(RESHADE_UNWRAPPED_OBJECT_IID, &native_queue)))
+            {
+               unwrapped_queues[i] = native_queue.Get();
+               unwrapped_refs.push_back(std::move(native_queue));
+            }
+            else
+               unwrapped_queues[i] = queues[i];
+         }
+         queues = unwrapped_queues.data();
+      }
+      const HRESULT result = is_hosted && !Scope::IsActive()
          ? DXGI::ResizeFrameGenerationSwapchain(real3, count, width, height, format, flags, node_masks, queues)
          : ForwardEndingInitWindow([&] { return real3->ResizeBuffers1(count, width, height, format, flags, node_masks, queues); });
       OpenInitWindow(caller);
@@ -628,7 +652,7 @@ public:
          Scope::Guard scope;
          return real4->SetHDRMetaData(type, size, metadata);
       }
-      if (frame_generation && !Scope::IsActive())
+      if (is_hosted && !Scope::IsActive())
       {
          EndInitWindow();
          return DXGI::SetFrameGenerationHdrMetadata(real4, type, size, metadata);
@@ -693,10 +717,12 @@ public:
    }
 
 private:
-   void BindReal(IDXGISwapChain* swapchain, bool generation)
+   void BindReal(IDXGISwapChain* swapchain, bool generation, bool reshade)
    {
       real = swapchain;
       frame_generation = generation;
+      above_reshade = reshade;
+      is_hosted = generation || reshade;
       real->QueryInterface(IID_PPV_ARGS(&real1));
       real->QueryInterface(IID_PPV_ARGS(&real2));
       real->QueryInterface(IID_PPV_ARGS(&real3));
@@ -747,7 +773,7 @@ private:
    {
       if (Scope::IsActive() || !output_pending.load(std::memory_order_acquire) || !DXGI::IsPresentIdle(real))
          return;
-      const bool bridged = IsReShadeBridged();
+      const bool bridged = !above_reshade && IsReShadeBridged();
       IDXGISwapChain* wrapper = bridged && boundary == Boundary::ReShadeFinish && !reset_failed ? reshade_wrapper.load() : nullptr;
       DXGI_SWAP_CHAIN_DESC1 game = {};
       if (wrapper && (!real1 || FAILED(GetDesc1(&game))))
@@ -991,6 +1017,8 @@ private:
    IDXGISwapChain3* real3 = nullptr;
    IDXGISwapChain4* real4 = nullptr;
    bool frame_generation = false;
+   bool above_reshade = false;
+   bool is_hosted = false;
    uint32_t interface_version = 0;
    // Weak, used only during the matching wrapper's finish_present callback.
    std::atomic<IDXGISwapChain*> reshade_wrapper = nullptr;
@@ -1011,16 +1039,16 @@ ProxiedSwapchain* FindProxy(IDXGISwapChain* swapchain)
 }
 } // namespace
 
-void Wrap(IDXGISwapChain** swapchain, bool frame_generation)
+void Wrap(IDXGISwapChain** swapchain, bool frame_generation, bool above_reshade)
 {
    if (!swapchain || !*swapchain || FindProxy(*swapchain))
       return;
-   ProxiedSwapchain* proxy = new ProxiedSwapchain(*swapchain, frame_generation);
+   ProxiedSwapchain* proxy = new ProxiedSwapchain(*swapchain, frame_generation, above_reshade);
    *swapchain = proxy;
    proxy->OpenInitWindowAtCreation();
 }
 
-void Wrap(IDXGISwapChain1** swapchain, bool frame_generation)
+void Wrap(IDXGISwapChain1** swapchain, bool frame_generation, bool above_reshade)
 {
    if (!swapchain || !*swapchain || FindProxy(*swapchain))
       return;
@@ -1028,7 +1056,7 @@ void Wrap(IDXGISwapChain1** swapchain, bool frame_generation)
    IDXGISwapChain* base = nullptr;
    (*swapchain)->QueryInterface(IID_PPV_ARGS(&base));
    (*swapchain)->Release();
-   ProxiedSwapchain* proxy = new ProxiedSwapchain(base, frame_generation);
+   ProxiedSwapchain* proxy = new ProxiedSwapchain(base, frame_generation, above_reshade);
    *swapchain = proxy;
    proxy->OpenInitWindowAtCreation();
 }
@@ -1036,6 +1064,19 @@ void Wrap(IDXGISwapChain1** swapchain, bool frame_generation)
 bool HasProxy(IDXGISwapChain* swapchain)
 {
    return FindProxy(swapchain) != nullptr;
+}
+
+void MarkAboveReShade(IDXGISwapChain* native)
+{
+   constexpr uint8_t MARK = 1;
+   native->SetPrivateData(ABOVE_RESHADE_GUID, sizeof(MARK), &MARK);
+}
+
+bool IsAboveReShade(IDXGISwapChain* native)
+{
+   uint8_t mark = 0;
+   UINT size = sizeof(mark);
+   return native && SUCCEEDED(native->GetPrivateData(ABOVE_RESHADE_GUID, &size, &mark));
 }
 
 bool CanResetReShadeViews(IDXGISwapChain* swapchain)
@@ -1159,6 +1200,12 @@ void SetReShadeModule(const void* base, size_t size)
 {
    reshade_end.store(reinterpret_cast<uintptr_t>(base) + size, std::memory_order_relaxed);
    reshade_begin.store(reinterpret_cast<uintptr_t>(base), std::memory_order_relaxed);
+}
+
+bool IsReShadeCode(const void* address)
+{
+   const uintptr_t value = reinterpret_cast<uintptr_t>(address);
+   return value >= reshade_begin.load(std::memory_order_relaxed) && value < reshade_end.load(std::memory_order_relaxed);
 }
 
 void SetReShadeBridged(bool bridged)

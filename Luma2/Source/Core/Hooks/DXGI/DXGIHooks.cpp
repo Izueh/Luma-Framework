@@ -13,9 +13,11 @@
 #include <intrin.h>
 
 #include <d3d11.h>
+#include <d3d12.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 
+#include "Display/Swapchain.hpp"
 #include "Handlers/DXGI/DXGIHandlers.hpp"
 #include "Hooks/DeviceProxy.hpp"
 #include "System/Modules.hpp"
@@ -99,11 +101,14 @@ GetFullscreenStateFunction original_get_fullscreen_state = nullptr;
 SetHDRMetaDataFunction original_set_hdr_metadata = nullptr;
 CheckColorSpaceSupportFunction original_check_color_space_support = nullptr;
 GetOutputDesc1Function original_get_output_desc1 = nullptr;
+CreateSwapChainFunction original_reshade_create_swapchain = nullptr;
+CreateSwapChainForHwndFunction original_reshade_create_swapchain_for_hwnd = nullptr;
 
 // These forward to each other inside DXGI, and overlays hooking them may call back into Luma's: only the outermost call
 // is the game's
 thread_local uint32_t create_depth = 0;
 thread_local uint32_t swapchain_create_depth = 0;
+thread_local uint32_t reshade_swapchain_create_depth = 0;
 thread_local uint32_t present_depth = 0;
 thread_local uint32_t resize_depth = 0;
 
@@ -184,7 +189,7 @@ void SetNextStep(IDXGISwapChain* swapchain, PresentStep step)
 // swapchain's real object (an overlay, a capture tool) sees the real swapchain.
 bool IsGameView(IDXGISwapChain* swapchain)
 {
-   return SwapchainProxy::IsForwarding() || !SwapchainProxy::HasProxy(swapchain);
+   return SwapchainProxy::IsForwarding() || (!SwapchainProxy::HasProxy(swapchain) && !SwapchainProxy::IsAboveReShade(swapchain));
 }
 
 void SetGameDesc(IDXGISwapChain* swapchain, const GameSwapchainDesc& desc)
@@ -316,15 +321,15 @@ void ObserveNativeSwapchain(IDXGISwapChain* swapchain)
 
 // `requested` is what the game asked for, before Luma's changes (empty if it isn't known)
 void ReportSwapchain(HRESULT result, IDXGISwapChain* swapchain, IUnknown* creator, const std::optional<GameSwapchainDesc>& requested,
-   bool frame_generation = false)
+   bool is_hosted = false)
 {
    if (FAILED(result) || !creator || !swapchain || Scope::IsActive())
       return;
    ComPtr<IDXGISwapChain> base;
    if (FAILED(swapchain->QueryInterface(IID_PPV_ARGS(&base))))
       return;
-   // The Luma proxy handles hosted FG swapchains. DXGI's original methods must belong to a native swapchain.
-   if (!frame_generation)
+   // The Luma proxy handles hosted swapchains. DXGI's original methods must belong to a native swapchain.
+   if (!is_hosted)
       ObserveNativeSwapchain(base.Get());
    Scope::Guard scope;
    // Already reported (D3D11CreateDeviceAndSwapChain)
@@ -354,17 +359,36 @@ bool IsCreatedByGame()
    return false;
 }
 
+ComPtr<IUnknown> UnwrapReShadeCreator(IUnknown* device, ComPtr<ID3D12Device>& reshade_device)
+{
+   if (!Display::Swapchain::IsCompatibilityMode())
+      return nullptr;
+   ComPtr<IUnknown> native;
+   if (!device || FAILED(device->QueryInterface(SwapchainProxy::RESHADE_UNWRAPPED_OBJECT_IID, &native)))
+      return nullptr;
+   if (ComPtr<ID3D12CommandQueue> queue; SUCCEEDED(native.As(&queue)))
+   {
+      ComPtr<ID3D12CommandQueue> reshade_queue;
+      if (FAILED(device->QueryInterface(IID_PPV_ARGS(&reshade_queue))) || FAILED(reshade_queue->GetDevice(IID_PPV_ARGS(&reshade_device))))
+         return nullptr;
+      return queue;
+   }
+   if (ComPtr<ID3D11Device> d3d11_device; SUCCEEDED(native.As(&d3d11_device)))
+      return DeviceProxy::Unwrap(d3d11_device.Get());
+   return nullptr;
+}
+
 template <typename Chain>
-HRESULT FinishGameCreation(HRESULT result, Chain** swapchain, IUnknown* device, const std::optional<GameSwapchainDesc>& requested, bool frame_generation)
+HRESULT FinishGameCreation(HRESULT result, Chain** swapchain, IUnknown* device, const std::optional<GameSwapchainDesc>& requested, bool frame_generation, bool above_reshade)
 {
    if (!requested)
    {
-      if (SUCCEEDED(result) && swapchain && *swapchain && !Scope::IsActive())
+      if (!above_reshade && SUCCEEDED(result) && swapchain && *swapchain && !Scope::IsActive())
          ObserveNativeSwapchain(*swapchain);
       return result;
    }
    Chain* const created = SUCCEEDED(result) && swapchain ? *swapchain : nullptr;
-   ReportSwapchain(result, created, device, requested, frame_generation);
+   ReportSwapchain(result, created, device, requested, frame_generation || above_reshade);
    bool wrap = false;
    {
       Scope::Guard scope;
@@ -375,10 +399,10 @@ HRESULT FinishGameCreation(HRESULT result, Chain** swapchain, IUnknown* device, 
             Handlers::ReleaseRealSwapchain(std::exchange(*swapchain, nullptr), frame_generation);
          return status;
       }
-      wrap = frame_generation || Handlers::ShouldWrapSwapChain(created);
+      wrap = frame_generation || above_reshade || Handlers::ShouldWrapSwapChain(created);
    }
    if (wrap)
-      SwapchainProxy::Wrap(swapchain, frame_generation);
+      SwapchainProxy::Wrap(swapchain, frame_generation, above_reshade);
    return result;
 }
 
@@ -393,61 +417,103 @@ HRESULT CallRuntime(Function function, Args... args)
 }
 
 // D3D11 games pass their device's proxy, which DXGI must not see (D3D12 games pass a queue, never proxied)
+template <bool AboveReShade>
 HRESULT STDMETHODCALLTYPE CreateSwapChain(IDXGIFactory* factory, IUnknown* device, DXGI_SWAP_CHAIN_DESC* desc, IDXGISwapChain** swapchain)
 {
-   device = DeviceProxy::Unwrap(device);
-   DepthGuard guard(swapchain_create_depth);
+   ComPtr<IUnknown> native_creator;
+   ComPtr<ID3D12Device> reshade_device;
+   if constexpr (AboveReShade)
+   {
+      native_creator = UnwrapReShadeCreator(device, reshade_device);
+      if (!native_creator)
+         return original_reshade_create_swapchain(factory, device, desc, swapchain);
+   }
+   else
+   {
+      device = DeviceProxy::Unwrap(device);
+   }
+   IUnknown* const creator = AboveReShade ? native_creator.Get() : device;
+   DepthGuard guard(AboveReShade ? reshade_swapchain_create_depth : swapchain_create_depth);
    DXGI_SWAP_CHAIN_DESC game_desc;
    std::optional<GameSwapchainDesc> requested;
    if (guard.IsOutermost() && desc && swapchain && !Scope::IsActive() &&
-      (desc->BufferUsage & DXGI_USAGE_RENDER_TARGET_OUTPUT) != 0 && Handlers::IsTrackedGamePresenter(device) && IsCreatedByGame())
+      (desc->BufferUsage & DXGI_USAGE_RENDER_TARGET_OUTPUT) != 0 && Handlers::IsTrackedGamePresenter(creator) && IsCreatedByGame())
    {
       requested = ToGameDesc(*desc);
       game_desc = *desc;
       Scope::Guard scope;
-      Handlers::PreCreateSwapChain(device, game_desc);
+      Handlers::PreCreateSwapChain(creator, game_desc);
       desc = &game_desc;
    }
    HRESULT result = E_FAIL;
+   SetQueueCreationDevice(requested ? reshade_device.Get() : nullptr);
    const bool frame_generation = requested &&
-      Handlers::CreateSwapChainFrameGen(factory, device, desc, swapchain);
+      Handlers::CreateSwapChainFrameGen(factory, creator, desc, swapchain);
+   SetQueueCreationDevice(nullptr);
    if (frame_generation)
       result = S_OK;
    else
-      result = CallRuntime(original_create_swapchain, factory, device, desc, swapchain);
-   return guard.IsOutermost() ? FinishGameCreation(result, swapchain, device, requested, frame_generation) : result;
+      result = CallRuntime(AboveReShade ? original_reshade_create_swapchain : original_create_swapchain, factory, device, desc, swapchain);
+   if (!AboveReShade && reshade_swapchain_create_depth != 0 && SUCCEEDED(result) && swapchain && *swapchain)
+   {
+      ObserveNativeSwapchain(*swapchain);
+      SwapchainProxy::MarkAboveReShade(*swapchain);
+      return result;
+   }
+   return guard.IsOutermost() ? FinishGameCreation(result, swapchain, creator, requested, frame_generation, AboveReShade) : result;
 }
 
+template <bool AboveReShade>
 HRESULT STDMETHODCALLTYPE CreateSwapChainForHwnd(IDXGIFactory2* factory, IUnknown* device, HWND hwnd, const DXGI_SWAP_CHAIN_DESC1* desc,
    const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen_desc, IDXGIOutput* output, IDXGISwapChain1** swapchain)
 {
-   device = DeviceProxy::Unwrap(device);
-   DepthGuard guard(swapchain_create_depth);
+   ComPtr<IUnknown> native_creator;
+   ComPtr<ID3D12Device> reshade_device;
+   if constexpr (AboveReShade)
+   {
+      native_creator = UnwrapReShadeCreator(device, reshade_device);
+      if (!native_creator)
+         return original_reshade_create_swapchain_for_hwnd(factory, device, hwnd, desc, fullscreen_desc, output, swapchain);
+   }
+   else
+   {
+      device = DeviceProxy::Unwrap(device);
+   }
+   IUnknown* const creator = AboveReShade ? native_creator.Get() : device;
+   DepthGuard guard(AboveReShade ? reshade_swapchain_create_depth : swapchain_create_depth);
    DXGI_SWAP_CHAIN_DESC1 game_desc;
    DXGI_SWAP_CHAIN_FULLSCREEN_DESC game_fullscreen_desc;
    std::optional<GameSwapchainDesc> requested;
    if (guard.IsOutermost() && desc && swapchain && !Scope::IsActive() &&
-      (desc->BufferUsage & DXGI_USAGE_RENDER_TARGET_OUTPUT) != 0 && Handlers::IsTrackedGamePresenter(device) && IsCreatedByGame())
+      (desc->BufferUsage & DXGI_USAGE_RENDER_TARGET_OUTPUT) != 0 && Handlers::IsTrackedGamePresenter(creator) && IsCreatedByGame())
    {
       requested = ToGameDesc(*desc, fullscreen_desc, hwnd);
       game_desc = *desc;
       game_fullscreen_desc = fullscreen_desc ? *fullscreen_desc : DXGI_SWAP_CHAIN_FULLSCREEN_DESC{.Windowed = TRUE};
       {
          Scope::Guard scope;
-         Handlers::PreCreateSwapChainForHwnd(device, game_desc, game_fullscreen_desc, hwnd);
+         Handlers::PreCreateSwapChainForHwnd(creator, game_desc, game_fullscreen_desc, hwnd);
       }
       desc = &game_desc;
       if (fullscreen_desc || !game_fullscreen_desc.Windowed)
          fullscreen_desc = &game_fullscreen_desc;
    }
    HRESULT result = E_FAIL;
+   SetQueueCreationDevice(requested ? reshade_device.Get() : nullptr);
    const bool frame_generation = requested &&
-      Handlers::CreateSwapChainForHwndFrameGen(factory, device, hwnd, desc, fullscreen_desc, output, swapchain);
+      Handlers::CreateSwapChainForHwndFrameGen(factory, creator, hwnd, desc, fullscreen_desc, output, swapchain);
+   SetQueueCreationDevice(nullptr);
    if (frame_generation)
       result = S_OK;
    else
-      result = CallRuntime(original_create_swapchain_for_hwnd, factory, device, hwnd, desc, fullscreen_desc, output, swapchain);
-   return guard.IsOutermost() ? FinishGameCreation(result, swapchain, device, requested, frame_generation) : result;
+      result = CallRuntime(AboveReShade ? original_reshade_create_swapchain_for_hwnd : original_create_swapchain_for_hwnd, factory, device, hwnd, desc, fullscreen_desc, output, swapchain);
+   if (!AboveReShade && reshade_swapchain_create_depth != 0 && SUCCEEDED(result) && swapchain && *swapchain)
+   {
+      ObserveNativeSwapchain(*swapchain);
+      SwapchainProxy::MarkAboveReShade(*swapchain);
+      return result;
+   }
+   return guard.IsOutermost() ? FinishGameCreation(result, swapchain, creator, requested, frame_generation, AboveReShade) : result;
 }
 
 // Luma doesn't handle these swapchains, but DXGI can still create its own device inside them
@@ -729,7 +795,7 @@ HRESULT STDMETHODCALLTYPE SetColorSpace1(IDXGISwapChain3* swapchain, DXGI_COLOR_
          return S_OK;
    }
    const HRESULT result = original_set_color_space1(swapchain, color_space);
-   if (SUCCEEDED(result))
+   if (SUCCEEDED(result) && !SwapchainProxy::IsAboveReShade(swapchain))
    {
       Scope::Guard scope;
       Handlers::PostSetColorSpace(swapchain, color_space);
@@ -821,6 +887,28 @@ void ObserveDevice(IUnknown* device)
    if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi_device))) && SUCCEEDED(dxgi_device->GetAdapter(&adapter)) &&
       SUCCEEDED(adapter->GetParent(IID_PPV_ARGS(&factory))))
       ObserveFactory(factory.Get());
+}
+
+void ObserveGameFactory(HRESULT result, void** factory)
+{
+   if (FAILED(result) || !factory || !*factory)
+      return;
+   ComPtr<IDXGIFactory2> factory2;
+   if (FAILED(static_cast<IUnknown*>(*factory)->QueryInterface(IID_PPV_ARGS(&factory2))))
+      return;
+   void* const* methods = *reinterpret_cast<void* const* const*>(factory2.Get());
+   void* const create = methods[LumaSlot_IDXGIFactory_CreateSwapChain];
+   void* const create_for_hwnd = methods[LumaSlot_IDXGIFactory2_CreateSwapChainForHwnd];
+   static std::atomic<bool> hooked = false;
+   if (!SwapchainProxy::IsReShadeCode(create) || !SwapchainProxy::IsReShadeCode(create_for_hwnd) || hooked.exchange(true))
+      return;
+   const std::array hooks = {
+      Hook{AddressTarget{create, "ReShade's IDXGIFactory::CreateSwapChain"}, reinterpret_cast<void*>(&CreateSwapChain<true>),
+         reinterpret_cast<void**>(&original_reshade_create_swapchain)},
+      Hook{AddressTarget{create_for_hwnd, "ReShade's IDXGIFactory2::CreateSwapChainForHwnd"}, reinterpret_cast<void*>(&CreateSwapChainForHwnd<true>),
+         reinterpret_cast<void**>(&original_reshade_create_swapchain_for_hwnd)},
+   };
+   Declare(hooks);
 }
 
 bool IsPresentIdle(IDXGISwapChain* swapchain)
@@ -1105,9 +1193,9 @@ void InstallDXGI(const DXGI::Functions& functions)
       Hook{ExportTarget{L"dxgi.dll", "CreateDXGIFactory1"}, reinterpret_cast<void*>(&CreateFactory1), reinterpret_cast<void**>(&original_create_factory1)},
       Hook{ExportTarget{L"dxgi.dll", "CreateDXGIFactory2"}, reinterpret_cast<void*>(&CreateFactory2), reinterpret_cast<void**>(&original_create_factory2)},
       Hook{VtableTarget{Vtables::Interface::DXGIFactory, LumaSlot_IDXGIFactory_CreateSwapChain, "IDXGIFactory::CreateSwapChain"},
-         reinterpret_cast<void*>(&CreateSwapChain), reinterpret_cast<void**>(&original_create_swapchain)},
+         reinterpret_cast<void*>(&CreateSwapChain<false>), reinterpret_cast<void**>(&original_create_swapchain)},
       Hook{VtableTarget{Vtables::Interface::DXGIFactory, LumaSlot_IDXGIFactory2_CreateSwapChainForHwnd, "IDXGIFactory2::CreateSwapChainForHwnd", __uuidof(IDXGIFactory2)},
-         reinterpret_cast<void*>(&CreateSwapChainForHwnd), reinterpret_cast<void**>(&original_create_swapchain_for_hwnd)},
+         reinterpret_cast<void*>(&CreateSwapChainForHwnd<false>), reinterpret_cast<void**>(&original_create_swapchain_for_hwnd)},
       Hook{VtableTarget{Vtables::Interface::DXGIFactory, LumaSlot_IDXGIFactory2_CreateSwapChainForCoreWindow, "IDXGIFactory2::CreateSwapChainForCoreWindow", __uuidof(IDXGIFactory2)},
          reinterpret_cast<void*>(&CreateSwapChainForCoreWindow), reinterpret_cast<void**>(&original_create_swapchain_for_core_window)},
       Hook{VtableTarget{Vtables::Interface::DXGIFactory, LumaSlot_IDXGIFactory2_CreateSwapChainForComposition, "IDXGIFactory2::CreateSwapChainForComposition", __uuidof(IDXGIFactory2)},

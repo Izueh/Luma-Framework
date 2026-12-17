@@ -39,6 +39,7 @@
 #include "Display/D3D11/D3D12SwapchainProxy.hpp"
 #include "Display/D3D11/D3D12Interop.hpp"
 #include "Display/DXGI/DXGISwapchain.hpp"
+#include "Display/Swapchain.hpp"
 #include "Display/Vulkan/VulkanSwapchain.hpp"
 #include "Display/DisplayMode.hpp"
 #include "Display/DXGI/DXGISpoofing.hpp"
@@ -201,7 +202,7 @@ namespace {
 // Only an identified game device can host the private presenter. Combined device creation starts direct.
 bool StartsInterop(IUnknown* creator, HWND window, DXGI_FORMAT format, BOOL windowed)
 {
-   if (!creator || !window || !windowed || !Effects::FG::IsSelected() || format == DXGI_FORMAT_R16G16B16A16_FLOAT)
+   if (!creator || !window || !windowed || !Effects::FG::IsSelected() || Display::Swapchain::IsCompatibilityMode() || format == DXGI_FORMAT_R16G16B16A16_FLOAT)
       return false;
    const auto presenter = GetPresenter(creator);
    if (!presenter)
@@ -393,10 +394,10 @@ ID3D12CommandQueue* FindSwapchainQueue(IDXGISwapChain* swapchain)
    return nullptr;
 }
 
-IDXGISwapChain* OnSwapchainProxyCreated(IDXGISwapChain* real)
+IDXGISwapChain* OnSwapchainProxyCreated(IDXGISwapChain* real, bool above_reshade)
 {
    Hooks::Scope::Guard scope;
-   return Display::Swapchain::DXGI::MarkWrapped(real);
+   return Display::Swapchain::DXGI::MarkWrapped(real, above_reshade);
 }
 
 void ReleaseRealSwapchain(IDXGISwapChain* real, bool frame_generation)

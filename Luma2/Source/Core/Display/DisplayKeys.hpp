@@ -69,6 +69,8 @@ inline constexpr Settings::Id<bool> SWAPCHAIN_TEARING = {"Luma.Swapchain.Tearing
 // Test builds: the game gets a proxy of the swapchain (Hooks::SwapchainProxy), from the game's next swapchain
 inline constexpr Settings::Id<bool> SWAPCHAIN_WRAP = {"Luma.Swapchain.Wrap"};
 
+inline constexpr Settings::Id<bool> SWAPCHAIN_COMPATIBILITY_MODE = {"Luma.Swapchain.CompatibilityMode"};
+
 // Test builds: exclusive fullscreen replaced by a borderless window (the game's choice first)
 inline constexpr Settings::Id<int32_t> SWAPCHAIN_FULLSCREEN = {"Luma.Swapchain.Fullscreen"};
 

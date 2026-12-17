@@ -63,6 +63,8 @@ bool IsThirdPartyWorkWindowOpenFor(IDXGISwapChain* swapchain);
 void ObserveDevice(IUnknown* device);
 void InitializeD3D11OverlayFactory();
 
+void ObserveGameFactory(HRESULT result, void** factory);
+
 // Bypass Luma's own hook via its saved target. Earlier hooks can still be in the chain.
 // Use direct swapchain creation and presentation for the detached UI only.
 HRESULT CreateFactory1Direct(REFIID riid, void** factory);

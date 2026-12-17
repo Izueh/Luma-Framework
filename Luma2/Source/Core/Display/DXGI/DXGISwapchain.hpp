@@ -97,7 +97,7 @@ Microsoft::WRL::ComPtr<IUnknown> GetGameBuffer(IDXGISwapChain* swapchain);
 bool Wraps(IDXGISwapChain* swapchain);
 // The game got a proxy of it: for Wraps, and for frame generation's, which always has one
 // Returns the borrowed visible presenter when the mirror can leave its D3D11 carrier idle.
-IDXGISwapChain* MarkWrapped(IDXGISwapChain* swapchain);
+IDXGISwapChain* MarkWrapped(IDXGISwapChain* swapchain, bool above_reshade);
 Hooks::SwapchainProxy::ReShadeSwapchainView GetReShadeSwapchainView(IDXGISwapChain* swapchain);
 
 // ---- Color space, HDR and fullscreen ----

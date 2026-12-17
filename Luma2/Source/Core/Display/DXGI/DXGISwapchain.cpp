@@ -102,6 +102,7 @@ struct State
    // This frame's composition ran (until the real present returns): an overlay asking for a buffer after it doesn't compose again
    bool composed_this_frame = false;
    bool wrapped = false;
+   bool above_reshade = false;
    // The game set a color space or HDR metadata, or an overlay hook attached: republish across the next couple of presents so lazy overlay renderers see it
    std::atomic<uint8_t> reapply_color_space = 0;
    bool waits_for_resize = false;
@@ -273,7 +274,7 @@ Pending Rewrite(const BufferDesc& game, DXGI_SWAP_EFFECT& swap_effect, BOOL& win
 
 Hooks::SwapchainProxy::ReShadeSwapchainView GetReShadeSwapchainViewOfState(const State& state)
 {
-   if (state.mode != Mode::Mirror || !state.wrapped)
+   if (state.mode != Mode::Mirror || !state.wrapped || state.above_reshade)
       return Hooks::SwapchainProxy::ReShadeSwapchainView::SameAsOverlay;
    return Hooks::SwapchainProxy::IsReShadeBridged() ? Hooks::SwapchainProxy::ReShadeSwapchainView::RealInsideWindows : Hooks::SwapchainProxy::ReShadeSwapchainView::SameAsGame;
 }
@@ -917,17 +918,18 @@ bool Wraps(IDXGISwapChain* swapchain)
    return Find(swapchain) && Swapchain::Wraps();
 }
 
-IDXGISwapChain* MarkWrapped(IDXGISwapChain* swapchain)
+IDXGISwapChain* MarkWrapped(IDXGISwapChain* swapchain, bool above_reshade)
 {
    State* state = Find(swapchain);
    if (!state)
       return nullptr;
    state->wrapped = true;
-   Log::Info("Swapchain: the game gets a proxy of {}", static_cast<void*>(swapchain));
+   state->above_reshade = above_reshade;
+   Log::Info("Swapchain: the game gets a proxy of {}{}", static_cast<void*>(swapchain), above_reshade ? " (ReShade's wrapper: ReShade and its add-ons present below Luma)" : "");
 
    // Mirror owns game buffer rotation. Other modes expose the carrier's buffers, and a waitable
    // chain must still signal its own latency handle. The visible output may be plain or provider-owned.
-   if (state->mode != Mode::Mirror || !IsD3D11(*state) || (state->real.flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT))
+   if (above_reshade || state->mode != Mode::Mirror || !IsD3D11(*state) || (state->real.flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT))
       return nullptr;
 
    auto* visible = Display::D3D11::D3D12SwapchainProxy::GetD3D12Swapchain(swapchain);

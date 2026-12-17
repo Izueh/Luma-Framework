@@ -2,6 +2,7 @@
 
 #include <dxgi1_6.h>
 
+#include "Hooks/DXGI/DXGIHooks.hpp"
 #include "Startup.hpp"
 #include "System/Modules.hpp"
 
@@ -59,7 +60,9 @@ extern "C" HRESULT WINAPI CreateDXGIFactory(REFIID riid, void** factory)
       return E_FAIL;
    // Resolve before startup can take any locks. InstallDXGI patches this address in place.
    Luma::Startup::Initialize();
-   return function(riid, factory);
+   const HRESULT result = function(riid, factory);
+   Luma::Hooks::DXGI::ObserveGameFactory(result, factory);
+   return result;
 }
 
 extern "C" HRESULT WINAPI CreateDXGIFactory1(REFIID riid, void** factory)
@@ -68,7 +71,9 @@ extern "C" HRESULT WINAPI CreateDXGIFactory1(REFIID riid, void** factory)
    if (!function)
       return E_FAIL;
    Luma::Startup::Initialize();
-   return function(riid, factory);
+   const HRESULT result = function(riid, factory);
+   Luma::Hooks::DXGI::ObserveGameFactory(result, factory);
+   return result;
 }
 
 extern "C" HRESULT WINAPI CreateDXGIFactory2(UINT flags, REFIID riid, void** factory)
@@ -77,7 +82,9 @@ extern "C" HRESULT WINAPI CreateDXGIFactory2(UINT flags, REFIID riid, void** fac
    if (!function)
       return E_FAIL;
    Luma::Startup::Initialize();
-   return function(flags, riid, factory);
+   const HRESULT result = function(flags, riid, factory);
+   Luma::Hooks::DXGI::ObserveGameFactory(result, factory);
+   return result;
 }
 
 // Not in the Windows SDK: Wine's own d3d11.dll and d3d10core.dll import them (Wine without DXVK). The signatures are Wine's and

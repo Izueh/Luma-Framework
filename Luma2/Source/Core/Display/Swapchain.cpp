@@ -43,6 +43,13 @@ constexpr std::array RULES = {
             return std::nullopt;
          return "Mirror swapchain mode only";
       }},
+   Settings::Compatibility::Rule{.id = "swapchain.tearing-compatibility-mode",
+      .setting = Display::Keys::SWAPCHAIN_TEARING.key,
+      .check = []() -> std::optional<std::string> {
+         if (!IsCompatibilityMode())
+            return std::nullopt;
+         return "Off when Compatibility Mode is enabled (Swapchain > Compatibility Mode)";
+      }},
 };
 
 const std::array LUMA_SETTINGS = {
@@ -102,6 +109,16 @@ const std::array LUMA_SETTINGS = {
       .default_value = true,
       .requires_restart = &Settings::ChangedSinceLaunch,
       .is_visible = &IsSupported,
+   },
+   Settings::Setting{
+      .key = Display::Keys::SWAPCHAIN_COMPATIBILITY_MODE.key,
+      .label = "Compatibility Mode",
+      .tooltip = "Improves compatibility with tools and add-ons that take over presentation. Disables Luma's tearing and presents ReShade over Luma's finished image.\n"
+                 "In DX11 games, Luma's frame generation is disabled in this mode.",
+      .section = Settings::Section::Swapchain,
+      .default_value = false,
+      .requires_restart = &Settings::ChangedSinceLaunch,
+      .is_visible = [] { return Game::Registry::HasSupportedApi({Api::D3D11, Api::D3D12}); },
    },
    Settings::Setting{
       .key = Display::Keys::SUPPRESS_FOCUS_LOSS.key,
@@ -234,12 +251,19 @@ bool UsesFlipModel()
 
 bool Wraps()
 {
-   return Settings::Get(Display::Keys::SWAPCHAIN_WRAP);
+   return Settings::Get(Display::Keys::SWAPCHAIN_WRAP) || IsCompatibilityMode();
+}
+
+bool IsCompatibilityMode()
+{
+   const std::optional<Settings::Value> value = Settings::GetLaunchValue(Display::Keys::SWAPCHAIN_COMPATIBILITY_MODE.key);
+   const bool* enabled = value ? std::get_if<bool>(&*value) : nullptr;
+   return enabled && *enabled;
 }
 
 bool AllowsTearing()
 {
-   return UsesFlipModel() && Settings::Get(Display::Keys::SWAPCHAIN_TEARING);
+   return UsesFlipModel() && Settings::Get(Display::Keys::SWAPCHAIN_TEARING) && !IsCompatibilityMode();
 }
 
 bool IsBorderless()

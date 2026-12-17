@@ -145,6 +145,7 @@
    SLOT(ID3D12Device4, GetResourceAllocationInfo1)                      \
    SLOT(ID3D12Device8, GetResourceAllocationInfo2)                      \
    SLOT(ID3D12Device12, GetResourceAllocationInfo3)                     \
+   SLOT(ID3D12Device, CreateCommandQueue)                               \
    SLOT(ID3D12Device, CreateGraphicsPipelineState)                      \
    SLOT(ID3D12Device, CreateComputePipelineState)                       \
    SLOT(ID3D12Device, CreateRootSignature)                              \
