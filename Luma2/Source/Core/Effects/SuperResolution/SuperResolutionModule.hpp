@@ -82,6 +82,8 @@ struct SettingsData
    uint32_t render_preset = 0;
    bool firefly_swatter = false;
    ::FidelityFX::Fsr4Model fsr4_model = ::FidelityFX::Fsr4Model::Auto;
+   uint32_t max_render_width = 1;
+   uint32_t max_render_height = 1;
 
    bool operator==(const SettingsData& other) const;
 };

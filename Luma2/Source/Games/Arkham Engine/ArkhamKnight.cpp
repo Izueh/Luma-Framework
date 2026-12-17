@@ -130,7 +130,7 @@ DrawResult OnCameraVelocity(const D3D11::Call& call)
    GameDeviceData& state = *call.device_data->game;
    const auto view = adapter->frame_view();
    const uint2 render = {uint32_t(view.rect.x + 0.5f), uint32_t(view.rect.y + 0.5f)};
-   call.device_data->SetRenderResolution(render, &view.camera, false);
+   call.device_data->SetRenderResolution(render, &view.camera);
    const auto velocity = BoundComputeOutput(call.context);
    if (!Covers(velocity.Get(), render, DXGI_FORMAT_R16G16_FLOAT))
       return DrawResult::None;
@@ -255,7 +255,7 @@ bool Evaluate(const D3D11::Call& call, GameDeviceData& state)
       Db::TagResource(call.context, Db::Sr::EXPOSURE, exposure);
    Db::TagResource(call.context, Db::Sr::OUTPUT, output.Get());
 
-   call.device_data->SetRenderResolution(size, &view.camera, false);
+   call.device_data->SetRenderResolution(size, &view.camera);
    if (!SR::Draw(call.context, {.auto_exposure = exposure == nullptr}))
       return false;
    call.device_data->MarkPass(PassMarker::Taa);
@@ -323,7 +323,7 @@ void Arkham::OnPresent(DeviceData& device, IDXGISwapChain*)
    state.weights.reset();
    const auto render = adapter->advance_frame(device.GetResolutions().output, evaluated,
       Engine::UE3::GetTargetScreenPercentage());
-   device.SetRenderResolution(render, nullptr, false);
+   device.SetRenderResolution(render);
 }
 
 void Arkham::OnInitSwapchain(DeviceData& device, IDXGISwapChain*, bool)

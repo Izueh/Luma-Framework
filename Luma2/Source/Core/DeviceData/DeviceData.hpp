@@ -14,6 +14,12 @@ namespace Game {
 struct GameDeviceData;
 }
 
+struct RenderSizeRange
+{
+   uint2 min;
+   uint2 max;
+};
+
 // Kept distinct: output and swapchain are equal unless Luma presents at another size
 struct Resolutions
 {
@@ -22,7 +28,7 @@ struct Resolutions
    uint2 previous_render = {1, 1};
    uint2 swapchain = {1, 1}; // The real buffers Luma presents
    uint2 display = {1, 1}; // The mode of the monitor the window is on
-   bool dynamic_resolution = false;
+   std::optional<RenderSizeRange> render_range; // Dynamic resolution's, none when the render resolution is fixed
 };
 
 struct Camera
@@ -91,8 +97,9 @@ struct DeviceData
    void SetOutputResolution(uint2 size);
    // Marks LumaSettings dirty when changed.
    void SetSwapchainResolution(uint2 swapchain, uint2 display);
-   // From SR or TAA. Marks LumaSettings dirty and invalidates RenderResolutionChange runtime textures when changed. Camera and optional dynamic-resolution metadata are published in the same frame update.
-   void SetRenderResolution(uint2 size, const Camera* camera = nullptr, std::optional<bool> dynamic_resolution = std::nullopt);
+   // From SR or TAA. Marks LumaSettings dirty and invalidates RenderResolutionChange runtime textures when changed. The camera is published in the same frame update.
+   void SetRenderResolution(uint2 size, const Camera* camera = nullptr);
+   void SetRenderRange(const std::optional<RenderSizeRange>& range);
 
    // Presenting thread: advances frame_index/time_delta and resets per-frame pass flags and camera_cut
    void AdvanceFrame();

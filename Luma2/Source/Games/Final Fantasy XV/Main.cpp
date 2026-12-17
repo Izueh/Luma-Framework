@@ -221,7 +221,7 @@ bool Resolve(const Call& call, ID3D11RenderTargetView* target, bool sr)
    auto depth = Input(call, 3), velocity = Input(call, 6);
    if (!depth || !velocity || !Input(call, 0)) return false;
    t.camera.jitter_pixels = {rain.jitter_x * size.x, rain.jitter_y * size.y};
-   data.SetRenderResolution(size, &t.camera, false);
+   data.SetRenderResolution(size, &t.camera);
    const auto mv = Texture(call, "ffxv_velocity"_h, size, DXGI_FORMAT_R32G32_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
    if (!mv || !Dispatch(call, "FFXV_MotionVec_Decode"_h, *mv, size, {velocity.Get(), depth.Get()}, cb.Get())) return false;
    DB::TagBoundSRV(call.context, ShaderStage::Pixel, 3, DB::Scene::DEPTH);

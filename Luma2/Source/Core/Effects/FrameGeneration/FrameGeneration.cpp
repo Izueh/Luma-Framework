@@ -426,7 +426,7 @@ FrameConstants BuildFrameConstants(const Resolutions& resolutions, const Camera&
    FrameConstants out;
    out.render_size = resolutions.render;
    out.output_size = resolutions.output;
-   out.dynamic_resolution = resolutions.dynamic_resolution;
+   out.dynamic_resolution = resolutions.render_range.has_value();
    out.vert_fov = camera.vert_fov;
    out.near_plane = camera.near_plane;
    out.far_plane = camera.far_plane;

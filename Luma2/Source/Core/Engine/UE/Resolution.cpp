@@ -351,6 +351,18 @@ ResolutionResult ApplyResolutionControls()
    }
    return result;
 }
+
+std::optional<RenderSizeRange> GetRenderSizeRange(uint2 render_size, uint2 output_size)
+{
+   const int32_t mode = Console::Get<int32_t>(L"r.DynamicRes.OperationMode").value_or(2);
+   const float min_scale = std::clamp(Console::Get<float>(L"r.DynamicRes.MinScreenPercentage").value_or(50.f) / 100.f, 0.5f, 1.f);
+   const float max_scale = std::clamp(Console::Get<float>(L"r.DynamicRes.MaxScreenPercentage").value_or(100.f) / 100.f, min_scale, 1.f);
+   const float scale = float(render_size.x) / float(std::max(output_size.x, 1u));
+   if (mode == 0 || min_scale >= max_scale || scale <= min_scale - 0.01f)
+      return std::nullopt;
+   const auto scale_size = [&](float s) { return uint2{uint32_t(std::ceil(float(output_size.x) * s)), uint32_t(std::ceil(float(output_size.y) * s))}; };
+   return RenderSizeRange{scale_size(min_scale), scale_size(max_scale)};
+}
 } // namespace UE
 } // namespace Engine
 } // namespace Luma

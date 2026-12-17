@@ -200,7 +200,7 @@ bool Reconstruct(ID3D11Device* device, ID3D11DeviceContext* context, DeviceData&
    if (state.evaluated || !Describe(color, desc) || desc.Width != output.x || desc.Height != output.y ||
       Format::GetTypeless(desc.Format) != Format::GetTypeless(state.scene_format) || size.x > output.x || size.y > output.y)
       return false;
-   data.SetRenderResolution(size, &view.camera, false);
+   data.SetRenderResolution(size, &view.camera);
    constexpr auto bind = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
    auto result = Db::GetTexture(device, "arkham_reconstructed"_h, output.x, output.y, state.scene_format, bind);
    if (!result || !result->uav)
@@ -273,7 +273,7 @@ void Arkham::OnPresent(DeviceData& data, IDXGISwapChain*)
    scene_device = nullptr;
    inspected_context = nullptr;
    const bool active = std::exchange(state.evaluated, false) && Settings::IsEnabled() && SR::IsActive();
-   data.SetRenderResolution(Engine::UE3::UE3RendererHooks::BeginFrame(data.GetResolutions().output, active, Engine::UE3::GetTargetScreenPercentage()), nullptr, false);
+   data.SetRenderResolution(Engine::UE3::UE3RendererHooks::BeginFrame(data.GetResolutions().output, active, Engine::UE3::GetTargetScreenPercentage()));
 }
 
 void Arkham::OnInitSwapchain(DeviceData& data, IDXGISwapChain*, bool)

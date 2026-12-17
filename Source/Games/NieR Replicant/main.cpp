@@ -691,6 +691,8 @@ public:
                SR::SettingsData settings_data;
                settings_data.output_width = device_data.output_resolution.x;
                settings_data.output_height = device_data.output_resolution.y;
+               // TODO (Luma 2.0 port): create at the game's lowest DRS size (or its fixed size), and again when that range changes.
+               // DLSS presets L and M keep the cost of the largest size they were created or drawn at until they are recreated.
                settings_data.render_width = (device_data.output_resolution.x / 4) * 3;
                settings_data.render_height = (device_data.output_resolution.y / 4) * 3;
                settings_data.dynamic_resolution = true;

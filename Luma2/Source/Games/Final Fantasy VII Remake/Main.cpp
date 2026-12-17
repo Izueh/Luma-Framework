@@ -32,7 +32,6 @@ struct Luma::Game::GameDeviceData
       float resolution_scale = 1.f;
    };
 
-   std::atomic<bool> drs_active = false;
    std::atomic<bool> found_per_view_globals = false;
    // The output pass's scene was drawn into "fg_hudless" (LumaData.GameData.HudlessDrawn): its draw adds only the UI
    std::atomic<bool> hudless_drawn = false;
@@ -411,24 +410,6 @@ Effects::SR::DrawOverrides PrepareTaaSr(DeviceData& device_data, uint2 render_si
       const float resolution_scale = float(render_size.x) / float(upscaled_size.x);
       data->SetUpscaling(upscaled_resolution, resolution_scale);
 
-      float sr_scale = 1.f;
-      if (!data->drs_active && resolution_scale == 1.f)
-         sr_scale = 1.f;
-      else if (resolution_scale < 0.5f - FLT_EPSILON)
-      {
-         sr_scale = resolution_scale;
-         data->drs_active = true;
-      }
-      else
-      {
-         sr_scale = 1.f / 1.5f;
-         data->drs_active = true;
-      }
-      const double aspect = double(upscaled_size.x) / double(upscaled_size.y);
-      overrides.settings_render_size = Math::FindClosestIntegerResolutionForAspectRatio(
-         double(upscaled_size.x) * sr_scale, double(upscaled_size.y) * sr_scale, aspect);
-      overrides.dynamic_resolution = data->drs_active;
-
       const Math::float2 output_resolution = ToFloat(device_data.GetResolutions().output);
       const bool sharpen_ok = output_resolution == upscaled_resolution;
       can_sharpen_atomic.store(sharpen_ok, std::memory_order_relaxed);
@@ -439,7 +420,8 @@ Effects::SR::DrawOverrides PrepareTaaSr(DeviceData& device_data, uint2 render_si
          Resources::LumaCBuffers::MarkSettingsDirty();
       }
    }
-   device_data.SetRenderResolution(render_size, nullptr, overrides.dynamic_resolution.value_or(false));
+   device_data.SetRenderResolution(render_size);
+   device_data.SetRenderRange(Engine::UE::GetRenderSizeRange(render_size, upscaled_size));
    return overrides;
 }
 
@@ -815,7 +797,7 @@ Game::DrawResult OnDrawTaa(const Game::D3D11::Call& call)
          call.context->PSSetShader(prev_ps.Get(), nullptr, 0);
          call.context->IASetPrimitiveTopology(prev_topology);
       }
-      if (const GameDeviceData* data = call.device_data->game; data && overrides.dynamic_resolution.value_or(false) && data->found_per_view_globals)
+      if (const GameDeviceData* data = call.device_data->game; data && render_size != upscaled_size && data->found_per_view_globals)
          Resources::Scaling::Begin(call.device);
       call.device_data->MarkPass(PassMarker::Upscaling);
       return Game::DrawResult::Replaced;
@@ -1144,7 +1126,7 @@ Game::DrawResult OnDrawTaa(const Game::D3D12::Call& call)
    {
       if (GameDeviceData* data = call.device_data->game; data && capped)
          data->light_excess_drawn = ResolveLightExcess(call, *data, uint32_t(color_desc.Width), color_desc.Height, render_size);
-      if (const GameDeviceData* data = call.device_data->game; data && overrides.dynamic_resolution.value_or(false) && data->found_per_view_globals)
+      if (const GameDeviceData* data = call.device_data->game; data && render_size != upscaled_size && data->found_per_view_globals)
          Resources::Scaling::Begin(call.device);
       call.device_data->MarkPass(PassMarker::Upscaling);
       return Game::DrawResult::Replaced;

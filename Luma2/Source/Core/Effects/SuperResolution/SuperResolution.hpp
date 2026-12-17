@@ -36,8 +36,6 @@ struct DrawOverrides
 {
    std::optional<Math::uint2> output_size;
    std::optional<Math::uint2> render_size;
-   std::optional<Math::uint2> settings_render_size; // Midpoint render size for DRS
-   std::optional<bool> dynamic_resolution;
    std::optional<bool> reset;
    std::optional<float> pre_exposure;
    std::optional<float> user_sharpness;

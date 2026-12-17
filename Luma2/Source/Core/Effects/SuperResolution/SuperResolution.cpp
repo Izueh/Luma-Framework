@@ -35,7 +35,8 @@ constexpr std::array<std::string_view, 3> AUTO_EXPOSURE_LABELS = {"Default", "Fo
 bool SettingsData::operator==(const SettingsData& other) const
 {
    return output_width == other.output_width && output_height == other.output_height && render_width == other.render_width &&
-      render_height == other.render_height && dynamic_resolution == other.dynamic_resolution && hdr == other.hdr &&
+      render_height == other.render_height && max_render_width == other.max_render_width && max_render_height == other.max_render_height &&
+      dynamic_resolution == other.dynamic_resolution && hdr == other.hdr &&
       inverted_depth == other.inverted_depth && mvs_jittered == other.mvs_jittered && auto_exposure == other.auto_exposure && render_preset == other.render_preset &&
       firefly_swatter == other.firefly_swatter && fsr4_model == other.fsr4_model;
 }
@@ -89,13 +90,16 @@ Type ResolveActiveProvider(Provider provider, const std::array<Capabilities, TYP
 SettingsData BuildSettingsData(const Options& opts, const Resolutions& resolutions, const DrawOverrides& overrides)
 {
    const Math::uint2 output = overrides.output_size.value_or(resolutions.output);
-   const Math::uint2 render = overrides.settings_render_size.value_or(overrides.render_size.value_or(resolutions.render));
+   const Math::uint2 render = overrides.render_size.value_or(resolutions.render);
+   const RenderSizeRange range = resolutions.render_range.value_or(RenderSizeRange{render, render});
    SettingsData data;
    data.output_width = std::max(1u, output.x);
    data.output_height = std::max(1u, output.y);
-   data.render_width = std::max(1u, render.x);
-   data.render_height = std::max(1u, render.y);
-   data.dynamic_resolution = overrides.dynamic_resolution.value_or(false);
+   data.render_width = std::max(1u, range.min.x);
+   data.render_height = std::max(1u, range.min.y);
+   data.max_render_width = std::max(1u, range.max.x);
+   data.max_render_height = std::max(1u, range.max.y);
+   data.dynamic_resolution = resolutions.render_range.has_value();
    data.hdr = opts.hdr;
    data.inverted_depth = opts.inverted_depth;
    data.mvs_jittered = opts.mvs_jittered;

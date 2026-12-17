@@ -1,6 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
+
+#include "DeviceData/DeviceData.hpp"
 
 namespace Luma {
 namespace Engine {
@@ -42,6 +45,9 @@ void EnableResolutionControls(const ResolutionConfig& config = {});
 
 // Presenting thread, after console variables initialize (e.g. the on_init_swapchain event).
 ResolutionResult ApplyResolutionControls();
+
+// The sizes the engine's dynamic resolution can render at, from its console variables. None when the resolution is fixed.
+std::optional<RenderSizeRange> GetRenderSizeRange(uint2 render_size, uint2 output_size);
 } // namespace UE
 } // namespace Engine
 } // namespace Luma

@@ -127,13 +127,11 @@ void DeviceData::SetSwapchainResolution(uint2 swapchain, uint2 display)
    Resources::LumaCBuffers::BumpSettingsStamp();
 }
 
-void DeviceData::SetRenderResolution(uint2 size, const Camera* camera, std::optional<bool> dynamic_resolution)
+void DeviceData::SetRenderResolution(uint2 size, const Camera* camera)
 {
    {
       const std::unique_lock lock(frame_mutex);
       Resolutions& resolutions = frame.resolutions;
-      if (dynamic_resolution)
-         resolutions.dynamic_resolution = *dynamic_resolution;
       if (camera)
          frame.camera = *camera;
       if (resolutions.render == size)
@@ -145,6 +143,12 @@ void DeviceData::SetRenderResolution(uint2 size, const Camera* camera, std::opti
       Resources::LumaCBuffers::BumpSettingsStamp();
    }
    Resources::Database::Invalidate(device, Resources::Database::Invalidation::RenderResolutionChange);
+}
+
+void DeviceData::SetRenderRange(const std::optional<RenderSizeRange>& range)
+{
+   const std::unique_lock lock(frame_mutex);
+   frame.resolutions.render_range = range;
 }
 
 void DeviceData::AdvanceFrame()

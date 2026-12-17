@@ -75,7 +75,9 @@ int BuildCreateFlags([[maybe_unused]] const SettingsData& settings)
 void ApplyRuntimeParams([[maybe_unused]] NVSDK_NGX_Parameter* runtime_params, [[maybe_unused]] const SettingsData& settings)
 {
 #if defined(LUMA_USE_NGX) && LUMA_USE_NGX
-   const auto preset = static_cast<NVSDK_NGX_DLSS_Hint_Render_Preset>(settings.render_preset);
+   auto preset = static_cast<NVSDK_NGX_DLSS_Hint_Render_Preset>(settings.render_preset);
+   if (preset == NVSDK_NGX_DLSS_Hint_Render_Preset_Default && settings.dynamic_resolution)
+      preset = NVSDK_NGX_DLSS_Hint_Render_Preset_K;
    NVSDK_NGX_Parameter_SetUI(runtime_params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, preset);
    NVSDK_NGX_Parameter_SetUI(runtime_params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraQuality, preset);
    NVSDK_NGX_Parameter_SetUI(runtime_params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality, preset);
