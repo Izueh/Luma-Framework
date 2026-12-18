@@ -129,9 +129,9 @@ bool Draw(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11
       DB::D3D11::BindRequested(context, ShaderStage::Pixel, *shaders[i + 1]->compiled, custom);
       context->Draw(4, 0);
    };
-   pass(0, edges->rtv, edge_source ? edge_source : source, predication);
-   pass(2, weights->rtv, edges->srv, area->srv, search->srv);
-   pass(4, target, source, weights->srv, temporal.velocity);
+   pass(0, edges->rtv.Get(), edge_source ? edge_source : source, predication);
+   pass(2, weights->rtv.Get(), edges->srv.Get(), area->srv.Get(), search->srv.Get());
+   pass(4, target, source, weights->srv.Get(), temporal.velocity);
    Luma::Draw::D3D11::Restore(context, stack);
    return true;
 }

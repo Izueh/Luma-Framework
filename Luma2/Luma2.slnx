@@ -21,6 +21,9 @@
     <Project Path="Source/Games/Final Fantasy XV/Final Fantasy XV.vcxproj" Id="8ef11f8d-fd8b-45e1-888e-ceea5ffb316e">
       <Build Solution="*|Win32" Project="false" />
     </Project>
+    <Project Path="Source/Games/Metal Gear Solid V The Phantom Pain Luma 2/Metal Gear Solid V The Phantom Pain Luma 2.vcxproj" Id="70359fbf-671a-482f-b80e-04f9380583d1">
+      <Build Solution="*|Win32" Project="false" />
+    </Project>
     <Project Path="Source/Games/Sunset Overdrive/Sunset Overdrive.vcxproj" Id="a71935fa-fb65-43ee-9c96-72e1e56b8670">
       <Build Solution="*|Win32" Project="false" />
     </Project>

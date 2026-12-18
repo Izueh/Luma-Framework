@@ -165,7 +165,7 @@ void History::Capture(const D3D11::Call& call, ID3D11Resource* depth)
    section.seen = true;
 }
 
-ID3D11ShaderResourceView* History::Replay(ID3D11Device* device, ID3D11DeviceContext* ctx,
+History::Ptr<ID3D11ShaderResourceView> History::Replay(ID3D11Device* device, ID3D11DeviceContext* ctx,
    Engine::UE3::ObjectVelocity& velocity, Math::uint2 output, Math::uint2 size)
 {
    if (!velocity.scene_depth || !std::ranges::any_of(sections, [](const auto& e) { return e.second.seen && e.second.previous.view; }))
@@ -180,7 +180,7 @@ ID3D11ShaderResourceView* History::Replay(ID3D11Device* device, ID3D11DeviceCont
       D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
    if (!mask || !mask->rtv || !mask->srv)
       return nullptr;
-   auto* rtv = velocity.Target(device, ctx, output);
+   const auto rtv = velocity.Target(device, ctx, output);
    if (!rtv)
       return nullptr;
    Draw::D3D11::StateStack saved{.mask = {.shaders = Shaders::GRAPHICS_STAGES,
@@ -194,8 +194,8 @@ ID3D11ShaderResourceView* History::Replay(ID3D11Device* device, ID3D11DeviceCont
                                     .input_assembler = true}};
    Draw::D3D11::Save(ctx, saved);
    constexpr float clear[4]{};
-   ctx->ClearRenderTargetView(mask->rtv, clear);
-   ID3D11RenderTargetView* targets[] = {rtv, mask->rtv};
+   ctx->ClearRenderTargetView(mask->rtv.Get(), clear);
+   ID3D11RenderTargetView* targets[] = {rtv.Get(), mask->rtv.Get()};
    ctx->OMSetRenderTargets(2, targets, velocity.scene_depth.Get());
    ctx->OMSetDepthStencilState(velocity.test.Get(), 0);
    ctx->OMSetBlendState(nullptr, nullptr, ~0u);

@@ -1,0 +1,21 @@
+#ifndef LUMA_GAME_CB_STRUCTS
+#define LUMA_GAME_CB_STRUCTS
+
+namespace CB
+{
+	struct LumaGameSettings
+	{
+		float dummy; // HLSL does not allow empty structs
+	};
+
+	// The camera of the frame's velocity pass (see "Luma_MGSV_DecodeMotionVectors.cs_5_0.hlsl")
+	struct LumaGameData
+	{
+		float4 ViewToPrevClip[4];     // View to previous clip rows: the velocity pass's previous view projection ("m_view") times its view to world ("m_shadowProjection2")
+		float4 ProjectionParam;       // "m_projectionParam": view position reconstruction terms
+		float2 CameraCenterOffset;    // NDC offset of the frame's projection: the game's own one plus our jitter
+		float2 RenderSize;
+	};
+}
+
+#endif // LUMA_GAME_CB_STRUCTS
