@@ -1,0 +1,104 @@
+{
+    "version":  6,
+    "configurePresets":  [
+                             {
+                                 "name":  "x64-base",
+                                 "hidden":  true,
+                                 "generator":  "Ninja",
+                                 "binaryDir":  "${sourceDir}/build/${presetName}",
+                                 "cacheVariables":  {
+                                                        "CMAKE_C_COMPILER":  "cl",
+                                                        "CMAKE_CXX_COMPILER":  "cl"
+                                                    },
+                                 "architecture":  {
+                                                      "value":  "x64",
+                                                      "strategy":  "external"
+                                                  },
+                                 "toolset":  {
+                                                 "value":  "host=x64",
+                                                 "strategy":  "external"
+                                             }
+                             },
+                             {
+                                 "name":  "win32-base",
+                                 "hidden":  true,
+                                 "inherits":  "x64-base",
+                                 "architecture":  {
+                                                      "value":  "x86",
+                                                      "strategy":  "external"
+                                                  },
+                                 "toolset":  {
+                                                 "value":  "host=x64",
+                                                 "strategy":  "external"
+                                             }
+                             },
+                             {
+                                 "name":  "x64-development-debug",
+                                 "inherits":  "x64-base",
+                                 "cacheVariables":  {
+                                                        "CMAKE_BUILD_TYPE":  "Development-Debug"
+                                                    }
+                             },
+                             {
+                                 "name":  "x64-development-release",
+                                 "inherits":  "x64-base",
+                                 "cacheVariables":  {
+                                                        "CMAKE_BUILD_TYPE":  "Development-Release"
+                                                    }
+                             },
+                             {
+                                 "name":  "x64-test-release",
+                                 "inherits":  "x64-base",
+                                 "cacheVariables":  {
+                                                        "CMAKE_BUILD_TYPE":  "Test-Release"
+                                                    }
+                             },
+                             {
+                                 "name":  "x64-publishing-release",
+                                 "inherits":  "x64-base",
+                                 "cacheVariables":  {
+                                                        "CMAKE_BUILD_TYPE":  "Publishing-Release"
+                                                    }
+                             },
+                             {
+                                 "name":  "win32-development-debug",
+                                 "inherits":  "win32-base",
+                                 "cacheVariables":  {
+                                                        "CMAKE_BUILD_TYPE":  "Development-Debug"
+                                                    }
+                             },
+                             {
+                                 "name":  "win32-development-release",
+                                 "inherits":  "win32-base",
+                                 "cacheVariables":  {
+                                                        "CMAKE_BUILD_TYPE":  "Development-Release"
+                                                    }
+                             }
+                         ],
+    "buildPresets":  [
+                         {
+                             "name":  "x64-development-debug",
+                             "configurePreset":  "x64-development-debug"
+                         },
+                         {
+                             "name":  "x64-development-release",
+                             "configurePreset":  "x64-development-release"
+                         },
+                         {
+                             "name":  "x64-test-release",
+                             "configurePreset":  "x64-test-release"
+                         },
+                         {
+                             "name":  "x64-publishing-release",
+                             "configurePreset":  "x64-publishing-release"
+                         },
+                         {
+                             "name":  "win32-development-debug",
+                             "configurePreset":  "win32-development-debug"
+                         },
+                         {
+                             "name":  "win32-development-release",
+                             "configurePreset":  "win32-development-release"
+                         }
+                     ]
+}
