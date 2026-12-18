@@ -719,16 +719,16 @@ DrawResult Smaa(const Call& call)
       return DrawResult::None;
    if (!resolve)
    {
-      ID3D11ShaderResourceView* predication = nullptr;
+      ComPtr<ID3D11ShaderResourceView> predication;
       if (Size(game.depth.Get()) == size)
       {
          const auto edges = Texture(call, "so_predication"_h, size, DXGI_FORMAT_R16_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
          if (edges && Dispatch(call, "SO_SMAAPredication"_h, *edges, size, {game.depth.Get()}))
-            predication = edges->srv.Get();
+            predication = edges->srv;
       }
       // SharpU keeps the triangular areas for patterns 3 and 12. Sharper text and grills, slightly softer subpixel moire.
-      if (DrawTemporal(call, source.Get(), target.Get(), predication) ||
-         Effects::SMAA::D3D11::Draw(call.context, source.Get(), target.Get(), {.area_texture = Effects::SMAA::AreaTexture::SharpU, .gamma_encoded = true}, nullptr, predication))
+      if (DrawTemporal(call, source.Get(), target.Get(), predication.Get()) ||
+         Effects::SMAA::D3D11::Draw(call.context, source.Get(), target.Get(), {.area_texture = Effects::SMAA::AreaTexture::SharpU, .gamma_encoded = true}, nullptr, predication.Get()))
       {
          game.sharpen = true;
          return DrawResult::Replaced;

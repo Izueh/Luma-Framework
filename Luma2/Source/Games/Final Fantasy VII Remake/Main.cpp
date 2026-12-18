@@ -616,7 +616,7 @@ Game::DrawResult OnDrawReflectionEnv(const Game::D3D11::Call& call)
    uint2 output_size = {ssr_desc.Width, ssr_desc.Height};
    uint64_t generation = 0;
    Resources::Database::CustomData custom;
-   ID3D11RenderTargetView* guide = nullptr;
+   Microsoft::WRL::ComPtr<ID3D11RenderTargetView> guide;
    constexpr UINT BIND = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
    if (IsTemporalSsrEnabled() && state.viewport_count > 0 && prev_vp.TopLeftX == 0.f && prev_vp.TopLeftY == 0.f &&
       ssr_desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT && render_size.x <= 0xffffu && render_size.y <= 0xffffu &&
@@ -638,7 +638,7 @@ Game::DrawResult OnDrawReflectionEnv(const Game::D3D11::Call& call)
                fits ? Resources::Database::GetTexture(call.device, SSR_HISTORY_SURFACE[index], render_size.x, render_size.y, ssr_desc.Format, BIND) : std::nullopt;
             if (surface && Resources::Database::GetTexture(call.device, SSR_HISTORY_COLOR[index], render_size.x, render_size.y, ssr_desc.Format, BIND))
             {
-               guide = surface->rtv.Get();
+               guide = surface->rtv;
                if (guide)
                {
                   generation = *revision;
@@ -663,7 +663,7 @@ Game::DrawResult OnDrawReflectionEnv(const Game::D3D11::Call& call)
 
    const D3D11_VIEWPORT vp = {0.f, 0.f, float(render_size.x), float(render_size.y), 0.f, 1.f};
    call.context->RSSetViewports(1, &vp);
-   ID3D11RenderTargetView* const targets[] = {filtered_rtv, guide};
+   ID3D11RenderTargetView* const targets[] = {filtered_rtv, guide.Get()};
    call.context->OMSetRenderTargets(guide ? 2 : 1, targets, nullptr);
    call.context->OMSetBlendState(nullptr, nullptr, UINT_MAX);
    call.context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);

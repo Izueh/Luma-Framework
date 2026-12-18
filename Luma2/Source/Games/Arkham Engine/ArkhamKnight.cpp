@@ -241,18 +241,18 @@ bool Evaluate(const D3D11::Call& call, GameDeviceData& state)
           {view.previous_jitter_pixels.x - view.camera.jitter_pixels.x, view.previous_jitter_pixels.y - view.camera.jitter_pixels.y}))
       return false;
 
-   ID3D11Resource* exposure = nullptr;
+   ComPtr<ID3D11Resource> exposure;
    if (Settings::Get(USE_ENGINE_EXPOSURE) && state.eye_adaptation_srv && Db::HasShader(call.device, EXPOSURE_SHADER))
    {
       const auto converted_exposure = Db::GetTexture(call.device, EXPOSURE_TEXTURE, 1, 1, DXGI_FORMAT_R32_FLOAT, COMPUTE_TEXTURE);
       if (converted_exposure && converted_exposure->uav)
       {
          DispatchTexture(call, EXPOSURE_SHADER, state.eye_adaptation_srv.Get(), converted_exposure->uav.Get(), {1, 1});
-         exposure = converted_exposure->resource.Get();
+         exposure = converted_exposure->resource;
       }
    }
    if (exposure)
-      Db::TagResource(call.context, Db::Sr::EXPOSURE, exposure);
+      Db::TagResource(call.context, Db::Sr::EXPOSURE, exposure.Get());
    Db::TagResource(call.context, Db::Sr::OUTPUT, output.Get());
 
    call.device_data->SetRenderResolution(size, &view.camera, false);

@@ -146,7 +146,7 @@ DrawResult LinearDepth(const Call& call)
 
 // The G-buffer's high stencil nibble marks vegetation. The AO shader reads
 // zero from an unbound t7 when the mask is disabled or unavailable.
-ID3D11ShaderResourceView* Foliage(const Call& call)
+ComPtr<ID3D11ShaderResourceView> Foliage(const Call& call)
 {
    auto depth = DB::FindResource(call.device, "ffxv_gbuffer"_h);
    if (!depth.tagged || !Settings::Get<bool>("EnableVBAO") || !Settings::Get<bool>("EnableVBAOFoliageMask")) return nullptr;
@@ -160,7 +160,7 @@ ID3D11ShaderResourceView* Foliage(const Call& call)
    if (FAILED(call.device->CreateShaderResourceView(depth.resource, &view, &stencil))) return nullptr;
    const auto size = Size(Target(call).Get());
    const auto mask = Texture(call, "ffxv_foliage"_h, size, DXGI_FORMAT_R8_UINT, D3D11_BIND_UNORDERED_ACCESS);
-   return mask && Dispatch(call, "FFXV_FoliageMask"_h, *mask, size, {stencil.Get()}) ? mask->srv.Get() : nullptr;
+   return mask && Dispatch(call, "FFXV_FoliageMask"_h, *mask, size, {stencil.Get()}) ? mask->srv : nullptr;
 }
 
 DrawResult Lighting(const Call& call)
@@ -177,9 +177,9 @@ DrawResult Lighting(const Call& call)
    Draw::D3D11::Save(call.context, stack);
    if (ao)
    {
-      auto* mask = Foliage(call);
+      const auto mask = Foliage(call);
       Shaders::Variants::D3D11::BindRequestedResources(call.context, call.variant_stages);
-      call.context->PSSetShaderResources(7, 1, &mask);
+      call.context->PSSetShaderResources(7, 1, mask.GetAddressOf());
    }
    else
       DB::BindShader(call.context, shader);
