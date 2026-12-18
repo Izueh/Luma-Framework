@@ -454,13 +454,13 @@ DrawResult Velocity(const Call& call)
    {
       // Stencil-rejected pixels stay still.
       constexpr float zero[4] = {};
-      call.context->ClearRenderTargetView(mv->rtv, zero);
+      call.context->ClearRenderTargetView(mv->rtv.Get(), zero);
       game.velocity_size = size;
       DB::TagBoundSRV(call.context, ShaderStage::Pixel, 0, DB::Scene::DEPTH);
-      DB::TagResource(call.context, DB::Scene::MOTION_VECTORS, mv->resource);
+      DB::TagResource(call.context, DB::Scene::MOTION_VECTORS, mv->resource.Get());
    }
    ID3D11RenderTargetView* targets[] = {state.render_targets[0].Get(), state.render_targets[1].Get(), nullptr};
-   targets[slot] = mv->rtv;
+   targets[slot] = mv->rtv.Get();
    call.context->OMSetRenderTargets(slot + 1, targets, state.depth_stencil.Get());
    Draw::RunOriginal(call);
    Draw::D3D11::Restore(call.context, state);
@@ -477,7 +477,7 @@ bool Dispatch(const Call& call, uint64_t shader, const DB::D3D11::Texture& outpu
    Draw::D3D11::Save(call.context, stack);
    call.context->OMSetRenderTargets(0, nullptr, nullptr);
    DB::BindShader(call.context, shader, custom);
-   call.context->CSSetUnorderedAccessViews(0, 1, &output.uav, nullptr);
+   call.context->CSSetUnorderedAccessViews(0, 1, output.uav.GetAddressOf(), nullptr);
    call.context->CSSetShaderResources(0, UINT(inputs.size()), inputs.begin());
    call.context->Dispatch((size.x + 7) / 8, (size.y + 7) / 8, 1);
    Draw::D3D11::Restore(call.context, stack);
@@ -503,7 +503,7 @@ void CopyOpaque(const Call& call, ID3D11Resource* scene)
       return;
    if (const auto copy = Texture(call, "so_opaque"_h, game.velocity_size, DXGI_FORMAT_R11G11B10_FLOAT, 0))
    {
-      call.context->CopyResource(copy->resource, scene);
+      call.context->CopyResource(copy->resource.Get(), scene);
       game.opaque_copied = true;
    }
 }
@@ -517,15 +517,15 @@ bool PrepareFsr(const Call& call, ID3D11ShaderResourceView* scene)
    {
       const auto opaque = DB::FindTexture(call.device, "so_opaque"_h);
       const auto mask = Texture(call, "so_reactive"_h, size, DXGI_FORMAT_R8_UNORM, D3D11_BIND_UNORDERED_ACCESS);
-      if (opaque && mask && Size(opaque->srv) == size && Dispatch(call, "SO_ReactiveMask"_h, *mask, size, {opaque->srv, scene, game.exposure.Get()}, {0, 0, SR_REACTIVE_SCALE, SR_REACTIVE_THRESHOLD}))
-         DB::TagResource(call.context, DB::Sr::REACTIVE, mask->resource);
+      if (opaque && mask && Size(opaque->srv.Get()) == size && Dispatch(call, "SO_ReactiveMask"_h, *mask, size, {opaque->srv.Get(), scene, game.exposure.Get()}, {0, 0, SR_REACTIVE_SCALE, SR_REACTIVE_THRESHOLD}))
+         DB::TagResource(call.context, DB::Sr::REACTIVE, mask->resource.Get());
    }
    if (!game.exposure)
       return false;
    const auto exposure = Texture(call, "so_exposure"_h, {1, 1}, DXGI_FORMAT_R32_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
    if (!exposure || !Dispatch(call, "SO_SRExposure"_h, *exposure, {1, 1}, {game.exposure.Get()}))
       return false;
-   DB::TagResource(call.context, DB::Sr::EXPOSURE, exposure->resource);
+   DB::TagResource(call.context, DB::Sr::EXPOSURE, exposure->resource.Get());
    return true;
 }
 
@@ -560,7 +560,7 @@ void DrawSR(const Call& call, bool tonemap)
    call.device_data->SetCamera(camera);
    call.device_data->MarkPass(PassMarker::Taa);
    DB::TagResource(call.context, DB::Sr::COLOR, source.Get());
-   DB::TagResource(call.context, DB::Sr::OUTPUT, output->resource);
+   DB::TagResource(call.context, DB::Sr::OUTPUT, output->resource.Get());
    const bool exposure = UsesMask(call) && PrepareFsr(call, scene.Get());
    // The game sets the render size independently of the window. Resolve at native size before its own scaler.
    const SR::DrawOverrides overrides{.output_size = size, .render_size = size, .reset = game.reset_sr || output->created, .auto_exposure = !exposure};
@@ -573,9 +573,9 @@ void DrawSR(const Call& call, bool tonemap)
    {
       const auto desc = Describe(game.downsample.Get());
       if (const auto split = Texture(call, "so_bloom"_h, {desc.Width, desc.Height}, DXGI_FORMAT_R11G11B10_FLOAT))
-         game.split_bloom = Draw::D3D11::Scale(call.context, scene.Get(), split->rtv);
+         game.split_bloom = Draw::D3D11::Scale(call.context, scene.Get(), split->rtv.Get());
    }
-   call.context->CopyResource(source.Get(), output->resource);
+   call.context->CopyResource(source.Get(), output->resource.Get());
    game.sharpen = true;
 }
 
@@ -643,8 +643,8 @@ DrawResult Bloom(const Call& call)
       return DrawResult::None;
    const auto source = Input(call, 5);
    const auto split = DB::FindTexture(call.device, "so_bloom"_h);
-   if (split && Size(source.Get()) == Size(split->srv))
-      return DrawWithSource(call, 5, split->srv, source.Get());
+   if (split && Size(source.Get()) == Size(split->srv.Get()))
+      return DrawWithSource(call, 5, split->srv.Get(), source.Get());
    return DrawResult::None;
 }
 
@@ -675,8 +675,8 @@ bool DrawTemporal(const Call& call, ID3D11ShaderResourceView* source, ID3D11Rend
    float subsample = 0.f;
    if (jitter && jitter->x != 0.f)
       subsample = jitter->x < 0.f ? 1.f : 2.f;
-   if (!Effects::SMAA::D3D11::Draw(call.context, source, current->rtv, {.area_texture = Effects::SMAA::AreaTexture::SharpU, .gamma_encoded = true}, nullptr, predication,
-          {"SO_Weights"_h, "SO_Blend"_h, velocity->srv, subsample})) return false;
+   if (!Effects::SMAA::D3D11::Draw(call.context, source, current->rtv.Get(), {.area_texture = Effects::SMAA::AreaTexture::SharpU, .gamma_encoded = true}, nullptr, predication,
+          {"SO_Weights"_h, "SO_Blend"_h, velocity->srv.Get(), subsample})) return false;
 
    if (!game.linear_clamp)
    {
@@ -689,13 +689,13 @@ bool DrawTemporal(const Call& call, ID3D11ShaderResourceView* source, ID3D11Rend
          return false;
    }
    const bool valid = game.history && !previous->created && !current->created;
-   ID3D11ShaderResourceView* inputs[] = {valid ? previous->srv : current->srv, velocity->srv};
+   ID3D11ShaderResourceView* inputs[] = {valid ? previous->srv.Get() : current->srv.Get(), velocity->srv.Get()};
    ComPtr<ID3D11ShaderResourceView> saved[2];
    call.context->PSGetShaderResources(1, 2, &saved[0]);
    call.context->PSSetShaderResources(1, 2, inputs);
    game.resolved = Draw::D3D11::DrawFullscreen(call.context, {
                                                                 .shaders = {.name = "SMAA T2x Resolve", .vertex_shader = "Copy_VS"_h, .pixel_shader = "SO_Resolve"_h, .custom = {size.x, size.y}},
-                                                                .source = current->srv,
+                                                                .source = current->srv.Get(),
                                                                 .target = target,
                                                                 .sampler = game.linear_clamp.Get(),
                                                              });
@@ -719,7 +719,7 @@ DrawResult Smaa(const Call& call)
       return DrawResult::None;
    if (!resolve)
    {
-      ID3D11ShaderResourceView* predication = nullptr;
+      ComPtr<ID3D11ShaderResourceView> predication;
       if (Size(game.depth.Get()) == size)
       {
          const auto edges = Texture(call, "so_predication"_h, size, DXGI_FORMAT_R16_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
@@ -727,8 +727,8 @@ DrawResult Smaa(const Call& call)
             predication = edges->srv;
       }
       // SharpU keeps the triangular areas for patterns 3 and 12. Sharper text and grills, slightly softer subpixel moire.
-      if (DrawTemporal(call, source.Get(), target.Get(), predication) ||
-         Effects::SMAA::D3D11::Draw(call.context, source.Get(), target.Get(), {.area_texture = Effects::SMAA::AreaTexture::SharpU, .gamma_encoded = true}, nullptr, predication))
+      if (DrawTemporal(call, source.Get(), target.Get(), predication.Get()) ||
+         Effects::SMAA::D3D11::Draw(call.context, source.Get(), target.Get(), {.area_texture = Effects::SMAA::AreaTexture::SharpU, .gamma_encoded = true}, nullptr, predication.Get()))
       {
          game.sharpen = true;
          return DrawResult::Replaced;
@@ -765,8 +765,8 @@ DrawResult Composite(const Call& call)
    if (desc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
       return DrawResult::None;
    const auto result = Texture(call, "so_rcas"_h, Size(source.Get()), desc.Format);
-   if (result && Effects::RCAS::D3D11::Draw(call.context, source.Get(), result->rtv, sharpness))
-      return DrawWithSource(call, 6, result->srv, source.Get());
+   if (result && Effects::RCAS::D3D11::Draw(call.context, source.Get(), result->rtv.Get(), sharpness))
+      return DrawWithSource(call, 6, result->srv.Get(), source.Get());
    return DrawResult::None;
 }
 

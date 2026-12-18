@@ -124,10 +124,10 @@ struct RainLayer
       if (!pending || layer->created)
       {
          const FLOAT clear[4] = {};
-         context->ClearRenderTargetView(layer->rtv, clear);
+         context->ClearRenderTargetView(layer->rtv.Get(), clear);
          composition = timing;
       }
-      ID3D11RenderTargetView* targets[] = {layer->rtv, raw[1]};
+      ID3D11RenderTargetView* targets[] = {layer->rtv.Get(), raw[1]};
       // Disable velocity writes and accumulate premultiplied color/opacity.
       context->OMSetRenderTargets(2, targets, dsv.Get());
       context->OMSetBlendState(capture_blend.Get(), factor, sample_mask);
@@ -144,7 +144,7 @@ struct RainLayer
    {
       if (!pending || !target) return;
       const auto layer = Luma::Resources::Database::FindTexture(call.device, "ffxv_rain"_h);
-      if (layer && Luma::Draw::D3D11::DrawFullscreen(call.context, {.shaders = {.name = "Rain Composite", .vertex_shader = "Copy_VS"_h, .pixel_shader = "RainComposite"_h, .custom = {size.x, size.y, jitter_x, jitter_y}}, .source = layer->srv, .target = target, .sampler = sampler.Get(), .blend = composite_blend.Get(), .state_mask = Luma::Draw::EXTENDED_GRAPHICS}))
+      if (layer && Luma::Draw::D3D11::DrawFullscreen(call.context, {.shaders = {.name = "Rain Composite", .vertex_shader = "Copy_VS"_h, .pixel_shader = "RainComposite"_h, .custom = {size.x, size.y, jitter_x, jitter_y}}, .source = layer->srv.Get(), .target = target, .sampler = sampler.Get(), .blend = composite_blend.Get(), .state_mask = Luma::Draw::EXTENDED_GRAPHICS}))
          pending = false;
    }
 };

@@ -38,7 +38,7 @@ class History
 public:
    void Advance();
    void Capture(const D3D11::Call&, ID3D11Resource* depth);
-   ID3D11ShaderResourceView* Replay(ID3D11Device*, ID3D11DeviceContext*, Engine::UE3::ObjectVelocity&, Math::uint2 output, Math::uint2 size);
+   Ptr<ID3D11ShaderResourceView> Replay(ID3D11Device*, ID3D11DeviceContext*, Engine::UE3::ObjectVelocity&, Math::uint2 output, Math::uint2 size);
 };
 } // namespace Luma::Game::Arkham::ApexCape
 #endif
