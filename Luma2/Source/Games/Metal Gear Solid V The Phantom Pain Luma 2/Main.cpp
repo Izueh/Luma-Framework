@@ -764,9 +764,9 @@ constinit const std::array DEV_SETTINGS = {
 
 constexpr std::string_view DESCRIPTION =
    "Luma for \"Metal Gear Solid V: The Phantom Pain\" is developed by PetarBadzhakov and is open source and free.\n"
-   "It replaces the game's FXAA with FSR 4, FSR 3 or DLSS at native resolution.\n"
+   "It replaces the game's FXAA with FSR 4, FSR 3, DLSS or XeSS at native resolution.\n"
    "Thanks to the Luma team and contributors.";
-constexpr std::array<std::string_view, 10> CREDITS = {
+constexpr std::array<std::string_view, 11> CREDITS = {
    "Main:",
    "PetarBadzhakov",
    "Acknowledgments:",
@@ -777,6 +777,7 @@ constexpr std::array<std::string_view, 10> CREDITS = {
    "SafetyHook",
    "AMD FidelityFX Super Resolution",
    "NVIDIA DLSS",
+   "Intel XeSS",
 };
 } // namespace
 
