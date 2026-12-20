@@ -90,7 +90,7 @@ struct ObjectVelocity
       device->CreateDepthStencilView(texture, &desc, scene_depth.ReleaseAndGetAddressOf());
    }
 
-   ID3D11RenderTargetView* Target(ID3D11Device* device, ID3D11DeviceContext* context, Math::uint2 output)
+   Ptr<ID3D11RenderTargetView> Target(ID3D11Device* device, ID3D11DeviceContext* context, Math::uint2 output)
    {
       namespace Db = Resources::Database;
       if (!test)
@@ -110,10 +110,10 @@ struct ObjectVelocity
          D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
       if (!target || !target->rtv || !target->srv)
          return nullptr;
-      if (objects.Get() != target->srv)
+      if (objects != target->srv)
       {
          constexpr float clear[4] = {8.f, 8.f, 0.f, 0.f};
-         context->ClearRenderTargetView(target->rtv, clear);
+         context->ClearRenderTargetView(target->rtv.Get(), clear);
          objects = target->srv;
       }
       return target->rtv;
@@ -150,7 +150,7 @@ struct ObjectVelocity
          if (!shader || FAILED(shader->object.As(&pixel)))
             return;
       }
-      auto* rtv = Target(call.device, context, output);
+      const auto rtv = Target(call.device, context, output);
       if (!rtv)
          return;
       Draw::D3D11::StateStack saved{.mask = {.shaders = Draw::VERTEX_AND_PIXEL,
@@ -171,7 +171,7 @@ struct ObjectVelocity
          D3D11_VIEWPORT viewport{0, 0, rect.x, rect.y, 0, 1};
          context->RSSetViewports(1, &viewport);
       }
-      context->OMSetRenderTargets(1, &rtv, scene_depth.Get());
+      context->OMSetRenderTargets(1, rtv.GetAddressOf(), scene_depth.Get());
       context->OMSetDepthStencilState((screen ? test_less_equal : test).Get(), 0);
       context->OMSetBlendState(nullptr, nullptr, ~0u);
       context->PSSetShader(pixel.Get(), nullptr, 0);

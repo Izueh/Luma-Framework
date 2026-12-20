@@ -254,7 +254,7 @@ Game::DrawResult OnExampleDrawD3D11(const Game::D3D11::Call& call)
       {
          if (const auto noise = Resources::Database::FindTexture(call.device, "fast_noise"_h))
          {
-            [[maybe_unused]] ID3D11ShaderResourceView* noise_srv = noise->srv; // Borrowed from the database.
+            [[maybe_unused]] ID3D11ShaderResourceView* noise_srv = noise->srv.Get(); // Held by "noise".
          }
       }
       if (call.device && call.device_data && !Resources::Scaling::IsActive(call.device))
