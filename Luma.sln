@@ -150,6 +150,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Dying Light", "Source\Games
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Strider", "Source\Games\Strider\Strider.vcxproj", "{CB8238F2-8A91-49D3-8B0A-AF31537F2532}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "System Shock 2 25th Anniversary Remaster", "Source\Games\System Shock 2 25th Anniversary Remaster\System Shock 2 25th Anniversary Remaster.vcxproj", "{DB6FB4A7-13CD-4B42-86C6-8ACAFE96573A}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Development-Debug|Win32 = Development-Debug|Win32
@@ -1034,6 +1036,18 @@ Global
 		{CB8238F2-8A91-49D3-8B0A-AF31537F2532}.Test-Release|Win32.ActiveCfg = Test-Release|x64
 		{CB8238F2-8A91-49D3-8B0A-AF31537F2532}.Test-Release|x64.ActiveCfg = Test-Release|x64
 		{CB8238F2-8A91-49D3-8B0A-AF31537F2532}.Test-Release|x64.Build.0 = Test-Release|x64
+		{DB6FB4A7-13CD-4B42-86C6-8ACAFE96573A}.Development-Debug|Win32.ActiveCfg = Development-Debug|x64
+		{DB6FB4A7-13CD-4B42-86C6-8ACAFE96573A}.Development-Debug|x64.ActiveCfg = Development-Debug|x64
+		{DB6FB4A7-13CD-4B42-86C6-8ACAFE96573A}.Development-Debug|x64.Build.0 = Development-Debug|x64
+		{DB6FB4A7-13CD-4B42-86C6-8ACAFE96573A}.Development-Release|Win32.ActiveCfg = Development-Release|x64
+		{DB6FB4A7-13CD-4B42-86C6-8ACAFE96573A}.Development-Release|x64.ActiveCfg = Development-Release|x64
+		{DB6FB4A7-13CD-4B42-86C6-8ACAFE96573A}.Development-Release|x64.Build.0 = Development-Release|x64
+		{DB6FB4A7-13CD-4B42-86C6-8ACAFE96573A}.Publishing-Release|Win32.ActiveCfg = Publishing-Release|x64
+		{DB6FB4A7-13CD-4B42-86C6-8ACAFE96573A}.Publishing-Release|x64.ActiveCfg = Publishing-Release|x64
+		{DB6FB4A7-13CD-4B42-86C6-8ACAFE96573A}.Publishing-Release|x64.Build.0 = Publishing-Release|x64
+		{DB6FB4A7-13CD-4B42-86C6-8ACAFE96573A}.Test-Release|Win32.ActiveCfg = Test-Release|x64
+		{DB6FB4A7-13CD-4B42-86C6-8ACAFE96573A}.Test-Release|x64.ActiveCfg = Test-Release|x64
+		{DB6FB4A7-13CD-4B42-86C6-8ACAFE96573A}.Test-Release|x64.Build.0 = Test-Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -1107,6 +1121,7 @@ Global
 		{D7DCEC3D-3209-4370-8CED-8CF6A4D34D78} = {02EA681E-C7D8-13C7-8484-4AC65E1B71E8}
 		{F3E5709B-A8DE-4444-8A41-7625F8F0ED02} = {02EA681E-C7D8-13C7-8484-4AC65E1B71E8}
 		{CB8238F2-8A91-49D3-8B0A-AF31537F2532} = {02EA681E-C7D8-13C7-8484-4AC65E1B71E8}
+		{DB6FB4A7-13CD-4B42-86C6-8ACAFE96573A} = {02EA681E-C7D8-13C7-8484-4AC65E1B71E8}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {8B799422-BA66-3174-B21F-B9FA07C4B2E3}
