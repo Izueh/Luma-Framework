@@ -160,12 +160,13 @@ const DxcLibrary& GetDxc()
    return dxc_library;
 }
 
-// A copy shipped in the Luma folder, for Wine and Proton users whose system one may be missing or outdated, is used
-// when newer. Product versions, as System32's file versions follow another scheme.
+// Compare product versions because System32 uses a different file version scheme.
+// Prefer the system compiler on ties, as it may already be loaded by the game.
 void Load()
 {
    const std::filesystem::path system = System::Modules::GetSystemPath(L"D3DCompiler_47.dll");
-   const std::filesystem::path shipped = System::Paths::GetRoot() / L"D3DCompiler_47.dll";
+   const wchar_t* filename = sizeof(void*) == 8 ? L"d3dcompiler_47.dll" : L"d3dcompiler_47_x32.dll";
+   const std::filesystem::path shipped = System::Paths::GetRoot() / L"Bin" / filename;
    std::error_code error;
    const uint64_t shipped_version = std::filesystem::is_regular_file(shipped, error) ? GetProductVersion(shipped) : 0;
    const std::filesystem::path& path = shipped_version > GetProductVersion(system) ? shipped : system;

@@ -179,11 +179,13 @@
       <_LumaRuntime Include="@(LumaXeSSRuntime)"><DirectoryInInstall>Luma\Bin\XeSS\</DirectoryInInstall></_LumaRuntime>
       <_LumaRuntime Include="@(LumaStreamlineRuntime)"><DirectoryInInstall>Luma\Bin\Streamline\</DirectoryInInstall></_LumaRuntime>
       <_LumaRuntime Include="@(LumaFSRFGRuntime)"><DirectoryInInstall>Luma\Bin\FidelityFXFG\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="$(Luma2ExternalDir)FXC\d3dcompiler_47.dll" Condition="'$(Platform)'=='x64'"><DirectoryInInstall>Luma\Bin\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="$(Luma2ExternalDir)FXC\d3dcompiler_47_x32.dll" Condition="'$(Platform)'=='Win32'"><DirectoryInInstall>Luma\Bin\</DirectoryInInstall></_LumaRuntime>
       <_LumaRuntime Include="$(_LumaDxcDir)dxcompiler.dll;$(_LumaDxcDir)dxil.dll" Condition="'$(_LumaHasDxc)'=='true'"><DirectoryInInstall>Luma\Bin\DXC\</DirectoryInInstall></_LumaRuntime>
       <_LumaRuntime Include="@(LumaXeSSNotices)"><DirectoryInInstall>Luma\Licenses\XeSS\</DirectoryInInstall></_LumaRuntime>
       <_LumaRuntime Include="$(LumaFSRRoot)bin\FidelityFX_LICENSE.md" Condition="'$(_LumaShipFSR4)'=='true'"><DirectoryInInstall>Luma\Licenses\</DirectoryInInstall></_LumaRuntime>
       <_LumaRuntime Include="$(Luma2ExternalDir)Streamline\NVIDIA-RTX-SDK-LICENSE.txt" Condition="'$(_LumaHasNgx)'=='true' or '$(UseLumaStreamline)'=='true'"><DirectoryInInstall>Luma\Licenses\</DirectoryInInstall></_LumaRuntime>
-      <_LumaRuntime Include="$(Luma2Root)..\Scripts\WindowsShaderCompilerNotice.txt" Condition="'$(_LumaHasDxc)'=='true' and '$(_LumaDxcDir)'=='$(_LumaSdkDxcDir)'"><DirectoryInInstall>Luma\Licenses\</DirectoryInInstall></_LumaRuntime>
+      <_LumaRuntime Include="$(MSBuildThisFileDirectory)Notices\WindowsShaderCompilerNotice.txt"><DirectoryInInstall>Luma\Licenses\</DirectoryInInstall></_LumaRuntime>
       <_LumaRuntime Include="$(Luma2ExternalDir)DXC-Notices\LICENSE.TXT;$(Luma2ExternalDir)DXC-Notices\ThirdPartyNotices.txt" Condition="'$(_LumaHasDxc)'=='true' and '$(_LumaDxcDir)'=='$(_LumaSdkDxcDir)'"><DirectoryInInstall>Luma\Licenses\DXC\</DirectoryInInstall></_LumaRuntime>
       <_LumaRuntime Include="$(LumaDxcNotices)" Condition="'$(_LumaHasDxc)'=='true' and '$(_LumaDxcDir)'!='$(_LumaSdkDxcDir)'"><DirectoryInInstall>Luma\Licenses\DXC\</DirectoryInInstall></_LumaRuntime>
     </ItemGroup>

@@ -15,6 +15,8 @@
 *.so
 *.dylib
 *.dll
+!/Luma2/External/FXC/d3dcompiler_47.dll
+!/Luma2/External/FXC/d3dcompiler_47_x32.dll
 !/Source/External/XeSS/bin/libxess_fg.dll
 !/Source/External/XeSS/bin/libxell.dll
 !/Luma2/External/Streamline/bin/x64/sl.interposer.dll
