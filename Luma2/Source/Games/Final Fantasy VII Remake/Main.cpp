@@ -757,11 +757,11 @@ Game::DrawResult OnDrawTaa(const Game::D3D11::Call& call)
       ? Resources::Database::GetTexture(call.device, LIGHT_EXCESS_RAW, color_desc.Width, color_desc.Height, LIGHT_EXCESS_RAW_FORMAT, BIND)
       : std::nullopt;
    const bool capped = excess && Draw::D3D11::DrawFullscreen(call.context, {
-                                                                               .shaders = {.vertex_shader = COPY_VS_HASH, .pixel_shader = SR_CAP_HASH},
-                                                                               .target = capped_color->rtv.Get(),
-                                                                               .second_target = excess->rtv.Get(),
-                                                                               .viewport_size = render_size,
-                                                                            });
+                                                                              .shaders = {.vertex_shader = COPY_VS_HASH, .pixel_shader = SR_CAP_HASH},
+                                                                              .target = capped_color->rtv.Get(),
+                                                                              .second_target = excess->rtv.Get(),
+                                                                              .viewport_size = render_size,
+                                                                           });
    if (!capped)
       Resources::Database::TagBoundSRV(call.context, ShaderStage::Pixel, 2, Resources::Database::Sr::COLOR);
    Resources::Database::TagBoundRTV(call.context, 0, Resources::Database::Sr::OUTPUT);

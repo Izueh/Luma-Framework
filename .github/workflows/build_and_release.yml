@@ -237,6 +237,7 @@ jobs:
     name: build-luma2 (${{ matrix.config }}, ${{ matrix.platform }})
     runs-on: windows-2025-vs2026
     strategy:
+      fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix_v2) }}
     steps:
     - name: Checkout code
@@ -302,6 +303,8 @@ jobs:
         if ($failed.Count -gt 0) {
           Write-Host "::warning::MSBuild reported errors for Luma 2.0 ${{ matrix.config }}-${{ matrix.platform }}: $($failed -join ', ')"
         }
+        # GitHub's pwsh wrapper otherwise propagates the last project's exit code.
+        exit 0
 
     - name: Package Luma2 mods
       id: create_zip
@@ -310,7 +313,7 @@ jobs:
       run: |
         $buildInfo = Get-Content "luma2-build-results.json" -Raw | ConvertFrom-Json
         $results = [ordered]@{}
-        $packagedCount = 0
+        $packages = @()
         foreach ($proj in $buildInfo.failed) { $results[$proj] = "❌ Failed to build" }
         foreach ($proj in $buildInfo.built) {
           $zipName = "Luma-$($proj.Name -replace ' ', '_')"
@@ -324,7 +327,7 @@ jobs:
             continue
           }
           $results[$proj.Name] = "✅ Packaged"
-          $packagedCount++
+          $packages += $zipName
         }
 
         $summary = @("### Luma 2.0 ${{ matrix.config }}-${{ matrix.platform }}", "", "| Game | Result |", "| --- | --- |")
@@ -332,19 +335,18 @@ jobs:
         $summary += ""
         $summary -join "`n" >> $env:GITHUB_STEP_SUMMARY
 
-        if ($packagedCount -eq 0) {
-          "skip_upload=true" >> $env:GITHUB_OUTPUT
-        } else {
-          "skip_upload=false" >> $env:GITHUB_OUTPUT
-        }
+        # Upload only successful packages, even if MSBuild left a partial ZIP.
+        "packages<<EOF" >> $env:GITHUB_OUTPUT
+        $packages >> $env:GITHUB_OUTPUT
+        "EOF" >> $env:GITHUB_OUTPUT
+        exit 0
 
     - name: Upload ZIP
-      if: (matrix.config == 'Publishing-Release' || matrix.config == 'Test-Release') && steps.create_zip.outputs.skip_upload != 'true'
+      if: steps.create_zip.outputs.packages != ''
       uses: actions/upload-artifact@v4
       with:
         name: Package-Luma2-${{ matrix.config }}-${{ matrix.platform }}
-        path: |
-          Luma-*.zip
+        path: ${{ steps.create_zip.outputs.packages }}
         compression-level: 0
 
   release:

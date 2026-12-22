@@ -394,8 +394,7 @@ bool DispatchCompute(Context* context, const ComputePass& pass)
       return false;
 
    StateStack stack;
-   stack.mask = {.shaders = {ShaderStage::Compute}, .shader_resources = {ShaderStage::Compute}, .constant_buffers = {ShaderStage::Compute},
-      .unordered_access = {ShaderStage::Compute}};
+   stack.mask = {.shaders = {ShaderStage::Compute}, .shader_resources = {ShaderStage::Compute}, .constant_buffers = {ShaderStage::Compute}, .unordered_access = {ShaderStage::Compute}};
    Save(context, stack);
    // The outputs first: an output still bound as an input is unbound by D3D11 rather than the input that follows
    context->CSSetUnorderedAccessViews(0, output_count, pass.outputs.data(), nullptr);

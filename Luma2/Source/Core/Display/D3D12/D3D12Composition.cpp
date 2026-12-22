@@ -394,7 +394,9 @@ bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target,
    command_list->RSSetScissorRects(1, &scissor);
    command_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
    command_list->DrawInstanced(4, 1, 0, 0);
+#if DEVELOPMENT
    Trace::Capture::RecordLumaPass(command_list, Resources::Database::GetName(PIXEL_SHADER));
+#endif
 
    for (D3D12_RESOURCE_BARRIER& barrier : barriers)
       std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
