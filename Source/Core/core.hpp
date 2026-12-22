@@ -1181,7 +1181,7 @@ namespace
 
          if constexpr (typeid(T) == typeid(ID3D11GeometryShader))
          {
-            HRESULT hr = native_device->CreateGeometryShader(custom_shader_cache->code.data(), custom_shader_cache->code.size(), nullptr, &shader_object);
+            HRESULT hr = native_device->CreateGeometryShader(custom_shader_cache->code.data(), custom_shader_cache->code.size(), nullptr, shader_object.put());
             assert(!trigger_assert || SUCCEEDED(hr));
          }
          else if constexpr (typeid(T) == typeid(ID3D11VertexShader))
