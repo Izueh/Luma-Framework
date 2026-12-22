@@ -59,6 +59,17 @@ enum class ShaderReplaceDrawType
    NaN,
    // TODO: Add a way to draw on a black render target to see the raw difference? Add a way to only draw 1 on alpha or RGB? Not very needed.
 };
+#if DEVELOPMENT
+// How the color currently being rendered in a command list is encoded, set by games where known.
+// Only used to pick the debug draw texture gamma automatically, it's fine if it's occasionally wrong.
+enum class DisplayEncodingType : uint8_t
+{
+   Unknown,
+   Linear,
+   sRGB,
+};
+#endif // DEVELOPMENT
+
 enum class ShaderCustomDepthStencilType
 {
    None,
@@ -102,6 +113,10 @@ struct CommandListData
    // Used when has_drawn_sr isn't available during recording, potential issue if sr fails to draw.
    bool force_scale = false;
 
+#if DEVELOPMENT
+   DisplayEncodingType display_encoding = DisplayEncodingType::Unknown;
+#endif
+
    Shader::Pipeline pipeline_state_original_compute_shader = Shader::Pipeline(0);
    Shader::Pipeline pipeline_state_original_vertex_shader = Shader::Pipeline(0);
    Shader::Pipeline pipeline_state_original_pixel_shader = Shader::Pipeline(0);
@@ -126,6 +141,8 @@ struct CommandListData
    // Determined by "dispatch_callbacks_by_shader_hashes" when binding shaders
    DrawOrDispatchCallback dispatch_callback = nullptr;
 
+   // Set to true if you know from a moment onwards all draws will be UI, on this command list
+   bool is_drawing_ui = false;
    // Pre-cached state to know if a target UI shader is bound, only relevant for the UI separation feature.
    bool is_known_ui_shader_bound = false;
 
@@ -271,7 +288,13 @@ struct CommandListData
 
 #if DEVELOPMENT
    std::shared_mutex mutex_trace;
-   std::vector<TraceDrawCallData> trace_draw_calls_data;
+#ifdef _WIN64
+   using TraceEntries = std::vector<TraceDrawCallData>;
+#else
+   // Luma: Avoid reallocating the entire trace in the limited 32-bit address space.
+   using TraceEntries = std::deque<TraceDrawCallData>;
+#endif
+   TraceEntries trace_draw_calls_data;
    // The entries of the draw being processed (first, count), "first" is SIZE_MAX outside of them (see "Trace::Draw()")
    std::pair<size_t, size_t> trace_current_draw = {SIZE_MAX, 0};
 
@@ -452,6 +475,7 @@ struct DeviceData
    std::shared_ptr<void> debug_draw_frozen_draw_state_stack;
    ComPtr<ID3D11Resource> debug_draw_texture;
    DXGI_FORMAT debug_draw_texture_format = DXGI_FORMAT_UNKNOWN; // The view format, not the texture format
+   DisplayEncodingType debug_draw_texture_display_encoding = DisplayEncodingType::Unknown; // Of the command list the texture was copied from
    uint4 debug_draw_texture_size = {}; // 3rd and 4th channels are Array/MS/Mips
 
    struct TrackBufferData

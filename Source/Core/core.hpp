@@ -53,6 +53,7 @@
 #include <functional>
 #include <regex>
 #include <ranges>
+#include <future>
 
 // DirectX dependencies
 #include <DirectXMath.h>
@@ -279,9 +280,6 @@ namespace
 #endif // DEVELOPMENT
    constexpr bool precompile_custom_shaders = true; // Async shader compilation on boot
    constexpr bool block_draw_until_device_custom_shaders_creation = true; // Needs "precompile_custom_shaders". Note that drawing (and "Present()") could be blocked anyway due to other mutexes on boot if custom shaders are still compiling
-#if !TEST && !DEVELOPMENT
-   constexpr
-#endif 
    PUBLISHING_CONSTEXPR bool custom_shaders_enabled = true;
    // Master switch for patch clones only (files bypass it). DEV/TEST UI only.
    PUBLISHING_CONSTEXPR bool allow_patches = true;
@@ -447,6 +445,11 @@ namespace
       float custom_sdr_gamma = 0.f;
 
       bool force_disable_display_composition = false;
+
+#if DEVELOPMENT
+      // Only for debug drawing textures
+      DisplayEncodingType default_display_encoding = DisplayEncodingType::Unknown;
+#endif
 
       //
       // Samplers
@@ -2486,6 +2489,7 @@ namespace
       cmd_list_data.ClearOriginalConstantBuffers();
 #endif
 #if DEVELOPMENT
+      cmd_list_data.display_encoding = default_display_encoding;
       if (native_device_context)
          Trace::InitCommandList(cmd_list_data);
 #endif
@@ -4576,7 +4580,7 @@ namespace
 
          if (enable_ui_separation || hide_ui)
          {
-            cmd_list_data.is_known_ui_shader_bound = cmd_list_data.pipeline_state_original_graphics_shader_hashes.Contains(shader_hashes_UI);
+            cmd_list_data.is_known_ui_shader_bound = cmd_list_data.pipeline_state_original_graphics_shader_hashes.Contains(shader_hashes_UI) || cmd_list_data.is_drawing_ui;
          }
          else
          {
@@ -5054,6 +5058,7 @@ namespace
       cmd_list_data.dispatch_callback = nullptr;
 
       cmd_list_data.is_known_ui_shader_bound = false;
+      cmd_list_data.is_drawing_ui = false;
 
       cmd_list_data.auto_graphics_texture_format_upgrades = nullptr;
       cmd_list_data.auto_compute_texture_format_upgrades = nullptr;
@@ -5078,6 +5083,8 @@ namespace
       }
 
 #if DEVELOPMENT
+      cmd_list_data.display_encoding = default_display_encoding;
+
       //ASSERT_ONCE(cmd_list_data.is_primary || cmd_list_data.trace_draw_calls_data.empty()); // This should already be the case (no, sometimes it triggers with acceptable cases, no need to check for this until proven otherwise)
       cmd_list_data.any_draw_done = false;
       cmd_list_data.any_dispatch_done = false;
@@ -5146,7 +5153,11 @@ namespace
 
       cmd_list_data.enable_chain_indirect_texture_format_upgrades = (uint)enable_chain_indirect_texture_format_upgrades;
 
+      cmd_list_data.is_drawing_ui = false;
+
 #if DEVELOPMENT
+      cmd_list_data.display_encoding = default_display_encoding;
+
       if (is_finish_command_list)
       {
          cmd_list_data.requires_join = secondary_cmd_list_data.requires_join;
@@ -5407,7 +5418,19 @@ namespace
                if (Trace::debug_draw_auto_gamma)
                {
                   // TODO: if this is depth and depth is inverted (or not), should we flip the gamma direction? Gamma to linear looks good on direct/linear depth
-                  if (!IsLinearFormat(device_data.debug_draw_texture_format)) // We don't use the view format as we create a new view with the native format
+                  // The game told us how the command list color was encoded when the texture was copied, trust that for color textures
+                  if (device_data.debug_draw_texture_display_encoding != DisplayEncodingType::Unknown && IsRGBAFormat(device_data.debug_draw_texture_format, false))
+                  {
+                     Trace::debug_draw_options &= ~(uint32_t)Trace::DebugDrawTextureOptionsMask::LinearToGamma;
+                     Trace::debug_draw_options &= ~(uint32_t)Trace::DebugDrawTextureOptionsMask::GammaToLinear;
+                     // sRGB views already decode on sampling, and if they were upgraded to FLOAT render targets, they would have usually also been written and read as linear,
+                     // so just set it as "DisplayEncodingType::Linear" for these cases, and as sRGB when it wasn't automatically converted through views.
+                     if (device_data.debug_draw_texture_display_encoding == DisplayEncodingType::sRGB)
+                     {
+                        Trace::debug_draw_options |= (uint32_t)Trace::DebugDrawTextureOptionsMask::GammaToLinear;
+                     }
+                  }
+                  else if (!IsLinearFormat(device_data.debug_draw_texture_format)) // We don't use the view format as we create a new view with the native format
                   {
                      Trace::debug_draw_options |= (uint32_t)Trace::DebugDrawTextureOptionsMask::GammaToLinear;
                   }
@@ -5641,6 +5664,11 @@ namespace
 #if DEVELOPMENT
       Trace::EndFrame(device_data);
 #endif // DEVELOPMENT
+
+      cmd_list_data.is_drawing_ui = false;
+#if DEVELOPMENT
+      cmd_list_data.display_encoding = default_display_encoding;
+#endif
 
       device_data.has_drawn_main_post_processing_previous = device_data.has_drawn_main_post_processing;
 #if ENABLE_SR
@@ -5934,7 +5962,7 @@ namespace
                   do_ui = true;
 
 #if DEVELOPMENT
-                  Trace::Marker(native_device_context, "Redirect UI", rtv.get());
+                  Trace::Marker(native_device_context, "Redirect UI", rtv.get(), true);
 #endif
                }
                else if (rtv == ui_texture_rtv_const)
@@ -9240,6 +9268,10 @@ namespace
    }
 #pragma optimize("", on) // Restore the previous state
 
+#if DEVELOPMENT && ALLOW_SHADERS_DUMPING
+#include "includes/decompiler.inl"
+#endif
+
 #if LUMA_PATCH_PROVIDERS & (LUMA_PATCH_PROVIDER_BYTECODE_ASYNC | LUMA_PATCH_PROVIDER_RECIPE_ASYNC)
    void AutoLoadShaders(DeviceData* device_data)
    {
@@ -9577,6 +9609,9 @@ namespace
          ImGui::PopID();
       }
 #endif // DEVELOPMENT
+#if DEVELOPMENT && ALLOW_SHADERS_DUMPING
+      Decompiler::Update(device_data);
+#endif
       if (ImGui::BeginTabBar("##TabBar", ImGuiTabBarFlags_None))
       {
          bool open_settings_tab = false;
@@ -10114,12 +10149,14 @@ namespace
 
                         device_data.debug_draw_texture = selected_resource.get();
                         device_data.debug_draw_texture_format = selected_texture_format;
+                        device_data.debug_draw_texture_display_encoding = DisplayEncodingType::Unknown;
                         device_data.debug_draw_texture_size = selected_texture_size;
                      }
                      else // Disabled
                      {
                         device_data.debug_draw_texture = nullptr;
                         device_data.debug_draw_texture_format = DXGI_FORMAT_UNKNOWN;
+                        device_data.debug_draw_texture_display_encoding = DisplayEncodingType::Unknown;
                         device_data.debug_draw_texture_size = {};
                      }
                   }
@@ -11288,7 +11325,9 @@ namespace
                      }
                   }
                }
+#if !GAME_UNREAL_ENGINE // UE uses "cmd_list_data.is_drawing_ui"
                if (enable_ui_separation || !shader_hashes_UI.Empty())
+#endif
                   ImGui::Checkbox(enable_ui_separation ? "Hide Gameplay UI" : "Hide UI", &hide_ui);
 #endif
 

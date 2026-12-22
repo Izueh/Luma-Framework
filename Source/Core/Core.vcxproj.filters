@@ -309,6 +309,9 @@ ative_resource.hpp">
     <None Include="includes\mcp_server.inl">
       <Filter>Includes</Filter>
     </None>
+    <None Include="includes\decompiler.inl">
+      <Filter>Includes</Filter>
+    </None>
     <None Include="includes\trace.inl">
       <Filter>Includes</Filter>
     </None>

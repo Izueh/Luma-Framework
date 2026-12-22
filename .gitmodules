@@ -17,3 +17,6 @@ url=https://github.com/gottyduke/DKUtil.git
 [submodule "Luma2/External/concurrentqueue"]
 	path = Luma2/External/concurrentqueue
 	url = https://github.com/cameron314/concurrentqueue.git
+[submodule "Source/External/HLSLDecompiler"]
+	path = Source/External/HLSLDecompiler
+	url = https://github.com/Filoppi/HLSLDecompiler.git

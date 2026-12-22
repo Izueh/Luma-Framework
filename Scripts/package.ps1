@@ -63,7 +63,9 @@ function Copy-PackageShaders {
         $isShader = $entry.Extension -in @(".hlsl", ".hlsli", ".h")
         $isRecipe = $entry.Name.EndsWith('.recipe.yml', [System.StringComparison]::OrdinalIgnoreCase)
         $isTexture = $relative -match '(^|[\\/])Textures[\\/]'
-        if (-not ($isShader -or $isRecipe -or $isTexture)) { continue }
+        # Third party licenses that must ship with the shaders they cover (e.g. the Unreal Engine EULA)
+        $isLicense = $entry.Name -match ' EULA\.(txt|md)$'
+        if (-not ($isShader -or $isRecipe -or $isTexture -or $isLicense)) { continue }
 
         New-Item -ItemType Directory -Path $Destination -Force | Out-Null
         Copy-Item -LiteralPath $entry.FullName -Destination $destinationPath -Force
@@ -126,6 +128,7 @@ $zipName += ".zip"
 $tempDir = Join-Path $env:TEMP ("Luma-Package-" + [guid]::NewGuid().ToString("N"))
 try {
     $licenseDir = New-Item -ItemType Directory -Path (Join-Path $tempDir "Licenses") -Force
+    Copy-Item -LiteralPath (Join-Path $repoRoot "LICENSE.md") -Destination (Join-Path $licenseDir.FullName "Luma_LICENSE.md")
     Copy-Item -LiteralPath (Join-Path $repoRoot "LICENSE.md") -Destination (Join-Path $licenseDir.FullName "Luma-LICENSE.md")
     $commonNotices = @{
         "Dear-ImGui.txt" = "Luma2/External/imgui/LICENSE.txt"
@@ -168,6 +171,19 @@ try {
         if (Test-Path -LiteralPath $source -PathType Container) {
             Write-Host "Staging shaders: $mount"
             Copy-PackageShaders -Source $source -Destination (Join-Path "$tempDir\Luma" $mount) -Mount $mount
+        }
+    }
+
+    # The Decompile button is development-only. The standalone helper is x64 even for Win32 games.
+    if ($Config -like "Development-*") {
+        $toolDir = Join-Path $repoRoot "Shaders\Decompiler"
+        $target = New-Item -ItemType Directory -Path "$tempDir\Luma\Decompiler" -Force
+        $files = @(
+            "cmd_Decompiler.exe", "d3dcompiler_47.dll",
+            "Decompiler-NOTICE.txt", "AUTHORS.txt", "LICENSE.GPL.txt"
+        )
+        foreach ($file in $files) {
+            Copy-Item -LiteralPath (Join-Path $toolDir $file) -Destination $target.FullName
         }
     }
 
