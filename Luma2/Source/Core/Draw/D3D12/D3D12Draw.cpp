@@ -487,7 +487,7 @@ bool DrawFullscreen(ID3D12GraphicsCommandList* command_list, const FullscreenPas
       resources[slot] = Luma::Resources::Database::D3D12::ReferenceTexture(command_list, targets[slot].entry);
       rtvs[slot] = texture->rtv;
       before_states[slot] = texture->state;
-      if (resources[slot] != texture->resource)
+      if (resources[slot] != texture->resource.Get())
          return false;
    }
    if (resources[0] == resources[1])
@@ -665,7 +665,7 @@ bool DispatchCompute(ID3D12GraphicsCommandList* command_list, const ComputePass&
       resources[slot] = Resources::Database::D3D12::ReferenceTexture(command_list, pass.outputs[slot]);
       views[slot] = texture->uav;
       before_states[slot] = texture->state;
-      if (resources[slot] != texture->resource)
+      if (resources[slot] != texture->resource.Get())
          return false;
    }
    if (resources[0] == resources[1])

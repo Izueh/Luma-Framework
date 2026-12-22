@@ -33,7 +33,7 @@ bool Run(ID3D12GraphicsCommandList* list, ID3D12Resource* source, uint64_t targe
    if (target)
    {
       const auto output = DB::FindTexture(device.Get(), target);
-      if (!output || !output->rtv.ptr || output->resource == source || target == "bloom_source"_h || target == "bloom_detail"_h) return false;
+      if (!output || !output->rtv.ptr || output->resource.Get() == source || target == "bloom_source"_h || target == "bloom_detail"_h) return false;
       for (unsigned i = 0; i < SOURCE; ++i)
          if (target == Entry(i)) return false;
       const auto view = output->resource->GetDesc();
@@ -44,7 +44,7 @@ bool Run(ID3D12GraphicsCommandList* list, ID3D12Resource* source, uint64_t targe
    if (!plan.count) return false;
    const auto generation = DB::GetGeneration(device.Get());
    constexpr auto READ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-   std::array<ID3D12Resource*, SOURCE + 1> inputs = {};
+   std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, SOURCE + 1> inputs = {};
    inputs[SOURCE] = source;
    for (unsigned i = 0; i < plan.count; ++i)
    {
@@ -54,20 +54,17 @@ bool Run(ID3D12GraphicsCommandList* list, ID3D12Resource* source, uint64_t targe
       {
          key = Entry(pass.output);
          const auto texture = DB::GetTexture(device.Get(), key, pass.size.x, pass.size.y, FORMAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, READ);
-         if (!texture || texture->resource == source) return false;
+         if (!texture || texture->resource.Get() == source) return false;
          inputs[pass.output] = texture->resource;
       }
-      DB::TagResource(list, "bloom_source"_h, inputs[pass.first], pass.first == SOURCE ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE : READ);
-      if (pass.second != SOURCE) DB::TagResource(list, "bloom_detail"_h, inputs[pass.second], READ);
+      DB::TagResource(list, "bloom_source"_h, inputs[pass.first].Get(), pass.first == SOURCE ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE : READ);
+      if (pass.second != SOURCE) DB::TagResource(list, "bloom_detail"_h, inputs[pass.second].Get(), READ);
       // Each scratch texture is retained as a target before it is sampled. DrawFullscreen returns it
       // to shader read, restores the game's bindings and retains the PSO on the command list.
       if (!Luma::Draw::D3D12::DrawFullscreen(list, {.shaders = {.vertex_shader = "Bloom_VS"_h, .pixel_shader = pass.shader, .custom = pass.custom}, .target = {key, pass.output == TARGET ? format : FORMAT}, .viewport_size = pass.size, .expected_generation = generation})) return false;
    }
    if (result)
-   {
-      *result = inputs[plan.result];
-      (*result)->AddRef();
-   }
+      inputs[plan.result].CopyTo(result);
    return true;
 }
 } // namespace

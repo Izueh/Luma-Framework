@@ -150,14 +150,14 @@ ComPtr<ID3D11ShaderResourceView> Foliage(const Call& call)
 {
    auto depth = DB::FindResource(call.device, "ffxv_gbuffer"_h);
    if (!depth.tagged || !Settings::Get<bool>("EnableVBAO") || !Settings::Get<bool>("EnableVBAOFoliageMask")) return nullptr;
-   const auto desc = Describe(depth.resource);
+   const auto desc = Describe(depth.resource.Get());
    if (desc.Format != DXGI_FORMAT_R32G8X24_TYPELESS || desc.SampleDesc.Count != 1) return nullptr;
    D3D11_SHADER_RESOURCE_VIEW_DESC view{};
    view.Format = DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
    view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
    view.Texture2D.MipLevels = 1;
    ComPtr<ID3D11ShaderResourceView> stencil;
-   if (FAILED(call.device->CreateShaderResourceView(depth.resource, &view, &stencil))) return nullptr;
+   if (FAILED(call.device->CreateShaderResourceView(depth.resource.Get(), &view, stencil.GetAddressOf()))) return nullptr;
    const auto size = Size(Target(call).Get());
    const auto mask = Texture(call, "ffxv_foliage"_h, size, DXGI_FORMAT_R8_UINT, D3D11_BIND_UNORDERED_ACCESS);
    return mask && Dispatch(call, "FFXV_FoliageMask"_h, *mask, size, {stencil.Get()}) ? mask->srv : nullptr;

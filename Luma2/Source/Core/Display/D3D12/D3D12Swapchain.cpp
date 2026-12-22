@@ -79,7 +79,7 @@ ID3D12Resource* ComposeHudless(IDXGISwapChain* swapchain, Display::Composition::
       return nullptr;
    // Written this frame, and not a game resource by reference: its state at present is unknown
    const Resources::Database::D3D12::EntryResource found = Resources::Database::FindResource(device.Get(), Resources::Database::Fg::HUDLESS);
-   ID3D12Resource* const source = found.tagged && !found.reference ? found.resource : nullptr;
+   ID3D12Resource* const source = found.tagged && !found.reference ? found.resource.Get() : nullptr;
    if (!source)
       return nullptr;
    const D3D12_RESOURCE_DESC source_desc = source->GetDesc();

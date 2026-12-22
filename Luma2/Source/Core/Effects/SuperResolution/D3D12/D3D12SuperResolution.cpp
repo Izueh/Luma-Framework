@@ -164,15 +164,15 @@ bool Draw(ID3D12GraphicsCommandList* command_list, const DrawOverrides& override
 
    if (record.active_provider == Type::None)
       return false;
-   std::array<Resources::Database::D3D12::ResourceSnapshot, BINDINGS.size()> snapshots;
+   std::array<Resources::Database::D3D12::EntryResource, BINDINGS.size()> snapshots;
    Resources::Database::D3D12::ReferenceResources(command_list, device.Get(), INPUT_KEYS, snapshots);
    DrawInputs<ID3D12Resource> inputs;
    D3D12_RESOURCE_STATES output_state = D3D12_RESOURCE_STATE_COMMON;
    for (size_t i = 0; i < BINDINGS.size(); ++i)
    {
-      inputs.*BINDINGS[i].field = snapshots[i].entry.resource;
+      inputs.*BINDINGS[i].field = snapshots[i].resource.Get();
       if (BINDINGS[i].usage == InputUsage::Output)
-         output_state = snapshots[i].entry.state;
+         output_state = snapshots[i].state;
    }
    if (!HasRequiredInputs(inputs))
       return false;
@@ -191,9 +191,9 @@ bool Draw(ID3D12GraphicsCommandList* command_list, const DrawOverrides& override
    pre_barriers.reserve(BINDINGS.size());
    for (size_t i = 0; i < BINDINGS.size(); ++i)
    {
-      const auto& entry = snapshots[i].entry;
+      const auto& entry = snapshots[i];
       if (BINDINGS[i].usage != InputUsage::Output && !(entry.state & D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
-         TransitionIfNeeded(pre_barriers, entry.resource, entry.state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+         TransitionIfNeeded(pre_barriers, entry.resource.Get(), entry.state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
    }
    if (!needs_copy_back)
       TransitionIfNeeded(pre_barriers, final_output, output_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);

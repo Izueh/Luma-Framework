@@ -247,12 +247,12 @@ ID3D11Resource* ResolveActiveResource(ID3D11Resource* resource)
    return resource;
 }
 
-ID3D11Texture2D* CopyResourceIntoSlot(ID3D11DeviceContext* context, ID3D11Resource* source, uint64_t name_hash, DXGI_FORMAT format_override, UINT extra_bind_flags, bool snapshot = false)
+ComPtr<ID3D11Texture2D> CopyResourceIntoSlot(ID3D11DeviceContext* context, ID3D11Resource* source, uint64_t name_hash, DXGI_FORMAT format_override, UINT extra_bind_flags, bool snapshot = false)
 {
    if (!context || !source)
       return nullptr;
    ComPtr<ID3D11Texture2D> source_texture;
-   if (FAILED(source->QueryInterface(IID_PPV_ARGS(&source_texture))))
+   if (FAILED(source->QueryInterface(IID_PPV_ARGS(source_texture.GetAddressOf()))))
    {
       LUMA_UNIMPLEMENTED("a copy of a resource that isn't a 2D texture (a buffer) into a runtime texture");
       return nullptr;
@@ -274,12 +274,16 @@ ID3D11Texture2D* CopyResourceIntoSlot(ID3D11DeviceContext* context, ID3D11Resour
       format = Utils::Format::DXGI::GetTypeless(format);
    const UINT bind_flags = D3D11_BIND_SHADER_RESOURCE | extra_bind_flags;
    ComPtr<ID3D11Device> device;
-   context->GetDevice(&device);
-   ID3D11Texture2D* managed = nullptr;
+   context->GetDevice(device.GetAddressOf());
+   ComPtr<ID3D11Texture2D> managed;
    if (snapshot)
    {
+      DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device.Get());
       const auto index = Find(name_hash);
-      if (!index)
+      if (!device_resources || !index)
+         return nullptr;
+      std::scoped_lock lock(device_resources->mutex);
+      if (device_resources->released)
          return nullptr;
       const Entry& entry = Get(*index);
       const auto copy = Allocator::D3D11::Acquire(device.Get(), CopyKey(name_hash),
@@ -287,15 +291,15 @@ ID3D11Texture2D* CopyResourceIntoSlot(ID3D11DeviceContext* context, ID3D11Resour
       managed = copy ? copy->resource : nullptr;
    }
    else if (const std::optional<D3D11::Texture> texture = GetTexture(device.Get(), name_hash, desc.Width, desc.Height, format, bind_flags))
-      managed = texture->resource.Get();
+      managed = texture->resource;
    if (!managed)
       return nullptr;
    Hooks::Scope::Guard scope;
    // The top mip of the first slice: Luma's texture has one
    if (desc.MipLevels == 1 && desc.ArraySize == 1)
-      context->CopyResource(managed, source);
+      context->CopyResource(managed.Get(), source);
    else
-      context->CopySubresourceRegion(managed, 0, 0, 0, 0, source, 0, nullptr);
+      context->CopySubresourceRegion(managed.Get(), 0, 0, 0, 0, source, 0, nullptr);
    return managed;
 }
 } // namespace
@@ -305,16 +309,17 @@ static void TagActiveResource(ID3D11DeviceContext* context, uint64_t name_hash, 
    if (!context || !resource)
       return;
    ComPtr<ID3D11Device> device;
-   context->GetDevice(&device);
+   context->GetDevice(device.GetAddressOf());
    DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device.Get());
    const std::optional<uint32_t> index = Find(name_hash);
    if (!device_resources || !index || *index >= device_resources->count)
       return;
    if (tag == Tag::Copy)
    {
-      // The allocator takes its lock outside the database's.
       const bool copied = IsRead(Get(*index)) && CopyResourceIntoSlot(context, resource, name_hash, DXGI_FORMAT_UNKNOWN, 0, true);
       std::scoped_lock lock(device_resources->mutex);
+      if (device_resources->released)
+         return;
       RuntimeSlot& slot = device_resources->objects[*index].runtime;
       slot.tagged.Reset();
       slot.tagged_srv.Reset();
@@ -341,9 +346,9 @@ void TagResource(ID3D11DeviceContext* context, uint64_t name_hash, Tag tag)
    if (!context)
       return;
    ComPtr<ID3D11Device> device;
-   context->GetDevice(&device);
-   if (const auto texture = Allocator::D3D11::Find(device.Get(), name_hash))
-      TagResource(context, name_hash, texture->resource, tag);
+   context->GetDevice(device.GetAddressOf());
+   if (const auto texture = FindTexture(device.Get(), name_hash))
+      TagResource(context, name_hash, texture->resource.Get(), tag);
 }
 
 ID3D11Resource* TagBoundSRV(ID3D11DeviceContext* context, ShaderStage stage, UINT slot, uint64_t name_hash, Tag tag)
@@ -351,11 +356,11 @@ ID3D11Resource* TagBoundSRV(ID3D11DeviceContext* context, ShaderStage stage, UIN
    if (!context)
       return nullptr;
    ComPtr<ID3D11ShaderResourceView> srv;
-   Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() { (context->*Hooks::D3D11::StageTraits<Stage>::GetShaderResources)(slot, 1, &srv); });
+   Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() { (context->*Hooks::D3D11::StageTraits<Stage>::GetShaderResources)(slot, 1, srv.GetAddressOf()); });
    if (!srv)
       return nullptr;
    ComPtr<ID3D11Resource> resource;
-   srv->GetResource(&resource);
+   srv->GetResource(resource.GetAddressOf());
    ID3D11Resource* active = ResolveActiveResource(resource.Get());
    // Preserve the game's view range and format, using the corresponding upgraded view when needed.
    if (tag != Tag::Copy && active != resource.Get())
@@ -369,11 +374,11 @@ ID3D11Resource* TagBoundRTV(ID3D11DeviceContext* context, UINT slot, uint64_t na
    if (!context || slot >= D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT)
       return nullptr;
    ComPtr<ID3D11RenderTargetView> rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
-   context->OMGetRenderTargets(slot + 1, &rtvs[0], nullptr);
+   context->OMGetRenderTargets(slot + 1, rtvs[0].GetAddressOf(), nullptr);
    if (!rtvs[slot])
       return nullptr;
    ComPtr<ID3D11Resource> resource;
-   rtvs[slot]->GetResource(&resource);
+   rtvs[slot]->GetResource(resource.GetAddressOf());
    TagResource(context, name_hash, resource.Get(), tag);
    return ResolveActiveResource(resource.Get());
 }
@@ -383,11 +388,11 @@ ID3D11Resource* TagBoundDSV(ID3D11DeviceContext* context, uint64_t name_hash, Ta
    if (!context)
       return nullptr;
    ComPtr<ID3D11DepthStencilView> dsv;
-   context->OMGetRenderTargets(0, nullptr, &dsv);
+   context->OMGetRenderTargets(0, nullptr, dsv.GetAddressOf());
    if (!dsv)
       return nullptr;
    ComPtr<ID3D11Resource> resource;
-   dsv->GetResource(&resource);
+   dsv->GetResource(resource.GetAddressOf());
    TagResource(context, name_hash, resource.Get(), tag);
    return ResolveActiveResource(resource.Get());
 }
@@ -397,38 +402,38 @@ ID3D11Resource* D3D11::TagBoundUAV(ID3D11DeviceContext* context, UINT slot, uint
    if (!context)
       return nullptr;
    ComPtr<ID3D11UnorderedAccessView> uav;
-   context->CSGetUnorderedAccessViews(slot, 1, &uav);
+   context->CSGetUnorderedAccessViews(slot, 1, uav.GetAddressOf());
    if (!uav)
       return nullptr;
    ComPtr<ID3D11Resource> resource;
-   uav->GetResource(&resource);
+   uav->GetResource(resource.GetAddressOf());
    TagResource(context, name_hash, resource.Get(), tag);
    return ResolveActiveResource(resource.Get());
 }
 
-ID3D11Texture2D* D3D11::CopyBoundSRV(ID3D11DeviceContext* context, ShaderStage stage, UINT slot, uint64_t name_hash, DXGI_FORMAT format_override, UINT extra_bind_flags)
+ComPtr<ID3D11Texture2D> D3D11::CopyBoundSRV(ID3D11DeviceContext* context, ShaderStage stage, UINT slot, uint64_t name_hash, DXGI_FORMAT format_override, UINT extra_bind_flags)
 {
    if (!context)
       return nullptr;
    ComPtr<ID3D11ShaderResourceView> srv;
-   Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() { (context->*Hooks::D3D11::StageTraits<Stage>::GetShaderResources)(slot, 1, &srv); });
+   Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() { (context->*Hooks::D3D11::StageTraits<Stage>::GetShaderResources)(slot, 1, srv.GetAddressOf()); });
    if (!srv)
       return nullptr;
    ComPtr<ID3D11Resource> resource;
-   srv->GetResource(&resource);
+   srv->GetResource(resource.GetAddressOf());
    return CopyResourceIntoSlot(context, ResolveActiveResource(resource.Get()), name_hash, format_override, extra_bind_flags);
 }
 
-ID3D11Texture2D* D3D11::CopyBoundRTV(ID3D11DeviceContext* context, UINT slot, uint64_t name_hash, DXGI_FORMAT format_override, UINT extra_bind_flags)
+ComPtr<ID3D11Texture2D> D3D11::CopyBoundRTV(ID3D11DeviceContext* context, UINT slot, uint64_t name_hash, DXGI_FORMAT format_override, UINT extra_bind_flags)
 {
    if (!context || slot >= D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT)
       return nullptr;
    ComPtr<ID3D11RenderTargetView> rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
-   context->OMGetRenderTargets(slot + 1, &rtvs[0], nullptr);
+   context->OMGetRenderTargets(slot + 1, rtvs[0].GetAddressOf(), nullptr);
    if (!rtvs[slot])
       return nullptr;
    ComPtr<ID3D11Resource> resource;
-   rtvs[slot]->GetResource(&resource);
+   rtvs[slot]->GetResource(resource.GetAddressOf());
    return CopyResourceIntoSlot(context, ResolveActiveResource(resource.Get()), name_hash, format_override, extra_bind_flags);
 }
 
@@ -475,6 +480,9 @@ std::optional<D3D11::Texture> FindTexture(ID3D11Device* device, uint64_t name_ha
    const std::optional<uint32_t> index = Find(name_hash);
    if (!device_resources || !index || *index >= device_resources->count)
       return std::nullopt;
+   std::scoped_lock lock(device_resources->mutex);
+   if (device_resources->released)
+      return std::nullopt;
    if (Get(*index).kind == Kind::Texture)
    {
       // Loaded with the device and kept until it's released
@@ -482,14 +490,11 @@ std::optional<D3D11::Texture> FindTexture(ID3D11Device* device, uint64_t name_ha
       if (!view)
          return std::nullopt;
       ComPtr<ID3D11Resource> resource;
-      view->GetResource(&resource);
+      view->GetResource(resource.GetAddressOf());
       ComPtr<ID3D11Texture2D> texture;
-      resource.As(&texture);
-      return D3D11::Texture{.resource = texture.Get(), .srv = view};
+      resource->QueryInterface(IID_PPV_ARGS(texture.GetAddressOf()));
+      return D3D11::Texture{.resource = texture, .srv = view};
    }
-   std::scoped_lock lock(device_resources->mutex);
-   if (device_resources->released)
-      return std::nullopt;
    const std::optional<Allocator::D3D11::Texture> texture = Allocator::D3D11::Find(device, name_hash);
    return texture ? std::optional(ToTexture(*texture)) : std::nullopt;
 }
@@ -506,7 +511,7 @@ D3D11::EntryResource FindResource(ID3D11Device* device, uint64_t name_hash)
    const RuntimeSlot& slot = device_resources->objects[*index].runtime;
    const std::optional<Allocator::D3D11::Texture> own = Allocator::D3D11::Find(device, name_hash);
    if (slot.tagged)
-      return {.resource = slot.tagged.Get(), .tagged = true, .reference = !own || own->resource != slot.tagged.Get()};
+      return {.resource = slot.tagged, .tagged = true, .reference = !own || own->resource != slot.tagged.Get()};
    if (slot.policy.IsCopySelected())
    {
       const std::optional<Allocator::D3D11::Texture> copy = slot.policy.HasOwn() ? Allocator::D3D11::Find(device, CopyKey(name_hash)) : std::nullopt;
@@ -518,8 +523,8 @@ D3D11::EntryResource FindResource(ID3D11Device* device, uint64_t name_hash)
    if (ID3D11ShaderResourceView* const view = device_resources->objects[*index].view.Get())
    {
       ComPtr<ID3D11Resource> resource;
-      view->GetResource(&resource);
-      return {.resource = resource.Get()};
+      view->GetResource(resource.GetAddressOf());
+      return {.resource = resource};
    }
    return {};
 }

@@ -652,9 +652,9 @@ Game::DrawResult OnDrawReflectionEnv(const Game::D3D11::Call& call)
       if (history.velocity_frame == frame && history.velocity_context == call.context && history.raw_reflection == ssr_res && history.resolved_frame != frame)
       {
          Microsoft::WRL::ComPtr<ID3D11Texture2D> velocity;
-         ID3D11Resource* const velocity_res = Resources::Database::FindResource(call.device, SSR_VELOCITY).resource;
+         const auto velocity_res = Resources::Database::FindResource(call.device, SSR_VELOCITY).resource;
          const auto revision = Resources::Database::GetGeneration(call.device);
-         if (revision && velocity_res && SUCCEEDED(velocity_res->QueryInterface(IID_PPV_ARGS(&velocity))))
+         if (revision && velocity_res && SUCCEEDED(velocity_res->QueryInterface(IID_PPV_ARGS(velocity.GetAddressOf()))))
          {
             D3D11_TEXTURE2D_DESC desc;
             velocity->GetDesc(&desc);
@@ -898,7 +898,7 @@ Game::DrawResult OnDrawSsr(const Game::D3D12::Call& call)
    return Game::DrawResult::None;
 }
 
-ID3D12Resource* ResolveTemporalSsr(const Game::D3D12::Call& call, ID3D12Resource* raw, const D3D12_VIEWPORT& viewport, uint2 size, DXGI_FORMAT format)
+Microsoft::WRL::ComPtr<ID3D12Resource> ResolveTemporalSsr(const Game::D3D12::Call& call, ID3D12Resource* raw, const D3D12_VIEWPORT& viewport, uint2 size, DXGI_FORMAT format)
 {
    if (!call.device_data || !call.device_data->game || viewport.TopLeftX != 0.f || viewport.TopLeftY != 0.f ||
       format != DXGI_FORMAT_R16G16B16A16_FLOAT || size.x > 0xffffu || size.y > 0xffffu)
@@ -920,7 +920,7 @@ ID3D12Resource* ResolveTemporalSsr(const Game::D3D12::Call& call, ID3D12Resource
    if (history.raw_reflection != raw)
       return fallback(SsrFallback::OtherSsrTarget);
 
-   ID3D12Resource* const velocity = Resources::Database::FindResource(call.device, SSR_VELOCITY).resource;
+   const auto velocity = Resources::Database::FindResource(call.device, SSR_VELOCITY).resource;
    if (!velocity)
       return fallback(SsrFallback::NoVelocity);
    const D3D12_RESOURCE_DESC velocity_desc = velocity->GetDesc();
@@ -968,7 +968,7 @@ Game::DrawResult OnDrawReflectionEnv(const Game::D3D12::Call& call)
    const uint2 render_size = viewport && viewport->Width > 0.f && viewport->Height > 0.f
       ? uint2{std::min(uint32_t(viewport->Width + 0.5f), ssr_size.x), std::min(uint32_t(viewport->Height + 0.5f), ssr_size.y)}
       : ssr_size;
-   ID3D12Resource* filtered_res = viewport ? ResolveTemporalSsr(call, ssr_res, *viewport, render_size, ssr_desc.Format) : nullptr;
+   Microsoft::WRL::ComPtr<ID3D12Resource> filtered_res = viewport ? ResolveTemporalSsr(call, ssr_res, *viewport, render_size, ssr_desc.Format) : nullptr;
    if (!filtered_res)
    {
       const std::optional<Resources::Database::D3D12::Texture> filtered = Resources::Database::GetTexture(call.device, SSR_FILTERED_TARGET, ssr_size.x,
@@ -985,7 +985,7 @@ Game::DrawResult OnDrawReflectionEnv(const Game::D3D12::Call& call)
    constexpr D3D12_RESOURCE_STATES READ_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
    D3D12_RESOURCE_BARRIER copy_barriers[] = {
       {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
-         .Transition = {filtered_res, 0, READ_STATES, D3D12_RESOURCE_STATE_COPY_SOURCE}},
+         .Transition = {filtered_res.Get(), 0, READ_STATES, D3D12_RESOURCE_STATE_COPY_SOURCE}},
       {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
          .Transition = {ssr_res, 0, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST}},
    };
@@ -993,7 +993,7 @@ Game::DrawResult OnDrawReflectionEnv(const Game::D3D12::Call& call)
 
    D3D12_TEXTURE_COPY_LOCATION dst_loc = {ssr_res, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
    dst_loc.SubresourceIndex = 0;
-   D3D12_TEXTURE_COPY_LOCATION src_loc = {filtered_res, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+   D3D12_TEXTURE_COPY_LOCATION src_loc = {filtered_res.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
    src_loc.SubresourceIndex = 0;
    const D3D12_BOX copy_box = {0, 0, 0, render_size.x, render_size.y, 1};
    call.command_list->CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, &copy_box);

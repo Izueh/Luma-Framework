@@ -173,16 +173,16 @@ void UpdateAtPresent(ID3D11Device* device, ID3D11DeviceContext* context, bool at
             const Resources::Database::D3D11::EntryResource found = Resources::Database::FindResource(device, key);
             return found.tagged ? found.resource : nullptr;
          };
-         ID3D11Resource* const depth = get(Resources::Database::Scene::DEPTH);
-         ID3D11Resource* const motion_vectors = get(Resources::Database::Scene::MOTION_VECTORS);
+         const auto depth = get(Resources::Database::Scene::DEPTH);
+         const auto motion_vectors = get(Resources::Database::Scene::MOTION_VECTORS);
          if (depth || motion_vectors)
             ReportMissingInputs(depth != nullptr, motion_vectors != nullptr);
-         state->captured_depth = D3D12Interop::CopyInput(*interop, TextureSlot::Depth, context, depth);
-         state->captured_mvs = D3D12Interop::CopyInput(*interop, TextureSlot::MotionVectors, context, motion_vectors);
+         state->captured_depth = D3D12Interop::CopyInput(*interop, TextureSlot::Depth, context, depth.Get());
+         state->captured_mvs = D3D12Interop::CopyInput(*interop, TextureSlot::MotionVectors, context, motion_vectors.Get());
          // Mirror supplies the final size and encoding once, after composition.
          if (!mirror)
-            state->captured_hudless = CopyToShared(*interop, TextureSlot::FgHudless, context, get(Resources::Database::Fg::HUDLESS));
-         state->captured_ui = CopyToShared(*interop, TextureSlot::FgUi, context, get(Resources::Database::Fg::UI));
+            state->captured_hudless = CopyToShared(*interop, TextureSlot::FgHudless, context, get(Resources::Database::Fg::HUDLESS).Get());
+         state->captured_ui = CopyToShared(*interop, TextureSlot::FgUi, context, get(Resources::Database::Fg::UI).Get());
       }
    }
    if (const DeviceData* data = Devices::Find(device))

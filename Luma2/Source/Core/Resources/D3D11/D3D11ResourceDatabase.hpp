@@ -41,9 +41,9 @@ const Shaders::D3D11::Live* GetShader(ID3D11Device* device, uint64_t name_hash);
 // ---- Runtime texture tags and copies ----
 
 ID3D11Resource* TagBoundUAV(ID3D11DeviceContext* context, UINT slot, uint64_t name_hash, Tag tag = Tag::Reference);
-ID3D11Texture2D* CopyBoundSRV(ID3D11DeviceContext* context, ShaderStage stage, UINT slot, uint64_t name_hash, DXGI_FORMAT format_override = DXGI_FORMAT_UNKNOWN,
+Microsoft::WRL::ComPtr<ID3D11Texture2D> CopyBoundSRV(ID3D11DeviceContext* context, ShaderStage stage, UINT slot, uint64_t name_hash, DXGI_FORMAT format_override = DXGI_FORMAT_UNKNOWN,
    UINT extra_bind_flags = 0);
-ID3D11Texture2D* CopyBoundRTV(ID3D11DeviceContext* context, UINT slot, uint64_t name_hash, DXGI_FORMAT format_override = DXGI_FORMAT_UNKNOWN, UINT extra_bind_flags = 0);
+Microsoft::WRL::ComPtr<ID3D11Texture2D> CopyBoundRTV(ID3D11DeviceContext* context, UINT slot, uint64_t name_hash, DXGI_FORMAT format_override = DXGI_FORMAT_UNKNOWN, UINT extra_bind_flags = 0);
 
 // ---- Luma bindings and upload tracking ----
 

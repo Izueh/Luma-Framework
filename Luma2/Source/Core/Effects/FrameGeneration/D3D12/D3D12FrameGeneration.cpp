@@ -191,7 +191,7 @@ void TakeInputs(DeviceState& state)
       const Resources::Database::D3D12::EntryResource found = Resources::Database::FindResource(state.device, KEYS[i]);
       if (!found.resource || !found.tagged || found.reference)
          continue;
-      *outputs[i].first = found.resource;
+      *outputs[i].first = found.resource.Get();
       *outputs[i].second = found.state;
       held.resources[i] = found.resource;
    }

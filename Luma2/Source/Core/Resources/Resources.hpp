@@ -60,7 +60,7 @@ inline constexpr uint64_t UI = "fg_ui"_h;
 namespace D3D11 {
 struct EntryResource
 {
-   ID3D11Resource* resource = nullptr;
+   Microsoft::WRL::ComPtr<ID3D11Resource> resource;
    // Tagged since the last present: written this frame
    bool tagged = false;
    // The game's resource (a Reference tag of it), not Luma's texture or a copy
@@ -85,7 +85,7 @@ struct Texture
 namespace D3D12 {
 struct EntryResource
 {
-   ID3D12Resource* resource = nullptr;
+   Microsoft::WRL::ComPtr<ID3D12Resource> resource;
    bool tagged = false;
    bool reference = false;
    // The resource's state: a Reference's on the list that tagged it, Luma's texture's (a copy's included) as tracked now
@@ -96,7 +96,7 @@ struct EntryResource
 // through a shader's requests). A list that uses `resource` keeps it alive with Database::D3D12::ReferenceTexture.
 struct Texture
 {
-   ID3D12Resource* resource = nullptr;
+   Microsoft::WRL::ComPtr<ID3D12Resource> resource;
    D3D12_CPU_DESCRIPTOR_HANDLE srv = {};
    D3D12_CPU_DESCRIPTOR_HANDLE rtv = {};
    D3D12_CPU_DESCRIPTOR_HANDLE uav = {};

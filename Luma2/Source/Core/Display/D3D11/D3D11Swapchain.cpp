@@ -192,7 +192,7 @@ ID3D11Texture2D* ComposeHudless(IDXGISwapChain* swapchain, ID3D11Device* device,
 {
    ComPtr<ID3D11Texture2D> source;
    const Resources::Database::D3D11::EntryResource found = Resources::Database::FindResource(device, Resources::Database::Fg::HUDLESS);
-   ID3D11Resource* const tagged = found.tagged ? found.resource : nullptr;
+   ID3D11Resource* const tagged = found.tagged ? found.resource.Get() : nullptr;
    if (!tagged || FAILED(tagged->QueryInterface(IID_PPV_ARGS(&source))))
       return nullptr;
    D3D11_TEXTURE2D_DESC source_desc;

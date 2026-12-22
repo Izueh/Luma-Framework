@@ -277,7 +277,7 @@ void ReadAfterLumaPass(ID3D12GraphicsCommandList* command_list, std::string_view
             return Finish({.error = "the list's device couldn't be found"});
          const uint64_t name_hash = Resources::Database::Get(request->entry).name_hash;
          const Resources::Database::D3D12::EntryResource found = Resources::Database::FindResource(device.Get(), name_hash);
-         ID3D12Resource* const resource = found.resource;
+         ID3D12Resource* const resource = found.resource.Get();
          if (!resource)
             return Finish({.error = std::format("the Luma texture {} at slot {} has no resource", Resources::Database::Get(request->entry).name, target->slot)});
          // As this list moved it, else as tagged or as Luma's texture is tracked

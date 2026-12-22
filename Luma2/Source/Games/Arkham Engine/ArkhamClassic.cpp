@@ -211,7 +211,7 @@ bool Reconstruct(ID3D11Device* device, ID3D11DeviceContext* context, DeviceData&
       if (!state.depth_tagged)
          Db::TagResource(context, Db::Scene::DEPTH, state.depth.Get(), Db::Tag::Copy);
       const auto depth = Db::FindResource(device, Db::Scene::DEPTH);
-      auto depth_srv = Motion::ReadView(device, depth.tagged ? depth.resource : nullptr, state.depth_format);
+      auto depth_srv = Motion::ReadView(device, depth.tagged ? depth.resource.Get() : nullptr, state.depth_format);
       const auto screen_mask = view.has_history ? state.cape.Replay(device, context, state.velocity, output, size) : nullptr;
       auto* objects = view.has_history ? state.velocity.objects.Get() : nullptr;
       Motion::Inputs inputs{view.reprojection, view.rect, {objects ? 1.f : 0.f, adapter == &Arkham::asylum ? 1.f : 0.f, 0.f, 0.f}};

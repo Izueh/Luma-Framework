@@ -46,7 +46,7 @@ bool Draw(ID3D12GraphicsCommandList* command_list, ID3D12Resource* source, uint6
       if (!input)
          continue;
       const auto view = input->GetDesc();
-      if (input == output->resource || view.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || view.Width != size.x || view.Height != size.y ||
+      if (input == output->resource.Get() || view.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || view.Width != size.x || view.Height != size.y ||
          view.DepthOrArraySize != 1 || view.SampleDesc.Count != 1 || (view.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE)) return false;
    }
    constexpr auto SHADER_READ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;

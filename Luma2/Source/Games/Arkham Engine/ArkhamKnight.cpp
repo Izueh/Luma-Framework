@@ -231,7 +231,7 @@ bool Evaluate(const D3D11::Call& call, GameDeviceData& state)
    const auto motion = Db::FindResource(call.device, Db::Scene::MOTION_VECTORS);
    const auto depth = Db::FindResource(call.device, Db::Scene::DEPTH);
    const auto output = BoundComputeOutput(call.context);
-   if (!view.has_view || !state.motion_srv || !motion.tagged || !depth.tagged || !Covers(depth.resource, size) || !Covers(output.Get(), output_size))
+   if (!view.has_view || !state.motion_srv || !motion.tagged || !depth.tagged || !Covers(depth.resource.Get(), size) || !Covers(output.Get(), output_size))
       return false;
    ID3D11Resource* color = Db::TagBoundSRV(call.context, ShaderStage::Compute, 0, Db::Sr::COLOR);
    if (!Covers(color, size) || color == output.Get())
