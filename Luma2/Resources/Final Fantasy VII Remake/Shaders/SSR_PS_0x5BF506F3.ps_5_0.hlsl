@@ -1,7 +1,6 @@
 // Luma: screen-space reflection tracer (0x5BF506F3), from the pak corpus decompile (Research/ShaderCorpus/hlsl).
-// Everything but the intersection search is the game's: direction (mirror bent by roughness^3), trace length, fades,
-// color fetch (t6 velocity reprojection, t7/t8 blend) and premultiplied output.
-// SSR_TRACER 0: the game's 8-step linear march with a per-pixel noise start offset (hit or miss decided by the noise).
+// Keep the game's ray direction, trace length, velocity reprojection and premultiplied output.
+// SSR_TRACER 0: reference linear march with a fixed half-step start.
 // SSR_TRACER 1: deterministic hierarchical trace over the closest-depth HZB (t5), then bisection on full-res depth (t4).
 #include "Includes/Common.hlsl"
 // The decompiler writes HLSL 2021 select(); fxc (SM 5) has the scalar ternary.
@@ -143,7 +142,24 @@ cbuffer CB1 : register(b1) {
   int CB1_139z : packoffset(c139.z);
 };
 
+float SsrLuma(float3 color)
+{
+  return max(0.0f, dot(color, float3(0.2126f, 0.7152f, 0.0722f)));
+}
+
+float SsrLinearDepth(float z)
+{
+  return mad(z, CB1_057x, CB1_057y) + rcp(max(mad(z, CB1_057z, -CB1_057w), 1e-8f));
+}
+
 #if SSR_TRACER != 0
+bool SsrWithinThickness(float rayZ, float surfaceZ)
+{
+  const float hitDepth = SsrLinearDepth(surfaceZ);
+  const float thickness = max(1.0f, hitDepth * 0.01f) * SSR_THICKNESS_SCALE;
+  return rayZ > 0.0f && SsrLinearDepth(rayZ) - hitDepth <= thickness;
+}
+
 // Full-resolution device depth (t4) under an HZB uv of this shader's ray.
 float SsrFullDepth(float2 uvHzb)
 {
@@ -231,7 +247,7 @@ float4 main(
     float _159 = _158 * _154;
     float _160 = _158 * _155;
     float _161 = _158 * _156;
-    do {
+    {
       if ((int((bool)(bool)(_25 == 5)) | int((bool)(bool)(_25 == 1))) != 0) {
          _167 = T3.Load(int3(_18, _19, 0));
         float _171 = mad(_167.x, 2.0f, -1.0f);
@@ -256,7 +272,7 @@ float4 main(
         _194 = _161;
       }
 #if SSR_TRACER == 0
-       _205 = T0.Load(int4((int(SV_Position.x) & 63), (int(SV_Position.y) & 63), (((uint)(CB1_139z << 3)) & 63), 0));
+       _205 = 0.5f;
 #endif
       float _209 = (1.0f / max(_146, 9.999999747378752e-06f)) * 10.0f;
       float _242 = mad(_115, CB1_002x, mad(_113, CB1_000x, (_114 * CB1_001x))) + CB1_003x;
@@ -299,12 +315,12 @@ float4 main(
       _390 = (0.0f - 0.0f);
       _391 = (0.0f - 0.0f);
       while(true) {
-        do {
+        {
           if (!((uint)asint(_391) >= (uint)max(min((uint)(uint(ceil(mad(min(((1.0f / max(sqrt(dot(float2(_337, _338), float2(_337, _338))), 9.999999747378752e-05f)) * sqrt(dot(float2(_309, _310), float2(_309, _310)))), 1.0f), 8.0f, _205.x)))), 8), 1))) {
             float _397 = _205.x + float((uint)(int)(asint(_391)));
              _409 = T5.Load(int3((uint)(uint(min((_375 + -1.0f), max((_375 * mad(_365, _397, _358)), 0.0f)))), (uint)(uint(min((_377 + -1.0f), max((_377 * mad(_366, _397, _359)), 0.0f)))), 0));
             float _412 = (-0.0f - _409.x) + mad(_367, _397, _294);
-            do {
+            {
               if (!(abs(mad((-0.0f - _371), 0.125f, (-0.0f - _412))) < (_371 * 0.125f))) {
                 _386 = (0.0f - 0.0f);
                 _387 = asint(_412);
@@ -322,7 +338,7 @@ float4 main(
               _452 = mad(_365, _432, _358);
               _453 = mad(_366, _432, _359);
               _454 = mad(_367, _432, _294);
-            } while (false);
+            }
           } else {
             _451 = _386;
             _452 = _388;
@@ -333,8 +349,8 @@ float4 main(
       // ---- Luma: deterministic hierarchical trace over the closest-depth HZB (t5, max of reversed-Z device depth) ----
       // The game's ray parameterisation is kept: t is in units of its 8-step march (t = 8 is the screen-clipped ray end),
       // the HZB uv of a point is (_358, _359) + t * (_365, _366) and its device z is _294 + t * _367.
-      while(true) {
-        do {
+      {
+        {
           uint hzbW, hzbH, hzbLevels;
           T5.GetDimensions(0, hzbW, hzbH, hzbLevels);
           const float2 hzbSize = float2(hzbW, hzbH);
@@ -345,10 +361,6 @@ float4 main(
           const float dpLen = max(length(dp), 1e-6f);
           // The game's trace length: the roughness-limited distance over the screen-clipped ray, in 1/8 steps.
           const float tMax = 8.0f * min((1.0f / max(length(float2(_337, _338)), 9.999999747378752e-05f)) * length(float2(_309, _310)), 1.0f);
-          // Hit window in device z: the game's thickness term (first operand of _371) over its two-step window,
-          // and never thinner than the depth change over two mip 0 texels, so a ray cannot slip between texels.
-          const float thick = (-0.0f - (mad(_69, CB1_026z, _244) / mad(_69, CB1_026w, _245))) + _294;
-          const float window = max(thick * 0.25f, abs(dz) / dpLen * 2.0f) * SSR_THICKNESS_SCALE;
           const int maxLevel = (int)min(hzbLevels, (uint)SSR_MAX_LEVEL + 1u) - 1;
           const float2 dirStep = float2(dp.x >= 0.0f ? 1.0f : 0.0f, dp.y >= 0.0f ? 1.0f : 0.0f);
           const float2 invDp = float2(abs(dp.x) > 1e-6f ? 1.0f / dp.x : 1e30f, abs(dp.y) > 1e-6f ? 1.0f / dp.y : 1e30f);
@@ -398,7 +410,7 @@ float4 main(
               const float zs = SsrFullDepth(float2(_358, _359) + float2(_365, _366) * ts);
               if (zr > zs)
                 seenFront = true;
-              else if (seenFront && zs - zr <= window)
+              else if (seenFront && SsrWithinThickness(zr, zs))
               {
                 tHit = ts;
                 break;
@@ -422,7 +434,9 @@ float4 main(
               const float zs = SsrFullDepth(float2(_358, _359) + float2(_365, _366) * tm);
               if (z0 + dz * tm > zs) ta = tm; else tb2 = tm;
             }
-            tHit = tb2;
+            // Bisection can cross a different silhouette than the original candidate.
+            const float refinedZ = SsrFullDepth(float2(_358, _359) + float2(_365, _366) * tb2);
+            tHit = SsrWithinThickness(z0 + dz * tb2, refinedZ) ? tb2 : -1.0f;
           }
 #endif
 
@@ -445,7 +459,7 @@ float4 main(
 #endif
           float _460 = mad((_452 * CB0_018z), 2.0f, -1.0f);
           float _461 = mad((_453 * CB0_018w), -2.0f, 1.0f);
-          do {
+          {
             if (0.0f < _451) {
               float _478 = mad(_454, CB1_057x, CB1_057y) + (1.0f / mad(_454, CB1_057z, (-0.0f - CB1_057w)));
               float _479 = _478 * _460;
@@ -479,6 +493,7 @@ float4 main(
                 historyMax = int2(outSize) - 1;
                 historyScale = outSize.x / max(CB1_125x, 1.0f);
               }
+              const float historyBlend = saturate(_516 * rsqrt(max(dot(float3(_506, _507, _508), float3(_506, _507, _508)), 1e-8f)));
 #if SSR_CONE
               // Glossy footprint: a GGX lobe of width alpha (= roughness^2, _146) seen from the hit distance covers about
               // distance * alpha pixels. The game point-samples the hit, so a thin bright source (a tube light, a lit
@@ -488,8 +503,11 @@ float4 main(
                 0.0f, SSR_CONE_MAX_PX);
               if (isHair)
                 coneR = SSR_CONE_MAX_PX;
-              _638 = 0.0f;
-              _645 = 0.0f;
+              const int2 viewMin = int2(CB1_121x, CB1_121y);
+              const int2 viewMax = viewMin + int2(CB1_122x, CB1_122y) - 1;
+              const int2 hitPx = viewMin + int2(float2(_460 * 0.5f + 0.5f, 0.5f - _461 * 0.5f) * float2(CB1_122x, CB1_122y));
+              float3 reflection = 0.0f;
+              float weightSum = 0.0f;
               [unroll]
               for (int cy = -1; cy <= 1; ++cy)
               {
@@ -498,28 +516,39 @@ float4 main(
                 {
                   const float w = (cx == 0 ? 0.5f : 0.25f) * (cy == 0 ? 0.5f : 0.25f);
                   const float2 o = float2(cx, cy) * coneR;
-                  _638 += w * min(T7.Load(int3(clamp(historyPx + int2(round(o * historyScale)), historyMin, historyMax), 0)), 65504.0f);
-                  _645 += w * min(T8.Load(int3(clamp(int2(_636, _637) + int2(round(o)), sceneMin, sceneMax), 0)), 65504.0f);
+                  // Depth belongs to the current view, while both colour sources are reprojected.
+                  const int2 tapPx = clamp(hitPx + int2(round(o)), viewMin, viewMax);
+                  const float tapZ = SsrLinearDepth(T4.Load(int3(tapPx, 0)).x);
+                  if ((cx != 0 || cy != 0) && tapZ < _478 - max(2.0f, 0.02f * _478))
+                    continue;
+                  const float3 history = T7.Load(int3(clamp(historyPx + int2(round(o * historyScale)), historyMin, historyMax), 0)).rgb;
+                  const float3 scene = T8.Load(int3(clamp(int2(_636, _637) + int2(round(o)), sceneMin, sceneMax), 0)).rgb;
+                  const float3 sampleColor = lerp(min(scene, 65504.0f), min(history, 65504.0f), historyBlend) * CB0_020y;
+                  const float karis = w / (1.0f + SsrLuma(sampleColor));
+                  reflection += karis * sampleColor;
+                  weightSum += karis;
                 }
               }
+              reflection /= max(weightSum, 1e-8f);
 #else
                _638 = T7.Load(int3(historyPx, 0));
                _645 = T8.Load(int3(_636, _637, 0));
+              float3 reflection = lerp(min(_645.rgb, 65504.0f), min(_638.rgb, 65504.0f), historyBlend) * CB0_020y;
 #endif
-              float _654 = min(_645.x, 65504.0f) * CB0_020y;
-              float _655 = min(_645.y, 65504.0f) * CB0_020y;
-              float _656 = min(_645.z, 65504.0f) * CB0_020y;
-              float _661 = saturate(_516 * (1.0f / sqrt(dot(float3(_506, _507, _508), float3(_506, _507, _508)))));
-              float _688 = saturate(mad(abs(((-0.0f - _84) + _599) * 0.5f), 5.0f, -4.0f));
-              float _689 = saturate(mad(abs(((-0.0f - _85) + _601) * 0.5f), 5.0f, -4.0f));
-              float _693 = max(((-0.0f - dot(float2(_688, _689), float2(_688, _689))) + 1.0f), 0.0f);
+              // CB0_020y removes the source exposure. Compress luminance before applying this frame's PreExposure.
+              const float luma = SsrLuma(reflection);
+              const float excess = max(luma - 16.0f, 0.0f);
+              reflection *= min(1.0f, (16.0f + 16.0f * excess / (16.0f + excess)) / max(luma, 1e-5f));
+
+              // Fade over the last 8% of the reprojected viewport and near retroreflection.
+              const float2 edge = saturate((1.0f - abs(float2(_599, _601))) / 0.16f);
+              const float2 vignette = edge * edge * edge * (edge * (edge * 6.0f - 15.0f) + 10.0f);
+              const float toCamera = dot(float3(_192, _193, _194), float3(_128, _129, _130));
+              const float visibility = vignette.x * vignette.y * (1.0f - smoothstep(0.75f, 0.98f, toCamera));
               float _698 = _146 * _516;
               float _702 = min((1.0f / max((_698 * _698), 9.999999747378752e-06f)), 1.0f);
               float _717 = asfloat(select((((uint)(uint(mad(_28.w, 3.0f, 0.5f))) & 2) != 0), CB0_019y, CB0_019z)) * CB0_019x;
-              SV_Target.x = ((_717 * (_702 * (_693 * (_451 * mad(_661, mad(min(_638.x, 65504.0f), CB0_020y, (-0.0f - _654)), _654))))) * CB1_128x);
-              SV_Target.y = ((_717 * (_702 * (_693 * (_451 * mad(_661, mad(min(_638.y, 65504.0f), CB0_020y, (-0.0f - _655)), _655))))) * CB1_128x);
-              SV_Target.z = ((_717 * (_702 * (_693 * (_451 * mad(_661, mad(min(_638.z, 65504.0f), CB0_020y, (-0.0f - _656)), _656))))) * CB1_128x);
-              SV_Target.w = (_717 * (_702 * (_693 * (_451 * (1.0f - 0.0f)))));
+              SV_Target = float4(reflection * CB1_128x, 1.0f) * (_717 * _702 * visibility * _451);
               if (isHair)
                 SV_Target *= SSR_HAIR_WEIGHT;  // premultiplied: the captures fill the rest
             } else {
@@ -528,11 +557,13 @@ float4 main(
               SV_Target.z = 0.0f;
               SV_Target.w = 0.0f;
             }
-          } while (false);
-        } while (false);
+          }
+        }
+#if SSR_TRACER == 0
         break;
+#endif
       }
-    } while (false);
+    }
   } else {
     SV_Target.x = 0.0f;
     SV_Target.y = 0.0f;

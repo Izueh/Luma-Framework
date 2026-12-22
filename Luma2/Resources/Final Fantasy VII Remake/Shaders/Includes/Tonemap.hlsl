@@ -117,9 +117,13 @@ float FF7R_InvStage2PQ(float out_pq) {
 // Identity below the C1 unit log-slope point (s2_out = 155.6434 nits, scene = 39.14 nits);
 // above it, inverts Stage 2 PCHIP and continues linearly at the C1 tangent slope.
 float FF7R_UncompressStage2Nits(float s2_out_nits) {
-  float u_in = FF7R_InvStage2PQ(FF7R_PQEncodeNits(s2_out_nits));
-  float linear_uncomp = FF7R_PQDecodeNits(u_in) * (FF7R_STAGE2_TANGENT_OUT_NITS / FF7R_STAGE2_TANGENT_IN_NITS);
-  return (s2_out_nits <= FF7R_STAGE2_TANGENT_OUT_NITS) ? s2_out_nits : linear_uncomp;
+  float nits = s2_out_nits;
+  [branch]
+  if (s2_out_nits > FF7R_STAGE2_TANGENT_OUT_NITS) {
+    float u_in = FF7R_InvStage2PQ(FF7R_PQEncodeNits(s2_out_nits));
+    nits = FF7R_PQDecodeNits(u_in) * (FF7R_STAGE2_TANGENT_OUT_NITS / FF7R_STAGE2_TANGENT_IN_NITS);
+  }
+  return nits;
 }
 
 float3 FF7R_DirectInvertAndRolloffAP1(float3 lutOutputColor_bt2020, float peak_ratio, bool use_cinf) {
