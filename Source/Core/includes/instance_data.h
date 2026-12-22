@@ -66,6 +66,17 @@ enum class ShaderCustomDepthStencilType
    IgnoreTestDepth_IgnoreStencil,
 };
 
+struct BloomPassData
+{
+   std::array<ComPtr<ID3D11RenderTargetView>, D3D11_REQ_MIP_LEVELS> rtv_mips_x, rtv_mips_y;
+   std::array<ComPtr<ID3D11ShaderResourceView>, D3D11_REQ_MIP_LEVELS> srv_mips_x, srv_mips_y;
+   UINT width = 0;
+   UINT height = 0;
+   int mip_count = 0;
+   ComPtr<ID3D11Buffer> cb;
+   ComPtr<ID3D11BlendState> blend;
+};
+
 // Applies to command lists and command queue (DirectX 11 command list and deferred or immediate contexts, though usually it's for "ID3D11DeviceContext").
 // All runtime states are thread safe as long as they were in the original implementation.
 struct CommandListData
@@ -303,6 +314,8 @@ struct DeviceData
       ID3D11Device* device = nullptr;
       uint32_t shader_hash = 0; // shader the clone was built for (verify at publish)
       Shader::CloneOrigin clone_origin = Shader::CloneOrigin::None; // what the clone was built from (recorded by the worker)
+      // A worker can also pick up a stored synchronous patch when rebuilding a clone.
+      Shader::PatchApplicationMode application_mode = Shader::PatchApplicationMode::Async;
       Shader::CustomPipelineData custom_pipeline_data;
 #if LUMA_HAS_RECIPE_PROVIDERS
       uint64_t generation = 0;
@@ -527,6 +540,7 @@ struct DeviceData
    }
 
    ManagedResources managed_resources;
+   BloomPassData bloom;
 };
 
 struct SwapchainData

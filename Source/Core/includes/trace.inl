@@ -93,11 +93,10 @@ namespace Trace
          const bool show_unused_bound = show_unused_bound_resources || !reflection;
          if (stage == ShaderStages::Pixel)
          {
-            // The first call gets the number of bound rects/viewports
-            native_device_context->RSGetScissorRects(&trace_draw_call_data.scissor_count, nullptr);
+            trace_draw_call_data.scissor_count = static_cast<UINT>(std::size(trace_draw_call_data.scissor_rects));
             native_device_context->RSGetScissorRects(&trace_draw_call_data.scissor_count, trace_draw_call_data.scissor_rects);
 
-            native_device_context->RSGetViewports(&trace_draw_call_data.viewport_count, nullptr);
+            trace_draw_call_data.viewport_count = static_cast<UINT>(std::size(trace_draw_call_data.viewports));
             native_device_context->RSGetViewports(&trace_draw_call_data.viewport_count, trace_draw_call_data.viewports);
 
             ComPtr<ID3D11RasterizerState> rasterizer_state;
@@ -764,6 +763,7 @@ namespace Trace
          // Unnamed passes go by their shader's name
          if (!name)
          {
+            const std::shared_lock lock_shader_objects(s_mutex_shader_objects);
             const auto definition = native_shaders_definitions.find(shader_hash);
             name = definition != native_shaders_definitions.end() && definition->second.file_name ? definition->second.file_name : "Custom Draw";
          }

@@ -36,6 +36,7 @@ namespace UI
 
             {
                const std::unique_lock lock(s_mutex_generic);
+               const std::shared_lock shader_lock(s_mutex_shader_registration);
                for (auto& pair : device_data.pipeline_cache_by_pipeline_handle)
                {
                   auto& cached_pipeline = pair.second;
@@ -1095,6 +1096,7 @@ namespace UI
 
                   if (pipeline && !upgraded && texture_format_upgrades_type == TextureFormatUpgradesType::AllowedEnabled && ImGui::Button("Indirect Upgrade Resource Format (By Shader)"))
                   {
+                     const std::unique_lock shader_lock(s_mutex_shader_registration);
                      auto_texture_format_upgrade_shader_hashes[pipeline->shader_hashes[0]] = AutoTextureFormatUpgradeShaderHash{ std::vector<uint8_t>(), std::vector<uint8_t>{ uint8_t(i) }, false }; // DX11 logic
                   }
 
@@ -1496,6 +1498,7 @@ namespace UI
 
                   if (pipeline && !upgraded && texture_format_upgrades_type == TextureFormatUpgradesType::AllowedEnabled && ImGui::Button("Indirect Upgrade Resource Format (By Shader)"))
                   {
+                     const std::unique_lock shader_lock(s_mutex_shader_registration);
                      auto_texture_format_upgrade_shader_hashes[pipeline->shader_hashes[0]] = AutoTextureFormatUpgradeShaderHash{ std::vector<uint8_t>{ uint8_t(i) }, std::vector<uint8_t>(), false }; // DX11 logic
                   }
 
@@ -1750,8 +1753,15 @@ namespace UI
                                  }
                               }
 
-                              if (const auto definition = native_shaders_definitions.find(draw_call_data.custom_shader_hash); is_luma_pass && definition != native_shaders_definitions.end() && definition->second.file_name)
-                                 ImGui::Text("Luma Shader: %s", definition->second.file_name);
+                              const char* luma_shader_name = nullptr;
+                              if (is_luma_pass)
+                              {
+                                 const std::shared_lock lock_shader_objects(s_mutex_shader_objects);
+                                 if (const auto definition = native_shaders_definitions.find(draw_call_data.custom_shader_hash); definition != native_shaders_definitions.end())
+                                    luma_shader_name = definition->second.file_name;
+                              }
+                              if (luma_shader_name)
+                                 ImGui::Text("Luma Shader: %s", luma_shader_name);
 
                               if (pipeline)
                               {
@@ -1783,6 +1793,9 @@ namespace UI
                                        pipeline->custom_name.resize(strlen(pipeline->custom_name.c_str())); // Optional
                                     }
                                  }
+
+                                 if (pipeline->patch_application_mode == Shader::PatchApplicationMode::Inplace)
+                                    ImGui::TextDisabled("Patched in place. Only file replacements can be unloaded.");
 
                                  if (pipeline->cloned && ImGui::Button("Unload"))
                                  {
