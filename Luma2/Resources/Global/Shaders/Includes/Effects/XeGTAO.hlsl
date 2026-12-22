@@ -84,6 +84,8 @@
 
 //
 
+#include "XeGTAO_ViewCenteredSlices.hlsl"
+
 #define NDC_TO_VIEW_MUL_X_PIXEL_SIZE (NDC_TO_VIEW_MUL * VIEWPORT_PIXEL_SIZE)
 
 #define XE_GTAO_DEPTH_MIP_LEVELS     5.0
@@ -468,16 +470,26 @@ void XeGTAO_MainPass(uint2 pixCoord, float2 localNoise, float3 viewspaceNormal, 
          float phi = sliceK * XE_GTAO_PI;
          float cosPhi = cos(phi);
          float sinPhi = sin(phi);
+#if XE_GTAO_VIEW_CENTERED_SLICES
+         // Luma: Spread the slices evenly around the view vector (as in GT-VBAO), not evenly in screen space.
+         // Off center, screen space angles bunch up around the view vector by up to 1/cos(off axis angle), which biases ultrawide edges.
+         const float3 orthoDirectionVec = XeGTAO_ViewCenteredSliceDirection(viewVec, cosPhi, sinPhi);
+         // March along the slice's screen space projection
+         float2 omega = XeGTAO_ProjectSlice(orthoDirectionVec, pixCenterPos, NDC_TO_VIEW_MUL_X_PIXEL_SIZE);
+#else
          float2 omega = float2(cosPhi, -sinPhi); // lpfloat2 on omega causes issues with big radii
+#endif
 
          // convert to screen units (pixels) for later use
          omega *= screenspaceRadius;
 
+#if !XE_GTAO_VIEW_CENTERED_SLICES
          // line 8 from the paper
          const float3 directionVec = float3(cosPhi, sinPhi, 0.0);
 
          // line 9 from the paper
          const float3 orthoDirectionVec = directionVec - (dot(directionVec, viewVec) * viewVec);
+#endif
 
          // line 10 from the paper
          // axisVec is orthogonal to directionVec and viewVec, used to define projectedNormal
