@@ -655,8 +655,11 @@ Recording BeginPass(ID3D11DeviceContext* context, std::string_view name, ShaderS
    AddConstantBuffers(recording, context1.Get(), stage, nullptr, compiled.get());
    ReadLumaCbuffers(context, &recording, std::nullopt);
    DescribeState(recording, stage, false);
-   recording.event.vertex_or_index_count = 4;
-   recording.event.instance_count = 1;
+   if (stage != ShaderStage::Compute)
+   {
+      recording.event.vertex_or_index_count = 4;
+      recording.event.instance_count = 1;
+   }
    return recording;
 }
 
@@ -911,11 +914,11 @@ void ReadBackConstantBuffers()
 }
 } // namespace D3D11
 
-void RecordLumaPass(ID3D11DeviceContext* context, std::string_view name, uint64_t pixel_shader)
+void RecordLumaPass(ID3D11DeviceContext* context, std::string_view name, uint64_t pixel_shader, ShaderStage stage)
 {
    if (!IsCapturing())
       return;
-   D3D11::Recording recording = D3D11::BeginPass(context, name, ShaderStage::Pixel, pixel_shader);
+   D3D11::Recording recording = D3D11::BeginPass(context, name, stage, pixel_shader);
    recording.event.thread = GetCurrentThreadId();
    recording.event.deferred = context->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED;
    D3D11::End(std::move(recording));

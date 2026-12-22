@@ -13,11 +13,14 @@
 #include "Game/GameRegistry.hpp"
 #include "Hooks/D3D12/D3D12Lifetime.hpp"
 #include "Resources/D3D12/D3D12ResourceAllocator.hpp"
+#include "Resources/D3D12/D3D12ResourceDatabase.hpp"
 #include "Resources/ResourceBindings.hpp"
 #include "Resources/ResourceDatabase.hpp"
 #include "Shaders/ShaderStore.hpp"
 #if DEVELOPMENT
 #include "Trace/DebugDraw.hpp"
+#include "Trace/Trace.hpp"
+#include "Trace/D3D12/D3D12Capture.hpp"
 #include "Utils/Hash.hpp"
 #endif
 #include "Utils/Debug.hpp"
@@ -164,6 +167,7 @@ bool CreatePipeline(Renderer& renderer, Pipeline& pipeline)
       Log::Error("Display: composition's D3D12 pipeline couldn't be created for format {}", uint32_t(pipeline.format));
       return false;
    }
+   Resources::Database::D3D12::NamePipeline(pipeline.state.Get(), PIXEL_SHADER);
    return true;
 }
 
@@ -313,6 +317,9 @@ bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target,
       return false;
    // Luma's own list: its Reset isn't the hooks'. What it referenced before is the queue's to release.
    Hooks::Lifetime::D3D12::ForgetReferences(command_list);
+#if DEVELOPMENT
+   Trace::Capture::D3D12::RecordReset(command_list);
+#endif
    if (target_key)
       Resources::Allocator::D3D12::Reference(command_list, renderer.device.Get(), target_key);
    if (in_place && !(source = GetCopy(renderer, command_list, target_desc)))
@@ -387,6 +394,7 @@ bool Compose(Renderer& renderer, ID3D12Resource* source, ID3D12Resource* target,
    command_list->RSSetScissorRects(1, &scissor);
    command_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
    command_list->DrawInstanced(4, 1, 0, 0);
+   Trace::Capture::RecordLumaPass(command_list, Resources::Database::GetName(PIXEL_SHADER));
 
    for (D3D12_RESOURCE_BARRIER& barrier : barriers)
       std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);

@@ -6,6 +6,7 @@
 #include "Hooks/ObjectLifetime.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
 #include "Settings/SettingsRegistry.hpp"
+#include "Trace/Trace.hpp"
 #include <mutex>
 
 namespace Luma::Effects::Bloom::D3D11 {
@@ -131,6 +132,7 @@ bool Run(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11R
       context->PSSetShaderResources(0, 2, inputs);
       context->PSSetShader(static_cast<ID3D11PixelShader*>(ps->object.Get()), nullptr, 0);
       context->Draw(4, 0);
+      Trace::Capture::RecordLumaPass(context, DB::GetName(pass.shader), pass.shader);
       return true;
    };
    bool ok = true;

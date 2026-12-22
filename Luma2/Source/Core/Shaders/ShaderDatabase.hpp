@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "Common/Api.hpp"
@@ -68,7 +69,9 @@ void Register();
 std::string_view GetName(uint32_t hash);
 // Any thread: the trace's name for a shader, kept for the session. An empty one clears it.
 void SetCustomName(uint32_t hash, std::string name);
-// Any thread: the custom name if set, else the game's (GetName)
+// Any thread: the hashes' replacement file names before the hash ("SSR_PS" for "SSR_PS_0x5BF506F3.ps_5_0.hlsl"), replacing the last ones
+void SetFileNames(std::unordered_map<uint32_t, std::string> by_hash);
+// Any thread: the custom name if set, else the game's (GetName), else its replacement file's (SetFileNames)
 std::string GetDisplayName(uint32_t hash);
 // Any thread; null if unseen. Shader records are retained for process lifetime.
 Shader* Find(uint32_t hash);

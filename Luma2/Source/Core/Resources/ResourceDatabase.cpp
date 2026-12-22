@@ -115,6 +115,12 @@ const Entry& Get(uint32_t index)
    return entries[index];
 }
 
+std::string_view GetName(uint64_t name_hash)
+{
+   const std::optional<uint32_t> index = Find(name_hash);
+   return index ? std::string_view(Get(*index).name) : std::string_view();
+}
+
 uint32_t GetCount()
 {
    return uint32_t(entries.size());

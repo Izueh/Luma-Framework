@@ -70,6 +70,7 @@ std::vector<Names> names;
 // Never held with another lock
 std::mutex custom_names_mutex;
 std::unordered_map<uint32_t, std::string> custom_names;
+std::unordered_map<uint32_t, std::string> file_names;
 
 #if DEVELOPMENT || TEST
 const std::array SETTINGS = {
@@ -385,7 +386,17 @@ std::string GetDisplayName(uint32_t hash)
       if (it != custom_names.end())
          return it->second;
    }
-   return std::string(GetName(hash));
+   if (const std::string_view name = GetName(hash); !name.empty())
+      return std::string(name);
+   std::lock_guard lock(custom_names_mutex);
+   const auto it = file_names.find(hash);
+   return it != file_names.end() ? it->second : std::string();
+}
+
+void SetFileNames(std::unordered_map<uint32_t, std::string> by_hash)
+{
+   std::lock_guard lock(custom_names_mutex);
+   file_names = std::move(by_hash);
 }
 
 Shader* Find(uint32_t hash)

@@ -199,6 +199,8 @@ struct FullscreenPass
    FullscreenShaders shaders;
    ID3D11ShaderResourceView* source = nullptr;
    ID3D11RenderTargetView* target = nullptr;
+   ID3D11RenderTargetView* second_target = nullptr; // Optional
+   Math::uint2 viewport_size; // Zero: the whole target
    ID3D11SamplerState* sampler = nullptr; // Optional
    ID3D11BlendState* blend = nullptr; // Null for the default states
    ID3D11DepthStencilState* depth = nullptr;
@@ -227,6 +229,20 @@ bool DrawFullscreen(ID3D11DeviceContext* context, const FullscreenPass& pass);
 // (bilinear, "Scale_VS/PS").
 bool Copy(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11RenderTargetView* target, CopyOptions options = {});
 bool Scale(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11RenderTargetView* target, CopyOptions options = {});
+
+// A dispatch of Luma's custom compute shader: `outputs` at u0 onward, the textures it requests and Luma's cbuffers (LumaData with
+// `custom`). The compute stage's state is saved and restored around it.
+struct ComputePass
+{
+   std::string_view name; // In trace; unnamed: the shader's name
+   uint64_t shader = 0;
+   Resources::Database::CustomData custom;
+   std::array<ID3D11UnorderedAccessView*, 2> outputs = {};
+   Math::uint2 groups;
+};
+
+// Inside a Luma scope. False, dispatching nothing, while Luma is off, without an output or when the shader isn't compiled.
+bool DispatchCompute(ID3D11DeviceContext* context, const ComputePass& pass);
 } // namespace D3D11
 } // namespace Draw
 } // namespace Luma
@@ -262,6 +278,22 @@ struct CopyOptions
 
 // False, drawing nothing, when a shader isn't compiled, a target isn't registered or the game's root signature isn't known.
 bool DrawFullscreen(ID3D12GraphicsCommandList* command_list, const FullscreenPass& pass);
+
+// A dispatch of Luma's custom compute shader with Luma's own extended root signature: `outputs` (managed textures made with
+// ALLOW_UNORDERED_ACCESS) at u0 onward, the textures it requests and Luma's cbuffers. The list's recorded state is restored after it.
+struct ComputePass
+{
+   std::string_view name; // In trace; unnamed: the shader's name
+   uint64_t shader = 0;
+   Resources::Database::CustomData custom;
+   std::array<uint64_t, 2> outputs;
+   Math::uint2 groups;
+   // Dispatches nothing unless the shader is of this generation (Resources::Database::GetGeneration), for temporal history
+   std::optional<uint64_t> expected_generation;
+};
+
+// False, dispatching nothing, when the shader isn't compiled, an output has no UAV or the bound heap has no Luma tail.
+bool DispatchCompute(ID3D12GraphicsCommandList* command_list, const ComputePass& pass);
 
 // `source` into the whole subresource of `destination`, using "Copy_VS/Table_PS" (point) or "Scale_VS/Table_PS" (bilinear).
 // Transitions both resources around the draw and restores the list's recorded state.

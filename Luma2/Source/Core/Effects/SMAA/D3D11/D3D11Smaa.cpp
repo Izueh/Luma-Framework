@@ -6,6 +6,7 @@
 #include "Hooks/ObjectLifetime.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
 #include "Settings/SettingsRegistry.hpp"
+#include "Trace/Trace.hpp"
 #include "Utils/Hash.hpp"
 
 namespace Luma {
@@ -128,6 +129,7 @@ bool Draw(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11
       DB::D3D11::BindRequested(context, ShaderStage::Vertex, *shaders[i]->compiled, custom);
       DB::D3D11::BindRequested(context, ShaderStage::Pixel, *shaders[i + 1]->compiled, custom);
       context->Draw(4, 0);
+      Trace::Capture::RecordLumaPass(context, DB::GetName(hashes[i + 1]), hashes[i + 1]);
    };
    pass(0, edges->rtv.Get(), edge_source ? edge_source : source, predication);
    pass(2, weights->rtv.Get(), edges->srv.Get(), area->srv.Get(), search->srv.Get());

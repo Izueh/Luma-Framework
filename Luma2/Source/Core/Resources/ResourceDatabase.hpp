@@ -9,6 +9,7 @@
 #include <shared_mutex>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -120,6 +121,7 @@ void SetReader(uint64_t name_hash, bool (*is_read)());
 bool IsRead(const Entry& entry);
 const Entry& Get(uint32_t index);
 uint32_t GetCount();
+std::string_view GetName(uint64_t name_hash);
 
 struct ShaderState
 {

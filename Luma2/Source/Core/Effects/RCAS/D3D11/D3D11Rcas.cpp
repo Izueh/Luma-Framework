@@ -9,6 +9,7 @@
 #include "Hooks/ObjectLifetime.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
 #include "Settings/SettingsRegistry.hpp"
+#include "Trace/Trace.hpp"
 #include "Utils/Hash.hpp"
 
 using Microsoft::WRL::ComPtr;
@@ -90,6 +91,7 @@ bool Draw(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11
    context->PSSetConstantBuffers(0, 1, &cb);
    context->PSSetShaderResources(0, 1, &source);
    context->Draw(4, 0);
+   Trace::Capture::RecordLumaPass(context, Resources::Database::GetName(RCAS_PS_HASH), RCAS_PS_HASH);
 
    Luma::Draw::D3D11::Restore(context, stack);
    return true;

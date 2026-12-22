@@ -6,6 +6,8 @@
 #include <charconv>
 #include <format>
 
+#include "Display/DisplayComposition.hpp"
+#include "Resources/ResourceDatabase.hpp"
 #include "Utils/DXGI/DXGIFormat.hpp"
 
 namespace Luma {
@@ -44,7 +46,7 @@ bool MatchesPassIdentity(const PassTarget& target, const Options& options, uint6
 
 bool IsDisplayCompositionTargetLocked()
 {
-   return pass_target && pass_target->luma_pass == "Luma Display Composition";
+   return pass_target && pass_target->luma_pass == Resources::Database::GetName(Display::Composition::PIXEL_SHADER);
 }
 
 bool HasFreshSnapshotLocked()

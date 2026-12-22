@@ -302,8 +302,13 @@ Widgets::ListEntry Describe(const Event& event, size_t index, std::string_view t
    if (event.type == EventType::ThirdPartyWork)
    {
       if (const Trace::Capture::Shader* shader = Trace::Capture::GetPrimaryShader(event))
-         return {std::format("{:>5} {} 0x{:08X}{}{} [{}]{}", index, GetStageName(shader->stage), shader->hash, shader->name.empty() ? "" : " ", shader->name, event.name, thread),
+      {
+         std::string name = shader->hash != 0 ? Shaders::Database::GetDisplayName(shader->hash) : std::string();
+         if (name.empty())
+            name = shader->name;
+         return {std::format("{:>5} {} 0x{:08X}{}{} [{}]{}", index, GetStageName(shader->stage), shader->hash, name.empty() ? "" : " ", name, event.name, thread),
             Tone::Info, ToColorArray(Style::Colors::TEXT_DIM)};
+      }
       return {std::format("{:>5} {}{}", index, event.name, thread), Tone::Info, ToColorArray(Style::Colors::TEXT_DIM)};
    }
    if (event.type == EventType::LumaPass)
@@ -347,7 +352,9 @@ Widgets::ListEntry Describe(const Event& event, size_t index, std::string_view t
    if (shader)
    {
       // Live, so a rename shows without a new capture (a Luma pass's shader has no hash to look up)
-      const std::string name = shader->hash != 0 ? Shaders::Database::GetDisplayName(shader->hash) : shader->name;
+      std::string name = shader->hash != 0 ? Shaders::Database::GetDisplayName(shader->hash) : std::string();
+      if (name.empty())
+         name = shader->name;
       label += std::format("{} 0x{:08X}{}{}", GetStageName(shader->stage), shader->hash, name.empty() ? "" : " ", name);
    }
    else

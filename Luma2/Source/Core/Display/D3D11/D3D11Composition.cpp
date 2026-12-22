@@ -48,7 +48,7 @@ bool Compose(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3
 #endif
    SetCurrent(pass);
    const bool drawn = Draw::D3D11::DrawFullscreen(context, {
-                                                              .shaders = {.name = "Luma Display Composition", .vertex_shader = VERTEX_SHADER, .pixel_shader = PIXEL_SHADER, .custom = custom},
+                                                              .shaders = {.vertex_shader = VERTEX_SHADER, .pixel_shader = PIXEL_SHADER, .custom = custom},
                                                               .source = source,
                                                               .target = view.Get(),
                                                               .while_off = true,

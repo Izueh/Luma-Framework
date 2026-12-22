@@ -41,6 +41,7 @@ namespace {
 struct RuntimeSlot
 {
    ComPtr<ID3D11Resource> tagged; // Cleared at present.
+   ComPtr<ID3D11ShaderResourceView> tagged_srv;
    TagPolicy policy;
 
    uint64_t GetOwnKey(uint64_t name_hash) const { return policy.SelectedOwnKey(name_hash); }
@@ -299,7 +300,7 @@ ID3D11Texture2D* CopyResourceIntoSlot(ID3D11DeviceContext* context, ID3D11Resour
 }
 } // namespace
 
-void TagResource(ID3D11DeviceContext* context, uint64_t name_hash, ID3D11Resource* resource, Tag tag)
+static void TagActiveResource(ID3D11DeviceContext* context, uint64_t name_hash, ID3D11Resource* resource, Tag tag, ID3D11ShaderResourceView* srv)
 {
    if (!context || !resource)
       return;
@@ -309,7 +310,6 @@ void TagResource(ID3D11DeviceContext* context, uint64_t name_hash, ID3D11Resourc
    const std::optional<uint32_t> index = Find(name_hash);
    if (!device_resources || !index || *index >= device_resources->count)
       return;
-   resource = ResolveActiveResource(resource);
    if (tag == Tag::Copy)
    {
       // The allocator takes its lock outside the database's.
@@ -317,6 +317,7 @@ void TagResource(ID3D11DeviceContext* context, uint64_t name_hash, ID3D11Resourc
       std::scoped_lock lock(device_resources->mutex);
       RuntimeSlot& slot = device_resources->objects[*index].runtime;
       slot.tagged.Reset();
+      slot.tagged_srv.Reset();
       slot.policy.OnCopy(copied);
       return;
    }
@@ -325,8 +326,14 @@ void TagResource(ID3D11DeviceContext* context, uint64_t name_hash, ID3D11Resourc
    {
       RuntimeSlot& slot = device_resources->objects[*index].runtime;
       slot.tagged = resource;
+      slot.tagged_srv = srv;
       slot.policy.OnReference();
    }
+}
+
+void TagResource(ID3D11DeviceContext* context, uint64_t name_hash, ID3D11Resource* resource, Tag tag)
+{
+   TagActiveResource(context, name_hash, ResolveActiveResource(resource), tag, nullptr);
 }
 
 void TagResource(ID3D11DeviceContext* context, uint64_t name_hash, Tag tag)
@@ -349,8 +356,12 @@ ID3D11Resource* TagBoundSRV(ID3D11DeviceContext* context, ShaderStage stage, UIN
       return nullptr;
    ComPtr<ID3D11Resource> resource;
    srv->GetResource(&resource);
-   TagResource(context, name_hash, resource.Get(), tag);
-   return ResolveActiveResource(resource.Get());
+   ID3D11Resource* active = ResolveActiveResource(resource.Get());
+   // Preserve the game's view range and format, using the corresponding upgraded view when needed.
+   if (tag != Tag::Copy && active != resource.Get())
+      srv = Mirrors::D3D11::FindMirrorView(srv.Get());
+   TagActiveResource(context, name_hash, active, tag, srv.Get());
+   return active;
 }
 
 ID3D11Resource* TagBoundRTV(ID3D11DeviceContext* context, UINT slot, uint64_t name_hash, Tag tag)
@@ -453,6 +464,7 @@ std::optional<D3D11::Texture> GetTexture(ID3D11Device* device, uint64_t name_has
    if (!texture)
       return std::nullopt;
    device_resources->objects[*index].runtime.tagged.Reset();
+   device_resources->objects[*index].runtime.tagged_srv.Reset();
    device_resources->objects[*index].runtime.policy.OnManagedAcquired();
    return ToTexture(*texture);
 }
@@ -521,6 +533,7 @@ void ClearFrameTags(ID3D11Device* device)
    for (uint32_t index = 0; index < device_resources->count; index++)
    {
       device_resources->objects[index].runtime.tagged.Reset();
+      device_resources->objects[index].runtime.tagged_srv.Reset();
       device_resources->objects[index].runtime.policy.ClearFrame();
    }
 }
@@ -559,14 +572,19 @@ bool BindAvailableRequests(ID3D11DeviceContext* context, ContextUploadState& upl
       const Entry& entry = Get(request.entry);
       if (IsTexture(entry.kind))
       {
-         // A runtime texture is the one Luma made for it (GetTexture): it changes size, so it's read under the lock. Null until then.
          ComPtr<ID3D11ShaderResourceView> view;
          if (entry.kind == Kind::RuntimeTexture)
          {
             std::scoped_lock lock(device_resources.mutex);
-            if (const std::optional<Allocator::D3D11::Texture> texture = Allocator::D3D11::Find(std::get<ID3D11Device*>(upload_state.target.device), device_resources.objects[request.entry].runtime.GetOwnKey(entry.name_hash));
-               texture && device_resources.objects[request.entry].runtime.HasOwn())
-               view = texture->srv;
+            const RuntimeSlot& runtime = device_resources.objects[request.entry].runtime;
+            if (runtime.HasOwn())
+            {
+               if (const auto texture = Allocator::D3D11::Find(std::get<ID3D11Device*>(upload_state.target.device), runtime.GetOwnKey(entry.name_hash)))
+                  view = texture->srv;
+            }
+            // A reference-only entry can have an eligible key but no allocated texture.
+            if (!view)
+               view = runtime.tagged_srv;
          }
          else
             view = device_resources.objects[request.entry].view;

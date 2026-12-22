@@ -22,6 +22,9 @@
 #include "Hooks/DXGI/DXGIHooks.hpp"
 #include "Display/D3D12/D3D12Fence.hpp"
 #include "Log/Log.hpp"
+#if DEVELOPMENT
+#include "Trace/D3D12/D3D12Capture.hpp"
+#endif
 #include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
 #include "UI/Overlay.hpp"
@@ -386,6 +389,9 @@ void RenderSecondaryWindow(ImGuiViewport* viewport, void*)
    ID3D12GraphicsCommandList* command_list = vd->command_list.Get();
    if (FAILED(command_list->Reset(allocator, nullptr)))
       return;
+#if DEVELOPMENT
+   Trace::Capture::D3D12::RecordReset(command_list);
+#endif
 
    D3D12_RESOURCE_BARRIER barrier = {
       .Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
@@ -539,6 +545,9 @@ void Render(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain, ImDrawData* da
    ID3D12GraphicsCommandList* command_list = renderer->command_list.Get();
    if (FAILED(command_list->Reset(frame.allocator.Get(), nullptr)))
       return;
+#if DEVELOPMENT
+   Trace::Capture::D3D12::RecordReset(command_list);
+#endif
 
    D3D12_RESOURCE_BARRIER barrier = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
       .Transition = {

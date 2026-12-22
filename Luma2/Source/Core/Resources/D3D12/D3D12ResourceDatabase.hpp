@@ -42,7 +42,7 @@ struct Stats
    uint32_t view_tables = 0;
 };
 
-// Any thread; returns NO_TABLE when no fixed tail slot remains
+// Any thread; returns NO_TABLE when the layout registry is full
 uint32_t RegisterTable(const TextureEntriesBySlot& entries);
 
 // ---- Command-list tracking and restore ----
@@ -58,6 +58,9 @@ void SetDescriptorHeaps(ID3D12GraphicsCommandList* command_list, UINT count, ID3
 void ForgetList(ID3D12GraphicsCommandList* command_list);
 // Restores the game's tracked heaps, root signatures, root arguments, pipeline state, and render targets after an SR/custom pass
 void RestoreListState(ID3D12GraphicsCommandList* command_list);
+// Luma bound its own extended `root_signature` for a pass: BindRequested binds into it, RestoreListState brings back the game's
+void SetPassRootSignature(ID3D12GraphicsCommandList* command_list, bool compute, ID3D12RootSignature* root_signature);
+void NamePipeline(ID3D12PipelineState* pipeline, uint64_t name_hash);
 ID3D12DescriptorHeap* GetBoundHeap(ID3D12GraphicsCommandList* command_list);
 
 // ---- Managed texture lifetime and state ----

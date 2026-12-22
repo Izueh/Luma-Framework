@@ -16,10 +16,13 @@
 #include "Hooks/HookScope.hpp"
 #include "Hooks/ObjectLifetime.hpp"
 #include "Log/Log.hpp"
+#include "Resources/D3D12/D3D12HeapTail.hpp"
 #include "Resources/D3D12/D3D12ResourceDatabase.hpp"
 #include "Resources/ResourceDatabase.hpp"
 #include "Resources/ResourceBindings.hpp"
 #include "Resources/LumaCBuffers.hpp"
+#include "Shaders/D3D12/D3D12Database.hpp"
+#include "Shaders/D3D12/D3D12RootSignatures.hpp"
 #include "Shaders/D3D12/D3D12Variants.hpp"
 #include "Shaders/ShaderStore.hpp"
 #include "Shaders/ShadersModule.hpp"
@@ -365,6 +368,57 @@ struct FullscreenPsoCache
    uint64_t generation = 0;
    std::unordered_map<FullscreenPsoKey, std::shared_ptr<FullscreenCachedPso>, FullscreenPsoKeyHash> psos;
 };
+
+constexpr UINT COMPUTE_OUTPUTS = std::tuple_size_v<decltype(ComputePass::outputs)>;
+
+struct ComputeCachedPso
+{
+   std::shared_ptr<const Shaders::CompiledShader> shader;
+   Hooks::Lifetime::D3D12::RetainedObject pso;
+   std::vector<uint32_t> entries;
+   uint32_t table = Luma::Resources::Database::D3D12::NO_TABLE;
+};
+
+struct ComputeCache
+{
+   std::mutex mutex; // Before a retained PSO mutex.
+   ComPtr<ID3D12RootSignature> root;
+   bool root_failed = false;
+   std::unordered_map<uint64_t, std::shared_ptr<ComputeCachedPso>> psos;
+};
+
+// The outputs' UAV table at parameter 0, then Luma's parameters, as a game's signature Luma extended
+ID3D12RootSignature* GetComputeRoot(ID3D12Device* device, ComputeCache& cache)
+{
+   if (cache.root || cache.root_failed)
+      return cache.root.Get();
+   cache.root_failed = true;
+   const HMODULE module = GetModuleHandleW(L"d3d12.dll");
+   const auto serialize = module ? reinterpret_cast<PFN_D3D12_SERIALIZE_ROOT_SIGNATURE>(GetProcAddress(module, "D3D12SerializeRootSignature")) : nullptr;
+   const D3D12_DESCRIPTOR_RANGE range = {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, COMPUTE_OUTPUTS, 0, 0, 0};
+   D3D12_ROOT_PARAMETER parameter = {};
+   parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+   parameter.DescriptorTable = {1, &range};
+   parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+   const D3D12_ROOT_SIGNATURE_DESC desc = {1, &parameter, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
+   ComPtr<ID3DBlob> blob;
+   if (!serialize || FAILED(serialize(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr)))
+      return nullptr;
+   const std::span game_blob(static_cast<const uint8_t*>(blob->GetBufferPointer()), blob->GetBufferSize());
+   const Shaders::RootSignatures::D3D12::Extended extended = Shaders::RootSignatures::D3D12::Extend(game_blob);
+   if (extended.blob.empty() || !extended.table)
+      return nullptr;
+   ComPtr<ID3D12RootSignature> root;
+   {
+      Hooks::Scope::Guard scope;
+      if (FAILED(device->CreateRootSignature(0, extended.blob.data(), extended.blob.size(), IID_PPV_ARGS(&root))))
+         return nullptr;
+   }
+   Shaders::Database::D3D12::TrackRootSignature(game_blob, root.Get(), extended.luma_parameter, extended.table, extended.static_samplers);
+   cache.root = std::move(root);
+   cache.root_failed = false;
+   return cache.root.Get();
+}
 } // namespace
 
 void ReleaseDeviceObjects(ID3D12Device* device)
@@ -383,6 +437,13 @@ void ReleaseDeviceObjects(ID3D12Device* device)
    {
       std::scoped_lock lock(cache->mutex);
       cache->psos.clear();
+   }
+   if (ComputeCache* cache = Hooks::Lifetime::GetState<ComputeCache>(device))
+   {
+      std::scoped_lock lock(cache->mutex);
+      cache->psos.clear();
+      cache->root.Reset();
+      cache->root_failed = false;
    }
 }
 
@@ -486,6 +547,7 @@ bool DrawFullscreen(ID3D12GraphicsCommandList* command_list, const FullscreenPas
             Log::Warning("DrawFullscreen: CreateGraphicsPipelineState failed (0x{:08X}) for ps 0x{:016X} format {}", uint32_t(hr), pass.shaders.pixel_shader, uint32_t(pass.target.format));
          return false;
       }
+      Resources::Database::D3D12::NamePipeline(pipeline.Get(), pass.shaders.pixel_shader);
       Luma::Resources::Database::D3D12::TextureEntriesBySlot texture_entries;
       texture_entries.fill(UINT32_MAX);
       bool has_textures = false;
@@ -570,6 +632,151 @@ bool DrawFullscreen(ID3D12GraphicsCommandList* command_list, const FullscreenPas
 
    Luma::Resources::Database::D3D12::RestoreListState(command_list);
    Luma::Draw::D3D12::Restore(command_list);
+   return true;
+}
+
+bool DispatchCompute(ID3D12GraphicsCommandList* command_list, const ComputePass& pass)
+{
+   const UINT output_count = pass.outputs[1] ? 2u : 1u;
+   if (!command_list || !pass.outputs[0] || !pass.groups.x || !pass.groups.y)
+      return false;
+   ComPtr<ID3D12Device> device;
+   if (FAILED(command_list->GetDevice(IID_PPV_ARGS(&device))) || !device)
+      return false;
+   ID3D12DescriptorHeap* const heap = Resources::Database::D3D12::GetBoundHeap(command_list);
+   const std::optional<uint32_t> entry = Resources::Database::Find(pass.shader);
+   const std::shared_ptr<Shaders::Store> store = Shaders::GetStore(device.Get());
+   if (!heap || !entry || !store)
+      return false;
+   if (pass.expected_generation && Resources::Database::GetGeneration(device.Get()) != pass.expected_generation)
+      return false;
+   const std::shared_ptr<const Shaders::CompiledShader> shader = Resources::Database::GetShader(*store, *entry).compiled;
+   if (!shader || shader->bytecode.empty())
+      return false;
+
+   std::array<ID3D12Resource*, COMPUTE_OUTPUTS> resources = {};
+   std::array<D3D12_CPU_DESCRIPTOR_HANDLE, COMPUTE_OUTPUTS> views = {};
+   std::array<D3D12_RESOURCE_STATES, COMPUTE_OUTPUTS> before_states = {};
+   for (UINT slot = 0; slot < output_count; ++slot)
+   {
+      const std::optional<Resources::Database::D3D12::Texture> texture = Resources::Database::FindTexture(device.Get(), pass.outputs[slot]);
+      if (!texture || !texture->uav.ptr)
+         return false;
+      resources[slot] = Resources::Database::D3D12::ReferenceTexture(command_list, pass.outputs[slot]);
+      views[slot] = texture->uav;
+      before_states[slot] = texture->state;
+      if (resources[slot] != texture->resource)
+         return false;
+   }
+   if (resources[0] == resources[1])
+      return false;
+
+   ComputeCache* cache = Hooks::Lifetime::GetOrCreateStateCached<ComputeCache>(device.Get());
+   if (!cache)
+      return false;
+   ID3D12RootSignature* root = nullptr;
+   std::shared_ptr<ComputeCachedPso> cached;
+   {
+      std::scoped_lock lock(cache->mutex);
+      root = GetComputeRoot(device.Get(), *cache);
+      if (!root)
+         return false;
+      if (const auto it = cache->psos.find(pass.shader); it != cache->psos.end() && it->second->shader == shader)
+         cached = it->second;
+   }
+   if (!cached)
+   {
+      auto built = std::make_shared<ComputeCachedPso>();
+      built->shader = shader;
+      D3D12_COMPUTE_PIPELINE_STATE_DESC desc = {};
+      desc.pRootSignature = root;
+      desc.CS = {shader->bytecode.data(), shader->bytecode.size()};
+      ComPtr<ID3D12PipelineState> pipeline;
+      {
+         Hooks::Scope::Guard scope;
+         if (FAILED(device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pipeline))))
+            return false;
+      }
+      Resources::Database::D3D12::NamePipeline(pipeline.Get(), pass.shader);
+      Resources::Database::D3D12::TextureEntriesBySlot texture_entries;
+      texture_entries.fill(UINT32_MAX);
+      bool has_textures = false;
+      const std::vector<Shaders::Request> luma_requests = Resources::LumaCBuffers::GetRequests();
+      for (const std::vector<Shaders::Request>* requests : {&luma_requests, &shader->requests})
+      {
+         for (const Shaders::Request& request : *requests)
+         {
+            if (!std::ranges::contains(built->entries, request.entry))
+               built->entries.push_back(request.entry);
+            const uint32_t table_index = request.slot - Resources::Bindings::D3D12_FIRST_TEXTURE_REGISTER;
+            if (Resources::Database::IsTexture(Resources::Database::Get(request.entry).kind) && request.slot >= Resources::Bindings::D3D12_FIRST_TEXTURE_REGISTER &&
+               table_index < texture_entries.size())
+            {
+               texture_entries[table_index] = request.entry;
+               has_textures = true;
+            }
+         }
+      }
+      if (has_textures && (built->table = Resources::Database::D3D12::RegisterTable(texture_entries)) == Resources::Database::D3D12::NO_TABLE)
+         return false;
+      Hooks::Lifetime::D3D12::Replace(built->pso, std::move(pipeline));
+      std::scoped_lock lock(cache->mutex);
+      cached = cache->psos.insert_or_assign(pass.shader, std::move(built)).first->second;
+   }
+   auto* const pipeline = static_cast<ID3D12PipelineState*>(Hooks::Lifetime::D3D12::Reference(command_list, cached->pso));
+   const std::optional<Resources::HeapTail::D3D12::RingRange> range = pipeline ? Resources::HeapTail::D3D12::AllocateRing(command_list, heap, COMPUTE_OUTPUTS) : std::nullopt;
+   if (!range)
+      return false;
+   {
+      Hooks::Scope::Guard scope;
+      for (UINT slot = 0; slot < COMPUTE_OUTPUTS; ++slot)
+      {
+         const D3D12_CPU_DESCRIPTOR_HANDLE destination = {range->cpu.ptr + SIZE_T(slot) * range->increment};
+         if (slot < output_count)
+            device->CopyDescriptorsSimple(1, destination, views[slot], D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+         else
+         {
+            D3D12_UNORDERED_ACCESS_VIEW_DESC null_view = {.Format = DXGI_FORMAT_R32_FLOAT, .ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D};
+            device->CreateUnorderedAccessView(nullptr, nullptr, &null_view, destination);
+         }
+      }
+      command_list->SetComputeRootSignature(root);
+   }
+   Resources::Database::D3D12::SetPassRootSignature(command_list, true, root);
+   if (!Resources::Database::D3D12::BindRequested(command_list, true, cached->entries, pass.custom, cached->table))
+   {
+      Resources::Database::D3D12::RestoreListState(command_list);
+      return false;
+   }
+
+   Hooks::Scope::Guard scope;
+   std::array<D3D12_RESOURCE_BARRIER, COMPUTE_OUTPUTS> barriers = {};
+   UINT barrier_count = 0;
+   for (UINT slot = 0; slot < output_count; ++slot)
+   {
+      if (before_states[slot] != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+         barriers[barrier_count++] = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+            .Transition = {resources[slot], D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, before_states[slot], D3D12_RESOURCE_STATE_UNORDERED_ACCESS}};
+   }
+   if (barrier_count)
+      command_list->ResourceBarrier(barrier_count, barriers.data());
+   command_list->SetComputeRootDescriptorTable(0, range->gpu);
+   command_list->SetPipelineState(pipeline);
+   command_list->Dispatch(pass.groups.x, pass.groups.y, 1);
+   Trace::Capture::RecordLumaPass(command_list, pass.name.empty() ? Resources::Database::Get(*entry).name : pass.name, ShaderStage::Compute);
+
+   constexpr D3D12_RESOURCE_STATES AFTER_STATE = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+   for (UINT slot = 0; slot < output_count; ++slot)
+   {
+      barriers[slot] = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+         .Transition = {resources[slot], D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, AFTER_STATE}};
+   }
+   command_list->ResourceBarrier(output_count, barriers.data());
+   for (UINT slot = 0; slot < output_count; ++slot)
+      Resources::Database::SetState(device.Get(), pass.outputs[slot], AFTER_STATE);
+
+   Resources::Database::D3D12::RestoreListState(command_list);
+   Shaders::Variants::D3D12::RestorePipeline(command_list);
    return true;
 }
 } // namespace D3D12

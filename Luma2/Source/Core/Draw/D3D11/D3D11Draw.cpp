@@ -351,7 +351,7 @@ bool DrawFullscreen(Context* context, const FullscreenPass& pass)
    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
    context->IASetInputLayout(nullptr);
    context->RSSetScissorRects(0, nullptr);
-   const D3D11_VIEWPORT viewport = {0.f, 0.f, float(width), float(height), 0.f, 1.f};
+   const D3D11_VIEWPORT viewport = {0.f, 0.f, float(pass.viewport_size.x ? pass.viewport_size.x : width), float(pass.viewport_size.y ? pass.viewport_size.y : height), 0.f, 1.f};
    context->RSSetViewports(1, &viewport);
    context->RSSetState(nullptr);
    // Clear active tessellation/geometry shaders when the mask saves them so they can't intercept the fullscreen strip
@@ -361,7 +361,8 @@ bool DrawFullscreen(Context* context, const FullscreenPass& pass)
          Shaders::D3D11::Bind(context, stage, nullptr);
    }
    // Bind the target first so D3D11 doesn't unbind `pass.source` as an SRV if it was still bound as an RTV.
-   context->OMSetRenderTargets(1, &pass.target, nullptr);
+   const std::array targets = {pass.target, pass.second_target};
+   context->OMSetRenderTargets(pass.second_target ? 2 : 1, targets.data(), nullptr);
    context->PSSetShaderResources(0, 1, &pass.source);
    if (pass.sampler)
       context->PSSetSamplers(0, 1, &pass.sampler);
@@ -371,13 +372,42 @@ bool DrawFullscreen(Context* context, const FullscreenPass& pass)
    Resources::Database::D3D11::BindRequested(context, ShaderStage::Vertex, *vertex_shader->compiled, pass.shaders.custom, pass.while_off);
    Resources::Database::D3D11::BindRequested(context, ShaderStage::Pixel, *pixel_shader->compiled, pass.shaders.custom, pass.while_off);
    context->Draw(4, 0);
-   Trace::Capture::RecordLumaPass(context, pass.shaders.name, pass.shaders.pixel_shader);
+   const std::string_view name = pass.shaders.name.empty() ? Resources::Database::GetName(pass.shaders.pixel_shader) : pass.shaders.name;
+   Trace::Capture::RecordLumaPass(context, name, pass.shaders.pixel_shader);
 #if DEVELOPMENT
    if (Trace::DebugDraw::IsActive())
-      Trace::DebugDraw::CaptureLumaPassD3D11(context, pass.shaders.name);
+      Trace::DebugDraw::CaptureLumaPassD3D11(context, name);
 #endif
    Restore(context, stack);
    return true;
+}
+
+bool DispatchCompute(Context* context, const ComputePass& pass)
+{
+   const UINT output_count = pass.outputs[1] ? 2u : 1u;
+   if (!Settings::IsEnabled() || !pass.outputs[0] || !pass.groups.x || !pass.groups.y)
+      return false;
+   ComPtr<ID3D11Device> device;
+   context->GetDevice(&device);
+   const Shaders::D3D11::Live* shader = Resources::Database::D3D11::GetShader(device.Get(), pass.shader);
+   if (!shader || !shader->object || !shader->compiled)
+      return false;
+
+   StateStack stack;
+   stack.mask = {.shaders = {ShaderStage::Compute}, .shader_resources = {ShaderStage::Compute}, .constant_buffers = {ShaderStage::Compute},
+      .unordered_access = {ShaderStage::Compute}};
+   Save(context, stack);
+   // The outputs first: an output still bound as an input is unbound by D3D11 rather than the input that follows
+   context->CSSetUnorderedAccessViews(0, output_count, pass.outputs.data(), nullptr);
+   Shaders::D3D11::Bind(context, ShaderStage::Compute, shader->object.Get());
+   const bool bound = shader->compiled->requests.empty() || Resources::Database::D3D11::BindRequested(context, ShaderStage::Compute, *shader->compiled, pass.custom);
+   if (bound)
+   {
+      context->Dispatch(pass.groups.x, pass.groups.y, 1);
+      Trace::Capture::RecordLumaPass(context, pass.name.empty() ? Resources::Database::GetName(pass.shader) : pass.name, pass.shader, ShaderStage::Compute);
+   }
+   Restore(context, stack);
+   return bound;
 }
 
 bool Copy(Context* context, ID3D11ShaderResourceView* source, ID3D11RenderTargetView* target, CopyOptions options)

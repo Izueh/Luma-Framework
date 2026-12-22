@@ -276,12 +276,23 @@ void WarnAboutDuplicates(const std::vector<Files::File>& files)
 
 void AddReplaced(const std::vector<Files::File>& files)
 {
-   std::scoped_lock lock(replaced_mutex);
-   for (const Files::File& file : files)
+   std::unordered_map<uint32_t, std::string> file_names;
    {
-      for (const Files::Hash& hash : file.hashes)
-         replaced.insert(hash.value);
+      std::scoped_lock lock(replaced_mutex);
+      for (const Files::File& file : files)
+      {
+         std::string_view prefix = std::string_view(file.name).substr(0, file.name.find("0x"));
+         if (prefix.ends_with('_') || prefix.ends_with('.'))
+            prefix.remove_suffix(1);
+         for (const Files::Hash& hash : file.hashes)
+         {
+            replaced.insert(hash.value);
+            if (!prefix.empty())
+               file_names.try_emplace(hash.value, prefix);
+         }
+      }
    }
+   Database::SetFileNames(std::move(file_names));
 }
 
 // Worker threads (all shaders in parallel via System::Jobs). Stops when the device is released.

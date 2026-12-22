@@ -9,6 +9,7 @@
 #include "Shaders/D3D12/D3D12Variants.hpp"
 #include "Shaders/ShaderStore.hpp"
 #include "Shaders/ShadersModule.hpp"
+#include "Trace/Trace.hpp"
 #include <mutex>
 #include <unordered_map>
 
@@ -102,6 +103,7 @@ bool Dispatch(ID3D12GraphicsCommandList* list, uint64_t hash, ID3D12Resource* so
       pso.CS = {shader->bytecode.data(), shader->bytecode.size()};
       ComPtr<ID3D12PipelineState> object;
       if (FAILED(device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&object)))) return false;
+      Resources::Database::D3D12::NamePipeline(object.Get(), hash);
       pipeline = {shader, object};
    }
 
@@ -148,6 +150,7 @@ bool Dispatch(ID3D12GraphicsCommandList* list, uint64_t hash, ID3D12Resource* so
       list->SetComputeRootDescriptorTable(0, gpu);
       const UINT mip = mips ? i + 1 : 0;
       list->Dispatch((std::max(1u, UINT(desc.Width) >> mip) + 7) / 8, (std::max(1u, desc.Height >> mip) + 7) / 8, (desc.DepthOrArraySize + 7) / 8);
+      Trace::Capture::RecordLumaPass(list, Resources::Database::GetName(hash), ShaderStage::Compute);
       list->ResourceBarrier(1, &barrier);
       gpu.ptr += UINT64(STRIDE) * step;
    }

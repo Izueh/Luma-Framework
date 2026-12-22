@@ -48,7 +48,9 @@ using D3D12::TextureEntriesBySlot;
 constexpr uint64_t CHUNK_SIZE = 256 * 1024;
 constexpr uint64_t CBV_ALIGNMENT = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 // Each layout has its own range of the tail's fixed section
-constexpr uint32_t MAX_TABLES = HeapTail::D3D12::FIXED_SIZE / Bindings::D3D12_TEXTURE_REGISTERS;
+constexpr uint32_t FIXED_TABLES = HeapTail::D3D12::FIXED_SIZE / Bindings::D3D12_TEXTURE_REGISTERS;
+// Layouts beyond the fixed heap tail use the existing per-list ring, just like runtime textures.
+constexpr uint32_t MAX_TABLES = 4 * FIXED_TABLES;
 
 // Registered layouts never change: read without the lock below `table_count`
 std::mutex tables_mutex; // Never held with another
@@ -477,7 +479,7 @@ bool BindTable(ID3D12GraphicsCommandList* command_list, CommandListBindingState&
    const TextureEntriesBySlot& entries = tables[table];
    if (!HasTextures(*bindings.device_resources, entries))
       return false;
-   if (std::ranges::any_of(entries, [](uint32_t entry) { return entry != UINT32_MAX && Get(entry).kind == Kind::RuntimeTexture; }))
+   if (table >= FIXED_TABLES || std::ranges::any_of(entries, [](uint32_t entry) { return entry != UINT32_MAX && Get(entry).kind == Kind::RuntimeTexture; }))
       return BindRuntimeTable(command_list, bindings, compute, entries);
    auto* device = std::get<ID3D12Device*>(bindings.target.device);
    const D3D12_GPU_DESCRIPTOR_HANDLE gpu = HeapTail::D3D12::GetRange(bindings.heap, table * Bindings::D3D12_TEXTURE_REGISTERS, Bindings::D3D12_TEXTURE_REGISTERS, table,
@@ -502,7 +504,7 @@ uint32_t D3D12::RegisterTable(const TextureEntriesBySlot& entries)
    }
    if (count == MAX_TABLES)
    {
-      ASSERT_ONCE_MSG(false, "More layouts of Luma's texture table than the heap tail has room for");
+      ASSERT_ONCE_MSG(false, "Too many registered texture table layouts");
       Log::Error("D3D12: more than {} layouts of Luma's texture table: patches with another one run the game's shaders", MAX_TABLES);
       return NO_TABLE;
    }
@@ -719,6 +721,25 @@ void D3D12::SetDescriptorHeaps(ID3D12GraphicsCommandList* command_list, UINT cou
                arg = {};
 }
 
+void D3D12::NamePipeline(ID3D12PipelineState* pipeline, uint64_t name_hash)
+{
+   const std::string_view name = GetName(name_hash);
+   if (pipeline && !name.empty())
+      pipeline->SetName(std::wstring(name.begin(), name.end()).c_str());
+}
+
+void D3D12::SetPassRootSignature(ID3D12GraphicsCommandList* command_list, bool compute, ID3D12RootSignature* root_signature)
+{
+   CommandListBindingState* bindings = GetCommandListBindings(command_list);
+   if (!bindings)
+      return;
+   const Shaders::Database::D3D12::RootLayout* layout = Shaders::Database::D3D12::FindRootLayout(root_signature);
+   bindings->luma_parameter[compute] = layout ? layout->luma_parameter : UINT32_MAX;
+   bindings->luma_table[compute] = layout && layout->luma_table;
+   bindings->set[compute] = {};
+   bindings->table_set[compute] = 0;
+}
+
 void D3D12::RestoreListState(ID3D12GraphicsCommandList* command_list)
 {
    CommandListBindingState* bindings = GetCommandListBindings(command_list);
@@ -728,6 +749,9 @@ void D3D12::RestoreListState(ID3D12GraphicsCommandList* command_list)
    command_list->SetDescriptorHeaps(bindings->bound_heap_count, bindings->bound_heaps.data());
    for (int compute = 0; compute < 2; compute++)
    {
+      const Shaders::Database::D3D12::RootLayout* game_layout = bindings->root_layouts[compute];
+      bindings->luma_parameter[compute] = game_layout ? game_layout->luma_parameter : UINT32_MAX;
+      bindings->luma_table[compute] = game_layout && game_layout->luma_table;
       if (!bindings->root_signatures[compute])
          continue;
       if (compute)

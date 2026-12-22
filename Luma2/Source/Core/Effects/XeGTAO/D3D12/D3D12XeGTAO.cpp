@@ -9,6 +9,7 @@
 #include "Shaders/D3D12/D3D12Variants.hpp"
 #include "Shaders/ShaderStore.hpp"
 #include "Shaders/ShadersModule.hpp"
+#include "Trace/Trace.hpp"
 #include <mutex>
 #include <unordered_map>
 
@@ -124,6 +125,7 @@ bool Prepare(ID3D12Device* device, ID3D12GraphicsCommandList* list, DeviceState&
          desc.CS = {shader->bytecode.data(), shader->bytecode.size()};
          ComPtr<ID3D12PipelineState> pipeline;
          if (FAILED(device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pipeline)))) return false;
+         DB::D3D12::NamePipeline(pipeline.Get(), hashes[i]);
          cached = {shader, pipeline};
       }
       psos[i] = cached.object.Get();
@@ -215,6 +217,7 @@ bool Draw(ID3D12GraphicsCommandList* list, ID3D12Resource* depth, ID3D12Resource
    list->SetDescriptorHeaps(1, heap.GetAddressOf());
    list->SetComputeRootSignature(state->root.Get());
    list->SetComputeRoot32BitConstants(0, sizeof(Constants) / 4, &constants, 0);
+   const auto hashes = ShadersFor(p, normals != nullptr);
    const auto dispatch = [&](Pass pass, UINT slot, ID3D12Resource* dest, UINT x, UINT y) {
       if (dest != output) Transition(list, dest, READ, WRITE);
       auto gpu = heap->GetGPUDescriptorHandleForHeapStart();
@@ -222,6 +225,7 @@ bool Draw(ID3D12GraphicsCommandList* list, ID3D12Resource* depth, ID3D12Resource
       list->SetComputeRootDescriptorTable(1, gpu);
       list->SetPipelineState(psos[pass]);
       list->Dispatch((p.width + x - 1) / x, (p.height + y - 1) / y, 1);
+      Trace::Capture::RecordLumaPass(list, DB::GetName(hashes[pass]), ShaderStage::Compute);
       if (dest != output) Transition(list, dest, WRITE, READ);
    };
    dispatch(Prefilter, 0, state->depth.Get(), 16, 16);

@@ -1228,11 +1228,16 @@ void ReadBackTracked()
 }
 } // namespace D3D12
 
-void RecordLumaPass(ID3D12GraphicsCommandList* command_list, std::string_view name)
+void RecordLumaPass(ID3D12GraphicsCommandList* command_list, std::string_view name, ShaderStage stage)
 {
    if (!IsCapturing())
       return;
-   Event event = {.type = EventType::LumaPass, .thread = GetCurrentThreadId(), .name = std::string(name), .vertex_or_index_count = 4, .instance_count = 1};
+   Event event = {.type = EventType::LumaPass, .thread = GetCurrentThreadId(), .name = std::string(name)};
+   if (stage != ShaderStage::Compute)
+   {
+      event.vertex_or_index_count = 4;
+      event.instance_count = 1;
+   }
    D3D12::End({.event = std::move(event), .command_list = command_list});
 }
 } // namespace Capture

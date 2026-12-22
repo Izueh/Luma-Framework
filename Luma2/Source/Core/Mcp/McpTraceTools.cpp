@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "Resources/ResourceChains.hpp"
+#include "Shaders/ShaderDatabase.hpp"
 #include "Shaders/ShaderVariants.hpp"
 #include "Trace/Cbuffers.hpp"
 #include "Trace/FrameCapture.hpp"
@@ -419,7 +420,9 @@ void WriteSummary(Reply& reply, const Event& event, size_t index)
       {
          reply.hash = FormatHash(shader->hash);
          reply.replaced = GetReplacedName(*shader);
-         if (!shader->name.empty())
+         if (std::string name = Shaders::Database::GetDisplayName(shader->hash); !name.empty())
+            reply.name = std::move(name);
+         else if (!shader->name.empty())
             reply.name = shader->name;
          reply.variant = GetVariantName(*shader);
       }
