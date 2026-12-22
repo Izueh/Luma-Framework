@@ -179,7 +179,8 @@ struct NvapiDisplay
    NvU32 display_id = 0;
    std::optional<float> hdr10_plus_peak_nits;
    bool hdr10_plus_supported = false;
-   bool engaged = false;
+   bool requested = false;
+   bool engaged = false; // Only restore modes we successfully changed.
 };
 
 // Lock order: never held with another lock
@@ -205,12 +206,27 @@ NvapiDisplay& FindNvapiDisplay(HMONITOR monitor)
    return display;
 }
 
-void EngageHdr10PlusGaming(HMONITOR monitor, std::optional<float>& out_hdr10_plus_peak_nits)
+// Called with nvapi_mutex held. Leave modes selected by Windows or another app alone.
+void DisengageHdr10PlusGaming(NvapiDisplay& display, bool windows_hdr)
 {
-   std::scoped_lock lock(nvapi_mutex);
-   NvapiDisplay& display = FindNvapiDisplay(monitor);
-   out_hdr10_plus_peak_nits = display.hdr10_plus_peak_nits;
-   if (display.display_id == 0 || std::exchange(display.engaged, true))
+   display.requested = false;
+   if (!display.engaged)
+      return;
+   NV_DISPLAY_OUTPUT_MODE current = NV_DISPLAY_OUTPUT_MODE_SDR;
+   if (NvAPI_Disp_GetOutputMode(display.display_id, &current) != NVAPI_OK)
+      return;
+   if (current == NV_DISPLAY_OUTPUT_MODE_HDR10PLUS_GAMING)
+   {
+      NV_DISPLAY_OUTPUT_MODE mode = windows_hdr ? NV_DISPLAY_OUTPUT_MODE_HDR10 : NV_DISPLAY_OUTPUT_MODE_SDR;
+      if (NvAPI_Disp_SetOutputMode(display.display_id, &mode) != NVAPI_OK)
+         return;
+   }
+   display.engaged = false;
+}
+
+void EngageHdr10PlusGaming(NvapiDisplay& display)
+{
+   if (display.display_id == 0 || std::exchange(display.requested, true) || display.engaged)
       return;
    const NV_DISPLAY_OUTPUT_MODE target_mode = display.hdr10_plus_supported ? NV_DISPLAY_OUTPUT_MODE_HDR10PLUS_GAMING : NV_DISPLAY_OUTPUT_MODE_HDR10;
    NV_DISPLAY_OUTPUT_MODE current_mode = NV_DISPLAY_OUTPUT_MODE_SDR;
@@ -218,6 +234,7 @@ void EngageHdr10PlusGaming(HMONITOR monitor, std::optional<float>& out_hdr10_plu
       return;
    NV_DISPLAY_OUTPUT_MODE requested_mode = target_mode;
    const NvAPI_Status status = NvAPI_Disp_SetOutputMode(display.display_id, &requested_mode);
+   display.engaged = status == NVAPI_OK && target_mode == NV_DISPLAY_OUTPUT_MODE_HDR10PLUS_GAMING;
    if (status != NVAPI_OK && target_mode == NV_DISPLAY_OUTPUT_MODE_HDR10PLUS_GAMING && status != NVAPI_RESOURCE_IN_USE)
    {
       requested_mode = NV_DISPLAY_OUTPUT_MODE_HDR10;
@@ -226,6 +243,22 @@ void EngageHdr10PlusGaming(HMONITOR monitor, std::optional<float>& out_hdr10_plu
 }
 #endif
 } // namespace
+
+void UpdateHdr10PlusGaming(const Info* display, bool hdr)
+{
+#if LUMA_USE_NVAPI
+   std::scoped_lock lock(nvapi_mutex);
+   const bool enable = display && display->hdr_enabled && hdr;
+   for (NvapiDisplay& previous : nvapi_displays)
+   {
+      const bool same_monitor = display && display->monitor == previous.monitor;
+      if (!enable || !same_monitor)
+         DisengageHdr10PlusGaming(previous, !same_monitor || display->hdr_enabled);
+   }
+   if (enable)
+      EngageHdr10PlusGaming(FindNvapiDisplay(display->monitor));
+#endif
+}
 
 Info Query(HWND window, IDXGIOutput* output)
 {
@@ -276,20 +309,16 @@ Info Query(HWND window, IDXGIOutput* output)
       info.max_full_frame_nits = desc.MaxFullFrameLuminance > 0.f ? desc.MaxFullFrameLuminance : info.peak_nits;
    }
 #if LUMA_USE_NVAPI
-   // Engage HDR10+ Gaming when HDR is on and use its VSVDB peak brightness, unless the user calibrated a custom HDR ICC profile in Windows.
+   // A capability query must not switch output modes (e.g. SDR on an HDR desktop).
    if (info.hdr_enabled)
    {
       std::optional<float> hdr10_plus_peak_nits;
-      EngageHdr10PlusGaming(info.monitor, hdr10_plus_peak_nits);
+      {
+         std::scoped_lock lock(nvapi_mutex);
+         hdr10_plus_peak_nits = FindNvapiDisplay(info.monitor).hdr10_plus_peak_nits;
+      }
       if (hdr10_plus_peak_nits && *hdr10_plus_peak_nits >= MIN_PEAK_NITS && (!path || !HasUserHdrColorProfile(*path)))
          info.peak_nits = *hdr10_plus_peak_nits;
-   }
-   else
-   {
-      // Re-engage when HDR is next turned on
-      std::scoped_lock lock(nvapi_mutex);
-      if (const auto it = std::ranges::find(nvapi_displays, info.monitor, &NvapiDisplay::monitor); it != nvapi_displays.end())
-         it->engaged = false;
    }
 #endif
    return info;

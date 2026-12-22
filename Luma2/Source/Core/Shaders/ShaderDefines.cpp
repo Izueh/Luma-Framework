@@ -139,6 +139,13 @@ std::vector<Compiler::Define> Collect()
    defines.push_back({"CPU_DEVELOPMENT", "1"});
 #endif
    defines.append_range(Resources::LumaCBuffers::GetDefines());
+   // Settings and built-ins can share names. Keep the last definition in compilation order.
+   std::unordered_set<std::string> seen;
+   for (size_t i = defines.size(); i > 0; --i)
+   {
+      if (!seen.emplace(defines[i - 1].name).second)
+         defines.erase(defines.begin() + i - 1);
+   }
    return defines;
 }
 

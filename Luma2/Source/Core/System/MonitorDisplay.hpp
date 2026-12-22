@@ -35,6 +35,8 @@ struct Info
 // The display `window` is on (its biggest part), the primary for none. `output` (the swapchain's containing one, optional) gives the
 // luminance and is the fallback for the HDR state on Windows before 11 24H2.
 Info Query(HWND window, IDXGIOutput* output = nullptr);
+// Only the active HDR output should use HDR10+ Gaming. Pass nullptr at swapchain teardown.
+void UpdateHdr10PlusGaming(const Info* display, bool hdr);
 // Any display's configuration changed since the last call (Windows' HDR switch, a mode, a monitor): DXGI's own sign (a factory that isn't current). Cheap enough for every present; the first call is true.
 bool HasChanged();
 // Turns Windows HDR on or off for the display the window is on. True if it now is as asked.

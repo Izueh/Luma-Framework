@@ -40,6 +40,7 @@
 #include "Display/D3D11/D3D12Interop.hpp"
 #include "Display/DXGI/DXGISwapchain.hpp"
 #include "Display/Swapchain.hpp"
+#include "System/MonitorDisplay.hpp"
 #include "Display/Vulkan/VulkanSwapchain.hpp"
 #include "Display/DisplayMode.hpp"
 #include "Display/DXGI/DXGISpoofing.hpp"
@@ -437,14 +438,19 @@ void OnSwapChainDestroyed(IDXGISwapChain* swapchain)
       return;
    }
    bool logical = false;
+   bool last_output = false;
    {
       std::scoped_lock lock(known_mutex);
       if (auto it = std::ranges::find(known, swapchain, &KnownSwapchain::swapchain); it != known.end())
       {
          logical = it->logical;
          known.erase(it);
+         last_output = logical && std::ranges::none_of(known, &KnownSwapchain::logical);
       }
    }
+   // Initialized modules are pinned. Restore the output before process detach, outside the loader lock.
+   if (last_output)
+      System::Display::UpdateHdr10PlusGaming(nullptr, false);
    if (logical)
       Game::Registry::Call(Game::Registry::GetEvents().on_destroy_swapchain, swapchain);
    UI::DXGI::DetachFromSwapchain(swapchain);
@@ -454,8 +460,15 @@ void OnSwapChainDestroyed(IDXGISwapChain* swapchain)
 
 void ForgetSwapchains(const void* device)
 {
-   std::scoped_lock lock(known_mutex);
-   std::erase_if(known, [device](const KnownSwapchain& entry) { return GetRawDeviceKey(entry.device) == device; });
+   // The device can retire its swapchains before their individual destruction notifications.
+   bool last_output = false;
+   {
+      std::scoped_lock lock(known_mutex);
+      const size_t removed = std::erase_if(known, [device](const KnownSwapchain& entry) { return GetRawDeviceKey(entry.device) == device; });
+      last_output = removed && std::ranges::none_of(known, &KnownSwapchain::logical);
+   }
+   if (last_output)
+      System::Display::UpdateHdr10PlusGaming(nullptr, false);
 }
 
 // ---- Proxy and overlay routing ----

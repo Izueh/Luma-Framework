@@ -243,6 +243,8 @@ enum class Method : uint8_t
    InPlace,
 };
 
+struct TextureInfo;
+
 struct Rules
 {
    Method method = Method::Mirror;
@@ -261,6 +263,8 @@ struct Rules
    Lut lut;
    // A size change, a scaled mirror
    std::vector<CustomDimensions> custom_dimensions;
+   // Veto a direct upgrade at creation. May run concurrently for in-place and mirror candidates.
+   bool (*filter_upgrade_resource)(const TextureInfo& original, bool has_initial_data) = nullptr;
 };
 
 // The game's textures Luma upgrades, once, in Init
