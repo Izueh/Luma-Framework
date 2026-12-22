@@ -12681,6 +12681,13 @@ void OnShaderDestroyed(ID3D11Device* device, const ID3D11DeviceChild* shader)
       OnDestroyPipeline(*device_data, shader);
 }
 
+ID3D11InputLayout* PreCreateInputLayout(ID3D11Device* device, const D3D11_INPUT_ELEMENT_DESC* elements, UINT count, const void* bytecode, SIZE_T length)
+{
+   if (LUMA_GAME_WANTS(CreateInputLayout))
+      return game->PreCreateInputLayout(device, elements, count, bytecode, length);
+   return nullptr;
+}
+
 void PostCreateInputLayout(ID3D11Device* device, const D3D11_INPUT_ELEMENT_DESC* elements, UINT count, const void* bytecode, SIZE_T length, ID3D11InputLayout* layout)
 {
 #if DEVELOPMENT

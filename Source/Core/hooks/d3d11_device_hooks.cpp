@@ -294,8 +294,18 @@ HRESULT STDMETHODCALLTYPE CreateInputLayout(ID3D11Device* device, const D3D11_IN
    SIZE_T length, ID3D11InputLayout** layout)
 {
    Utils::DepthGuard guard(device_depth);
+   const bool game_call = Detours::IsGameCall(guard, _ReturnAddress());
+   if (game_call && layout)
+   {
+      Scope::Guard scope;
+      if (ID3D11InputLayout* cached = Callbacks::PreCreateInputLayout(device, elements, count, bytecode, length))
+      {
+         *layout = cached;
+         return S_OK;
+      }
+   }
    const HRESULT result = original<&CreateInputLayout>(device, elements, count, bytecode, length, layout);
-   if (Detours::IsGameCall(guard, _ReturnAddress()) && SUCCEEDED(result) && layout && *layout)
+   if (game_call && SUCCEEDED(result) && layout && *layout)
    {
       Scope::Guard scope;
       Track<Callbacks::OnInputLayoutDestroyed>(device, *layout);

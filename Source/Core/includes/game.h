@@ -198,6 +198,8 @@ public:
    virtual void PreCreateComputeShader(ID3D11Device* device, const void*& bytecode, SIZE_T& length) {}
    virtual void PostCreateComputeShader(ID3D11Device* device, const void* bytecode, SIZE_T length, ID3D11ComputeShader* shader) {}
    virtual void OnShaderDestroyed(ID3D11Device* device, const ID3D11DeviceChild* shader) {}
+   // A cache hit returns a layout with a reference owned by the caller.
+   virtual ID3D11InputLayout* PreCreateInputLayout(ID3D11Device* device, const D3D11_INPUT_ELEMENT_DESC* elements, UINT count, const void* bytecode, SIZE_T length) { return nullptr; }
    virtual void PostCreateInputLayout(ID3D11Device* device, const D3D11_INPUT_ELEMENT_DESC* elements, UINT count, const void* bytecode, SIZE_T length, ID3D11InputLayout* layout) {}
    virtual void OnInputLayoutDestroyed(ID3D11Device* device, const ID3D11InputLayout* layout) {}
    virtual bool PreVSSetShader(ID3D11DeviceContext* context, ID3D11VertexShader*& shader) { return false; }
@@ -312,6 +314,7 @@ public:
    X(PostCreateComputeShader, CreateComputeShader)                                                                         \
    X(OnShaderDestroyed, CreateVertexShader, CreateHullShader, CreateDomainShader, CreateGeometryShader,                    \
       CreateGeometryShaderWithStreamOutput, CreatePixelShader, CreateComputeShader)                                        \
+   X(PreCreateInputLayout, CreateInputLayout)                                                                              \
    X(PostCreateInputLayout, CreateInputLayout)                                                                             \
    X(OnInputLayoutDestroyed, CreateInputLayout)                                                                            \
    X(PreVSSetShader, VSSetShader)                                                                                          \
