@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <cwchar>
 #include <format>
 #include <guiddef.h>
@@ -285,10 +286,18 @@ struct Event
    std::optional<SrInfo> sr;
 };
 
+// A growing vector needs two large contiguous allocations during reallocation.
+// Keep event storage segmented in the limited Win32 address space.
+#ifdef _WIN64
+using EventList = std::vector<Event>;
+#else
+using EventList = std::deque<Event>;
+#endif
+
 struct Frame
 {
    uint64_t id = 0; // Captures finished so far, this one included
-   std::vector<Event> events;
+   EventList events;
 };
 
 // What the trace list shows, in the overlay and through MCP's trace_list. A call is one event with all its stages: the shader

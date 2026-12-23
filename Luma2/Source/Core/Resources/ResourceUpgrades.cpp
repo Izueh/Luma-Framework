@@ -116,7 +116,8 @@ bool IsLut(const TextureInfo& desc)
       return false;
    switch (rules.lut.dimensions)
    {
-   case LutDimensions::_1D: return desc.dimension == Dimension::Texture1D && desc.width == size && desc.depth_or_layers == 1 && desc.levels == 1;
+   case LutDimensions::_1D:
+      return (desc.dimension == Dimension::Texture1D || desc.dimension == Dimension::Texture2D) && desc.width == size && desc.height == 1 && desc.levels == 1;
    case LutDimensions::_3D:
       return desc.dimension == Dimension::Texture3D && desc.width == size && desc.height == size && desc.depth_or_layers == size && desc.levels == 1;
    default:
@@ -275,7 +276,8 @@ std::optional<UpgradeInfo> GetUpgradeInfo(const TextureInfo& game, const FrameSt
       return std::nullopt;
 
    // 2D textures (cubes are 2D arrays of 6) by size, LUTs by their own shape; depth textures never are LUTs
-   bool format_upgrade = format_matches && game.dimension == Dimension::Texture2D && (game.depth_or_layers == 1 || game.cube) && MatchesSize(game, state);
+   bool format_upgrade = format_matches && game.dimension == Dimension::Texture2D && (game.depth_or_layers == 1 || game.cube) &&
+      (options.force_format || MatchesSize(game, state));
    if (format_matches && !game.depth_stencil)
       format_upgrade |= IsLut(game);
    if (!format_upgrade && !info.resized)
@@ -299,6 +301,8 @@ std::optional<UpgradeInfo> GetUpgradeInfo(const TextureInfo& game, const FrameSt
       }
    }
    if (!info.resized && info.upgraded.format == info.game.format)
+      return std::nullopt;
+   if (!options.force_format && rules.filter_upgrade_resource && !rules.filter_upgrade_resource(game, options.has_initial_data))
       return std::nullopt;
    if (rules.method == Method::InPlace && !options.mirror)
    {

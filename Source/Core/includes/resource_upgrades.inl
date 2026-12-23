@@ -298,7 +298,7 @@ std::optional<ResourceDesc> ResourceUpgradeManager::GetOptionalResourceUpgradeDe
       case LUTDimensions::_1D:
       {
          // For 1D, "texture_format_upgrades_lut_size" is the whole width (usually they extend in width)
-         type_and_size_format_filter |= format_filter && desc.dimension == D3D11_RESOURCE_DIMENSION_TEXTURE1D && desc.width == texture_format_upgrades_lut_size && desc.height == 1 && desc.depth_or_layers == 1 && desc.levels == 1;
+         type_and_size_format_filter |= format_filter && (desc.dimension == D3D11_RESOURCE_DIMENSION_TEXTURE1D || desc.dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D) && desc.width == texture_format_upgrades_lut_size && desc.height == 1 && desc.levels == 1;
          break;
       }
       default:
@@ -321,6 +321,12 @@ std::optional<ResourceDesc> ResourceUpgradeManager::GetOptionalResourceUpgradeDe
       }
       }
    }
+
+   // Forced upgrades come from shaders that were explicitly selected (by hash) as writing HDR data, so their outputs need to be upgraded
+   // whatever their size is (e.g. half resolution or arbitrarily sized targets), otherwise the 2D size filters above would reject them and the shader output would get clipped.
+   // They are still limited to the same 2D (or cube) textures the type filter above allows: the shader output slots can also hold buffers (UAVs), 3D textures and texture arrays,
+   // and we have no reason to upgrade those (for buffers, writing a texture format in their description would corrupt it).
+   type_and_size_format_filter |= force_format_upgrade && desc.dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D && (desc.depth_or_layers == 1 || is_cube);
 
    if (type_and_size_format_filter)
    {

@@ -81,7 +81,7 @@ float get_gaussian_weight(float x)
     return exp(-x * x * rcp(2.0 * sigma * sigma));
 }
 
-float3 bloom_filter(float2 texcoord)
+float3 sample_gaussian(float2 texcoord)
 {
 #ifdef LUMA_CORE_BLOOM
     float2 src_size;
@@ -119,6 +119,17 @@ float3 bloom_filter(float2 texcoord)
     csum *= rcp(wsum);
 
     return csum;
+}
+
+float3 bloom_filter(float2 texcoord)
+{
+    // Narrow Gaussian weights can underflow between texels.
+    float3 color;
+    [branch] if (sigma >= 0.0625)
+        color = sample_gaussian(texcoord);
+    else
+        color = tex.SampleLevel(smp, texcoord, 0.0).rgb;
+    return color;
 }
 
 float4 bloom_prefilter_ps(float4 pos : SV_Position, float2 texcoord : TEXCOORD) : SV_Target

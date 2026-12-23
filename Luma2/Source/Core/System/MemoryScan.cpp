@@ -7,42 +7,50 @@
 namespace Luma {
 namespace System {
 namespace Memory {
-std::vector<const std::byte*> ScanForPattern(std::span<const std::byte> memory, std::span<const BytePattern> pattern, bool first_only)
+std::vector<const std::byte*> ScanForPattern(std::span<const std::byte> memory, std::span<const BytePattern> pattern, bool first_only, size_t step_size)
 {
    std::vector<const std::byte*> matches;
-   if (pattern.empty() || pattern.size() > memory.size())
+   if (step_size == 0 || pattern.empty() || pattern.size() > memory.size())
       return matches;
-   for (size_t i = 0; i <= memory.size() - pattern.size(); i++)
+   const size_t last = memory.size() - pattern.size();
+   for (size_t i = 0;; i += step_size)
    {
       bool found = true;
       for (size_t j = 0; j < pattern.size() && found; j++)
          found = pattern[j].wildcard || memory[i + j] == pattern[j].value;
-      if (!found)
-         continue;
-      matches.push_back(memory.data() + i);
-      if (first_only)
+      if (found)
+      {
+         matches.push_back(memory.data() + i);
+         if (first_only)
+            break;
+      }
+      if (step_size > last - i)
          break;
    }
    return matches;
 }
 
-std::vector<const std::byte*> ScanForPattern(std::span<const std::byte> memory, std::span<const std::byte> pattern, bool first_only)
+std::vector<const std::byte*> ScanForPattern(std::span<const std::byte> memory, std::span<const std::byte> pattern, bool first_only, size_t step_size)
 {
    std::vector<const std::byte*> matches;
-   if (pattern.empty() || pattern.size() > memory.size())
+   if (step_size == 0 || pattern.empty() || pattern.size() > memory.size())
       return matches;
-   for (size_t i = 0; i <= memory.size() - pattern.size(); i++)
+   const size_t last = memory.size() - pattern.size();
+   for (size_t i = 0;; i += step_size)
    {
-      if (std::memcmp(memory.data() + i, pattern.data(), pattern.size()) != 0)
-         continue;
-      matches.push_back(memory.data() + i);
-      if (first_only)
+      if (std::memcmp(memory.data() + i, pattern.data(), pattern.size()) == 0)
+      {
+         matches.push_back(memory.data() + i);
+         if (first_only)
+            break;
+      }
+      if (step_size > last - i)
          break;
    }
    return matches;
 }
 
-std::vector<std::byte*> ScanModuleForPattern(std::span<const BytePattern> pattern, HMODULE module)
+std::vector<std::byte*> ScanModuleForPattern(std::span<const BytePattern> pattern, HMODULE module, size_t step_size)
 {
    std::vector<std::byte*> matches;
    auto* base = reinterpret_cast<std::byte*>(module ? module : GetModuleHandleW(nullptr));
@@ -59,7 +67,7 @@ std::vector<std::byte*> ScanModuleForPattern(std::span<const BytePattern> patter
       if (!(section->Characteristics & IMAGE_SCN_MEM_EXECUTE) || rva >= nt->OptionalHeader.SizeOfImage)
          continue;
       const size_t size = std::min(section->Misc.VirtualSize, nt->OptionalHeader.SizeOfImage - rva);
-      for (const auto* address : ScanForPattern({base + rva, size}, pattern))
+      for (const auto* address : ScanForPattern({base + rva, size}, pattern, false, step_size))
          matches.push_back(const_cast<std::byte*>(address));
    }
    return matches;

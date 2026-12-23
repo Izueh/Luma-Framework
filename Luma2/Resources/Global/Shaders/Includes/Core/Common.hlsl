@@ -234,6 +234,8 @@ bool ShouldForceSDR(float2 UV, bool FlipY /*= false*/, out bool blackBar, float 
   blackBar = false;
 #if DEVELOPMENT
   const uint splitMode = TEST_SDR_HDR_SPLIT_VIEW_MODE;
+  if (splitMode >= 5)
+    return true;
   if (splitMode >= 1)
   {
     const uint numberOfBars = (splitMode == 1 || splitMode == 3) ? 2u : 3u;

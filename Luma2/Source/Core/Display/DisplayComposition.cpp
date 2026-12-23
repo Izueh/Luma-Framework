@@ -47,7 +47,7 @@ constexpr std::array<std::string_view, 2> VANILLA_ENCODING_LABELS = {"sRGB", "Ga
 constexpr std::array<std::string_view, 4> GAMUT_MAPPING_LABELS = {"None", "Auto", "SDR (BT.709)", "HDR (BT.2020)"};
 constexpr std::array<std::string_view, 4> UI_DRAW_TYPE_LABELS = {"Raw", "Direct Custom", "Direct Inverse", "Separate Texture"};
 #if DEVELOPMENT
-constexpr std::array<std::string_view, 5> SPLIT_VIEW_MODE_LABELS = {"Off", "Horizontal 2-way", "Horizontal 3-way", "Vertical 2-way", "Vertical 3-way"};
+constexpr std::array<std::string_view, 6> SPLIT_VIEW_MODE_LABELS = {"Off", "Horizontal 2-way", "Horizontal 3-way", "Vertical 2-way", "Vertical 3-way", "Force SDR"};
 #endif
 
 const std::array USER_SETTINGS = {
@@ -135,7 +135,7 @@ const std::array DEV_PARAM_SETTINGS = {
    Settings::Setting{
       .key = Display::Keys::COMPOSITION_SPLIT_VIEW_MODE.key,
       .label = "SDR/HDR Split View",
-      .tooltip = "Clamps a portion of the screen to SDR for side-by-side comparison.",
+      .tooltip = "Clamps part or all of the screen to SDR for comparison.",
       .section = Settings::Section::Composition,
       .visibility = Settings::Visibility::Development,
       .default_value = 0,

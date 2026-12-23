@@ -23,6 +23,16 @@ struct GameInfo
 // Macro to take the "id" variable name and store it as a shader define name (to avoid defining them twice)
 #define MAKE_GAME_INFO(title, internal_name, id, mod_authors) { title, internal_name, id, #id, mod_authors }
 
+// A Luma native shader ("native_shaders_definitions") that got a new shader object on a device, e.g. after recompiling shaders.
+// Either of them can be null.
+struct NativeShaderReplacementData
+{
+   uint32_t key; // "native_shaders_definitions" key
+   D3D11_SHADER_VERSION_TYPE type;
+   ID3D11DeviceChild* old_shader;
+   ID3D11DeviceChild* new_shader;
+};
+
 // Per game implementation
 class Game
 {
@@ -46,6 +56,17 @@ public:
    {
       delete device_data.game;
       device_data.game = nullptr;
+   }
+
+   // Called under the exclusive shader objects lock. Replace any cached references before returning.
+   virtual void OnNativeShadersRecreated(DeviceData& device_data, const std::vector<NativeShaderReplacementData>& replacements)
+   {
+   }
+
+   // Direct upgrade candidates only. The device lock is shared and calls may be concurrent.
+   virtual bool FilterUpgradeResource(const ResourceDesc& original_desc, DeviceData& device_data, bool has_initial_data)
+   {
+      return true;
    }
 
    virtual bool OverrideCopyResource(ID3D11Device* native_device, DeviceData& device_data, ID3D11Resource*& dst_resource, ID3D11Resource*& src_resource) { return false; }
@@ -182,6 +203,11 @@ public:
    virtual void PreCreateComputeShader(ID3D11Device* device, const void*& bytecode, SIZE_T& length) {}
    virtual void PostCreateComputeShader(ID3D11Device* device, const void* bytecode, SIZE_T length, ID3D11ComputeShader* shader) {}
    virtual void OnShaderDestroyed(ID3D11Device* device, const ID3D11DeviceChild* shader) {}
+   // A cache hit returns a layout with a reference owned by the caller.
+   virtual ID3D11InputLayout* PreCreateInputLayout(ID3D11Device* device, const D3D11_INPUT_ELEMENT_DESC* elements, UINT count, const void* bytecode, SIZE_T length)
+   {
+      return nullptr;
+   }
    virtual void PostCreateInputLayout(ID3D11Device* device, const D3D11_INPUT_ELEMENT_DESC* elements, UINT count, const void* bytecode, SIZE_T length, ID3D11InputLayout* layout) {}
    virtual void OnInputLayoutDestroyed(ID3D11Device* device, const ID3D11InputLayout* layout) {}
    virtual bool PreVSSetShader(ID3D11DeviceContext* context, ID3D11VertexShader*& shader) { return false; }
@@ -296,6 +322,7 @@ public:
    X(PostCreateComputeShader, CreateComputeShader)                                                                         \
    X(OnShaderDestroyed, CreateVertexShader, CreateHullShader, CreateDomainShader, CreateGeometryShader,                    \
       CreateGeometryShaderWithStreamOutput, CreatePixelShader, CreateComputeShader)                                        \
+   X(PreCreateInputLayout, CreateInputLayout)                                                                              \
    X(PostCreateInputLayout, CreateInputLayout)                                                                             \
    X(OnInputLayoutDestroyed, CreateInputLayout)                                                                            \
    X(PreVSSetShader, VSSetShader)                                                                                          \
