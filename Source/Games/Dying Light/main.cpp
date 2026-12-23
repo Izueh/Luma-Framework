@@ -164,9 +164,24 @@ namespace
       const uintptr_t retAddr = patchAddr + stolenLen;
 
       static const uint8_t kExpected[stolenLen] = {
-         0xF3, 0x0F, 0x10, 0x34, 0xC8,             // movss xmm6, [rax + rcx*8]
-         0xF3, 0x0F, 0x10, 0x7C, 0xC8, 0x04,       // movss xmm7, [rax + rcx*8 + 4]
-         0x48, 0x8B, 0x83, 0x10, 0x10, 0x00, 0x00, // mov rax, [rbx + 0x1010]
+         0xF3,
+         0x0F,
+         0x10,
+         0x34,
+         0xC8, // movss xmm6, [rax + rcx*8]
+         0xF3,
+         0x0F,
+         0x10,
+         0x7C,
+         0xC8,
+         0x04, // movss xmm7, [rax + rcx*8 + 4]
+         0x48,
+         0x8B,
+         0x83,
+         0x10,
+         0x10,
+         0x00,
+         0x00, // mov rax, [rbx + 0x1010]
       };
       if (memcmp((void*)patchAddr, kExpected, stolenLen) != 0)
          return false;
@@ -179,24 +194,97 @@ namespace
       static_assert(kHaltonCount <= 256, "AND immediate is 8-bit");
 
       uint8_t shell[] = {
-         0x50,                                     // push rax
-         0x51,                                     // push rcx
-         0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,       //  2: mov rax, &g_frame_index
-         0x8B, 0x08,                               // 12: mov ecx, [rax]
-         0x90, 0x90,                               // 14: nop (was inc [rax]; advanced per-frame in OnPresent)
-         0x83, 0xE1, (uint8_t)(kHaltonCount - 1),  // 16: and ecx, mask
-         0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,       // 19: mov rax, &g_halton_table
-         0xF3, 0x0F, 0x10, 0x34, 0xC8,             // 29: movss xmm6, [rax + rcx*8]
-         0xF3, 0x0F, 0x10, 0x7C, 0xC8, 0x04,       // 34: movss xmm7, [rax + rcx*8 + 4]
-         0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,       // 40: mov rax, &g_pixel_jitter_x
-         0xF3, 0x0F, 0x11, 0x30,                   // 50: movss [rax], xmm6
-         0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,       // 54: mov rax, &g_pixel_jitter_y
-         0xF3, 0x0F, 0x11, 0x38,                   // 64: movss [rax], xmm7
-         0x59,                                     // 68: pop rcx
-         0x58,                                     // 69: pop rax
-         0x48, 0x8B, 0x83, 0x10, 0x10, 0x00, 0x00, // 70: mov rax, [rbx + 0x1010]
-         0xFF, 0x25, 0x00, 0x00, 0x00, 0x00,       // 77: jmp qword ptr [rip+0]
-         0, 0, 0, 0, 0, 0, 0, 0,                   // 83: abs64 retAddr
+         0x50, // push rax
+         0x51, // push rcx
+         0x48,
+         0xB8,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0, //  2: mov rax, &g_frame_index
+         0x8B,
+         0x08, // 12: mov ecx, [rax]
+         0x90,
+         0x90, // 14: nop (was inc [rax]; advanced per-frame in OnPresent)
+         0x83,
+         0xE1,
+         (uint8_t)(kHaltonCount - 1), // 16: and ecx, mask
+         0x48,
+         0xB8,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0, // 19: mov rax, &g_halton_table
+         0xF3,
+         0x0F,
+         0x10,
+         0x34,
+         0xC8, // 29: movss xmm6, [rax + rcx*8]
+         0xF3,
+         0x0F,
+         0x10,
+         0x7C,
+         0xC8,
+         0x04, // 34: movss xmm7, [rax + rcx*8 + 4]
+         0x48,
+         0xB8,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0, // 40: mov rax, &g_pixel_jitter_x
+         0xF3,
+         0x0F,
+         0x11,
+         0x30, // 50: movss [rax], xmm6
+         0x48,
+         0xB8,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0, // 54: mov rax, &g_pixel_jitter_y
+         0xF3,
+         0x0F,
+         0x11,
+         0x38, // 64: movss [rax], xmm7
+         0x59, // 68: pop rcx
+         0x58, // 69: pop rax
+         0x48,
+         0x8B,
+         0x83,
+         0x10,
+         0x10,
+         0x00,
+         0x00, // 70: mov rax, [rbx + 0x1010]
+         0xFF,
+         0x25,
+         0x00,
+         0x00,
+         0x00,
+         0x00, // 77: jmp qword ptr [rip+0]
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0, // 83: abs64 retAddr
       };
       const uintptr_t pFrame = (uintptr_t)&g_frame_index;
       const uintptr_t pHalton = (uintptr_t)&g_halton_table[0];

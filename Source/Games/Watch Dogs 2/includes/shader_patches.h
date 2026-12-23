@@ -101,10 +101,19 @@ struct OutputWriteEntry
 static bool IsDecalShader(uint64_t shader_hash)
 {
    static constexpr uint32_t hashes[] = {
-      0x994DBC11, 0xC0F70AF2, 0x81934371, 0x5C2C0115, 0xEA57B63F, 0xE7495A11, 0x86D8C5DA, // Generic
-      0xA908ACE3,                                                                         // Single-target primitive in the decal batch
-      0x86E8FC1E, 0x05499FB0,                                                             // Water decals
-      0x445E52E2, 0xF1924C83, 0xC376D548,                                                 // Impact decals
+      0x994DBC11,
+      0xC0F70AF2,
+      0x81934371,
+      0x5C2C0115,
+      0xEA57B63F,
+      0xE7495A11,
+      0x86D8C5DA, // Generic
+      0xA908ACE3, // Single-target primitive in the decal batch
+      0x86E8FC1E,
+      0x05499FB0, // Water decals
+      0x445E52E2,
+      0xF1924C83,
+      0xC376D548, // Impact decals
    };
    return std::ranges::contains(hashes, shader_hash);
 }

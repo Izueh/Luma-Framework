@@ -2103,7 +2103,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             "FD0A5DDC",
             "FD89DFAD",
             "FE829657",
-         };
+      };
       const std::unordered_set<std::string> tonemap_msaa_hashes =
          {
             "03E03D40",
@@ -2426,7 +2426,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             "FC80B32C",
             "FE06283C",
             "FE65E656",
-         };
+      };
       const std::unordered_set<std::string> tonemap_temporal_filtering_hashes =
          {
             "00166EC5",
@@ -2749,7 +2749,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             "FA9D0DA3",
             "FB56669D",
             "FF610CE2",
-         };
+      };
 #if 0 // MSAA permutations. MSAA looks bad and isn't really compatibile with Luma anyway, so for now we disable it, it saves us startup times (from all the tonemapper shaders compilations, especially on first boot)
       redirected_shader_hashes["Tonemap"].insert(tonemap_msaa_hashes.begin(), tonemap_msaa_hashes.end());
 #endif

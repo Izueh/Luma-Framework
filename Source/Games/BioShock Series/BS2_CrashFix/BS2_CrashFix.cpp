@@ -61,180 +61,456 @@ namespace
    // FMOD occlusion callback, reads "Level->Actors(0)" to find the zone of the listener and the sound.
    // The 2017 build got the level through the viewport actor, the 2026 build gets it through the engine and dropped the null checks on the level model and actors.
    constexpr BytePattern crash_one_pattern_2017[] = {
-      0x8B, 0xB8, 0x10, 0x01, 0x00, 0x00,       // mov edi, [eax+110h]
-      0x85, 0xFF,                               // test edi, edi
-      0x0F, 0x84, ANY, ANY, ANY, ANY,           // je skip
-      0x83, 0xBF, 0xC0, 0x00, 0x00, 0x00, 0x00, // cmp dword ptr [edi+0C0h], 0
-      0x0F, 0x84, ANY, ANY, ANY, ANY,           // je skip
-      0x8B, 0x47, 0x44,                         // mov eax, [edi+44h]          <- hook (6 bytes)
-      0x83, 0x38, 0x00,                         // cmp dword ptr [eax], 0
-      0x0F, 0x84, ANY, ANY, ANY, ANY,           // je skip                     <- return
+      0x8B,
+      0xB8,
+      0x10,
+      0x01,
+      0x00,
+      0x00, // mov edi, [eax+110h]
+      0x85,
+      0xFF, // test edi, edi
+      0x0F,
+      0x84,
+      ANY,
+      ANY,
+      ANY,
+      ANY, // je skip
+      0x83,
+      0xBF,
+      0xC0,
+      0x00,
+      0x00,
+      0x00,
+      0x00, // cmp dword ptr [edi+0C0h], 0
+      0x0F,
+      0x84,
+      ANY,
+      ANY,
+      ANY,
+      ANY, // je skip
+      0x8B,
+      0x47,
+      0x44, // mov eax, [edi+44h]          <- hook (6 bytes)
+      0x83,
+      0x38,
+      0x00, // cmp dword ptr [eax], 0
+      0x0F,
+      0x84,
+      ANY,
+      ANY,
+      ANY,
+      ANY, // je skip                     <- return
    };
    constexpr size_t crash_one_hook_offset_2017 = 0x1B;
    constexpr size_t crash_one_skip_branch_offset_2017 = 0x21;
 
    constexpr BytePattern crash_one_pattern_2026[] = {
-      0x8B, 0xF8,                         // mov edi, eax
-      0x85, 0xFF,                         // test edi, edi
-      0x0F, 0x84, ANY, ANY, ANY, ANY,     // je skip
-      0x8B, 0x4D, 0xDC,                   // mov ecx, [ebp-24h]          <- hook (6 bytes)
-      0x8D, 0x45, 0xC4,                   // lea eax, [ebp-3Ch]
-      0x6A, 0x00, 0x6A, 0x00, 0x6A, 0x00, // push 0 (x3)                 <- return
-      0x50,                               // push eax
-      0xE8, ANY, ANY, ANY, ANY,           // call
-      0x8B, 0x47, 0x44,                   // mov eax, [edi+44h]
-      0x83, 0xEC, 0x0C,                   // sub esp, 0Ch
-      0x8B, 0xCC,                         // mov ecx, esp
-      0x8B, 0x10,                         // mov edx, [eax]
+      0x8B,
+      0xF8, // mov edi, eax
+      0x85,
+      0xFF, // test edi, edi
+      0x0F,
+      0x84,
+      ANY,
+      ANY,
+      ANY,
+      ANY, // je skip
+      0x8B,
+      0x4D,
+      0xDC, // mov ecx, [ebp-24h]          <- hook (6 bytes)
+      0x8D,
+      0x45,
+      0xC4, // lea eax, [ebp-3Ch]
+      0x6A,
+      0x00,
+      0x6A,
+      0x00,
+      0x6A,
+      0x00, // push 0 (x3)                 <- return
+      0x50, // push eax
+      0xE8,
+      ANY,
+      ANY,
+      ANY,
+      ANY, // call
+      0x8B,
+      0x47,
+      0x44, // mov eax, [edi+44h]
+      0x83,
+      0xEC,
+      0x0C, // sub esp, 0Ch
+      0x8B,
+      0xCC, // mov ecx, esp
+      0x8B,
+      0x10, // mov edx, [eax]
    };
    constexpr size_t crash_one_hook_offset_2026 = 0x0A;
    constexpr size_t crash_one_skip_branch_offset_2026 = 0x04;
 
    // ALT+TAB: reads the first viewport of the engine client
    constexpr BytePattern crash_three_pattern[] = {
-      0x53,                               // push ebx
-      0x8B, 0x40, 0x4C,                   // mov eax, [eax+4Ch]
-      0x56,                               // push esi
-      0x57,                               // push edi
-      0x8B, 0xF9,                         // mov edi, ecx
-      0x8B, 0x40, 0x44,                   // mov eax, [eax+44h]          <- hook (5 bytes)
-      0x8B, 0x08,                         // mov ecx, [eax]
-      0x8B, 0x01,                         // mov eax, [ecx]              <- return
-      0xFF, 0x90, 0x28, 0x01, 0x00, 0x00, // call dword ptr [eax+128h]
-      0x8B, 0xF0,                         // mov esi, eax
-      0xFF, 0x15, ANY, ANY, ANY, ANY,     // call dword ptr [import]
-      0x3B, 0xF0,                         // cmp esi, eax
-      0x0F, 0x85, ANY, ANY, ANY, ANY,     // jne skip
+      0x53, // push ebx
+      0x8B,
+      0x40,
+      0x4C, // mov eax, [eax+4Ch]
+      0x56, // push esi
+      0x57, // push edi
+      0x8B,
+      0xF9, // mov edi, ecx
+      0x8B,
+      0x40,
+      0x44, // mov eax, [eax+44h]          <- hook (5 bytes)
+      0x8B,
+      0x08, // mov ecx, [eax]
+      0x8B,
+      0x01, // mov eax, [ecx]              <- return
+      0xFF,
+      0x90,
+      0x28,
+      0x01,
+      0x00,
+      0x00, // call dword ptr [eax+128h]
+      0x8B,
+      0xF0, // mov esi, eax
+      0xFF,
+      0x15,
+      ANY,
+      ANY,
+      ANY,
+      ANY, // call dword ptr [import]
+      0x3B,
+      0xF0, // cmp esi, eax
+      0x0F,
+      0x85,
+      ANY,
+      ANY,
+      ANY,
+      ANY, // jne skip
    };
    constexpr size_t crash_three_hook_offset = 0x08;
    constexpr size_t crash_three_skip_branch_offset = 0x1F;
 
    // Memory release: looks up a hash bucket entry
    constexpr BytePattern crash_four_pattern[] = {
-      0x8B, 0xC6,                               // mov eax, esi
-      0x8B, 0xD6,                               // mov edx, esi
-      0xC1, 0xE8, 0x10,                         // shr eax, 10h
-      0xC1, 0xEA, 0x18,                         // shr edx, 18h
-      0x0F, 0xB6, 0xC8,                         // movzx ecx, al
-      0x8D, 0x87, 0xFC, 0x01, 0x00, 0x00,       // lea eax, [edi+1FCh]
-      0xC1, 0xE1, 0x05,                         // shl ecx, 5
-      0x03, 0x8C, 0x97, 0x08, 0x02, 0x00, 0x00, // add ecx, [edi+edx*4+208h]   <- hook (10 bytes)
-      0x39, 0x41, 0x10,                         // cmp [ecx+10h], eax
-      0x74, ANY,                                // je                          <- return
+      0x8B,
+      0xC6, // mov eax, esi
+      0x8B,
+      0xD6, // mov edx, esi
+      0xC1,
+      0xE8,
+      0x10, // shr eax, 10h
+      0xC1,
+      0xEA,
+      0x18, // shr edx, 18h
+      0x0F,
+      0xB6,
+      0xC8, // movzx ecx, al
+      0x8D,
+      0x87,
+      0xFC,
+      0x01,
+      0x00,
+      0x00, // lea eax, [edi+1FCh]
+      0xC1,
+      0xE1,
+      0x05, // shl ecx, 5
+      0x03,
+      0x8C,
+      0x97,
+      0x08,
+      0x02,
+      0x00,
+      0x00, // add ecx, [edi+edx*4+208h]   <- hook (10 bytes)
+      0x39,
+      0x41,
+      0x10, // cmp [ecx+10h], eax
+      0x74,
+      ANY, // je                          <- return
    };
    constexpr size_t crash_four_hook_offset = 0x16;
 
    // "ID3D11DeviceContext::End()" on a query that failed to be created.
    // The 2026 build handles device removal around it, but still calls it with a null query if "CreateQuery()" failed for any other reason.
    constexpr BytePattern crash_five_pattern[] = {
-      0x8B, 0x46, 0x0C,               // mov eax, [esi+0Ch]          <- hook (5 bytes)
-      0xFF, 0x37,                     // push dword ptr [edi]
-      0x50,                           // push eax                    <- return
-      0x8B, 0x08,                     // mov ecx, [eax]
-      0xFF, 0x51, 0x70,               // call dword ptr [ecx+70h]
-      0x53,                           // push ebx                    <- skip
-      0xFF, 0x15, ANY, ANY, ANY, ANY, // call dword ptr [LeaveCriticalSection]
-      0x5F,                           // pop edi
-      0x5B,                           // pop ebx
-      0x8B, 0x4D, 0xF4,               // mov ecx, [ebp-0Ch]
-      0x5E,                           // pop esi
+      0x8B,
+      0x46,
+      0x0C, // mov eax, [esi+0Ch]          <- hook (5 bytes)
+      0xFF,
+      0x37, // push dword ptr [edi]
+      0x50, // push eax                    <- return
+      0x8B,
+      0x08, // mov ecx, [eax]
+      0xFF,
+      0x51,
+      0x70, // call dword ptr [ecx+70h]
+      0x53, // push ebx                    <- skip
+      0xFF,
+      0x15,
+      ANY,
+      ANY,
+      ANY,
+      ANY,  // call dword ptr [LeaveCriticalSection]
+      0x5F, // pop edi
+      0x5B, // pop ebx
+      0x8B,
+      0x4D,
+      0xF4, // mov ecx, [ebp-0Ch]
+      0x5E, // pop esi
    };
    constexpr size_t crash_five_skip_offset = 0x0B;
 
    // Reverb: the "jne" becomes an unconditional "jmp"
    constexpr BytePattern reverb_pattern[] = {
-      0x85, 0xC0,                         // test eax, eax
-      0x89, 0x43, 0x04,                   // mov [ebx+4], eax
-      0x64, 0xA1, 0x2C, 0x00, 0x00, 0x00, // mov eax, fs:[2Ch]
-      0x8B, 0x0C, 0x88,                   // mov ecx, [eax+ecx*4]
-      0x0F, 0x85, ANY, ANY, ANY, ANY,     // jne                         <- patch (2 bytes)
-      0xA1, ANY, ANY, ANY, ANY,           // mov eax, [global]
-      0x3B, 0x81, 0x08, 0x01, 0x00, 0x00, // cmp eax, [ecx+108h]
-      0x0F, 0x8F,                         // jg
+      0x85,
+      0xC0, // test eax, eax
+      0x89,
+      0x43,
+      0x04, // mov [ebx+4], eax
+      0x64,
+      0xA1,
+      0x2C,
+      0x00,
+      0x00,
+      0x00, // mov eax, fs:[2Ch]
+      0x8B,
+      0x0C,
+      0x88, // mov ecx, [eax+ecx*4]
+      0x0F,
+      0x85,
+      ANY,
+      ANY,
+      ANY,
+      ANY, // jne                         <- patch (2 bytes)
+      0xA1,
+      ANY,
+      ANY,
+      ANY,
+      ANY, // mov eax, [global]
+      0x3B,
+      0x81,
+      0x08,
+      0x01,
+      0x00,
+      0x00, // cmp eax, [ecx+108h]
+      0x0F,
+      0x8F, // jg
    };
    constexpr size_t reverb_patch_offset = 0x0E;
 
    // "appError()": logs the error and then deliberately crashes
    constexpr BytePattern app_error_pattern[] = {
-      0x55,                               // push ebp                    <- hook (5 bytes)
-      0x8B, 0xEC,                         // mov ebp, esp
-      0xB8, 0x00, 0x20, 0x00, 0x00,       // mov eax, 2000h
-      0xE8, ANY, ANY, ANY, ANY,           // call _chkstk
-      0x8D, 0x45, 0x0C,                   // lea eax, [ebp+0Ch]
-      0x50,                               // push eax
-      0x8D, 0x45, 0x08,                   // lea eax, [ebp+8]
-      0x50,                               // push eax
-      0x8D, 0x85, 0x00, 0xE0, 0xFF, 0xFF, // lea eax, [ebp-2000h]
-      0x68, 0x00, 0x10, 0x00, 0x00,       // push 1000h
-      0x50,                               // push eax
-      0xE8, ANY, ANY, ANY, ANY,           // call (format)
-      0x8D, 0x85, 0x00, 0xE0, 0xFF, 0xFF, // lea eax, [ebp-2000h]
-      0x50,                               // push eax
-      0x68, ANY, ANY, ANY, ANY,           // push L"*** APP_ERROR ***: %s"
-      0x6A, 0x01,                         // push 1
-      0x68, 0xF8, 0x02, 0x00, 0x00,       // push 2F8h
+      0x55, // push ebp                    <- hook (5 bytes)
+      0x8B,
+      0xEC, // mov ebp, esp
+      0xB8,
+      0x00,
+      0x20,
+      0x00,
+      0x00, // mov eax, 2000h
+      0xE8,
+      ANY,
+      ANY,
+      ANY,
+      ANY, // call _chkstk
+      0x8D,
+      0x45,
+      0x0C, // lea eax, [ebp+0Ch]
+      0x50, // push eax
+      0x8D,
+      0x45,
+      0x08, // lea eax, [ebp+8]
+      0x50, // push eax
+      0x8D,
+      0x85,
+      0x00,
+      0xE0,
+      0xFF,
+      0xFF, // lea eax, [ebp-2000h]
+      0x68,
+      0x00,
+      0x10,
+      0x00,
+      0x00, // push 1000h
+      0x50, // push eax
+      0xE8,
+      ANY,
+      ANY,
+      ANY,
+      ANY, // call (format)
+      0x8D,
+      0x85,
+      0x00,
+      0xE0,
+      0xFF,
+      0xFF, // lea eax, [ebp-2000h]
+      0x50, // push eax
+      0x68,
+      ANY,
+      ANY,
+      ANY,
+      ANY, // push L"*** APP_ERROR ***: %s"
+      0x6A,
+      0x01, // push 1
+      0x68,
+      0xF8,
+      0x02,
+      0x00,
+      0x00, // push 2F8h
    };
 
    // Texture lock (used by Bink movies) called with a null texture. The 2026 build compiled out the asserts, which changed the code after the prologue.
    constexpr BytePattern crash_six_pattern_2017[] = {
-      0x55,                                     // push ebp                    <- hook (5 bytes)
-      0x8B, 0xEC,                               // mov ebp, esp
-      0x6A, 0xFF,                               // push -1
-      0x68, ANY, ANY, ANY, ANY,                 // push SEH handler            <- return
-      0x64, 0xA1, 0x00, 0x00, 0x00, 0x00,       // mov eax, fs:[0]
-      0x50,                                     // push eax
-      0x64, 0x89, 0x25, 0x00, 0x00, 0x00, 0x00, // mov fs:[0], esp
-      0x81, 0xEC, 0x88, 0x00, 0x00, 0x00,       // sub esp, 88h
-      0x53,                                     // push ebx
-      0x89, 0x4D, 0xE8,                         // mov [ebp-18h], ecx
-      0x8D, 0x95, 0x6C, 0xFF, 0xFF, 0xFF,       // lea edx, [ebp-94h]
-      0x8B, 0x4D, 0x08,                         // mov ecx, [ebp+8]
-      0x56,                                     // push esi
-      0x57,                                     // push edi
-      0x52,                                     // push edx
-      0x8B, 0x01,                               // mov eax, [ecx]
-      0x51,                                     // push ecx
-      0xFF, 0x50, 0x28,                         // call dword ptr [eax+28h] (ID3D11Texture2D::GetDesc())
+      0x55, // push ebp                    <- hook (5 bytes)
+      0x8B,
+      0xEC, // mov ebp, esp
+      0x6A,
+      0xFF, // push -1
+      0x68,
+      ANY,
+      ANY,
+      ANY,
+      ANY, // push SEH handler            <- return
+      0x64,
+      0xA1,
+      0x00,
+      0x00,
+      0x00,
+      0x00, // mov eax, fs:[0]
+      0x50, // push eax
+      0x64,
+      0x89,
+      0x25,
+      0x00,
+      0x00,
+      0x00,
+      0x00, // mov fs:[0], esp
+      0x81,
+      0xEC,
+      0x88,
+      0x00,
+      0x00,
+      0x00, // sub esp, 88h
+      0x53, // push ebx
+      0x89,
+      0x4D,
+      0xE8, // mov [ebp-18h], ecx
+      0x8D,
+      0x95,
+      0x6C,
+      0xFF,
+      0xFF,
+      0xFF, // lea edx, [ebp-94h]
+      0x8B,
+      0x4D,
+      0x08, // mov ecx, [ebp+8]
+      0x56, // push esi
+      0x57, // push edi
+      0x52, // push edx
+      0x8B,
+      0x01, // mov eax, [ecx]
+      0x51, // push ecx
+      0xFF,
+      0x50,
+      0x28, // call dword ptr [eax+28h] (ID3D11Texture2D::GetDesc())
    };
    constexpr BytePattern crash_six_pattern_2026[] = {
-      0x55,                                     // push ebp                    <- hook (5 bytes)
-      0x8B, 0xEC,                               // mov ebp, esp
-      0x6A, 0xFF,                               // push -1
-      0x68, ANY, ANY, ANY, ANY,                 // push SEH handler            <- return
-      0x64, 0xA1, 0x00, 0x00, 0x00, 0x00,       // mov eax, fs:[0]
-      0x50,                                     // push eax
-      0x64, 0x89, 0x25, 0x00, 0x00, 0x00, 0x00, // mov fs:[0], esp
-      0x81, 0xEC, 0x88, 0x00, 0x00, 0x00,       // sub esp, 88h
-      0x89, 0x4D, 0xE8,                         // mov [ebp-18h], ecx
-      0x8D, 0x95, 0x6C, 0xFF, 0xFF, 0xFF,       // lea edx, [ebp-94h]
-      0x8B, 0x4D, 0x08,                         // mov ecx, [ebp+8]
-      0x52,                                     // push edx
-      0x51,                                     // push ecx
-      0x8B, 0x01,                               // mov eax, [ecx]
-      0xFF, 0x50, 0x28,                         // call dword ptr [eax+28h] (ID3D11Texture2D::GetDesc())
+      0x55, // push ebp                    <- hook (5 bytes)
+      0x8B,
+      0xEC, // mov ebp, esp
+      0x6A,
+      0xFF, // push -1
+      0x68,
+      ANY,
+      ANY,
+      ANY,
+      ANY, // push SEH handler            <- return
+      0x64,
+      0xA1,
+      0x00,
+      0x00,
+      0x00,
+      0x00, // mov eax, fs:[0]
+      0x50, // push eax
+      0x64,
+      0x89,
+      0x25,
+      0x00,
+      0x00,
+      0x00,
+      0x00, // mov fs:[0], esp
+      0x81,
+      0xEC,
+      0x88,
+      0x00,
+      0x00,
+      0x00, // sub esp, 88h
+      0x89,
+      0x4D,
+      0xE8, // mov [ebp-18h], ecx
+      0x8D,
+      0x95,
+      0x6C,
+      0xFF,
+      0xFF,
+      0xFF, // lea edx, [ebp-94h]
+      0x8B,
+      0x4D,
+      0x08, // mov ecx, [ebp+8]
+      0x52, // push edx
+      0x51, // push ecx
+      0x8B,
+      0x01, // mov eax, [ecx]
+      0xFF,
+      0x50,
+      0x28, // call dword ptr [eax+28h] (ID3D11Texture2D::GetDesc())
    };
 
    // Walks the chains of a hash table, reading the head of each bucket.
    // The hook is on the bucket read, not on the null check after it, as the chain walk loops back to the compare right after the null check,
    // which would otherwise land in the middle of the jump.
    constexpr BytePattern crash_seven_pattern[] = {
-      0x8B, 0x04, 0xB9,         // mov eax, [ecx+edi*4]        <- hook (5 bytes)
-      0x85, 0xC0,               // test eax, eax
-      0x74, ANY,                // je next_bucket
-      0x39, 0x78, 0x0C,         // cmp [eax+0Ch], edi          <- return (and chain loop target)
-      0x75, 0x05,               // jne
-      0x8B, 0x70, 0x14,         // mov esi, [eax+14h]
-      0xEB, 0x03,               // jmp
-      0x8B, 0x70, 0x18,         // mov esi, [eax+18h]
-      0x83, 0x00, 0xFF,         // add dword ptr [eax], -1
-      0x75, 0x0B,               // jne
-      0x6A, 0x1C,               // push 1Ch
-      0x50,                     // push eax
-      0xE8, ANY, ANY, ANY, ANY, // call (free)
-      0x83, 0xC4, 0x08,         // add esp, 8
-      0x8B, 0xC6,               // mov eax, esi
-      0x85, 0xF6,               // test esi, esi
-      0x75, ANY,                // jne (to the compare)
+      0x8B,
+      0x04,
+      0xB9, // mov eax, [ecx+edi*4]        <- hook (5 bytes)
+      0x85,
+      0xC0, // test eax, eax
+      0x74,
+      ANY, // je next_bucket
+      0x39,
+      0x78,
+      0x0C, // cmp [eax+0Ch], edi          <- return (and chain loop target)
+      0x75,
+      0x05, // jne
+      0x8B,
+      0x70,
+      0x14, // mov esi, [eax+14h]
+      0xEB,
+      0x03, // jmp
+      0x8B,
+      0x70,
+      0x18, // mov esi, [eax+18h]
+      0x83,
+      0x00,
+      0xFF, // add dword ptr [eax], -1
+      0x75,
+      0x0B, // jne
+      0x6A,
+      0x1C, // push 1Ch
+      0x50, // push eax
+      0xE8,
+      ANY,
+      ANY,
+      ANY,
+      ANY, // call (free)
+      0x83,
+      0xC4,
+      0x08, // add esp, 8
+      0x8B,
+      0xC6, // mov eax, esi
+      0x85,
+      0xF6, // test esi, esi
+      0x75,
+      ANY, // jne (to the compare)
    };
    constexpr size_t crash_seven_skip_branch_offset = 0x05;
    constexpr size_t crash_seven_return_offset = 0x07;
@@ -624,7 +900,8 @@ void ApplyCrashFix(CrashFixLogFunction log_function)
 {
    crash_fix_log_function = log_function;
 
-   fix_thread = CreateThread(nullptr, 0, [](PVOID) -> DWORD {
+   fix_thread = CreateThread(nullptr, 0, [](PVOID) -> DWORD
+      {
 		std::string failed_patches;
 		const auto try_patch = [&failed_patches](bool success, const char* name)
 		{
@@ -776,8 +1053,7 @@ void ApplyCrashFix(CrashFixLogFunction log_function)
 
 		fix_thread_done = true;
 
-		ExitThread(0);
-		}, nullptr, 0, nullptr);
+		ExitThread(0); }, nullptr, 0, nullptr);
 }
 
 // This does not de-apply the fix, it simply makes sure the thread has stopped. Call on "DLL_PROCESS_DETACH"
