@@ -1,0 +1,482 @@
+version: 1
+# Batman: Arkham Knight. Current-frame world positions are built as
+#   (rotated vertex + LocalToWorld origin, cb0[3]) + PreViewTranslation, cb1[9]
+# in that order, so every vertex is first rounded at the absolute world distance (1/128 units at 125,000 units).
+# The previous-frame transform is already camera relative on the CPU, so the difference becomes false velocity.
+# Reassociate to: rotated vertex + (cb0[3] + cb1[9]). The two constants nearly cancel, their sum is exact.
+# SV_Position uses the same value, so every pass that draws a mesh has to be patched alike.
+# Each add has its own component layout: work in the layout of the world position register, whose origin operand
+# also gives cb1[9] the right swizzle, and read the result with the swizzle the shader read that register with.
+# Not patched on purpose: shaders subtracting cb1[9] (cb0 is already camera relative there) and single bone palettes
+# (cb2/cb3 are absolute in both frames, the same rounding cancels out in the velocity).
+meta:
+  name: "Camera Relative Vertex Positions"
+  description: "Removes false object motion vectors far from the world origin."
+  default_enabled: true
+steps:
+  - kind: add_resource
+    name: scratch
+    temps: [relative, correction]
+  # Signatures: read only, they gate the rewrites below so that generic adds in other shaders stay alone.
+  # LocalToWorld rows next to the cb0[3] translation row.
+  - kind: apply_rule
+    name: has_local_to_world_x
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mad
+          operands:
+            - {any: true}
+            - {type: constant_buffer, immediates_u32: [0, 0]}
+            - {any: true}
+            - {type: temp}
+  - kind: apply_rule
+    name: has_local_to_world_z
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mad
+          operands:
+            - {any: true}
+            - {type: constant_buffer, immediates_u32: [0, 2]}
+            - {any: true}
+            - {type: temp}
+  - kind: apply_rule
+    name: reassociate
+    condition: {and: [{is: has_local_to_world_x}, {is: has_local_to_world_z}]}
+    # Skinned and dynamic meshes. A miss must not stop the next step.
+    required: false
+    match_mode: match_all
+    rule:
+      match:
+        - opcode: add
+          capture: to_world
+          operands:
+            - {type: temp, indices: [{capture: world_register}]}
+            - {type: temp, capture: rotated}
+            - {type: constant_buffer, immediates_u32: [0, 3], modifier: none, capture: origin}
+        - opcode: add
+          operands:
+            - {capture: destination}
+            - {type: temp, indices: [{match_capture: world_register}], capture: world_position}
+            - {type: constant_buffer, immediates_u32: [1, 9], modifier: none}
+      emit:
+        - opcode: add
+          operands:
+            - &write {type: temp, handle: {name: relative}, components: {selection_mode: mask, value: xyzw}}
+            - {capture: origin}
+            - {capture: origin, indices: [{representation: immediate32, immediate_lo: 1}, {representation: immediate32, immediate_lo: 9}]}
+        # Before to_world, which usually overwrites the rotated vertex in place.
+        - opcode: add
+          operands:
+            - *write
+            - {capture: rotated}
+            - &read {type: temp, handle: {name: relative}, components: {selection_mode: swizzle, value: xyzw}}
+        - capture: to_world
+        - opcode: mov
+          operands:
+            - {capture: destination}
+            - {type: temp, handle: {name: relative}, capture: world_position}
+  # Static meshes: the origin is weighted by the input position's w instead.
+  - kind: apply_rule
+    name: reassociate_weighted
+    condition: {and: [{is: has_local_to_world_x}, {is: has_local_to_world_z}]}
+    required: false
+    match_mode: match_all
+    rule:
+      match:
+        - opcode: mad
+          capture: to_world_weighted
+          operands:
+            - {type: temp, indices: [{capture: weighted_register}]}
+            - {type: constant_buffer, immediates_u32: [0, 3], modifier: none, capture: weighted_origin}
+            - {type: input, indices: [{capture: weight_register}], components: &w {selection_mode: swizzle, value: wwww}, capture: weight}
+            - {type: temp, capture: weighted_rotated}
+        - opcode: mad
+          operands:
+            - {capture: weighted_destination}
+            - {type: constant_buffer, immediates_u32: [1, 9], modifier: none}
+            - {type: input, indices: [{match_capture: weight_register}], components: *w}
+            - {type: temp, indices: [{match_capture: weighted_register}], capture: weighted_position}
+      emit:
+        - opcode: add
+          operands:
+            - *write
+            - {capture: weighted_origin}
+            - {capture: weighted_origin, indices: [{representation: immediate32, immediate_lo: 1}, {representation: immediate32, immediate_lo: 9}]}
+        - opcode: mad
+          operands:
+            - *write
+            - *read
+            - {capture: weight}
+            - {capture: weighted_rotated}
+        - capture: to_world_weighted
+        - opcode: mov
+          operands:
+            - {capture: weighted_destination}
+            - {type: temp, handle: {name: relative}, capture: weighted_position}
+  # Instanced meshes: the absolute origin comes from a vertex stream, right after the last row of its rotation.
+  - kind: apply_rule
+    name: reassociate_instanced
+    required: false
+    match_mode: match_all
+    rule:
+      match:
+        - opcode: mad
+          capture: instanced_row
+          operands:
+            - {type: temp, indices: [{capture: instanced_rotated_register}]}
+            - {type: input}
+            - {any: true}
+            - {type: temp}
+        - opcode: add
+          capture: to_world_instanced
+          operands:
+            - {type: temp, indices: [{capture: instanced_register}]}
+            - {type: temp, indices: [{match_capture: instanced_rotated_register}], capture: instanced_rotated}
+            - {type: input, capture: instanced_origin}
+        - opcode: add
+          operands:
+            - {capture: instanced_destination}
+            - {type: temp, indices: [{match_capture: instanced_register}], capture: instanced_position}
+            - {type: constant_buffer, immediates_u32: [1, 9], modifier: none}
+      emit:
+        - capture: instanced_row
+        - opcode: add
+          operands:
+            - *write
+            - {capture: instanced_origin}
+            - {capture: instanced_origin, type: constant_buffer, indices: [{representation: immediate32, immediate_lo: 1}, {representation: immediate32, immediate_lo: 9}]}
+        - opcode: add
+          operands:
+            - *write
+            - {capture: instanced_rotated}
+            - *read
+        - capture: to_world_instanced
+        - opcode: mov
+          operands:
+            - {capture: instanced_destination}
+            - {type: temp, handle: {name: relative}, capture: instanced_position}
+  - kind: apply_rule
+    name: reassociate_instanced_weighted
+    required: false
+    match_mode: match_all
+    rule:
+      match:
+        - opcode: mad
+          capture: stream_row
+          operands:
+            - {type: temp, indices: [{capture: stream_rotated_register}]}
+            - {type: input}
+            - {any: true}
+            - {type: temp}
+        - opcode: mad
+          capture: to_world_stream
+          operands:
+            - {type: temp, indices: [{capture: stream_register}]}
+            - {type: input, capture: stream_origin}
+            - {type: input, indices: [{capture: stream_weight_register}], components: *w, capture: stream_weight}
+            - {type: temp, indices: [{match_capture: stream_rotated_register}], capture: stream_rotated}
+        - opcode: mad
+          operands:
+            - {capture: stream_destination}
+            - {type: constant_buffer, immediates_u32: [1, 9], modifier: none}
+            - {type: input, indices: [{match_capture: stream_weight_register}], components: *w}
+            - {type: temp, indices: [{match_capture: stream_register}], capture: stream_position}
+      emit:
+        - capture: stream_row
+        - opcode: add
+          operands:
+            - *write
+            - {capture: stream_origin}
+            - {capture: stream_origin, type: constant_buffer, indices: [{representation: immediate32, immediate_lo: 1}, {representation: immediate32, immediate_lo: 9}]}
+        - opcode: mad
+          operands:
+            - *write
+            - *read
+            - {capture: stream_weight}
+            - {capture: stream_rotated}
+        - capture: to_world_stream
+        - opcode: mov
+          operands:
+            - {capture: stream_destination}
+            - {type: temp, handle: {name: relative}, capture: stream_position}
+  # World position offset materials read the absolute position before it is translated, so the two adds aren't
+  # adjacent. Keep the absolute value and add (precise - naive translated) at the later add. It is computed in the
+  # layout of the position register, which the later add's swizzle then applies to. Takes the first cb0[3] add.
+  - kind: apply_rule
+    name: first_origin
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: add
+          operands:
+            - {type: temp, indices: [{capture: first_register}]}
+            - {type: temp}
+            - {type: constant_buffer, immediates_u32: [0, 3], modifier: none}
+  - kind: apply_rule
+    name: first_used
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: add
+          operands:
+            - {any: true}
+            - {type: temp, indices: [{match_capture: first_register}]}
+            - {type: constant_buffer, immediates_u32: [1, 9], modifier: none}
+  - kind: apply_rule
+    name: save_world
+    condition: {and: [{is: has_local_to_world_x}, {is: has_local_to_world_z}, {is: first_used}]}
+    required: false
+    rewrite_mode: replace
+    rule:
+      match:
+        - opcode: add
+          capture: split_to_world
+          operands:
+            - {type: temp, indices: [{capture: split_register}]}
+            - {type: temp, capture: split_rotated}
+            - {type: constant_buffer, immediates_u32: [0, 3], modifier: none, capture: split_origin}
+      emit:
+        # precise = rotated + (cb0[3] + cb1[9])
+        - opcode: add
+          operands:
+            - *write
+            - {capture: split_origin}
+            - &split_translation
+              capture: split_origin
+              indices: [{representation: immediate32, immediate_lo: 1}, {representation: immediate32, immediate_lo: 9}]
+        - opcode: add
+          operands: [*write, {capture: split_rotated}, *read]
+        # naive = (rotated + cb0[3]) + cb1[9]
+        - opcode: add
+          operands:
+            - &write_fix {type: temp, handle: {name: correction}, components: {selection_mode: mask, value: xyzw}}
+            - {capture: split_rotated}
+            - {capture: split_origin}
+        - opcode: add
+          operands:
+            - *write_fix
+            - &read_fix {type: temp, handle: {name: correction}, components: {selection_mode: swizzle, value: xyzw}}
+            - *split_translation
+        - opcode: add
+          operands:
+            - *write_fix
+            - *read
+            - {type: temp, handle: {name: correction}, components: {selection_mode: swizzle, value: xyzw}, modifier: neg}
+        - capture: split_to_world
+  - kind: apply_rule
+    name: apply_correction
+    condition: {is: save_world}
+    required: false
+    match_mode: match_all
+    rule:
+      match:
+        - opcode: add
+          operands:
+            - {capture: split_destination}
+            - {type: temp, indices: [{match_capture: split_register}], capture: split_position}
+            - {type: constant_buffer, immediates_u32: [1, 9], modifier: none, capture: split_final}
+      emit:
+        - opcode: add
+          operands: [*write, {capture: split_position}, {capture: split_final}]
+        - opcode: add
+          operands:
+            - *write
+            - *read
+            - {type: temp, handle: {name: correction}, capture: split_position}
+        - opcode: mov
+          operands: [{capture: split_destination}, *read]
+  # Wind materials add cb0[3] to a pivot first and to the vertex last. Only if the first one isn't translated.
+  - kind: apply_rule
+    name: last_origin
+    required: false
+    rewrite_mode: none
+    match_mode: last
+    rule:
+      match:
+        - opcode: add
+          operands:
+            - {type: temp, indices: [{capture: last_register}]}
+            - {type: temp, modifier: none}
+            - {type: constant_buffer, immediates_u32: [0, 3], modifier: none}
+  - kind: apply_rule
+    name: last_used
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: add
+          operands:
+            - {any: true}
+            - {type: temp, indices: [{match_capture: last_register}]}
+            - {type: constant_buffer, immediates_u32: [1, 9], modifier: none}
+  - kind: apply_rule
+    name: save_world_last
+    condition: {and: [{is: has_local_to_world_x}, {is: has_local_to_world_z}, {is: first_used, not: true}, {is: last_used}]}
+    required: false
+    match_mode: last
+    rewrite_mode: replace
+    rule:
+      match:
+        - opcode: add
+          capture: retry_to_world
+          operands:
+            - {type: temp, indices: [{capture: retry_register}]}
+            - {type: temp, modifier: none, capture: retry_rotated}
+            - {type: constant_buffer, immediates_u32: [0, 3], modifier: none, capture: retry_origin}
+      emit:
+        # precise = rotated + (cb0[3] + cb1[9])
+        - opcode: add
+          operands:
+            - *write
+            - {capture: retry_origin}
+            - &retry_translation
+              capture: retry_origin
+              indices: [{representation: immediate32, immediate_lo: 1}, {representation: immediate32, immediate_lo: 9}]
+        - opcode: add
+          operands: [*write, {capture: retry_rotated}, *read]
+        # naive = (rotated + cb0[3]) + cb1[9]
+        - opcode: add
+          operands:
+            - *write_fix
+            - {capture: retry_rotated}
+            - {capture: retry_origin}
+        - opcode: add
+          operands:
+            - *write_fix
+            - *read_fix
+            - *retry_translation
+        - opcode: add
+          operands:
+            - *write_fix
+            - *read
+            - {type: temp, handle: {name: correction}, components: {selection_mode: swizzle, value: xyzw}, modifier: neg}
+        - capture: retry_to_world
+  - kind: apply_rule
+    name: apply_correction_last
+    condition: {is: save_world_last}
+    required: false
+    match_mode: match_all
+    rule:
+      match:
+        - opcode: add
+          operands:
+            - {capture: retry_destination}
+            - {type: temp, indices: [{match_capture: retry_register}], capture: retry_position}
+            - {type: constant_buffer, immediates_u32: [1, 9], modifier: none, capture: retry_final}
+      emit:
+        - opcode: add
+          operands: [*write, {capture: retry_position}, {capture: retry_final}]
+        - opcode: add
+          operands:
+            - *write
+            - *read
+            - {type: temp, handle: {name: correction}, capture: retry_position}
+        - opcode: mov
+          operands: [{capture: retry_destination}, *read]
+  # The same for instanced meshes, whose origin comes from a vertex stream.
+  - kind: apply_rule
+    name: stream_split_origin
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mad
+          operands:
+            - {type: temp, indices: [{capture: stream_split_rotated_register}]}
+            - {type: input}
+            - {any: true}
+            - {type: temp}
+        - opcode: add
+          operands:
+            - {type: temp, indices: [{capture: stream_split_register}]}
+            - {type: temp, indices: [{match_capture: stream_split_rotated_register}]}
+            - {type: input, modifier: none}
+  - kind: apply_rule
+    name: stream_split_used
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: add
+          operands:
+            - {any: true}
+            - {type: temp, indices: [{match_capture: stream_split_register}]}
+            - {type: constant_buffer, immediates_u32: [1, 9], modifier: none}
+  - kind: apply_rule
+    name: save_world_instanced
+    condition: {and: [{is: first_used, not: true}, {is: last_used, not: true}, {is: stream_split_used}]}
+    required: false
+    rewrite_mode: replace
+    rule:
+      match:
+        - opcode: mad
+          capture: instance_row
+          operands:
+            - {type: temp, indices: [{capture: instance_rotated_register}]}
+            - {type: input}
+            - {any: true}
+            - {type: temp}
+        - opcode: add
+          capture: instance_to_world
+          operands:
+            - {type: temp, indices: [{capture: instance_register}]}
+            - {type: temp, indices: [{match_capture: instance_rotated_register}], capture: instance_rotated}
+            - {type: input, modifier: none, capture: instance_origin}
+      emit:
+        - capture: instance_row
+        # precise = rotated + (origin + cb1[9])
+        - opcode: add
+          operands:
+            - *write
+            - {capture: instance_origin}
+            - &instance_translation
+              capture: instance_origin
+              type: constant_buffer
+              indices: [{representation: immediate32, immediate_lo: 1}, {representation: immediate32, immediate_lo: 9}]
+        - opcode: add
+          operands: [*write, {capture: instance_rotated}, *read]
+        # naive = (rotated + origin) + cb1[9]
+        - opcode: add
+          operands:
+            - *write_fix
+            - {capture: instance_rotated}
+            - {capture: instance_origin}
+        - opcode: add
+          operands:
+            - *write_fix
+            - *read_fix
+            - *instance_translation
+        - opcode: add
+          operands:
+            - *write_fix
+            - *read
+            - {type: temp, handle: {name: correction}, components: {selection_mode: swizzle, value: xyzw}, modifier: neg}
+        - capture: instance_to_world
+  - kind: apply_rule
+    name: apply_correction_instanced
+    condition: {is: save_world_instanced}
+    required: false
+    match_mode: match_all
+    rule:
+      match:
+        - opcode: add
+          operands:
+            - {capture: instance_destination}
+            - {type: temp, indices: [{match_capture: instance_register}], capture: instance_position}
+            - {type: constant_buffer, immediates_u32: [1, 9], modifier: none, capture: instance_final}
+      emit:
+        - opcode: add
+          operands: [*write, {capture: instance_position}, {capture: instance_final}]
+        - opcode: add
+          operands:
+            - *write
+            - *read
+            - {type: temp, handle: {name: correction}, capture: instance_position}
+        - opcode: mov
+          operands: [{capture: instance_destination}, *read]
