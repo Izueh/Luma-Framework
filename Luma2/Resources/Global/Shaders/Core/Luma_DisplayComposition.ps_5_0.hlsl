@@ -303,6 +303,20 @@ float3 ComposeUI(float3 pos, float3 linearSceneColor, float gamePaperWhite, floa
 	}
 }
 
+// PQ input is already in scRGB units. Other paths apply paper white after gamut mapping.
+float3 MapDisplayGamut(float3 color, float paperWhiteScale)
+{
+	bool sdr = GAMUT_MAPPING_TYPE == 2 || (GAMUT_MAPPING_TYPE == 1 && LumaSettings.DisplayMode != 1);
+	if (sdr)
+		color = Oklab::gamut_map(color, Oklab::gamut_bt709, 1.0, 0.0, 1.0);
+	else
+	{
+		float peakWhite = LumaSettings.PeakWhiteNits / sRGB_WhiteLevelNits / paperWhiteScale;
+		color = BT2020_To_BT709(Oklab::gamut_map(BT709_To_BT2020(color), Oklab::gamut_bt2020, peakWhite, 0.0, 1.0));
+	}
+	return color;
+}
+
 // Custom Luma shader to apply the display (or output) transfer function from a linear input (or apply custom gamma correction).
 // Its result is linear (scRGB, 1 is 80 nits), as 1.0 wrote it to its scRGB swapchain: "EncodeOutput" then writes it for the real buffer.
 float4 Compose(float4 pos)
@@ -520,18 +534,7 @@ float4 Compose(float4 pos)
 			color.rgb = BT2020_To_BT709(color.rgb);
 		}
 		if (HasStage(STAGE_GAMUT) && GAMUT_MAPPING_TYPE > 0)
-		{
-			FixColorGradingLUTNegativeLuminance(color.rgb);
-			bool sdr = LumaSettings.DisplayMode != 1;
-			if (GAMUT_MAPPING_TYPE == 2)
-				sdr = true;
-			else if (GAMUT_MAPPING_TYPE >= 3)
-				sdr = false;
-			if (sdr)
-				color.rgb = SimpleGamutClip(color.rgb, false);
-			else
-				color.rgb = BT2020_To_BT709(SimpleGamutClip(BT709_To_BT2020(color.rgb), true));
-		}
+			color.rgb = MapDisplayGamut(color.rgb, 1.0);
 		return float4(color.rgb, color.a);
 	}
 
@@ -632,22 +635,7 @@ float4 Compose(float4 pos)
 		}
 
 		if (gamutMap && GAMUT_MAPPING_TYPE > 0)
-		{
-			// Applying gamma correction could both generate negative (invalid) luminances and colors beyond the human visible range,
-			// so here we try and fix them up.
-			// Depending on the HDR tonemapper, film grain and sharpening math we used, prior passes might have also generated invalid colors.
-			FixColorGradingLUTNegativeLuminance(color.rgb);
-
-			bool sdr = LumaSettings.DisplayMode != 1; // "GAMUT_MAPPING_TYPE == 1" is "auto"
-			if (GAMUT_MAPPING_TYPE == 2)
-				sdr = true;
-			else if (GAMUT_MAPPING_TYPE >= 3)
-				sdr = false;
-			if (sdr)
-				color.rgb = SimpleGamutClip(color.rgb, false);
-			else
-				color.rgb = BT2020_To_BT709(SimpleGamutClip(BT709_To_BT2020(color.rgb), true)); // For scRGB HDR we could go even wider than BT.2020 (e.g. AP0) but it should overall do fine.
-		}
+			color.rgb = MapDisplayGamut(color.rgb, gamePaperWhite);
 
 		color.rgb *= gamePaperWhite;
 	}

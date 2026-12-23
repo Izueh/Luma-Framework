@@ -168,6 +168,8 @@ void Write()
       settings.PeakWhiteNits = peak > 0.f ? peak : display.peak_nits;
       settings.DisplayMode = 1;
    }
+   if (has_output_mode)
+      System::Display::UpdateHdr10PlusGaming(&display, settings.DisplayMode == 1);
    Resources::LumaCBuffers::MarkSettingsDirty();
 }
 

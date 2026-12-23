@@ -91,3 +91,7 @@ compile_commands.json
 __pycache__/
 *.py[cod]
 /Luma2/External/dgVoodoo2/
+
+# Local-only decompiler tools (no redistribution rights, or no longer used by the bundled decompiler)
+Shaders/Decompiler/d3dcompiler_46.dll
+Shaders/Decompiler/decompile_all_dxvk*.bat

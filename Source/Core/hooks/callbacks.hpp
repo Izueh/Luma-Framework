@@ -78,6 +78,7 @@ void PostCreatePixelShader(ID3D11Device* device, const void* bytecode, SIZE_T le
 void PreCreateComputeShader(ID3D11Device* device, const void*& bytecode, SIZE_T& length);
 void PostCreateComputeShader(ID3D11Device* device, const void* bytecode, SIZE_T length, ID3D11ComputeShader* shader);
 void OnShaderDestroyed(ID3D11Device* device, const ID3D11DeviceChild* shader);
+ID3D11InputLayout* PreCreateInputLayout(ID3D11Device* device, const D3D11_INPUT_ELEMENT_DESC* elements, UINT count, const void* bytecode, SIZE_T length);
 void PostCreateInputLayout(ID3D11Device* device, const D3D11_INPUT_ELEMENT_DESC* elements, UINT count, const void* bytecode, SIZE_T length,
    ID3D11InputLayout* layout);
 void OnInputLayoutDestroyed(ID3D11Device* device, const ID3D11InputLayout* layout);

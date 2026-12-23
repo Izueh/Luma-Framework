@@ -50,7 +50,7 @@ struct UpgradeOptions
    bool has_initial_data = false;
    // GPU-only shader resources without initial data are upgraded too (while chain upgrades are active)
    bool allow_writable_sr = false;
-   // The format lists aren't checked (shader-hash seeds)
+   // Explicit shader outputs bypass format lists and size filters
    bool force_format = false;
    // A mirror whatever the rules' method: Luma's own mirrors, and textures that couldn't be upgraded in place
    bool mirror = false;

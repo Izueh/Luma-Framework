@@ -25,37 +25,6 @@ namespace Reinhard
     return (y * peak) / (peak - abs(y));
   }
   
-  // Compresses the range from "ShoulderStart" to "In_Peak", onto "ShoulderStart" to "Out_Peak".
-  // If "In_Peak" is <= 0, it will then start compressing from "infinite".
-  // 
-  // This is useful to compress back an HDR display mapped image to SDR, or any other color that needs to left intact below a certain threshold, and has a peak value different from ~infinite.
-  // 
-  // Don't pre-offset inputs by the shoulder start.
-  // TODO: this can actually cause the output color to be greater if the in peak was low, so maybe prevent that? The one belows fix it.
-  float3 ReinhardRange(float3 Color, float ShoulderStart = MidGray, float In_Peak = -1.0, float Out_Peak = 1.0, bool ClampOutput = false)
-  {
-    const float3 compressableColor = Color - ShoulderStart;
-    const float compressableRange = In_Peak - ShoulderStart;
-    const float compressedRange = Out_Peak - ShoulderStart;
-
-    const float3 compressedColor = ReinhardSimple(compressableColor, compressedRange); // This will be between 0 and "compressedRange"
-    float3 restoreRangeCompressedColor = compressedColor;
-    // Restore the "lost" range from the peak
-    if (In_Peak > 0.0)
-    {
-      const float restoreRangeScale = ReinhardSimple(FLT16_MAX - ShoulderStart, compressedRange) / ReinhardSimple(compressableRange, compressedRange); // Use "FLT16_MAX" instead of "FLT_MAX" as that one gives issue, the difference is ~0 anyway
-      restoreRangeCompressedColor *= restoreRangeScale;
-    }
-
-    float3 possibleOutValue = ShoulderStart + restoreRangeCompressedColor; // This will be between "ShoulderStart" and "Out_Peak" (possibly going beyond it)
-    if (ClampOutput) // Optionally clamp as it could be beyond "Out_Peak" if the input was beyond "In_Peak"
-    {
-      possibleOutValue = min(possibleOutValue, Out_Peak);
-      Color = max(Color, 0.0);
-    }
-    return (Color <= ShoulderStart) ? Color : possibleOutValue;
-  }
-
   // Reinhard highlight compression that is identity up to ShoulderStart, then smoothly compresses toward PeakOut (never exceeding it).
   // Continuous at ShoulderStart.
   // 
@@ -71,27 +40,40 @@ namespace Reinhard
     return ColorBelowShoulderStart + (ColorBeyondShoulderStart / (ColorBeyondShoulderStart + Range)) * Range;
   }
   
-  // "ShoulderStrength" is expected to be > 0 or the math breaks. Neutral Reinhard at 1.
+  // "ShoulderStrength" is expected to be > 0 or the math breaks. Neutral Reinhard at 1. Lower means softer highlights (lower in output value)
+  // "PeakIn" is the input that maps to "PeakOut" (FLT_MAX for an asymptotic peak), expected to be > "ShoulderStart".
   float3 ReinhardAdvanced(float3 Color, float3 ShoulderStart = MidGray, float3 PeakIn = FLT_MAX, float3 PeakOut = 1.0, float ShoulderStrength = 1.0)
   {
-      float3 RangeOut = PeakOut - ShoulderStart;
+    // Same result as "PeakIn - ShoulderStart" (FLT_MAX minus the shoulder rounds back to FLT_MAX),
+    // but FXC warns about constant folding that subtraction (X4122).
+    float3 RangeIn = PeakIn - ShoulderStart * (PeakIn != FLT_MAX);
+    float3 RangeOut = PeakOut - ShoulderStart;
 
-      float3 ColorBelowShoulderStart = min(Color, ShoulderStart);
-      float3 ColorBeyondShoulderStart = Color - ColorBelowShoulderStart;
+    float3 ColorBelowShoulderStart = min(Color, ShoulderStart);
+    float3 ColorBeyondShoulderStart = Color - ColorBelowShoulderStart;
 
-      float3 NormalizedColorBeyondShoulderStart = ColorBeyondShoulderStart / RangeOut;
-      float3 NormalizedCompressedBeyondShoulderStart = 1.0 - pow(1.0 + (NormalizedColorBeyondShoulderStart / ShoulderStrength), -ShoulderStrength);
-      
-      if (all(PeakIn != FLT_MAX))
-      {
-          float3 RangeIn = PeakIn - ShoulderStart;
-          float3 WhiteRatio = RangeIn / RangeOut;
-          float3 YAtWhite = 1.0 - pow(1.0 + (WhiteRatio / ShoulderStrength), -ShoulderStrength);
-          float3 WhiteScale = (rcp(YAtWhite) - 1.0) / WhiteRatio;
-          NormalizedCompressedBeyondShoulderStart *= 1.0 + (NormalizedColorBeyondShoulderStart * WhiteScale);
-      }
+    float3 NormalizedColorBeyondShoulderStart = ColorBeyondShoulderStart / RangeOut;
 
-      return ColorBelowShoulderStart + NormalizedCompressedBeyondShoulderStart * RangeOut;
+    // Rational Reinhard with adjustable shoulder strength (<1 to soften highlights).
+    // The reciprocal form avoids 0/0 at the shoulder and inf/inf for overflowing highlights.
+    // Saturate clips values beyond "PeakIn" (expected to be >= "PeakOut").
+    float3 InvWhiteRatio = RangeOut / RangeIn;
+    float3 T = saturate(rcp(rcp(NormalizedColorBeyondShoulderStart) + 1.0 - InvWhiteRatio));
+
+    // Bend the Reinhard output, preserving its value and slope at the shoulder, and its peak.
+    // The bend fades out as the input range approaches the output one: with nothing left to compress, the curve is linear, and bending it would change colors instead of leaving them as they are.
+    float MidPoint = 1.0 - pow(1.0 + rcp(ShoulderStrength), -ShoulderStrength);
+    float3 K = 4.0 * (0.5 / MidPoint - 1.0) * saturate(1.0 - InvWhiteRatio);
+    float3 NormalizedCompressedBeyondShoulderStart = T / (1.0 + K * T * (1.0 - T));
+
+    return ColorBelowShoulderStart + NormalizedCompressedBeyondShoulderStart * RangeOut;
+  }
+
+  // Legacy callers use a non-positive input peak for an asymptotic shoulder.
+  float3 ReinhardRange(float3 Color, float ShoulderStart = MidGray, float In_Peak = -1.0, float Out_Peak = 1.0, bool ClampOutput = false)
+  {
+    float3 result = ReinhardAdvanced(Color, ShoulderStart, In_Peak > 0.0 ? In_Peak : FLT_MAX, Out_Peak);
+    return ClampOutput ? clamp(result, 0.0, Out_Peak) : result;
   }
   
   // This converts a color compressed with Reinhard with a white level to another white level

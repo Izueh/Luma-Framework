@@ -19,7 +19,7 @@ std::atomic<bool> capturing = false;
 std::atomic<bool> requested = false;
 // Never held with another lock
 std::mutex mutex;
-std::vector<Event> events;
+EventList events;
 std::shared_ptr<const Frame> last;
 uint64_t count = 0;
 // Of the capture running, so contents read back late don't land in the next one

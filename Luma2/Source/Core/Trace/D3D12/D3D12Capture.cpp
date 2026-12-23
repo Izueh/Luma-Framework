@@ -83,7 +83,7 @@ struct ListState
    // The state each resource was last moved to on this list by a whole resource (or first subresource) transition: what a readback's
    // barriers start from. A ClearState keeps them.
    std::vector<std::pair<ID3D12Resource*, D3D12_RESOURCE_STATES>> resource_states;
-   std::vector<Event> events;
+   EventList events;
    uint64_t track_generation = 0;
    uint32_t track_match_count = 0;
    std::vector<std::optional<TrackedReading>> track_candidates;
@@ -709,7 +709,7 @@ void RecordClearState(ID3D12GraphicsCommandList* command_list)
 {
    if (ListState* state = GetState(command_list))
    {
-      std::vector<Event> events = std::move(state->events);
+      EventList events = std::move(state->events);
       std::vector<std::pair<ID3D12Resource*, D3D12_RESOURCE_STATES>> resource_states = std::move(state->resource_states);
       *state = {};
       state->events = std::move(events);
