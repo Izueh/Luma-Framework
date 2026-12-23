@@ -23,14 +23,22 @@ namespace UE::HeadTracking
       std::atomic<bool> active = false;
       std::atomic<float> right = 0.f;
       std::atomic<float> up = 0.f;
-      std::atomic<float> forward = 0.f; // Towards the screen
+      std::atomic<float> forward = 0.f;                                  // Towards the screen
       std::atomic<float> viewing_distance = default_viewing_distance_mm; // Of the rest pose from the screen
       std::atomic<float> screen_width = default_screen_width_mm;
    };
    inline Output output;
 
-   inline void Update(bool active) {}
-   inline void Recenter() {}
-   inline void LoadConfigs(const char* section) {}
-   inline void DrawSettings(const char* section) {}
-}
+   inline void Update(bool active)
+   {
+   }
+   inline void Recenter()
+   {
+   }
+   inline void LoadConfigs(const char* section)
+   {
+   }
+   inline void DrawSettings(const char* section)
+   {
+   }
+} // namespace UE::HeadTracking

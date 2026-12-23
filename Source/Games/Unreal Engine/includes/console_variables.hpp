@@ -73,20 +73,26 @@ namespace UE::ConsoleVariables
    inline const uint8_t* FindLUTSizeRef(const uint8_t* name, const uint8_t* begin, const uint8_t* end)
    {
       if (name[0] != 0x48 || name[2] != 0x15) return nullptr;
-      const auto arg_lea = [](const uint8_t* p) {
+      const auto arg_lea = [](const uint8_t* p)
+      {
          return (p[0] == 0x48 && (p[2] == 0x0D || p[2] == 0x15) ||
-                 p[0] == 0x4C && (p[2] == 0x05 || p[2] == 0x0D)) && p[1] == 0x8D;
+                   p[0] == 0x4C && (p[2] == 0x05 || p[2] == 0x0D)) &&
+                p[1] == 0x8D;
       };
-      const auto flags = [](const uint8_t* p) { return std::memcmp(p, "\xC7\x44\x24\x20\x20\0\0\0", 8) == 0; };
+      const auto flags = [](const uint8_t* p)
+      { return std::memcmp(p, "\xC7\x44\x24\x20\x20\0\0\0", 8) == 0; };
       const uint8_t* p = name;
       while (true)
       {
-         if (p - begin >= 8 && flags(p - 8)) p -= 8;
-         else if (p - begin >= 7 && arg_lea(p - 7)) p -= 7;
-         else break;
+         if (p - begin >= 8 && flags(p - 8))
+            p -= 8;
+         else if (p - begin >= 7 && arg_lea(p - 7))
+            p -= 7;
+         else
+            break;
       }
       const uint8_t* ref = nullptr;
-      for (; end - p >= 8; )
+      for (; end - p >= 8;)
       {
          if (arg_lea(p))
          {
@@ -98,8 +104,10 @@ namespace UE::ConsoleVariables
             }
             p += 7;
          }
-         else if (flags(p)) p += 8;
-         else return p[0] == 0xE8 || (p[0] == 0xFF && (p[1] == 0x50 || p[1] == 0x90)) ? ref : nullptr;
+         else if (flags(p))
+            p += 8;
+         else
+            return p[0] == 0xE8 || (p[0] == 0xFF && (p[1] == 0x50 || p[1] == 0x90)) ? ref : nullptr;
       }
       return nullptr;
    }
@@ -119,11 +127,11 @@ namespace UE::ConsoleVariables
       if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 || dos->e_lfanew > 1024 * 1024) return;
       const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
       if (!IsReadable(nt, sizeof(*nt)) || nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
-         nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt->FileHeader.NumberOfSections > 96) return;
+          nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt->FileHeader.NumberOfSections > 96) return;
       const Image image{base, nt->OptionalHeader.SizeOfImage};
       const auto* sections = IMAGE_FIRST_SECTION(nt);
       if (!image.Contains(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections) ||
-         !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return;
+          !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return;
 
       constexpr size_t max_variables = 8;
       if (variables_count > max_variables) variables_count = max_variables;
@@ -309,7 +317,8 @@ namespace UE::ConsoleVariables
       {
          const float* const values = GetValues(*variable, 1000.f);
          std::string name;
-         for (const wchar_t c : variable->name) name += static_cast<char>(c); // The names are ASCII
+         for (const wchar_t c : variable->name)
+            name += static_cast<char>(c); // The names are ASCII
          if (values)
             Luma::Utils::Log::Write(Luma::Utils::Log::Level::Info, std::format("UE Console Variables: {} found ({}, {}).", name, values[0], values[1]).c_str());
          else
@@ -434,4 +443,4 @@ namespace UE::ConsoleVariables
             ImGui::TextUnformatted("Shadows: console variable not found");
       }
    }
-}
+} // namespace UE::ConsoleVariables

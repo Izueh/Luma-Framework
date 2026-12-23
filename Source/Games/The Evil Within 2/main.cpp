@@ -141,7 +141,7 @@ public:
                 }
 
                 // Bindings.
-                const std::array mvs_pass_rtvs = { managed_resources.render_target_views["mvs"_h].get(), rtvs[1], rtvs[2] };
+                const std::array mvs_pass_rtvs = {managed_resources.render_target_views["mvs"_h].get(), rtvs[1], rtvs[2]};
                 native_device_context->OMSetRenderTargets(mvs_pass_rtvs.size(), mvs_pass_rtvs.data(), nullptr);
                 native_device_context->PSSetShader(device_data.native_pixel_shaders.at("TEW2 MVs PS"_h).get(), nullptr, 0);
 

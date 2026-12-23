@@ -103,4 +103,4 @@ namespace UE
       }
       return generic_game_info;
    }
-}
+} // namespace UE

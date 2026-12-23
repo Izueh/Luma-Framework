@@ -46,7 +46,7 @@ namespace UE::ConsoleVariables::Editor
    {
       Type type = Type::None;
       bool is_reference = false;
-      uint8_t* game_value = nullptr; // Game thread copy
+      uint8_t* game_value = nullptr;  // Game thread copy
       uint8_t* other_value = nullptr; // Render thread copy, or the referenced global
    };
 
@@ -118,9 +118,9 @@ namespace UE::ConsoleVariables::Editor
    inline int GetConstantBool(const uint8_t* code)
    {
       if (!code) return -1;
-      if (code[0] == 0xB0 && code[1] == 0x01 && code[2] == 0xC3) return 1; // mov al, 1
+      if (code[0] == 0xB0 && code[1] == 0x01 && code[2] == 0xC3) return 1;                                                 // mov al, 1
       if (code[0] == 0xB8 && code[1] == 0x01 && code[2] == 0 && code[3] == 0 && code[4] == 0 && code[5] == 0xC3) return 1; // mov eax, 1
-      if (code[0] >= 0x30 && code[0] <= 0x33 && code[1] == 0xC0 && code[2] == 0xC3) return 0; // xor al/eax, al/eax
+      if (code[0] >= 0x30 && code[0] <= 0x33 && code[1] == 0xC0 && code[2] == 0xC3) return 0;                              // xor al/eax, al/eax
       return -1;
    }
 
@@ -142,11 +142,16 @@ namespace UE::ConsoleVariables::Editor
    {
       switch (type)
       {
-      case Type::Bool: return sizeof(bool);
-      case Type::Int: return sizeof(int32_t);
-      case Type::Float: return sizeof(float);
-      case Type::String: return 0x10; // FString
-      default: return 0;
+      case Type::Bool:
+         return sizeof(bool);
+      case Type::Int:
+         return sizeof(int32_t);
+      case Type::Float:
+         return sizeof(float);
+      case Type::String:
+         return 0x10; // FString
+      default:
+         return 0;
       }
    }
 
@@ -263,9 +268,11 @@ namespace UE::ConsoleVariables::Editor
          if (!entries) continue;
          Entry entry;
          entry.name.reserve(name.size());
-         for (const wchar_t c : name) entry.name += c < 0x80 ? char(c) : '?';
+         for (const wchar_t c : name)
+            entry.name += c < 0x80 ? char(c) : '?';
          entry.lower_name = entry.name;
-         for (char& c : entry.lower_name) c = char(std::tolower(static_cast<unsigned char>(c)));
+         for (char& c : entry.lower_name)
+            c = char(std::tolower(static_cast<unsigned char>(c)));
          entry.object = object;
          entries->push_back(std::move(entry));
       }
@@ -287,7 +294,8 @@ namespace UE::ConsoleVariables::Editor
       state.location = {};
       if (const uint8_t* manager = GetManager())
          ReadMap(manager, state.map_offset, state.element_stride, &state.entries);
-      std::sort(state.entries.begin(), state.entries.end(), [](const Entry& a, const Entry& b) { return a.lower_name < b.lower_name; });
+      std::sort(state.entries.begin(), state.entries.end(), [](const Entry& a, const Entry& b)
+         { return a.lower_name < b.lower_name; });
    }
 
    // Checks whether the slot holds the console manager, whose map contains the given name
@@ -335,11 +343,11 @@ namespace UE::ConsoleVariables::Editor
       if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 || dos->e_lfanew > 1024 * 1024) return;
       const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
       if (!IsReadable(nt, sizeof(*nt)) || nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
-         nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt->FileHeader.NumberOfSections > 96) return;
+          nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt->FileHeader.NumberOfSections > 96) return;
       const Image image{base, nt->OptionalHeader.SizeOfImage};
       const auto* sections = IMAGE_FIRST_SECTION(nt);
       if (!image.Contains(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections) ||
-         !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return;
+          !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return;
 
       // Variables registered in every engine version
       constexpr std::wstring_view names[] = {L"r.ScreenPercentage", L"r.Shadow.MaxCSMResolution", L"r.PostProcessAAQuality", L"r.AntiAliasingMethod", L"r.DefaultFeature.AntiAliasing"};
@@ -369,7 +377,8 @@ namespace UE::ConsoleVariables::Editor
 
       std::vector<const uint8_t*> tried_slots;
       // "mov reg, [rip + displacement]" loads of a global
-      const auto try_loads = [&](const uint8_t* begin, const uint8_t* end, std::wstring_view name) {
+      const auto try_loads = [&](const uint8_t* begin, const uint8_t* end, std::wstring_view name)
+      {
          for (const uint8_t* p = begin; p + 7 <= end; ++p)
          {
             if ((p[0] != 0x48 && p[0] != 0x4C) || p[1] != 0x8B || (p[2] & 0xC7) != 0x05) continue;
@@ -431,8 +440,10 @@ namespace UE::ConsoleVariables::Editor
    inline const Entry* FindEntry(std::string_view name)
    {
       std::string lower(name);
-      for (char& c : lower) c = char(std::tolower(static_cast<unsigned char>(c)));
-      const auto it = std::lower_bound(state.entries.begin(), state.entries.end(), lower, [](const Entry& entry, const std::string& value) { return entry.lower_name < value; });
+      for (char& c : lower)
+         c = char(std::tolower(static_cast<unsigned char>(c)));
+      const auto it = std::lower_bound(state.entries.begin(), state.entries.end(), lower, [](const Entry& entry, const std::string& value)
+         { return entry.lower_name < value; });
       return it != state.entries.end() && it->lower_name == lower ? &*it : nullptr;
    }
 
@@ -447,11 +458,16 @@ namespace UE::ConsoleVariables::Editor
    {
       switch (type)
       {
-      case Type::Bool: return "bool";
-      case Type::Int: return "int";
-      case Type::Float: return "float";
-      case Type::String: return "string";
-      default: return "not a variable";
+      case Type::Bool:
+         return "bool";
+      case Type::Int:
+         return "int";
+      case Type::Float:
+         return "float";
+      case Type::String:
+         return "string";
+      default:
+         return "not a variable";
       }
    }
 
@@ -461,7 +477,8 @@ namespace UE::ConsoleVariables::Editor
       if (!location.game_value || !EngineVersionDetail::IsReadable(location.game_value, size)) return {};
       switch (location.type)
       {
-      case Type::Bool: return *location.game_value ? "true" : "false";
+      case Type::Bool:
+         return *location.game_value ? "true" : "false";
       case Type::Int:
       {
          int32_t value;
@@ -483,19 +500,24 @@ namespace UE::ConsoleVariables::Editor
          if (num <= 1) return {};
          if (size_t(num) > max_name_length || !EngineVersionDetail::IsReadable(data, size_t(num) * sizeof(wchar_t))) return {};
          std::string value;
-         for (int32_t i = 0; i < num - 1; ++i) value += data[i] < 0x80 ? char(data[i]) : '?';
+         for (int32_t i = 0; i < num - 1; ++i)
+            value += data[i] < 0x80 ? char(data[i]) : '?';
          return value;
       }
-      default: return {};
+      default:
+         return {};
       }
    }
 
    inline bool ParseBool(std::string_view text, bool& value)
    {
       std::string lower(text);
-      for (char& c : lower) c = char(std::tolower(static_cast<unsigned char>(c)));
-      if (lower == "true" || lower == "on" || lower == "yes") value = true;
-      else if (lower == "false" || lower == "off" || lower == "no") value = false;
+      for (char& c : lower)
+         c = char(std::tolower(static_cast<unsigned char>(c)));
+      if (lower == "true" || lower == "on" || lower == "yes")
+         value = true;
+      else if (lower == "false" || lower == "off" || lower == "no")
+         value = false;
       else
       {
          char* end = nullptr;
@@ -605,7 +627,8 @@ namespace UE::ConsoleVariables::Editor
       {
          // Suggestions, by substring
          std::string lower(state.name);
-         for (char& c : lower) c = char(std::tolower(static_cast<unsigned char>(c)));
+         for (char& c : lower)
+            c = char(std::tolower(static_cast<unsigned char>(c)));
          size_t shown = 0;
          if (ImGui::BeginChild("##CVarSuggestions", ImVec2(0.f, ImGui::GetTextLineHeightWithSpacing() * 10.f), true))
          {
@@ -628,4 +651,4 @@ namespace UE::ConsoleVariables::Editor
       }
       ImGui::TreePop();
    }
-}
+} // namespace UE::ConsoleVariables::Editor

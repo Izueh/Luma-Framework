@@ -96,12 +96,10 @@ namespace
    // Call to PPManager::Prepare and its prologue in the Director's Cut.
    const std::vector<uint8_t> pattern_prepare_post_process_call = {
       0x53, 0x56, 0x57, 0x8B, 0xF1, 0xE8, 0xBA, 0xF9, 0xFF, 0xFF,
-      0x84, 0xC0, 0x75, 0x09, 0x5F, 0x5E, 0x5B, 0x8B, 0xE5, 0x5D, 0xC2, 0x10, 0x00
-   };
+      0x84, 0xC0, 0x75, 0x09, 0x5F, 0x5E, 0x5B, 0x8B, 0xE5, 0x5D, 0xC2, 0x10, 0x00};
    constexpr size_t prepare_post_process_operand_offset = 6;
    constexpr uint8_t prepare_post_process_prologue[] = {
-      0x83, 0xEC, 0x3C, 0x56, 0x8B, 0xF1, 0x83, 0x7E, 0x04, 0x00, 0x75, 0x07
-   };
+      0x83, 0xEC, 0x3C, 0x56, 0x8B, 0xF1, 0x83, 0x7E, 0x04, 0x00, 0x75, 0x07};
 
    // From "rrika9". Restore the original color filter (e.g. gold/piss)
    // and bloom, instead of using the DC ones.
@@ -218,10 +216,10 @@ namespace
       std::vector<PassListSwap> swaps;
       try
       {
-         for (auto& set : std::span{ manager->active_sets, manager->active_set_count })
+         for (auto& set : std::span{manager->active_sets, manager->active_set_count})
          {
             auto& list = set.always_active_passes;
-            const std::span passes{ list.indices, list.count };
+            const std::span passes{list.indices, list.count};
             if (std::ranges::find(passes, managed_blurs) == passes.end())
                continue;
 
@@ -255,18 +253,17 @@ namespace
             for (const auto& swap : swaps)
                *swap.list = swap.original;
          }
-      } restore{ swaps };
+      } restore{swaps};
 
       for (const auto& swap : swaps)
-         *swap.list = { static_cast<uint32_t>(swap.replacement.size()), swap.replacement.data() };
+         *swap.list = {static_cast<uint32_t>(swap.replacement.size()), swap.replacement.data()};
 
       return original_prepare_post_process(manager);
    }
 
    uintptr_t GetPreparePostProcessHookDisplacement(const std::byte* operand)
    {
-      return reinterpret_cast<uintptr_t>(&PreparePostProcessWithOriginalPasses)
-         - reinterpret_cast<uintptr_t>(operand + sizeof(original_prepare_post_process_displacement));
+      return reinterpret_cast<uintptr_t>(&PreparePostProcessWithOriginalPasses) - reinterpret_cast<uintptr_t>(operand + sizeof(original_prepare_post_process_displacement));
    }
    static_assert(sizeof(uintptr_t) == sizeof(int32_t));
 
@@ -280,8 +277,7 @@ namespace
       int32_t displacement;
       std::memcpy(&displacement, operand, sizeof(displacement));
       const size_t target_offset = static_cast<size_t>(operand + sizeof(displacement) - base) + displacement;
-      if (target_offset >= image_size || image_size - target_offset < sizeof(prepare_post_process_prologue)
-         || std::memcmp(base + target_offset, prepare_post_process_prologue, sizeof(prepare_post_process_prologue)) != 0)
+      if (target_offset >= image_size || image_size - target_offset < sizeof(prepare_post_process_prologue) || std::memcmp(base + target_offset, prepare_post_process_prologue, sizeof(prepare_post_process_prologue)) != 0)
          return;
 
       original_prepare_post_process = reinterpret_cast<PreparePostProcess>(base + target_offset);

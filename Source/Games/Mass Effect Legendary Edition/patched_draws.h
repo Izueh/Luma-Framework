@@ -16,7 +16,6 @@
 #include <utility>
 #include <vector>
 
-
 // Game draws redone with patched shaders (the motion vector ones, "motion_vector_patch.h"): swapping the shaders in and out, and
 // uploading the extra constants they read.
 namespace PatchedDraws
@@ -721,7 +720,7 @@ namespace PatchedDraws
          }
       }
       const bool alpha_blended = blend_alpha_blended_target && targets[0].BlendEnable &&
-         targets[0].SrcBlend == D3D11_BLEND_SRC_ALPHA && targets[0].DestBlend == D3D11_BLEND_INV_SRC_ALPHA && targets[0].BlendOp == D3D11_BLEND_OP_ADD;
+                                 targets[0].SrcBlend == D3D11_BLEND_SRC_ALPHA && targets[0].DestBlend == D3D11_BLEND_INV_SRC_ALPHA && targets[0].BlendOp == D3D11_BLEND_OP_ADD;
       auto& motion = targets[target_slot];
       motion.BlendEnable = alpha_blended;
       motion.LogicOpEnable = FALSE;

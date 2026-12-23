@@ -102,9 +102,9 @@ static bool IsDecalShader(uint64_t shader_hash)
 {
    static constexpr uint32_t hashes[] = {
       0x994DBC11, 0xC0F70AF2, 0x81934371, 0x5C2C0115, 0xEA57B63F, 0xE7495A11, 0x86D8C5DA, // Generic
-      0xA908ACE3, // Single-target primitive in the decal batch
-      0x86E8FC1E, 0x05499FB0, // Water decals
-      0x445E52E2, 0xF1924C83, 0xC376D548, // Impact decals
+      0xA908ACE3,                                                                         // Single-target primitive in the decal batch
+      0x86E8FC1E, 0x05499FB0,                                                             // Water decals
+      0x445E52E2, 0xF1924C83, 0xC376D548,                                                 // Impact decals
    };
    return std::ranges::contains(hashes, shader_hash);
 }
@@ -137,8 +137,7 @@ static std::unique_ptr<std::byte[]> PatchDecalOutputs(const std::byte* code, siz
          return nullptr;
       if (op == D3D10_SB_OPCODE_DCL_TEMPS && len == 2)
          temp_count = &inst[1];
-      else if ((op == D3D10_SB_OPCODE_MOV || op == D3D10_SB_OPCODE_MUL || op == D3D10_SB_OPCODE_MAD) && len >= 3
-         && DECODE_D3D10_SB_OPERAND_TYPE(inst[1]) == D3D10_SB_OPERAND_TYPE_OUTPUT && (inst[2] == 0 || (clamp_decal_rt3 && inst[2] == 3)))
+      else if ((op == D3D10_SB_OPCODE_MOV || op == D3D10_SB_OPCODE_MUL || op == D3D10_SB_OPCODE_MAD) && len >= 3 && DECODE_D3D10_SB_OPERAND_TYPE(inst[1]) == D3D10_SB_OPERAND_TYPE_OUTPUT && (inst[2] == 0 || (clamp_decal_rt3 && inst[2] == 3)))
       {
          if (!temp_count)
             return nullptr;
@@ -191,8 +190,7 @@ static std::unique_ptr<std::byte[]> PatchReflectionMipBias(const std::byte* code
       "Viewport__DynamicCubeMapReflectionTextureArray",
       "Viewport__SkyParaboloidTexture",
       "SSR__SSRTexture__TexObj__",
-      "ReflectionFiltering__CubeTexture"
-   };
+      "ReflectionFiltering__CubeTexture"};
    const std::string_view container(reinterpret_cast<const char*>(shader_object), shader_object_size);
    ComPtr<ID3D11ShaderReflection> reflection;
    bool slots[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT] = {};
@@ -238,8 +236,7 @@ static std::unique_ptr<std::byte[]> PatchReflectionMipBias(const std::byte* code
          patched.insert(patched.end(), {inst[0], temp + 1});
       }
       // WD2 SM5 sample_l ends in t#, s#, and a scalar temp or literal LOD.
-      else if (op == D3D10_SB_OPCODE_SAMPLE_L && len == 13 && (inst[7] & 0xfffff000) == 0x00107000 && inst[9] == 0x00106000
-         && inst[8] < std::size(slots) && slots[inst[8]] && ((inst[11] & ~0x30u) == 0x0010000a || inst[11] == 0x00004001))
+      else if (op == D3D10_SB_OPCODE_SAMPLE_L && len == 13 && (inst[7] & 0xfffff000) == 0x00107000 && inst[9] == 0x00106000 && inst[8] < std::size(slots) && slots[inst[8]] && ((inst[11] & ~0x30u) == 0x0010000a || inst[11] == 0x00004001))
       {
          if (temp == UINT32_MAX || inst[10] >= D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT)
             return nullptr;

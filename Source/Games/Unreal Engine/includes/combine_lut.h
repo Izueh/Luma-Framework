@@ -12,10 +12,27 @@
 
 namespace UE::CombineLUT
 {
-   enum class Stage : uint8_t { Pixel, Compute };
-   enum class Dimensions : uint8_t { Unwrapped2D, Volume3D };
-   enum class Method : uint8_t { Filmic, ACESInnerLUT };
-   enum class CallType : uint8_t { Original, Luma, LumaForceCompute };
+   enum class Stage : uint8_t
+   {
+      Pixel,
+      Compute
+   };
+   enum class Dimensions : uint8_t
+   {
+      Unwrapped2D,
+      Volume3D
+   };
+   enum class Method : uint8_t
+   {
+      Filmic,
+      ACESInnerLUT
+   };
+   enum class CallType : uint8_t
+   {
+      Original,
+      Luma,
+      LumaForceCompute
+   };
 
    inline constexpr Dimensions DefaultDimensions = Dimensions::Volume3D; // Always true in SM5 DX11/DX12
 
@@ -24,28 +41,46 @@ namespace UE::CombineLUT
    enum class Upgrades : uint32_t
    {
       None = 0,
-      FixEarlyLog = 1 << 0, // UE 4.8-4.15: add the (4.16) black offset to the LUT input log encoding, it clipped near black detail
+      FixEarlyLog = 1 << 0,      // UE 4.8-4.15: add the (4.16) black offset to the LUT input log encoding, it clipped near black detail
       ImprovePrecision = 1 << 1, // UE 4.8+: bigger LUTs than the default 32x, through patches up to 5.1 and through "r.LUT.Size" after.
-      FixOutputScale = 1 << 2, // UE 4.8-5.7: drop the 1/1.05 LUT output scale (and the tonemappers 1.05 multiplication), it wasted part of the LUT range
-      ExtendLogRange = 1 << 3, // UE 4.8-5.7: encode more stops in the LUT input log encoding than the hard-coded 14 (which clipped highlights at ~44 linear), see "GetLogRange()"
+      FixOutputScale = 1 << 2,   // UE 4.8-5.7: drop the 1/1.05 LUT output scale (and the tonemappers 1.05 multiplication), it wasted part of the LUT range
+      ExtendLogRange = 1 << 3,   // UE 4.8-5.7: encode more stops in the LUT input log encoding than the hard-coded 14 (which clipped highlights at ~44 linear), see "GetLogRange()"
       All = FixEarlyLog | ImprovePrecision | FixOutputScale | ExtendLogRange,
    };
-   constexpr Upgrades operator|(Upgrades a, Upgrades b) { return Upgrades(uint32_t(a) | uint32_t(b)); }
-   constexpr Upgrades operator&(Upgrades a, Upgrades b) { return Upgrades(uint32_t(a) & uint32_t(b)); }
-   constexpr bool HasUpgrade(Upgrades upgrades, Upgrades upgrade) { return (uint32_t(upgrades) & uint32_t(upgrade)) != 0; }
+   constexpr Upgrades operator|(Upgrades a, Upgrades b)
+   {
+      return Upgrades(uint32_t(a) | uint32_t(b));
+   }
+   constexpr Upgrades operator&(Upgrades a, Upgrades b)
+   {
+      return Upgrades(uint32_t(a) & uint32_t(b));
+   }
+   constexpr bool HasUpgrade(Upgrades upgrades, Upgrades upgrade)
+   {
+      return (uint32_t(upgrades) & uint32_t(upgrade)) != 0;
+   }
    // UE 4.8-5.1 hard-coded the combined LUT size to 32 (texels per channel), both in the LUT builders and in the tonemappers that sample it.
    // 5.2+ made it variable ("r.LUT.Size", passed to the shaders through their constant buffers), so it's changed through the console variable at runtime instead.
-   constexpr bool IsShaderLUTSizeVariable(uint32_t version) { return version >= 502; }
+   constexpr bool IsShaderLUTSizeVariable(uint32_t version)
+   {
+      return version >= 502;
+   }
    inline constexpr uint32_t OriginalLUTSize = 32;
    inline constexpr uint32_t ImprovedLUTSize = 48;
-   constexpr uint32_t GetLUTSize(Upgrades upgrades) { return HasUpgrade(upgrades, Upgrades::ImprovePrecision) ? ImprovedLUTSize : OriginalLUTSize; }
+   constexpr uint32_t GetLUTSize(Upgrades upgrades)
+   {
+      return HasUpgrade(upgrades, Upgrades::ImprovePrecision) ? ImprovedLUTSize : OriginalLUTSize;
+   }
    // UE 4.8-5.7 hard-coded the LUT input log encoding to 14 stops around mid grey (0.18 maps to 444/1023), both in the LUT builders and in the tonemappers.
    // We extend it by as much as the LUT size allows without having less precision per stop than the vanilla LUTs.
    inline constexpr float OriginalLogRange = 14.f;
-   inline constexpr float ExtendedLogRange = 18.f; // ~210 linear at the top (with the improved LUT size: 0.38 stops per texel, vanilla was 0.45)
+   inline constexpr float ExtendedLogRange = 18.f;                // ~210 linear at the top (with the improved LUT size: 0.38 stops per texel, vanilla was 0.45)
    inline constexpr float ExtendedLogRangeOriginalLUTSize = 16.f; // ~96 linear at the top (0.52 stops per texel)
-   constexpr float GetLogRange(Upgrades upgrades) { return HasUpgrade(upgrades, Upgrades::ExtendLogRange) ? (HasUpgrade(upgrades, Upgrades::ImprovePrecision) ? ExtendedLogRange : ExtendedLogRangeOriginalLUTSize) : OriginalLogRange; }
-   constexpr uint8_t MaxGradingLUTCount = 4;  // Unreal Engine supports up to 4 LUTs, but the boot set only uses 1.
+   constexpr float GetLogRange(Upgrades upgrades)
+   {
+      return HasUpgrade(upgrades, Upgrades::ExtendLogRange) ? (HasUpgrade(upgrades, Upgrades::ImprovePrecision) ? ExtendedLogRange : ExtendedLogRangeOriginalLUTSize) : OriginalLogRange;
+   }
+   constexpr uint8_t MaxGradingLUTCount = 4; // Unreal Engine supports up to 4 LUTs, but the boot set only uses 1.
 
    constexpr bool IsSupportedVersion(uint32_t version)
    {
@@ -54,7 +89,10 @@ namespace UE::CombineLUT
 
    // Up to 4.7, the combined LUT only mixed SDR grading LUTs (16^3, 8 bit), tonemapping was done per pixel later.
    // Its shader, draw and globals didn't change from 4.0 to 4.7.
-   constexpr bool IsGradingOnlyLegacyVersion(uint32_t version) { return version != 0 && version <= 407; }
+   constexpr bool IsGradingOnlyLegacyVersion(uint32_t version)
+   {
+      return version != 0 && version <= 407;
+   }
 
    struct Permutation
    {
@@ -72,14 +110,20 @@ namespace UE::CombineLUT
 
       // Luma specific
       CallType call_type = CallType::Original;
-      bool luma_edits = true; // Controls ENABLE_LUMA in the shader.
+      bool luma_edits = true;        // Controls ENABLE_LUMA in the shader.
       bool skip_temperature = false; // Stock UE 4.27 can omit neutral white balance.
 
       static constexpr uint8_t parameters_number = 9;
       static constexpr uint8_t max_leading_registers = 15;
 
-      static constexpr bool CanHaveInstancedStereo(uint16_t version) { return version >= 411 && version <= 421; }
-      static constexpr bool CanHaveLeadingRegisters(uint16_t version) { return version >= 400 && version <= 427; }
+      static constexpr bool CanHaveInstancedStereo(uint16_t version)
+      {
+         return version >= 411 && version <= 421;
+      }
+      static constexpr bool CanHaveLeadingRegisters(uint16_t version)
+      {
+         return version >= 400 && version <= 427;
+      }
 
       constexpr bool IsValid() const
       {
@@ -110,34 +154,41 @@ namespace UE::CombineLUT
          // Bit 0 is the ACES method in UE 5.8+ and the skip-temperature permutation in UE 4.27.
          // Bits 4–5: call type; bit 6: baseline variant; bit 7 and bits 21–23: leading registers (low bit, then the upper three).
          return 0xCE000000u |
-            (uint32_t(leading_registers >> 1) << 21) |
-            (uint32_t(version) << 12) |
-            (uint32_t(grading_luts) << 8) |
-            (uint32_t(leading_registers & 1) << 7) |
-            (uint32_t(!luma_edits) << 6) |
-            (uint32_t(call_type) << 4) |
-            (uint32_t(output_srgb) << 3) |
-            (uint32_t(dimensions) << 2) |
-            (uint32_t(stage) << 1) | uint32_t(method) | uint32_t(skip_temperature);
+                (uint32_t(leading_registers >> 1) << 21) |
+                (uint32_t(version) << 12) |
+                (uint32_t(grading_luts) << 8) |
+                (uint32_t(leading_registers & 1) << 7) |
+                (uint32_t(!luma_edits) << 6) |
+                (uint32_t(call_type) << 4) |
+                (uint32_t(output_srgb) << 3) |
+                (uint32_t(dimensions) << 2) |
+                (uint32_t(stage) << 1) | uint32_t(method) | uint32_t(skip_temperature);
       }
 
       // 5.7 changed the volume compute group from 8^3 to 4^3. Keep the game's dispatch counts intact by compiling exactly that group into our shader.
-      constexpr uint32_t ThreadGroupSize() const { return (call_type != CallType::Original || (version >= 507 && dimensions == Dimensions::Volume3D)) ? 4 : 8; }
-      constexpr const char* EntryPoint() const { if (version == 300) return "main"; return stage == Stage::Compute ? "mainCS" : "mainPS"; }
+      constexpr uint32_t ThreadGroupSize() const
+      {
+         return (call_type != CallType::Original || (version >= 507 && dimensions == Dimensions::Volume3D)) ? 4 : 8;
+      }
+      constexpr const char* EntryPoint() const
+      {
+         if (version == 300) return "main";
+         return stage == Stage::Compute ? "mainCS" : "mainPS";
+      }
       std::array<std::pair<const char*, std::string>, parameters_number + 1> Defines() const
       {
-         return { {
-               {"LUMA_UE_VERSION", std::to_string(version)},
-               {"LUMA_UE_LUT_COUNT", std::to_string(grading_luts)},
-               {"LUMA_UE_LUT_2D", dimensions == Dimensions::Unwrapped2D ? "1" : "0"},
-               {"LUMA_UE_COMPUTE", stage == Stage::Compute ? "1" : "0"},
-               {"CALL_TYPE", (call_type >= CallType::LumaForceCompute) ? "2" : (call_type != CallType::Original ? "1" : "0")},
-               {"TONEMAPPING_METHOD", method == Method::ACESInnerLUT ? "1" : "0"},
-               {"THREADGROUP_SIZE", std::to_string(ThreadGroupSize())},
-               {"OUTPUT_DEVICE_SRGB", output_srgb ? "1" : "0"},
-               {"ENABLE_LUMA", luma_edits ? "1" : "0"},
-               {"LUMA_UE_LEADING_REGISTERS", std::to_string(leading_registers)},
-            } };
+         return {{
+            {"LUMA_UE_VERSION", std::to_string(version)},
+            {"LUMA_UE_LUT_COUNT", std::to_string(grading_luts)},
+            {"LUMA_UE_LUT_2D", dimensions == Dimensions::Unwrapped2D ? "1" : "0"},
+            {"LUMA_UE_COMPUTE", stage == Stage::Compute ? "1" : "0"},
+            {"CALL_TYPE", (call_type >= CallType::LumaForceCompute) ? "2" : (call_type != CallType::Original ? "1" : "0")},
+            {"TONEMAPPING_METHOD", method == Method::ACESInnerLUT ? "1" : "0"},
+            {"THREADGROUP_SIZE", std::to_string(ThreadGroupSize())},
+            {"OUTPUT_DEVICE_SRGB", output_srgb ? "1" : "0"},
+            {"ENABLE_LUMA", luma_edits ? "1" : "0"},
+            {"LUMA_UE_LEADING_REGISTERS", std::to_string(leading_registers)},
+         }};
       }
    };
    inline std::optional<Permutation> Select(uint32_t major, uint32_t minor, uint8_t lut_count, Dimensions dimensions, Stage stage, Method method = Method::Filmic)
@@ -150,7 +201,7 @@ namespace UE::CombineLUT
 
    // The stock layout and the instanced stereo one are always included. "extra_leading_registers" adds another layout shift,
    // which is only known once the game creates its shaders (see "DeterminePermutationFromBytecode()").
-   template<class Callback>
+   template <class Callback>
    void ForEachPermutation(uint16_t version, Callback&& callback, Dimensions dimensions = DefaultDimensions, uint8_t extra_leading_registers = 0)
    {
       if (!IsSupportedVersion(version) || (version >= 508 && dimensions == Dimensions::Unwrapped2D)) return;
@@ -201,7 +252,7 @@ namespace UE::CombineLUT
          }
       }
    }
-   template<class Definitions, class NativeStage>
+   template <class Definitions, class NativeStage>
    void RegisterPermutations(Definitions& definitions, uint16_t version, NativeStage pixel_stage, NativeStage compute_stage, Dimensions dimensions = DefaultDimensions, CallType call_type = CallType::Luma, Upgrades upgrades = Upgrades::None, uint8_t extra_leading_registers = 0)
    {
       const auto register_permutation = [&](const Permutation& p)
@@ -224,7 +275,7 @@ namespace UE::CombineLUT
          definitions.emplace(p.Key(), std::move(definition));
       };
       ForEachPermutation(version, [&](const Permutation& p)
-      {
+         {
           auto permutation = p;
           permutation.call_type = IsGradingOnlyLegacyVersion(version) ? CallType::Original : call_type;
           if (permutation.call_type == CallType::LumaForceCompute)
@@ -235,8 +286,7 @@ namespace UE::CombineLUT
              else
                 permutation.stage = Stage::Compute;
           }
-          register_permutation(permutation);
-      }, dimensions, extra_leading_registers);
+          register_permutation(permutation); }, dimensions, extra_leading_registers);
    }
 
    // DXBC operands with fixed indices into the packed global constant buffer.
@@ -245,10 +295,7 @@ namespace UE::CombineLUT
       for (size_t j = begin; j + 2 < end; ++j)
       {
          const uint32_t operand = word(j);
-         if (DECODE_D3D10_SB_OPERAND_TYPE(operand) != D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER
-             || DECODE_D3D10_SB_OPERAND_INDEX_DIMENSION(operand) != D3D10_SB_OPERAND_INDEX_2D
-             || DECODE_D3D10_SB_OPERAND_INDEX_REPRESENTATION(0, operand) != D3D10_SB_OPERAND_INDEX_IMMEDIATE32
-             || DECODE_D3D10_SB_OPERAND_INDEX_REPRESENTATION(1, operand) != D3D10_SB_OPERAND_INDEX_IMMEDIATE32)
+         if (DECODE_D3D10_SB_OPERAND_TYPE(operand) != D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER || DECODE_D3D10_SB_OPERAND_INDEX_DIMENSION(operand) != D3D10_SB_OPERAND_INDEX_2D || DECODE_D3D10_SB_OPERAND_INDEX_REPRESENTATION(0, operand) != D3D10_SB_OPERAND_INDEX_IMMEDIATE32 || DECODE_D3D10_SB_OPERAND_INDEX_REPRESENTATION(1, operand) != D3D10_SB_OPERAND_INDEX_IMMEDIATE32)
             continue;
 
          size_t index = j + 1;
@@ -276,7 +323,12 @@ namespace UE::CombineLUT
    }
 
    // "code" is Core's instruction stream, without the DXBC/program headers.
-   enum class UE3PostProcessPass : uint8_t { Unknown, LUTBuilder, Tonemap };
+   enum class UE3PostProcessPass : uint8_t
+   {
+      Unknown,
+      LUTBuilder,
+      Tonemap
+   };
 
    struct UE3PostProcess
    {
@@ -293,7 +345,8 @@ namespace UE::CombineLUT
       if (!code || size % 4 != 0)
          return {};
 
-      auto word = [&](size_t i) { uint32_t v; std::memcpy(&v, static_cast<const uint8_t*>(code) + i * 4, 4); return v; };
+      auto word = [&](size_t i)
+      { uint32_t v; std::memcpy(&v, static_cast<const uint8_t*>(code) + i * 4, 4); return v; };
       uint32_t textures = 0;
       unsigned samples = 0;
       bool has_fraction = false, has_slice_floor = false, has_power = false;
@@ -332,9 +385,8 @@ namespace UE::CombineLUT
          if (opcode != D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER)
          {
             VisitCb0Reads(word, i + 1, i + length, [&](uint32_t reg, uint32_t)
-            {
-               if (reg < 64) constants |= uint64_t(1) << reg;
-            });
+               {
+               if (reg < 64) constants |= uint64_t(1) << reg; });
          }
 
          for (size_t j = i + 1; j < i + length; ++j)
@@ -357,7 +409,8 @@ namespace UE::CombineLUT
          i += length;
       }
 
-      const auto reads = [&](uint32_t slot) { return (constants & (uint64_t(1) << slot)) != 0; };
+      const auto reads = [&](uint32_t slot)
+      { return (constants & (uint64_t(1) << slot)) != 0; };
       const auto texture_count = uint8_t(std::popcount(textures));
       if (textures != (1u << texture_count) - 1)
          return {};
@@ -398,7 +451,8 @@ namespace UE::CombineLUT
          const bool grain = reads(48);
          const auto base_textures = 4 + int(grain);
          const bool generic = reads(51) && !reads(52) && (texture_count == base_textures || texture_count == base_textures + 1);
-         const uint8_t mode = reads(50) ? 2 : reads(49) ? 1 : 0;
+         const uint8_t mode = reads(50) ? 2 : reads(49) ? 1
+                                                        : 0;
          return {UE3PostProcessPass::Tonemap, 0, mode, grain, texture_count == base_textures + 1, generic};
       }
       return {};
@@ -410,7 +464,8 @@ namespace UE::CombineLUT
       if (!code || size % 4 != 0)
          return false;
 
-      auto word = [&](size_t i) { uint32_t v; std::memcpy(&v, static_cast<const uint8_t*>(code) + i * 4, 4); return v; };
+      auto word = [&](size_t i)
+      { uint32_t v; std::memcpy(&v, static_cast<const uint8_t*>(code) + i * 4, 4); return v; };
       bool has_volume = false, has_flattened_lut = false, samples_texture = false;
       bool has_curve = false, has_scale = false, has_offset = false, has_srgb = false;
       for (size_t i = 0, words = size / 4; i < words;)
@@ -418,7 +473,11 @@ namespace UE::CombineLUT
          const auto token = word(i);
          const auto opcode = DECODE_D3D10_SB_OPCODE_TYPE(token);
          size_t length = DECODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(token);
-         if (opcode == D3D10_SB_OPCODE_CUSTOMDATA) { if (i + 1 >= words) return false; length = word(i + 1); }
+         if (opcode == D3D10_SB_OPCODE_CUSTOMDATA)
+         {
+            if (i + 1 >= words) return false;
+            length = word(i + 1);
+         }
          if (length == 0 || length > words - i) return false;
 
          if (opcode == D3D10_SB_OPCODE_DCL_RESOURCE)
@@ -453,7 +512,8 @@ namespace UE::CombineLUT
       if (!code || size % 4 != 0)
          return false;
 
-      auto word = [&](size_t i) { uint32_t v; std::memcpy(&v, static_cast<const uint8_t*>(code) + i * 4, 4); return v; };
+      auto word = [&](size_t i)
+      { uint32_t v; std::memcpy(&v, static_cast<const uint8_t*>(code) + i * 4, 4); return v; };
       bool has_volume = false, reads_shaper = false, reads_max = false;
       uint32_t lut_mapping_mask = 0;
       for (size_t i = 0, words = size / 4; i < words;)
@@ -461,7 +521,11 @@ namespace UE::CombineLUT
          const auto token = word(i);
          const auto opcode = DECODE_D3D10_SB_OPCODE_TYPE(token);
          size_t length = DECODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(token);
-         if (opcode == D3D10_SB_OPCODE_CUSTOMDATA) { if (i + 1 >= words) return false; length = word(i + 1); }
+         if (opcode == D3D10_SB_OPCODE_CUSTOMDATA)
+         {
+            if (i + 1 >= words) return false;
+            length = word(i + 1);
+         }
          if (length == 0 || length > words - i) return false;
          if (opcode == D3D10_SB_OPCODE_DCL_RESOURCE)
             has_volume |= DECODE_D3D10_SB_RESOURCE_DIMENSION(token) == D3D10_SB_RESOURCE_DIMENSION_TEXTURE3D;
@@ -469,11 +533,11 @@ namespace UE::CombineLUT
          {
             // UE 5.8-5.9 FTonemapParameters. Gamma-only permutations don't read the LUT.
             VisitCb0Reads(word, i + 1, i + length, [&](uint32_t reg, uint32_t mask)
-            {
-               if (reg == 9) reads_shaper |= (mask & D3D10_SB_OPERAND_4_COMPONENT_MASK_Z) != 0; // LUTShaper
-               if (reg == 62) reads_max |= (mask & D3D10_SB_OPERAND_4_COMPONENT_MASK_Z) != 0; // LUTMax
-               if (reg == 63) lut_mapping_mask |= mask; // LUTScale (y), LUTOffset (z)
-            });
+               {
+                  if (reg == 9) reads_shaper |= (mask & D3D10_SB_OPERAND_4_COMPONENT_MASK_Z) != 0; // LUTShaper
+                  if (reg == 62) reads_max |= (mask & D3D10_SB_OPERAND_4_COMPONENT_MASK_Z) != 0;   // LUTMax
+                  if (reg == 63) lut_mapping_mask |= mask;                                         // LUTScale (y), LUTOffset (z)
+               });
          }
          i += length;
       }
@@ -484,7 +548,10 @@ namespace UE::CombineLUT
 
    // Stock UE4 register and component mask for "WhiteTemp" and "OutputDevice".
    // Parameters added in between the stock ones shift them, so if they aren't where expected, the game modified the LUT builder.
-   struct StockLUTAnchors { uint32_t white_temp_register, white_temp_mask, output_device_register, output_device_mask; };
+   struct StockLUTAnchors
+   {
+      uint32_t white_temp_register, white_temp_mask, output_device_register, output_device_mask;
+   };
    constexpr std::optional<StockLUTAnchors> GetStockLUTAnchors(uint16_t version)
    {
       constexpr uint32_t x = D3D10_SB_OPERAND_4_COMPONENT_MASK_X, y = D3D10_SB_OPERAND_4_COMPONENT_MASK_Y;
@@ -513,19 +580,22 @@ namespace UE::CombineLUT
       if (!IsSupportedVersion(version) || !code || size % 4 != 0)
          return std::nullopt;
 
-      auto word = [&](size_t i) { uint32_t v; std::memcpy(&v, static_cast<const uint8_t*>(code) + i * 4, 4); return v; };
+      auto word = [&](size_t i)
+      { uint32_t v; std::memcpy(&v, static_cast<const uint8_t*>(code) + i * 4, 4); return v; };
       uint32_t textures_2d = 0, textures_3d = 0, output_dimension = 0;
       std::array<uint32_t, 3> threads{};
       bool volume_input = false;
       const bool uses_stable_parameters = version >= 500;
-      const uint32_t output_device_register = version == 500 ? 34 : version <= 505 ? 40 : 42;
+      const uint32_t output_device_register = version == 500 ? 34 : version <= 505 ? 40
+                                                                                   : 42;
       const bool uses_modern_parameters = version >= 508;
       bool reads_output_device = false;
       bool reads_lut_inv_max = false, reads_shaper = false, reads_inv_lut_size_minus_one = false;
       // In UE4, "MappingPolynomial" is the first $Globals parameter the LUT builder reads (its x is always read),
       // so the lowest register read minus its stock position gives how many registers were declared before the stock parameters.
       const bool may_have_leading_registers = Permutation::CanHaveLeadingRegisters(version);
-      const uint32_t mapping_polynomial_register = version >= 420 ? 26 : version >= 419 ? 18 : 17;
+      const uint32_t mapping_polynomial_register = version >= 420 ? 26 : version >= 419 ? 18
+                                                                                        : 17;
       uint32_t lowest_read_register = UINT32_MAX;
       uint32_t lowest_read_register_mask = 0;
       uint32_t cb0_register_count = 0;
@@ -538,7 +608,11 @@ namespace UE::CombineLUT
       {
          const auto opcode = DECODE_D3D10_SB_OPCODE_TYPE(word(i));
          size_t length = DECODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(word(i));
-         if (opcode == D3D10_SB_OPCODE_CUSTOMDATA) { if (i + 1 >= words) return std::nullopt; length = word(i + 1); }
+         if (opcode == D3D10_SB_OPCODE_CUSTOMDATA)
+         {
+            if (i + 1 >= words) return std::nullopt;
+            length = word(i + 1);
+         }
          if (length == 0 || length > words - i) return std::nullopt;
          if (opcode == D3D10_SB_OPCODE_DCL_RESOURCE || opcode == D3D11_SB_OPCODE_DCL_UNORDERED_ACCESS_VIEW_TYPED)
          {
@@ -551,9 +625,12 @@ namespace UE::CombineLUT
                if (slot != 0) return std::nullopt;
                output_dimension = dimension;
             }
-            else if (dimension == D3D10_SB_RESOURCE_DIMENSION_TEXTURE2D) textures_2d |= 1u << slot;
-            else if (dimension == D3D10_SB_RESOURCE_DIMENSION_TEXTURE3D) textures_3d |= 1u << slot;
-            else return std::nullopt;
+            else if (dimension == D3D10_SB_RESOURCE_DIMENSION_TEXTURE2D)
+               textures_2d |= 1u << slot;
+            else if (dimension == D3D10_SB_RESOURCE_DIMENSION_TEXTURE3D)
+               textures_3d |= 1u << slot;
+            else
+               return std::nullopt;
          }
          // The declaration needs at least 4 DWORDs (opcode, operand, register index and system value). SV_RenderTargetArrayIndex identifies a volume LUT.
          else if (opcode == D3D10_SB_OPCODE_DCL_INPUT_PS_SIV && length >= 4)
@@ -566,15 +643,14 @@ namespace UE::CombineLUT
          if ((uses_modern_parameters || (uses_stable_parameters && !reads_output_device)) && opcode != D3D10_SB_OPCODE_CUSTOMDATA)
          {
             VisitCb0Reads(word, i + 1, i + length, [&](uint32_t reg, uint32_t mask)
-            {
+               {
                if (reg == output_device_register) reads_output_device |= (mask & D3D10_SB_OPERAND_4_COMPONENT_MASK_W) != 0;
                if (uses_modern_parameters)
                {
                   if (reg == 36) reads_lut_inv_max |= (mask & D3D10_SB_OPERAND_4_COMPONENT_MASK_X) != 0;
                   if (reg == 43) reads_shaper |= (mask & D3D10_SB_OPERAND_4_COMPONENT_MASK_Z) != 0;
                   if (reg == 44) reads_inv_lut_size_minus_one |= (mask & D3D10_SB_OPERAND_4_COMPONENT_MASK_X) != 0;
-               }
-            });
+               } });
          }
          if (may_have_leading_registers && opcode != D3D10_SB_OPCODE_CUSTOMDATA && opcode != D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER)
          {
@@ -585,22 +661,19 @@ namespace UE::CombineLUT
                white_balance_scale |= value > 1.00055f && value < 1.00056f;
             }
             VisitCb0Reads(word, i + 1, i + length, [&](uint32_t reg, uint32_t mask)
-            {
+               {
                if (reg < lowest_read_register) { lowest_read_register = reg; lowest_read_register_mask = 0; }
                if (reg == lowest_read_register) lowest_read_register_mask |= mask;
                if (reg < read_masks.size()) read_masks[reg] |= mask;
                tests_grounded_output_device |= grounded_raster && opcode == D3D10_SB_OPCODE_UGE &&
                   reg == 66 && mask == D3D10_SB_OPERAND_4_COMPONENT_MASK_Z;
-               if (white_balance_scale && white_temp_register == UINT32_MAX) { white_temp_register = reg; white_temp_mask = mask; }
-            });
+               if (white_balance_scale && white_temp_register == UINT32_MAX) { white_temp_register = reg; white_temp_mask = mask; } });
          }
          i += length;
       }
 
       const auto lut_count = uint8_t(std::popcount(textures_2d));
-      const auto dimensions = stage == Stage::Compute ?
-         (output_dimension == D3D10_SB_RESOURCE_DIMENSION_TEXTURE3D ? Dimensions::Volume3D : Dimensions::Unwrapped2D) :
-         (volume_input ? Dimensions::Volume3D : Dimensions::Unwrapped2D);
+      const auto dimensions = stage == Stage::Compute ? (output_dimension == D3D10_SB_RESOURCE_DIMENSION_TEXTURE3D ? Dimensions::Volume3D : Dimensions::Unwrapped2D) : (volume_input ? Dimensions::Volume3D : Dimensions::Unwrapped2D);
       // A stock ACES outer pass can use our no-grading Filmic permutation. It doesn't need the inner LUT.
       if (textures_3d && (!uses_modern_parameters || textures_2d))
          return std::nullopt;
@@ -634,11 +707,16 @@ namespace UE::CombineLUT
 
             // Use the full stock declaration as an upper bound. FXC can trim unused registers from the end of b0.
             uint32_t stock_register_count = 67;
-            if (version <= 412) stock_register_count = 41;
-            else if (version == 413) stock_register_count = 42;
-            else if (version == 414) stock_register_count = 58; // Includes ACESInversion.
-            else if (version <= 418) stock_register_count = 57;
-            else if (version == 419) stock_register_count = 59;
+            if (version <= 412)
+               stock_register_count = 41;
+            else if (version == 413)
+               stock_register_count = 42;
+            else if (version == 414)
+               stock_register_count = 58; // Includes ACESInversion.
+            else if (version <= 418)
+               stock_register_count = 57;
+            else if (version == 419)
+               stock_register_count = 59;
             // The compute coordinates in 4.24-4.25 fit in the last pixel register.
             if (stage == Stage::Compute && version >= 416 && version != 424 && version != 425)
                ++stock_register_count;
@@ -651,8 +729,8 @@ namespace UE::CombineLUT
                constexpr uint32_t yzw = D3D10_SB_OPERAND_4_COMPONENT_MASK_Y | zw;
                // Extra registers after the known layout do not affect the fields we read.
                compatible_buffer = stage == Stage::Compute && cb0_register_count >= leading_registers + 69 &&
-                  (read_masks[67 + leading_registers] & xy) == xy && (read_masks[68 + leading_registers] & zw) == zw &&
-                  (read_masks[42 + leading_registers] & yzw) == 0 && read_masks[43 + leading_registers] == 0;
+                                   (read_masks[67 + leading_registers] & xy) == xy && (read_masks[68 + leading_registers] & zw) == zw &&
+                                   (read_masks[42 + leading_registers] & yzw) == 0 && read_masks[43 + leading_registers] == 0;
             }
             if (grounded_raster)
             {
@@ -687,4 +765,4 @@ namespace UE::CombineLUT
 
       return p;
    }
-}
+} // namespace UE::CombineLUT

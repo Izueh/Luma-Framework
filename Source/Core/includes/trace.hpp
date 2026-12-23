@@ -453,7 +453,9 @@ namespace Trace
 #else
    inline void CustomDraw(ID3D11DeviceContext*, const char*, UINT) {}
    inline void CustomDispatch(ID3D11DeviceContext*, const char*, UINT, UINT, UINT) {}
-   inline void Marker(ID3D11DeviceContext*, const char*, ID3D11DeviceChild* = nullptr, bool = false) {}
+   inline void Marker(ID3D11DeviceContext*, const char*, ID3D11DeviceChild* = nullptr, bool = false)
+   {
+   }
    inline void UpdateDraw(CommandListData&, DeviceData&, ID3D11DeviceContext*) {}
    inline void Annotate(CommandListData&, std::string_view, std::optional<int64_t> = std::nullopt) {}
 #endif

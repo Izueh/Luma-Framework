@@ -8,10 +8,18 @@ namespace UE::Tonemap
 {
    enum Feature : uint16_t
    {
-      ColorMatrix = 0x0002, ShadowTint = 0x0004, Contrast = 0x0008,
-      GrainJitter = 0x0010, GrainIntensity = 0x0020, GrainQuantization = 0x0040,
-      Bloom = 0x0080, Translucency = 0x0100, Vignette = 0x0200, ColoredVignette = 0x0400,
-      Fringe = 0x2000, Grading = 0x4000,
+      ColorMatrix = 0x0002,
+      ShadowTint = 0x0004,
+      Contrast = 0x0008,
+      GrainJitter = 0x0010,
+      GrainIntensity = 0x0020,
+      GrainQuantization = 0x0040,
+      Bloom = 0x0080,
+      Translucency = 0x0100,
+      Vignette = 0x0200,
+      ColoredVignette = 0x0400,
+      Fringe = 0x2000,
+      Grading = 0x4000,
    };
 
    struct Permutation
@@ -23,9 +31,18 @@ namespace UE::Tonemap
 
       uint8_t ue3_tonemap_mode = 1;
 
-      static constexpr bool IsSupportedVersion(uint16_t version) { return version >= 300 && version <= 407; }
-      constexpr bool IsUE3() const { return version >= 300 && version < 400; }
-      constexpr bool IsLegacyUE4() const { return version >= 400 && version <= 407; }
+      static constexpr bool IsSupportedVersion(uint16_t version)
+      {
+         return version >= 300 && version <= 407;
+      }
+      constexpr bool IsUE3() const
+      {
+         return version >= 300 && version < 400;
+      }
+      constexpr bool IsLegacyUE4() const
+      {
+         return version >= 400 && version <= 407;
+      }
       constexpr bool IsValid() const
       {
          if (IsUE3())
@@ -48,7 +65,10 @@ namespace UE::Tonemap
          const uint32_t layout = IsUE3() ? uint32_t(ue3_tonemap_mode) : (uint32_t(volume_lut) << 1) | uint32_t(vertex_exposure);
          return 0xD0000000u | (uint32_t(version) << 17) | (uint32_t(features) << 2) | layout;
       }
-      constexpr const char* FileName() const { return IsLegacyUE4() ? "Luma_Tonemap_UE4_Legacy" : (IsUE3() ? "Luma_Tonemap_UE3" : nullptr); }
+      constexpr const char* FileName() const
+      {
+         return IsLegacyUE4() ? "Luma_Tonemap_UE4_Legacy" : (IsUE3() ? "Luma_Tonemap_UE3" : nullptr);
+      }
       std::array<std::pair<const char*, std::string>, 4> Defines() const
       {
          if (IsUE3())
@@ -67,20 +87,20 @@ namespace UE::Tonemap
       }
    };
 
-   template<class Callback>
+   template <class Callback>
    void ForEachPermutation(uint16_t version, Callback&& callback)
    {
       if (Permutation{version}.IsUE3())
       {
          for (uint8_t mode = 0; mode <= 2; ++mode)
-         for (bool noise : {false, true})
-         for (bool translucency : {false, true})
-         {
-            Permutation p{version};
-            p.ue3_tonemap_mode = mode;
-            p.features = uint16_t((noise ? GrainIntensity : 0) | (translucency ? Translucency : 0));
-            callback(p);
-         }
+            for (bool noise : {false, true})
+               for (bool translucency : {false, true})
+               {
+                  Permutation p{version};
+                  p.ue3_tonemap_mode = mode;
+                  p.features = uint16_t((noise ? GrainIntensity : 0) | (translucency ? Translucency : 0));
+                  callback(p);
+               }
          return;
       }
       if (!Permutation{version}.IsLegacyUE4()) return;
@@ -103,11 +123,11 @@ namespace UE::Tonemap
       }
    }
 
-   template<class Definitions, class NativeStage>
+   template <class Definitions, class NativeStage>
    void RegisterPermutations(Definitions& definitions, uint16_t version, NativeStage pixel_stage)
    {
       ForEachPermutation(version, [&](const Permutation& p)
-      {
+         {
          typename Definitions::mapped_type definition;
          definition.file_name = p.FileName();
          definition.type = pixel_stage;
@@ -115,8 +135,7 @@ namespace UE::Tonemap
          for (auto& [name, value] : p.Defines())
             definition.defines_data.push_back({name, std::move(value)});
          // One game's defines are compiled per process, so game ID need not occupy key bits.
-         definitions.emplace(p.Key(), std::move(definition));
-      });
+         definitions.emplace(p.Key(), std::move(definition)); });
    }
 
    inline std::optional<Permutation> DeterminePermutationFromBytecode(uint16_t version, const void* code, size_t size, uint32_t game_id = GAME_UNREAL_ENGINE_GENERIC)
@@ -132,7 +151,8 @@ namespace UE::Tonemap
          return p.IsValid() ? std::optional{p} : std::nullopt;
       }
       if (!Permutation{version}.IsLegacyUE4() || !code || size % 4 != 0) return std::nullopt;
-      const auto word = [&](size_t i) { uint32_t v; std::memcpy(&v, static_cast<const uint8_t*>(code) + i * 4, 4); return v; };
+      const auto word = [&](size_t i)
+      { uint32_t v; std::memcpy(&v, static_cast<const uint8_t*>(code) + i * 4, 4); return v; };
       std::array<uint32_t, 64> reads{};
       uint32_t textures_2d = 0, textures_3d = 0, input1_mask = 0;
       bool fringe = false, srgb = false, slice = false, quantization = false;
@@ -154,9 +174,12 @@ namespace UE::Tonemap
          {
             if (length < 4 || DECODE_IS_D3D10_SB_OPCODE_EXTENDED(token) || word(i + 2) >= 16) return std::nullopt;
             const auto dimension = DECODE_D3D10_SB_RESOURCE_DIMENSION(token);
-            if (dimension == D3D10_SB_RESOURCE_DIMENSION_TEXTURE2D) textures_2d |= 1u << word(i + 2);
-            else if (dimension == D3D10_SB_RESOURCE_DIMENSION_TEXTURE3D) textures_3d |= 1u << word(i + 2);
-            else return std::nullopt;
+            if (dimension == D3D10_SB_RESOURCE_DIMENSION_TEXTURE2D)
+               textures_2d |= 1u << word(i + 2);
+            else if (dimension == D3D10_SB_RESOURCE_DIMENSION_TEXTURE3D)
+               textures_3d |= 1u << word(i + 2);
+            else
+               return std::nullopt;
          }
          else if (opcode == D3D10_SB_OPCODE_DCL_INPUT_PS && length == 3)
          {
@@ -166,9 +189,8 @@ namespace UE::Tonemap
          else if (opcode != D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER)
          {
             CombineLUT::VisitCb0Reads(word, i + 1, i + length, [&](uint32_t reg, uint32_t mask)
-            {
-               if (reg < reads.size()) reads[reg] |= mask;
-            });
+               {
+               if (reg < reads.size()) reads[reg] |= mask; });
             for (size_t j = i + 1; j < i + length; ++j)
             {
                srgb |= word(j) == std::bit_cast<uint32_t>(12.92f);
@@ -207,7 +229,8 @@ namespace UE::Tonemap
       if (unsigned(std::popcount(textures_2d)) != expected_2d || unsigned(std::popcount(textures_3d)) != unsigned(grading && p.volume_lut)) return std::nullopt;
       if (!p.IsValid()) return std::nullopt;
       bool compiled = false;
-      ForEachPermutation(version, [&](const Permutation& candidate) { compiled |= candidate.Key() == p.Key(); });
+      ForEachPermutation(version, [&](const Permutation& candidate)
+         { compiled |= candidate.Key() == p.Key(); });
       return compiled ? std::optional{p} : std::nullopt;
    }
 
@@ -246,4 +269,4 @@ namespace UE::Tonemap
       }
       return nullptr;
    }
-}
+} // namespace UE::Tonemap

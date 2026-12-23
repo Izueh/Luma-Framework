@@ -84,8 +84,8 @@ public:
          return nullptr;
       }
 
-      constexpr uint32_t sample_count[] = { 0x0020800A, 0, 8 }; // cb0[8].x (nMaxRaySmpl)
-      constexpr uint32_t shift = 3; // 8x
+      constexpr uint32_t sample_count[] = {0x0020800A, 0, 8}; // cb0[8].x (nMaxRaySmpl)
+      constexpr uint32_t shift = 3;                           // 8x
       const auto* tokens = reinterpret_cast<const uint32_t*>(code);
       const size_t count = size / sizeof(uint32_t);
       std::vector<uint32_t> patched;
@@ -105,15 +105,15 @@ public:
             if (length != 2 || temp || !tokens[i + 1] || tokens[i + 1] >= D3D11_COMMONSHADER_TEMP_REGISTER_COUNT)
                return nullptr;
             temp = tokens[i + 1];
-            patched.insert(patched.end(), { tokens[i], temp + 1 });
+            patched.insert(patched.end(), {tokens[i], temp + 1});
          }
          else if (op == D3D10_SB_OPCODE_LOOP)
          {
             if (!temp || in_loop || length != 1)
                return nullptr;
             // ishl rTemp.x, cb0[8].x, l(3)
-            patched.insert(patched.end(), { ENCODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(8) | D3D10_SB_OPCODE_ISHL, 0x00100012, temp,
-                                            sample_count[0], sample_count[1], sample_count[2], 0x00004001, shift });
+            patched.insert(patched.end(), {ENCODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(8) | D3D10_SB_OPCODE_ISHL, 0x00100012, temp,
+                                             sample_count[0], sample_count[1], sample_count[2], 0x00004001, shift});
             patched.push_back(tokens[i]);
             in_loop = true;
          }
@@ -125,7 +125,7 @@ public:
             {
                patched.push_back(tokens[i] - ENCODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(1));
                patched.insert(patched.end(), tokens + i + 1, tokens + i + offset);
-               patched.insert(patched.end(), { 0x0010000A, temp }); // rTemp.x
+               patched.insert(patched.end(), {0x0010000A, temp}); // rTemp.x
                patched.insert(patched.end(), tokens + i + offset + 3, tokens + i + length);
                ++replacements;
             }

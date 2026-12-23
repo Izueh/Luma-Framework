@@ -1313,7 +1313,8 @@ void DrawBloom(ID3D11Device* device, ID3D11DeviceContext* device_context, Device
    const UINT x_mip0_width = y_mip0_width;
    const UINT x_mip0_height = scene_height;
    // The X pass of mip "i" (> 0) reads the Y result of the previous mip, so it keeps its height
-   const auto x_mip_height = [&](UINT i) { return i == 0 ? x_mip0_height : max(1u, y_mip0_height >> (i - 1)); };
+   const auto x_mip_height = [&](UINT i)
+   { return i == 0 ? x_mip0_height : max(1u, y_mip0_height >> (i - 1)); };
    const UINT limit_dimension = reference_height ? min(y_mip0_width, y_mip0_height) : max(y_mip0_width, y_mip0_height);
    nmips = std::clamp(nmips, 1, static_cast<int>(std::bit_width(limit_dimension)));
    output_mip = std::clamp(output_mip, 0, nmips - 1);

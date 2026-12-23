@@ -24,33 +24,39 @@ namespace
 
    ComPtr<ID3D11Resource> depth;
 
-   float2 frame_jitters      = float2{0.f, 0.f};
+   float2 frame_jitters = float2{0.f, 0.f};
    float2 prev_frame_jitters = float2{0.f, 0.f};
 
-   struct Matrix3x4 { float m[3][4]; };
-   struct Matrix4x4 { float m[4][4]; };
+   struct Matrix3x4
+   {
+      float m[3][4];
+   };
+   struct Matrix4x4
+   {
+      float m[4][4];
+   };
 
    struct CameraStruct
    {
-      char pad_0000[0x20];      // 0x0000
-      Matrix3x4 View;           // 0x0020
-      Matrix3x4 Cam;            // 0x0050
-      Matrix4x4 weirdProj;      // 0x0080
-      Matrix4x4 VP;             // 0x00C0
-      Matrix4x4 noIdea;         // 0x0100
-      char pad_0140[0x30];      // 0x0140
-      float zNear;              // 0x0170
-      float zFar;               // 0x0174
-      char pad_0178[0x188];     // 0x0178
-      Matrix4x4 RealProjWithJit;// 0x0300
-      char pad_0340[0xED0];     // 0x0340
+      char pad_0000[0x20];       // 0x0000
+      Matrix3x4 View;            // 0x0020
+      Matrix3x4 Cam;             // 0x0050
+      Matrix4x4 weirdProj;       // 0x0080
+      Matrix4x4 VP;              // 0x00C0
+      Matrix4x4 noIdea;          // 0x0100
+      char pad_0140[0x30];       // 0x0140
+      float zNear;               // 0x0170
+      float zFar;                // 0x0174
+      char pad_0178[0x188];      // 0x0178
+      Matrix4x4 RealProjWithJit; // 0x0300
+      char pad_0340[0xED0];      // 0x0340
    };
 
-   static_assert(offsetof(CameraStruct, zNear)         == 0x0170);
+   static_assert(offsetof(CameraStruct, zNear) == 0x0170);
    static_assert(offsetof(CameraStruct, RealProjWithJit) == 0x0300);
 
-   uintptr_t camStructBase   = 0;
-   uint8_t*  cam_hook_memory = nullptr;
+   uintptr_t camStructBase = 0;
+   uint8_t* cam_hook_memory = nullptr;
 
    volatile float g_pixel_jitter_x = 0.f;
    volatile float g_pixel_jitter_y = 0.f;
@@ -58,7 +64,7 @@ namespace
 
    static constexpr int kHaltonCount = 8;
    alignas(8) float g_halton_table[kHaltonCount * 2] = {};
-   uint32_t         g_frame_index   = 0;
+   uint32_t g_frame_index = 0;
 
    void InitHaltonTable()
    {
@@ -84,18 +90,18 @@ namespace
          return false;
 
       constexpr size_t stolenLen = 12;
-      const uintptr_t baseAddr  = (uintptr_t)engineModule;
+      const uintptr_t baseAddr = (uintptr_t)engineModule;
       const uintptr_t patchAddr = baseAddr + 0x75F3CB;
-      const uintptr_t retAddr   = patchAddr + stolenLen;
+      const uintptr_t retAddr = patchAddr + stolenLen;
 
       cam_hook_memory = (uint8_t*)VirtualAlloc(NULL, 128, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
       if (!cam_hook_memory)
          return false;
 
       uint8_t capture[] = {
-         0x48, 0xB8,                                      // mov rax, imm64
-         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  //   <-- &camStructBase
-         0x48, 0x89, 0x30                                 // mov [rax], rsi
+         0x48, 0xB8,                                     // mov rax, imm64
+         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, //   <-- &camStructBase
+         0x48, 0x89, 0x30                                // mov [rax], rsi
       };
       uintptr_t camStructBaseAddr = (uintptr_t)&camStructBase;
       memcpy(&capture[2], &camStructBaseAddr, sizeof(uintptr_t));
@@ -104,16 +110,18 @@ namespace
       memcpy(stolenBytes, (void*)patchAddr, stolenLen);
 
       uint8_t jmpBack[] = {
-         0x48, 0xB8,                                      // mov rax, imm64
-         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // 8-byte address
-         0xFF, 0xE0                                       // jmp rax
+         0x48, 0xB8,                                     // mov rax, imm64
+         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // 8-byte address
+         0xFF, 0xE0                                      // jmp rax
       };
       memcpy(&jmpBack[2], &retAddr, sizeof(uintptr_t));
 
       size_t off = 0;
-      memcpy(cam_hook_memory + off, capture,     sizeof(capture));     off += sizeof(capture);
-      memcpy(cam_hook_memory + off, stolenBytes, stolenLen);            off += stolenLen;
-      memcpy(cam_hook_memory + off, jmpBack,     sizeof(jmpBack));
+      memcpy(cam_hook_memory + off, capture, sizeof(capture));
+      off += sizeof(capture);
+      memcpy(cam_hook_memory + off, stolenBytes, stolenLen);
+      off += stolenLen;
+      memcpy(cam_hook_memory + off, jmpBack, sizeof(jmpBack));
 
       FlushInstructionCache(GetCurrentProcess(), cam_hook_memory, 128);
 
@@ -126,9 +134,9 @@ namespace
       }
 
       uint8_t jmpToShell[] = {
-         0x48, 0xB8,                                      // mov rax, imm64
-         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // <-- &camStructAddr
-         0xFF, 0xE0                                       // jmp rax
+         0x48, 0xB8,                                     // mov rax, imm64
+         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // <-- &camStructAddr
+         0xFF, 0xE0                                      // jmp rax
       };
       const uintptr_t shellAddr = (uintptr_t)cam_hook_memory;
       memcpy(&jmpToShell[2], &shellAddr, sizeof(uintptr_t));
@@ -150,15 +158,15 @@ namespace
 
       InitHaltonTable();
 
-      constexpr size_t stolenLen = 18;  // 0x75E0AF .. 0x75E0C1
-      const uintptr_t baseAddr  = (uintptr_t)engineModule;
+      constexpr size_t stolenLen = 18; // 0x75E0AF .. 0x75E0C1
+      const uintptr_t baseAddr = (uintptr_t)engineModule;
       const uintptr_t patchAddr = baseAddr + 0x75E0AF;
-      const uintptr_t retAddr   = patchAddr + stolenLen;
+      const uintptr_t retAddr = patchAddr + stolenLen;
 
       static const uint8_t kExpected[stolenLen] = {
-         0xF3, 0x0F, 0x10, 0x34, 0xC8,                   // movss xmm6, [rax + rcx*8]
-         0xF3, 0x0F, 0x10, 0x7C, 0xC8, 0x04,             // movss xmm7, [rax + rcx*8 + 4]
-         0x48, 0x8B, 0x83, 0x10, 0x10, 0x00, 0x00,       // mov rax, [rbx + 0x1010]
+         0xF3, 0x0F, 0x10, 0x34, 0xC8,             // movss xmm6, [rax + rcx*8]
+         0xF3, 0x0F, 0x10, 0x7C, 0xC8, 0x04,       // movss xmm7, [rax + rcx*8 + 4]
+         0x48, 0x8B, 0x83, 0x10, 0x10, 0x00, 0x00, // mov rax, [rbx + 0x1010]
       };
       if (memcmp((void*)patchAddr, kExpected, stolenLen) != 0)
          return false;
@@ -171,33 +179,33 @@ namespace
       static_assert(kHaltonCount <= 256, "AND immediate is 8-bit");
 
       uint8_t shell[] = {
-         0x50,                                                  // push rax
-         0x51,                                                  // push rcx
-         0x48, 0xB8, 0,0,0,0,0,0,0,0,                           //  2: mov rax, &g_frame_index
-         0x8B, 0x08,                                            // 12: mov ecx, [rax]
-         0x90, 0x90,                                            // 14: nop (was inc [rax]; advanced per-frame in OnPresent)
-         0x83, 0xE1, (uint8_t)(kHaltonCount - 1),               // 16: and ecx, mask
-         0x48, 0xB8, 0,0,0,0,0,0,0,0,                           // 19: mov rax, &g_halton_table
-         0xF3, 0x0F, 0x10, 0x34, 0xC8,                          // 29: movss xmm6, [rax + rcx*8]
-         0xF3, 0x0F, 0x10, 0x7C, 0xC8, 0x04,                    // 34: movss xmm7, [rax + rcx*8 + 4]
-         0x48, 0xB8, 0,0,0,0,0,0,0,0,                           // 40: mov rax, &g_pixel_jitter_x
-         0xF3, 0x0F, 0x11, 0x30,                                // 50: movss [rax], xmm6
-         0x48, 0xB8, 0,0,0,0,0,0,0,0,                           // 54: mov rax, &g_pixel_jitter_y
-         0xF3, 0x0F, 0x11, 0x38,                                // 64: movss [rax], xmm7
-         0x59,                                                  // 68: pop rcx
-         0x58,                                                  // 69: pop rax
-         0x48, 0x8B, 0x83, 0x10, 0x10, 0x00, 0x00,              // 70: mov rax, [rbx + 0x1010]
-         0xFF, 0x25, 0x00, 0x00, 0x00, 0x00,                    // 77: jmp qword ptr [rip+0]
-         0,0,0,0,0,0,0,0,                                       // 83: abs64 retAddr
+         0x50,                                     // push rax
+         0x51,                                     // push rcx
+         0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,       //  2: mov rax, &g_frame_index
+         0x8B, 0x08,                               // 12: mov ecx, [rax]
+         0x90, 0x90,                               // 14: nop (was inc [rax]; advanced per-frame in OnPresent)
+         0x83, 0xE1, (uint8_t)(kHaltonCount - 1),  // 16: and ecx, mask
+         0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,       // 19: mov rax, &g_halton_table
+         0xF3, 0x0F, 0x10, 0x34, 0xC8,             // 29: movss xmm6, [rax + rcx*8]
+         0xF3, 0x0F, 0x10, 0x7C, 0xC8, 0x04,       // 34: movss xmm7, [rax + rcx*8 + 4]
+         0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,       // 40: mov rax, &g_pixel_jitter_x
+         0xF3, 0x0F, 0x11, 0x30,                   // 50: movss [rax], xmm6
+         0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,       // 54: mov rax, &g_pixel_jitter_y
+         0xF3, 0x0F, 0x11, 0x38,                   // 64: movss [rax], xmm7
+         0x59,                                     // 68: pop rcx
+         0x58,                                     // 69: pop rax
+         0x48, 0x8B, 0x83, 0x10, 0x10, 0x00, 0x00, // 70: mov rax, [rbx + 0x1010]
+         0xFF, 0x25, 0x00, 0x00, 0x00, 0x00,       // 77: jmp qword ptr [rip+0]
+         0, 0, 0, 0, 0, 0, 0, 0,                   // 83: abs64 retAddr
       };
-      const uintptr_t pFrame  = (uintptr_t)&g_frame_index;
+      const uintptr_t pFrame = (uintptr_t)&g_frame_index;
       const uintptr_t pHalton = (uintptr_t)&g_halton_table[0];
-      const uintptr_t pJX     = (uintptr_t)&g_pixel_jitter_x;
-      const uintptr_t pJY     = (uintptr_t)&g_pixel_jitter_y;
-      memcpy(&shell[ 4], &pFrame,  sizeof(pFrame));
+      const uintptr_t pJX = (uintptr_t)&g_pixel_jitter_x;
+      const uintptr_t pJY = (uintptr_t)&g_pixel_jitter_y;
+      memcpy(&shell[4], &pFrame, sizeof(pFrame));
       memcpy(&shell[21], &pHalton, sizeof(pHalton));
-      memcpy(&shell[42], &pJX,     sizeof(pJX));
-      memcpy(&shell[56], &pJY,     sizeof(pJY));
+      memcpy(&shell[42], &pJX, sizeof(pJX));
+      memcpy(&shell[56], &pJY, sizeof(pJY));
       memcpy(&shell[83], &retAddr, sizeof(retAddr));
 
       memcpy(jitter_hook_memory, shell, sizeof(shell));
@@ -234,18 +242,18 @@ struct DyingLightDeviceData final : public GameDeviceData
 {
    std::atomic<uint32_t> r8_rt_upgrade_count = 0;
 
-   ComPtr<ID3D11Resource>           captured_depth;
+   ComPtr<ID3D11Resource> captured_depth;
    ComPtr<ID3D11ShaderResourceView> captured_depth_srv;
 
-   ComPtr<ID3D11Texture2D>           mv_mask_tex;
-   ComPtr<ID3D11RenderTargetView>    mv_mask_rtv;
-   ComPtr<ID3D11ShaderResourceView>  mv_mask_srv;
-   uint32_t                           mv_mask_w = 0;
-   uint32_t                           mv_mask_h = 0;
-   bool                               mv_mask_has_tags = false;
+   ComPtr<ID3D11Texture2D> mv_mask_tex;
+   ComPtr<ID3D11RenderTargetView> mv_mask_rtv;
+   ComPtr<ID3D11ShaderResourceView> mv_mask_srv;
+   uint32_t mv_mask_w = 0;
+   uint32_t mv_mask_h = 0;
+   bool mv_mask_has_tags = false;
 
-   ComPtr<ID3D11DepthStencilState>   dss_disabled;
-   ComPtr<ID3D11PixelShader>         ps_mv_tag;
+   ComPtr<ID3D11DepthStencilState> dss_disabled;
+   ComPtr<ID3D11PixelShader> ps_mv_tag;
 };
 
 class DyingLightGame final : public Game
@@ -260,8 +268,7 @@ public:
    {
       auto& gdd = GetGameDeviceData(device_data);
 
-      if (desc.format == DXGI_FORMAT_R8G8B8A8_TYPELESS
-          && (desc.bind_flags & D3D11_BIND_RENDER_TARGET) != 0)
+      if (desc.format == DXGI_FORMAT_R8G8B8A8_TYPELESS && (desc.bind_flags & D3D11_BIND_RENDER_TARGET) != 0)
       {
          if (desc.width == 256 && desc.height == 1)
             return true;
@@ -298,20 +305,20 @@ public:
       device_data.game = new DyingLightDeviceData;
 
 #if ENABLE_SR
-      D3D11_TEXTURE2D_DESC exp_desc  = {};
-      exp_desc.Width                 = 1;
-      exp_desc.Height                = 1;
-      exp_desc.MipLevels             = 1;
-      exp_desc.ArraySize             = 1;
-      exp_desc.Format                = DXGI_FORMAT_R32_FLOAT;
-      exp_desc.SampleDesc.Count      = 1;
-      exp_desc.Usage                 = D3D11_USAGE_IMMUTABLE;
-      exp_desc.BindFlags             = D3D11_BIND_SHADER_RESOURCE;
+      D3D11_TEXTURE2D_DESC exp_desc = {};
+      exp_desc.Width = 1;
+      exp_desc.Height = 1;
+      exp_desc.MipLevels = 1;
+      exp_desc.ArraySize = 1;
+      exp_desc.Format = DXGI_FORMAT_R32_FLOAT;
+      exp_desc.SampleDesc.Count = 1;
+      exp_desc.Usage = D3D11_USAGE_IMMUTABLE;
+      exp_desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 
       D3D11_SUBRESOURCE_DATA exp_data = {};
-      exp_data.pSysMem                = &device_data.sr_exposure_texture_value;
-      exp_data.SysMemPitch            = 32;
-      exp_data.SysMemSlicePitch       = 32;
+      exp_data.pSysMem = &device_data.sr_exposure_texture_value;
+      exp_data.SysMemPitch = 32;
+      exp_data.SysMemSlicePitch = 32;
 
       device_data.sr_exposure = nullptr;
       HRESULT hr = native_device->CreateTexture2D(&exp_desc, &exp_data, device_data.sr_exposure.put());
@@ -322,21 +329,21 @@ public:
 
       {
          D3D11_DEPTH_STENCIL_DESC d{};
-         d.DepthEnable    = FALSE;
+         d.DepthEnable = FALSE;
          d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
-         d.DepthFunc      = D3D11_COMPARISON_ALWAYS;
-         d.StencilEnable  = FALSE;
+         d.DepthFunc = D3D11_COMPARISON_ALWAYS;
+         d.StencilEnable = FALSE;
          native_device->CreateDepthStencilState(&d, gdd.dss_disabled.put());
       }
       {
-         using PFN_D3DCompile = HRESULT (WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob**, ID3DBlob**);
+         using PFN_D3DCompile = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob**, ID3DBlob**);
          HMODULE d3dc = GetModuleHandleW(L"D3DCompiler_47.dll");
          auto p_compile = d3dc ? reinterpret_cast<PFN_D3DCompile>(GetProcAddress(d3dc, "D3DCompile")) : nullptr;
          if (p_compile)
          {
             static const char src[] = "float4 main() : SV_Target0 { return float4(1,0,0,0); }";
             ID3DBlob* blob = nullptr;
-            ID3DBlob* err  = nullptr;
+            ID3DBlob* err = nullptr;
             if (SUCCEEDED(p_compile(src, sizeof(src) - 1, "mv_tag_ps", nullptr, nullptr, "main", "ps_5_0", 0, 0, &blob, &err)) && blob)
             {
                native_device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, gdd.ps_mv_tag.put());
@@ -348,15 +355,15 @@ public:
    }
 
    DrawOrDispatchOverrideType OnDrawOrDispatch(
-      ID3D11Device*                                    native_device,
-      ID3D11DeviceContext*                             native_device_context,
-      CommandListData&                                 cmd_list_data,
-      DeviceData&                                      device_data,
-      ShaderStages                                     stages,
-      const ShaderHashesList<OneShaderPerPipeline>&    original_shader_hashes,
-      bool                                             is_custom_pass,
-      bool&                                            updated_cbuffers,
-      std::function<void()>*                           original_draw_dispatch_func) override
+      ID3D11Device* native_device,
+      ID3D11DeviceContext* native_device_context,
+      CommandListData& cmd_list_data,
+      DeviceData& device_data,
+      ShaderStages stages,
+      const ShaderHashesList<OneShaderPerPipeline>& original_shader_hashes,
+      bool is_custom_pass,
+      bool& updated_cbuffers,
+      std::function<void()>* original_draw_dispatch_func) override
    {
       auto& gdd = GetGameDeviceData(device_data);
 
@@ -377,25 +384,24 @@ public:
                rt_tex->GetDesc(&rt_desc);
                if (!gdd.mv_mask_tex || gdd.mv_mask_w != rt_desc.Width || gdd.mv_mask_h != rt_desc.Height)
                {
-                  gdd.mv_mask_tex      = nullptr;
-                  gdd.mv_mask_rtv      = nullptr;
-                  gdd.mv_mask_srv      = nullptr;
+                  gdd.mv_mask_tex = nullptr;
+                  gdd.mv_mask_rtv = nullptr;
+                  gdd.mv_mask_srv = nullptr;
                   gdd.mv_mask_has_tags = false;
 
                   D3D11_TEXTURE2D_DESC d{};
-                  d.Width      = rt_desc.Width;
-                  d.Height     = rt_desc.Height;
-                  d.MipLevels  = 1;
-                  d.ArraySize  = 1;
-                  d.Format     = DXGI_FORMAT_R8_UNORM;
+                  d.Width = rt_desc.Width;
+                  d.Height = rt_desc.Height;
+                  d.MipLevels = 1;
+                  d.ArraySize = 1;
+                  d.Format = DXGI_FORMAT_R8_UNORM;
                   d.SampleDesc = rt_desc.SampleDesc;
-                  d.Usage      = D3D11_USAGE_DEFAULT;
-                  d.BindFlags  = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+                  d.Usage = D3D11_USAGE_DEFAULT;
+                  d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
 
                   if (SUCCEEDED(native_device->CreateTexture2D(&d, nullptr, gdd.mv_mask_tex.put())))
                   {
-                     if (FAILED(native_device->CreateRenderTargetView(gdd.mv_mask_tex.get(), nullptr, gdd.mv_mask_rtv.put()))
-                         || FAILED(native_device->CreateShaderResourceView(gdd.mv_mask_tex.get(), nullptr, gdd.mv_mask_srv.put())))
+                     if (FAILED(native_device->CreateRenderTargetView(gdd.mv_mask_tex.get(), nullptr, gdd.mv_mask_rtv.put())) || FAILED(native_device->CreateShaderResourceView(gdd.mv_mask_tex.get(), nullptr, gdd.mv_mask_srv.put())))
                      {
                         gdd.mv_mask_tex = nullptr;
                         gdd.mv_mask_rtv = nullptr;
@@ -453,7 +459,7 @@ public:
             mv_srv->GetResource(res.put());
             if (res)
             {
-               gdd.captured_depth     = res;
+               gdd.captured_depth = res;
                gdd.captured_depth_srv = mv_srv;
             }
          }
@@ -471,7 +477,7 @@ public:
 
       if (original_shader_hashes.Contains(shader_hashes_TAA))
       {
-         has_drawn_taa      = true;
+         has_drawn_taa = true;
          device_data.taa_detected = true;
 
 #if ENABLE_SR
@@ -492,14 +498,14 @@ public:
             if (inputs_valid)
             {
                DrawStateStack<DrawStateStackType::FullGraphics> draw_state_stack;
-               DrawStateStack<DrawStateStackType::Compute>      compute_state_stack;
+               DrawStateStack<DrawStateStackType::Compute> compute_state_stack;
                draw_state_stack.Cache(native_device_context, device_data.uav_max_count);
                compute_state_stack.Cache(native_device_context, device_data.uav_max_count);
 
                auto* sr_instance_data = device_data.GetSRInstanceData();
                ASSERT_ONCE(sr_instance_data);
 
-               ComPtr<ID3D11Resource>  output_resource;
+               ComPtr<ID3D11Resource> output_resource;
                rtvs[0]->GetResource(output_resource.put());
                ComPtr<ID3D11Texture2D> output_color;
                HRESULT hr = output_resource->QueryInterface(output_color.put());
@@ -508,42 +514,38 @@ public:
                D3D11_TEXTURE2D_DESC taa_out_desc;
                output_color->GetDesc(&taa_out_desc);
 
-               SR::SettingsData settings              = {};
-               settings.output_width                  = unsigned int(device_data.output_resolution.x + 0.5f);
-               settings.output_height                 = unsigned int(device_data.output_resolution.y + 0.5f);
-               settings.render_width                  = unsigned int(device_data.render_resolution.x + 0.5f);
-               settings.render_height                 = unsigned int(device_data.render_resolution.y + 0.5f);
-               settings.hdr                           = true;
-               settings.inverted_depth                = true;
-               settings.mvs_jittered                  = false;
-               settings.auto_exposure                 = device_data.sr_type != SR::Type::FSR;
-               settings.mvs_x_scale                   = -device_data.render_resolution.x;
-               settings.mvs_y_scale                   = -device_data.render_resolution.y;
-               settings.render_preset                 = dlss_render_preset;
+               SR::SettingsData settings = {};
+               settings.output_width = unsigned int(device_data.output_resolution.x + 0.5f);
+               settings.output_height = unsigned int(device_data.output_resolution.y + 0.5f);
+               settings.render_width = unsigned int(device_data.render_resolution.x + 0.5f);
+               settings.render_height = unsigned int(device_data.render_resolution.y + 0.5f);
+               settings.hdr = true;
+               settings.inverted_depth = true;
+               settings.mvs_jittered = false;
+               settings.auto_exposure = device_data.sr_type != SR::Type::FSR;
+               settings.mvs_x_scale = -device_data.render_resolution.x;
+               settings.mvs_y_scale = -device_data.render_resolution.y;
+               settings.render_preset = dlss_render_preset;
                sr_implementations[device_data.sr_type]->UpdateSettings(sr_instance_data, native_device_context, settings);
 
-               bool skip_sr          = taa_out_desc.Width  < sr_instance_data->min_resolution
-                                    || taa_out_desc.Height < sr_instance_data->min_resolution;
+               bool skip_sr = taa_out_desc.Width < sr_instance_data->min_resolution || taa_out_desc.Height < sr_instance_data->min_resolution;
                bool sr_output_changed = false;
 
-               const bool dlss_use_native_uav     = true;
-               const bool dlss_output_supports_uav = dlss_use_native_uav
-                  && (taa_out_desc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) != 0;
+               const bool dlss_use_native_uav = true;
+               const bool dlss_output_supports_uav = dlss_use_native_uav && (taa_out_desc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) != 0;
 
                if (!dlss_output_supports_uav)
                {
-                  D3D11_TEXTURE2D_DESC out_desc  = taa_out_desc;
-                  out_desc.Width                 = std::lrintf(device_data.output_resolution.x);
-                  out_desc.Height                = std::lrintf(device_data.output_resolution.y);
-                  out_desc.BindFlags            |= D3D11_BIND_UNORDERED_ACCESS;
+                  D3D11_TEXTURE2D_DESC out_desc = taa_out_desc;
+                  out_desc.Width = std::lrintf(device_data.output_resolution.x);
+                  out_desc.Height = std::lrintf(device_data.output_resolution.y);
+                  out_desc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
 
                   if (device_data.sr_output_color)
                   {
                      D3D11_TEXTURE2D_DESC prev_desc;
                      device_data.sr_output_color->GetDesc(&prev_desc);
-                     sr_output_changed = prev_desc.Width  != out_desc.Width
-                                      || prev_desc.Height != out_desc.Height
-                                      || prev_desc.Format != out_desc.Format;
+                     sr_output_changed = prev_desc.Width != out_desc.Width || prev_desc.Height != out_desc.Height || prev_desc.Format != out_desc.Format;
                   }
                   if (!device_data.sr_output_color || sr_output_changed)
                   {
@@ -569,17 +571,17 @@ public:
 
                   depth = gdd.captured_depth;
 
-                  bool reset_sr              = device_data.force_reset_sr || sr_output_changed;
+                  bool reset_sr = device_data.force_reset_sr || sr_output_changed;
                   device_data.force_reset_sr = false;
 
                   float near_plane = 0.05f;
-                  float far_plane  = 100000.f;
+                  float far_plane = 100000.f;
                   CameraStruct* cam = GetCamera();
 
                   if (cam)
                   {
                      near_plane = cam->zNear;
-                     far_plane  = cam->zFar;
+                     far_plane = cam->zFar;
                   }
 
                   prev_frame_jitters = frame_jitters;
@@ -594,19 +596,19 @@ public:
                   }
 
                   SR::SuperResolutionImpl::DrawData draw_data = {};
-                  draw_data.source_color   = sr_source_color.get();
-                  draw_data.output_color   = device_data.sr_output_color.get();
+                  draw_data.source_color = sr_source_color.get();
+                  draw_data.output_color = device_data.sr_output_color.get();
                   draw_data.motion_vectors = motion_vectors.get();
-                  draw_data.depth_buffer   = depth.get();
-                  draw_data.pre_exposure   = 0.f;
-                  draw_data.jitter_x       = frame_jitters.x;
-                  draw_data.jitter_y       = frame_jitters.y;
-                  draw_data.reset          = reset_sr;
-                  draw_data.near_plane     = near_plane;
-                  draw_data.far_plane      = far_plane;
-                  draw_data.vert_fov       = 0.f;
-                  draw_data.frame_index    = cb_luma_global_settings.FrameIndex;
-                  draw_data.time_delta     = 1.0f / 60.0f;
+                  draw_data.depth_buffer = depth.get();
+                  draw_data.pre_exposure = 0.f;
+                  draw_data.jitter_x = frame_jitters.x;
+                  draw_data.jitter_y = frame_jitters.y;
+                  draw_data.reset = reset_sr;
+                  draw_data.near_plane = near_plane;
+                  draw_data.far_plane = far_plane;
+                  draw_data.vert_fov = 0.f;
+                  draw_data.frame_index = cb_luma_global_settings.FrameIndex;
+                  draw_data.time_delta = 1.0f / 60.0f;
                   if (!settings.auto_exposure)
                      draw_data.exposure = device_data.sr_exposure.get();
 
@@ -617,10 +619,10 @@ public:
                      device_data.has_drawn_sr = true;
                   else
                   {
-                     cb_luma_global_settings.SRType              = 0;
-                     device_data.cb_luma_global_settings_dirty   = true;
-                     device_data.sr_suppressed                   = true;
-                     device_data.force_reset_sr                  = true;
+                     cb_luma_global_settings.SRType = 0;
+                     device_data.cb_luma_global_settings_dirty = true;
+                     device_data.sr_suppressed = true;
+                     device_data.force_reset_sr = true;
                   }
                }
 
@@ -666,7 +668,6 @@ public:
       res.z = 1.0f / device_data.render_resolution.x;
       res.w = 1.0f / device_data.render_resolution.y;
       memcpy(&data.GameData.RenderResolution, &res, sizeof(res));
-
    }
 
    void OnPresent(ID3D11Device* native_device, DeviceData& device_data) override
@@ -682,8 +683,8 @@ public:
 
          if (cb_luma_global_settings.SRType > 0)
          {
-            cb_luma_global_settings.SRType              = 0;
-            device_data.cb_luma_global_settings_dirty   = true;
+            cb_luma_global_settings.SRType = 0;
+            device_data.cb_luma_global_settings_dirty = true;
          }
          device_data.sr_suppressed = false;
       }
@@ -697,16 +698,16 @@ public:
       if (cb_luma_global_settings.SRType > 0 && !drew_sr)
       {
          device_data.cb_luma_global_settings_dirty = true;
-         device_data.force_reset_sr                = true;
+         device_data.force_reset_sr = true;
       }
 
-      depth                                    = nullptr;
+      depth = nullptr;
       device_data.has_drawn_main_post_processing = false;
-      device_data.has_drawn_sr                   = false;
-      has_drawn_taa                              = false;
+      device_data.has_drawn_sr = false;
+      has_drawn_taa = false;
 
       auto& gdd_present = GetGameDeviceData(device_data);
-      gdd_present.captured_depth     = nullptr;
+      gdd_present.captured_depth = nullptr;
       gdd_present.captured_depth_srv = nullptr;
       gdd_present.mv_mask_has_tags = false;
 
@@ -721,11 +722,9 @@ public:
       }
 #endif
 
-      if (!(device_data.taa_detected
-            && device_data.sr_type != SR::Type::None
-            && !device_data.sr_suppressed))
+      if (!(device_data.taa_detected && device_data.sr_type != SR::Type::None && !device_data.sr_suppressed))
       {
-         frame_jitters      = float2{0.f, 0.f};
+         frame_jitters = float2{0.f, 0.f};
          prev_frame_jitters = float2{0.f, 0.f};
       }
    }
@@ -751,20 +750,17 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
       texture_format_upgrades_type = TextureFormatUpgradesType::AllowedEnabled;
 
       texture_upgrade_formats = {
-        DXGI_FORMAT_R8G8B8A8_TYPELESS,
+         DXGI_FORMAT_R8G8B8A8_TYPELESS,
       };
 
-      texture_format_upgrades_2d_size_filters = 0
-       | (uint32_t)TextureFormatUpgrades2DSizeFilters::SwapchainResolution
-       | (uint32_t)TextureFormatUpgrades2DSizeFilters::SwapchainAspectRatio
-       | (uint32_t)TextureFormatUpgrades2DSizeFilters::No1Px;
+      texture_format_upgrades_2d_size_filters = 0 | (uint32_t)TextureFormatUpgrades2DSizeFilters::SwapchainResolution | (uint32_t)TextureFormatUpgrades2DSizeFilters::SwapchainAspectRatio | (uint32_t)TextureFormatUpgrades2DSizeFilters::No1Px;
 
       enable_samplers_upgrade = true;
 
-      shader_hashes_TAA.pixel_shaders = { 0xA67ABF78 };
-      shader_hashes_MV.pixel_shaders  = { 0x923B088C };
+      shader_hashes_TAA.pixel_shaders = {0xA67ABF78};
+      shader_hashes_MV.pixel_shaders = {0x923B088C};
       shader_hashes_mv_preserve.pixel_shaders = {
-         //0x3B31F784,
+         // 0x3B31F784,
       };
 
       SetGame<DyingLightGame>();

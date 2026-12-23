@@ -173,7 +173,7 @@ namespace UE::GameSpeedHook
             }
          }
       }
-   }
+   } // namespace Detail
 
    inline Target FindTarget(HMODULE module)
    {
@@ -186,11 +186,11 @@ namespace UE::GameSpeedHook
       if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 || dos->e_lfanew > 1024 * 1024) return result;
       const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
       if (!IsReadable(nt, sizeof(*nt)) || nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
-         nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt->FileHeader.NumberOfSections > 96) return result;
+          nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt->FileHeader.NumberOfSections > 96) return result;
       const Image image{base, nt->OptionalHeader.SizeOfImage};
       const auto* sections = IMAGE_FIRST_SECTION(nt);
       if (!image.Contains(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections) ||
-         !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return result;
+          !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return result;
 
       std::vector<Detail::Match> matches;
       for (const bool executable : {true, false})
@@ -317,11 +317,21 @@ namespace UE::GameSpeedHook
 
       switch (state.status.load(std::memory_order_relaxed))
       {
-      case Status::Disabled: ImGui::TextUnformatted("Status: not hooked"); break;
-      case Status::Unsupported: ImGui::TextUnformatted("Status: not supported by this build"); break;
-      case Status::NotFound: ImGui::TextUnformatted("Status: function not found"); break;
-      case Status::Ambiguous: ImGui::TextUnformatted("Status: more than one function matches"); break;
-      case Status::HookFailed: ImGui::TextUnformatted("Status: failed to hook"); break;
+      case Status::Disabled:
+         ImGui::TextUnformatted("Status: not hooked");
+         break;
+      case Status::Unsupported:
+         ImGui::TextUnformatted("Status: not supported by this build");
+         break;
+      case Status::NotFound:
+         ImGui::TextUnformatted("Status: function not found");
+         break;
+      case Status::Ambiguous:
+         ImGui::TextUnformatted("Status: more than one function matches");
+         break;
+      case Status::HookFailed:
+         ImGui::TextUnformatted("Status: failed to hook");
+         break;
       case Status::Hooked:
          ImGui::Text("Status: hooked +0x%llX, %u calls, game time step %.3f ms", static_cast<unsigned long long>(state.function_offset), state.calls.load(std::memory_order_relaxed), state.last_delta_seconds.load(std::memory_order_relaxed) * 1000.f);
          break;
@@ -349,4 +359,4 @@ namespace UE::GameSpeedHook
       ImGui::EndDisabled();
       ImGui::TreePop();
    }
-}
+} // namespace UE::GameSpeedHook

@@ -38,11 +38,11 @@ namespace UE::RenderTargetPool
       if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 || dos->e_lfanew > 1024 * 1024) return false;
       const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
       if (!IsReadable(nt, sizeof(*nt)) || nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
-         nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt->FileHeader.NumberOfSections > 96) return false;
+          nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt->FileHeader.NumberOfSections > 96) return false;
       const Image image{base, nt->OptionalHeader.SizeOfImage};
       const auto* sections = IMAGE_FIRST_SECTION(nt);
       if (!image.Contains(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections) ||
-         !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return false;
+          !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return false;
 
       const auto for_each_section = [&](bool executable, auto&& callback)
       {
@@ -62,13 +62,12 @@ namespace UE::RenderTargetPool
       const uint8_t* names[max_names] = {};
       size_t names_count = 0;
       for_each_section(false, [&](const uint8_t* data, size_t size)
-      {
+         {
          const auto* name = reinterpret_cast<const uint8_t*>(threshold_name.data());
          const size_t name_size = (threshold_name.size() + 1) * sizeof(wchar_t);
          for (const uint8_t* found = data; (found = std::search(found, data + size, name, name + name_size)) != data + size; ++found)
             if (found - data >= 2 && found[-2] == 0 && found[-1] == 0 && (found - data) % 2 == 0 && names_count < max_names)
-               names[names_count++] = found;
-      });
+               names[names_count++] = found; });
       if (names_count == 0)
       {
          Luma::Utils::Log::Write(Luma::Utils::Log::Level::Warning, "UE: Giant Sparrow's render target pool wasn't found, its over budget freeing is left on.");
@@ -79,7 +78,7 @@ namespace UE::RenderTargetPool
       const int32_t* threshold = nullptr;
       bool ambiguous = false;
       for_each_section(true, [&](const uint8_t* code, size_t size)
-      {
+         {
          const uint8_t* const end = code + size - 16;
          for (const uint8_t* load = code; load < end; ++load)
          {
@@ -92,8 +91,7 @@ namespace UE::RenderTargetPool
             if (!image.Contains(ref, sizeof(int32_t)) || IsExecutable(ref)) continue;
             if (threshold && threshold != ref) ambiguous = true;
             threshold = ref;
-         }
-      });
+         } });
       if (!threshold || ambiguous)
       {
          Luma::Utils::Log::Write(Luma::Utils::Log::Level::Warning, "UE: Found Giant Sparrow's render target pool, but not its \"RenderTargetPool.Threshold\" variable, so its over budget freeing is left on.");
@@ -109,7 +107,7 @@ namespace UE::RenderTargetPool
       size_t branch_count = 0;
       bool already_patched = false;
       for_each_section(true, [&](const uint8_t* code, size_t size)
-      {
+         {
          constexpr size_t max_distance = 64;
          const uint8_t* const end = code + size - max_distance - 16;
          for (const uint8_t* imul = code; imul < end; ++imul)
@@ -136,8 +134,7 @@ namespace UE::RenderTargetPool
                }
                break;
             }
-         }
-      });
+         } });
       if (branch_count != 1)
       {
          Luma::Utils::Log::Write(Luma::Utils::Log::Level::Warning, std::format("UE: Found Giant Sparrow's render target pool, but {} candidates for its over budget freeing branch, so it's left on.", branch_count).c_str());
@@ -160,4 +157,4 @@ namespace UE::RenderTargetPool
       Luma::Utils::Log::Write(Luma::Utils::Log::Level::Info, std::format("UE: Disabled Giant Sparrow's render target pool over budget freeing (threshold was {} MB), render targets are now kept for reuse.", *threshold).c_str());
       return true;
    }
-}
+} // namespace UE::RenderTargetPool

@@ -29,25 +29,36 @@ namespace UE
       uint16_t major = 0;
       uint16_t minor = 0;
       uint16_t patch = 0;
-      uint16_t value = 0; // major * 100 + minor, e.g. 427 or 508; 300 identifies UE3 with an unknown build; zero means unknown.
+      uint16_t value = 0;      // major * 100 + minor, e.g. 427 or 508; 300 identifies UE3 with an unknown build; zero means unknown.
       uint32_t changelist = 0; // Available from the runtime accessor, not the PE resource.
       EngineVersionSource source = EngineVersionSource::Unknown;
 
-      constexpr bool IsKnown() const { return value != 0; }
+      constexpr bool IsKnown() const
+      {
+         return value != 0;
+      }
    };
 
    inline const char* EngineVersionSourceName(EngineVersionSource source)
    {
       switch (source)
       {
-      case EngineVersionSource::FileVersionResource: return "file version resource";
-      case EngineVersionSource::ProductVersionResource: return "product version resource";
-      case EngineVersionSource::RuntimeAccessor: return "FEngineVersion::Current accessor";
-      case EngineVersionSource::UE3Signature: return "UE3 executable string";
-      case EngineVersionSource::BuildBranch: return "embedded build branch";
-      case EngineVersionSource::RuntimeGlobals: return "FEngineVersion globals";
-      case EngineVersionSource::GameOverride: return "game override";
-      default: return "unknown";
+      case EngineVersionSource::FileVersionResource:
+         return "file version resource";
+      case EngineVersionSource::ProductVersionResource:
+         return "product version resource";
+      case EngineVersionSource::RuntimeAccessor:
+         return "FEngineVersion::Current accessor";
+      case EngineVersionSource::UE3Signature:
+         return "UE3 executable string";
+      case EngineVersionSource::BuildBranch:
+         return "embedded build branch";
+      case EngineVersionSource::RuntimeGlobals:
+         return "FEngineVersion globals";
+      case EngineVersionSource::GameOverride:
+         return "game override";
+      default:
+         return "unknown";
       }
    }
 
@@ -73,10 +84,10 @@ namespace UE
          {
             MEMORY_BASIC_INFORMATION region{};
             if (!VirtualQuery(reinterpret_cast<const void*>(begin), &region, sizeof(region)) || region.State != MEM_COMMIT ||
-               (region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0) return false;
+                (region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0) return false;
             const DWORD access = region.Protect & 0xFF;
             if (access != PAGE_READONLY && access != PAGE_READWRITE && access != PAGE_WRITECOPY &&
-               access != PAGE_EXECUTE_READ && access != PAGE_EXECUTE_READWRITE && access != PAGE_EXECUTE_WRITECOPY) return false;
+                access != PAGE_EXECUTE_READ && access != PAGE_EXECUTE_READWRITE && access != PAGE_EXECUTE_WRITECOPY) return false;
             const uintptr_t region_end = reinterpret_cast<uintptr_t>(region.BaseAddress) + region.RegionSize;
             if (region_end <= begin) return false;
             begin = (std::min)(end, region_end);
@@ -88,7 +99,7 @@ namespace UE
       {
          MEMORY_BASIC_INFORMATION region{};
          if (!VirtualQuery(address, &region, sizeof(region)) || region.State != MEM_COMMIT ||
-            (region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0) return false;
+             (region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0) return false;
          const DWORD access = region.Protect & 0xFF;
          return access == PAGE_EXECUTE_READ || access == PAGE_EXECUTE_READWRITE || access == PAGE_EXECUTE_WRITECOPY;
       }
@@ -123,7 +134,7 @@ namespace UE
          }
       };
 
-      template<size_t N>
+      template <size_t N>
       inline bool Matches(const uint8_t* bytes, size_t size, const std::array<int, N>& pattern)
       {
          if (size < N) return false;
@@ -140,8 +151,8 @@ namespace UE
          constexpr std::array<uint8_t, 10> and_eax_long = {0x8B, 0x41, 0x08, 0x81, 0xE0, 0xFF, 0xFF, 0xFF, 0x7F, 0xC3};
          constexpr std::array<uint8_t, 8> btr_eax = {0x8B, 0x41, 0x08, 0x0F, 0xBA, 0xF0, 0x1F, 0xC3};
          return (image.Contains(function, and_eax.size()) && IsReadable(function, and_eax.size()) && std::memcmp(function, and_eax.data(), and_eax.size()) == 0) ||
-            (image.Contains(function, and_eax_long.size()) && IsReadable(function, and_eax_long.size()) && std::memcmp(function, and_eax_long.data(), and_eax_long.size()) == 0) ||
-            (image.Contains(function, btr_eax.size()) && IsReadable(function, btr_eax.size()) && std::memcmp(function, btr_eax.data(), btr_eax.size()) == 0);
+                (image.Contains(function, and_eax_long.size()) && IsReadable(function, and_eax_long.size()) && std::memcmp(function, and_eax_long.data(), and_eax_long.size()) == 0) ||
+                (image.Contains(function, btr_eax.size()) && IsReadable(function, btr_eax.size()) && std::memcmp(function, btr_eax.data(), btr_eax.size()) == 0);
       }
 
       struct VersionPrefix
@@ -161,7 +172,7 @@ namespace UE
             const auto* instruction = function + offset;
             if (!image.Contains(instruction, 7) || !IsReadable(instruction, 7)) break;
             if (instruction[0] != 0x48 || (instruction[1] != 0x8D && instruction[1] != 0x8B) ||
-               (instruction[2] & 0xC7) != 0x05) continue;
+                (instruction[2] & 0xC7) != 0x05) continue;
             int32_t displacement;
             std::memcpy(&displacement, instruction + 3, sizeof(displacement));
             const auto* data = reinterpret_cast<const uint8_t*>(reinterpret_cast<intptr_t>(instruction) + 7 + displacement);
@@ -196,7 +207,9 @@ namespace UE
             return MakeVersion(prefix.major, prefix.minor, prefix.patch, EngineVersionSource::RuntimeAccessor, prefix.changelist);
          }
          __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION || GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR ||
-            GetExceptionCode() == EXCEPTION_ILLEGAL_INSTRUCTION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+                         GetExceptionCode() == EXCEPTION_ILLEGAL_INSTRUCTION
+                      ? EXCEPTION_EXECUTE_HANDLER
+                      : EXCEPTION_CONTINUE_SEARCH)
          {
             return {};
          }
@@ -249,7 +262,7 @@ namespace UE
          const Image image{base, nt->OptionalHeader.SizeOfImage};
          const auto* sections = IMAGE_FIRST_SECTION(nt);
          if (!image.Contains(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections) ||
-            !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return {};
+             !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return {};
 
          EngineVersion result;
          bool ambiguous = false;
@@ -295,7 +308,7 @@ namespace UE
          const Image image{base, nt->OptionalHeader.SizeOfImage};
          const auto* sections = IMAGE_FIRST_SECTION(nt);
          if (!image.Contains(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections) ||
-            !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return {};
+             !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return {};
 
          constexpr char ascii[] = "PPVolume_UberPostProcessEffect";
          constexpr wchar_t wide[] = L"PPVolume_UberPostProcessEffect";
@@ -310,7 +323,7 @@ namespace UE
             if (!IsReadable(begin, size)) continue;
             const auto* end = begin + size;
             if (std::search(begin, end, ascii_bytes, ascii_bytes + sizeof(ascii) - sizeof(char)) != end ||
-               std::search(begin, end, wide_bytes, wide_bytes + sizeof(wide) - sizeof(wchar_t)) != end)
+                std::search(begin, end, wide_bytes, wide_bytes + sizeof(wide) - sizeof(wchar_t)) != end)
                return {3, 0, 0, 300, 0, EngineVersionSource::UE3Signature};
          }
          return {};
@@ -378,16 +391,16 @@ namespace UE
          if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 || dos->e_lfanew > 1024 * 1024) return {};
          const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
          if (!IsReadable(nt, sizeof(*nt)) || nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
-            nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt->FileHeader.NumberOfSections > 96) return {};
+             nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt->FileHeader.NumberOfSections > 96) return {};
          const Image image{base, nt->OptionalHeader.SizeOfImage};
          const auto* sections = IMAGE_FIRST_SECTION(nt);
          if (!image.Contains(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections) ||
-            !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return {};
+             !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return {};
 
          // Call-site patterns from the UE4/UE5 example, strengthened by validating the second callee.
          // From Lyall.
-         constexpr auto ue4 = std::to_array<int>({0xE8,-1,-1,-1,-1,0x48,0x8B,0xC8,0xE8,-1,-1,-1,-1,0x44,0x8B,0xC8,-1,0x89,-1,-1,-1});
-         constexpr auto ue5 = std::to_array<int>({0xE8,-1,-1,-1,-1,0x48,0x8B,0xC8,0xE8,-1,-1,-1,-1,-1,0x8B,-1,0x48,0x8D,-1,-1,-1,-1,-1,0x44,-1,-1});
+         constexpr auto ue4 = std::to_array<int>({0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0xC8, 0xE8, -1, -1, -1, -1, 0x44, 0x8B, 0xC8, -1, 0x89, -1, -1, -1});
+         constexpr auto ue5 = std::to_array<int>({0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0xC8, 0xE8, -1, -1, -1, -1, -1, 0x8B, -1, 0x48, 0x8D, -1, -1, -1, -1, -1, 0x44, -1, -1});
          std::vector<const uint8_t*> candidates;
          for (unsigned section_index = 0; section_index < nt->FileHeader.NumberOfSections; ++section_index)
          {
@@ -429,7 +442,7 @@ namespace UE
          return {};
 #endif
       }
-   }
+   } // namespace EngineVersionDetail
 
    inline EngineVersion DetectEngineVersion()
    {
@@ -455,4 +468,4 @@ namespace UE
       // Fallback on searching for UE3 patterns if it's not 4 or 5
       return EngineVersionDetail::FindUE3Version(module);
    }
-}
+} // namespace UE

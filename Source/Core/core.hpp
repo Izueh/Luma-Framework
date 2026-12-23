@@ -1211,7 +1211,13 @@ namespace
    {
       if (lock) s_mutex_shader_objects.lock();
       // Keeps the previous and new objects alive until the game was notified
-      struct ShaderObjectReplacement { uint32_t key; D3D11_SHADER_VERSION_TYPE type; ComPtr<ID3D11DeviceChild> old_shader; ComPtr<ID3D11DeviceChild> new_shader; };
+      struct ShaderObjectReplacement
+      {
+         uint32_t key;
+         D3D11_SHADER_VERSION_TYPE type;
+         ComPtr<ID3D11DeviceChild> old_shader;
+         ComPtr<ID3D11DeviceChild> new_shader;
+      };
       std::vector<ShaderObjectReplacement> replaced_shaders;
       const auto CreateShaderObjectLocal = [&]<typename T>(uint32_t key, D3D11_SHADER_VERSION_TYPE type, ComPtr<T>& shader_object)
       {
@@ -1229,15 +1235,19 @@ namespace
             switch (type)
             {
             case D3D11_SHVER_VERTEX_SHADER:
-               CreateShaderObjectLocal(key, type, device_data.native_vertex_shaders[key]); break;
+               CreateShaderObjectLocal(key, type, device_data.native_vertex_shaders[key]);
+               break;
 #if GEOMETRY_SHADER_SUPPORT
             case D3D11_SHVER_GEOMETRY_SHADER:
-               CreateShaderObjectLocal(key, type, device_data.native_geometry_shaders[key]); break;
+               CreateShaderObjectLocal(key, type, device_data.native_geometry_shaders[key]);
+               break;
 #endif
             case D3D11_SHVER_PIXEL_SHADER:
-               CreateShaderObjectLocal(key, type, device_data.native_pixel_shaders[key]); break;
+               CreateShaderObjectLocal(key, type, device_data.native_pixel_shaders[key]);
+               break;
             case D3D11_SHVER_COMPUTE_SHADER:
-               CreateShaderObjectLocal(key, type, device_data.native_compute_shaders[key]); break;
+               CreateShaderObjectLocal(key, type, device_data.native_compute_shaders[key]);
+               break;
             default:
                ASSERT_ONCE(false); break;
             }
@@ -1874,7 +1884,7 @@ namespace
             const std::unique_lock lock(s_mutex_loading); // Don't lock until now as we didn't access any shared data
             auto& custom_shader = custom_shaders_cache[shader_hash]; // Add default initialized shader
             const bool has_custom_shader = (custom_shaders_cache.find(shader_hash) != custom_shaders_cache.end()) && (custom_shader != nullptr); // Weird code...
-            std::filesystem::path trimmed_file_path_cso; // Only valid for hlsl files. Identical for "is_luma_native" files.
+            std::filesystem::path trimmed_file_path_cso;                                                                                         // Only valid for hlsl files. Identical for "is_luma_native" files.
 
             if (is_hlsl)
             {
@@ -2438,7 +2448,8 @@ namespace
          const bool injected_async_patch = std::get<2>(cloned_pipeline_data);
          if (cached_pipeline->patch_application_mode != Shader::PatchApplicationMode::Inplace)
             cached_pipeline->patch_application_mode = cached_pipeline->clone_origin == Shader::CloneOrigin::Patch && !injected_async_patch
-               ? Shader::PatchApplicationMode::Sync : Shader::PatchApplicationMode::Async;
+                                                         ? Shader::PatchApplicationMode::Sync
+                                                         : Shader::PatchApplicationMode::Async;
          // TODO: make sure the pixel shaders have the same signature (through reflections) unless the vertex shader was also changed and has a different output signature? Just to make sure random hashes didn't end up replacing an accidentally equal hash (however unlikely)
          device_data.pipeline_cache_by_pipeline_clone_handle[pipeline_clone.handle] = cached_pipeline;
          device_data.cloned_pipeline_count++;
@@ -7565,7 +7576,7 @@ namespace
 
       const bool has_initial_data = initial_data && initial_data->pSysMem;
       if (auto upgraded_desc = GetOptionalResourceUpgradeDesc(desc, device_data, has_initial_data);
-          upgraded_desc && game->FilterUpgradeResource(desc, device_data, has_initial_data))
+         upgraded_desc && game->FilterUpgradeResource(desc, device_data, has_initial_data))
       {
          lock.unlock();
 

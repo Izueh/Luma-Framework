@@ -285,7 +285,8 @@ namespace System
 
       std::vector<std::byte*> matches;
       const size_t last = size - pattern_size;
-      for (size_t i = 0;; i += step_size) {
+      for (size_t i = 0;; i += step_size)
+      {
          if (std::memcmp(base + i, pattern, pattern_size) == 0) {
             matches.push_back(const_cast<std::byte*>(base + i));
             if (stop_at_first) break;

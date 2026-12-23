@@ -30,7 +30,7 @@ namespace
          return;
       }
       constexpr uint8_t render_height_from_output_height[] = {0x8B, 0xC3, 0x90}; // "lea eax,[rdi+rdi*8]" -> "mov eax,ebx" (the output height) + nop
-      constexpr uint8_t nop3[] = {0x0F, 0x1F, 0x00}; // "shr eax,4" -> nop
+      constexpr uint8_t nop3[] = {0x0F, 0x1F, 0x00};                             // "shr eax,4" -> nop
       System::PatchMemory(matches[0] + 0x22, render_height_from_output_height, sizeof(render_height_from_output_height));
       System::PatchMemory(matches[0] + 0x2B, nop3, sizeof(nop3));
 
@@ -44,7 +44,7 @@ namespace
          return reinterpret_cast<uint32_t*>(displacement_address + instruction_end_offset + displacement);
       };
       uint32_t* output_height = resolve_rip_target(matches[0] + 0x11, 4); // "mov [output_height],ebx"
-      uint32_t* render_width = resolve_rip_target(matches[0] + 0x17, 4); // "mov [render_width],edi"
+      uint32_t* render_width = resolve_rip_target(matches[0] + 0x17, 4);  // "mov [render_width],edi"
       uint32_t* render_height = resolve_rip_target(matches[0] + 0x30, 4); // "mov [render_height],eax"
       const uint32_t vanilla_render_height = (*render_width * 9) >> 4;
       const bool fixed_render_height = *output_height != 0 && *render_height == vanilla_render_height && *render_height != *output_height;
@@ -83,10 +83,10 @@ namespace
       Luma::Utils::Log::Write(Luma::Utils::Log::Level::Info, (std::string("Strider Luma: uncapped the frame rate") + (patched_settings ? " (patched the already initialized limit)" : "")).c_str());
    }
 
-   ShaderHashesList shader_hashes_Tonemap; // The last scene pass before the UI
-   ShaderHashesList shader_hashes_FXAA; // Fullscreen post process after tonemapping (before the UI)
+   ShaderHashesList shader_hashes_Tonemap;       // The last scene pass before the UI
+   ShaderHashesList shader_hashes_FXAA;          // Fullscreen post process after tonemapping (before the UI)
    ShaderHashesList shader_hashes_ScreenOverlay; // Fullscreen scanlines/tint overlay on the scene, drawn after FXAA and before the UI
-   ShaderHashesList shader_hashes_Copy; // Generic copy. When the game rendered at 16:9, it also drew the final image (with UI) to the swapchain with black bars
+   ShaderHashesList shader_hashes_Copy;          // Generic copy. When the game rendered at 16:9, it also drew the final image (with UI) to the swapchain with black bars
    ShaderHashesList shader_hashes_BlackBars;
 
    std::atomic<bool> drew_tonemap = false; // It's not clear if it's multithreaded on rendering, likely not, but atomic won't hurt
@@ -132,7 +132,7 @@ public:
 #endif
 
       GetShaderDefineData(POST_PROCESS_SPACE_TYPE_HASH).SetDefaultValue('1'); // Game was all linear, rendering is R16G16B16A16_FLOAT and post processing + UI is R8G8B8A8_UNORM_SRGB or B8G8R8A8_UNORM_SRGB.
-      GetShaderDefineData(GAMMA_CORRECTION_TYPE_HASH).SetDefaultValue('0'); // Game seemengly looks better (less crush, less unnaturally dark shadow) in sRGB than 2.2. See "ENABLE_BLACKS_CRUSH_FIX" too.
+      GetShaderDefineData(GAMMA_CORRECTION_TYPE_HASH).SetDefaultValue('0');   // Game seemengly looks better (less crush, less unnaturally dark shadow) in sRGB than 2.2. See "ENABLE_BLACKS_CRUSH_FIX" too.
       GetShaderDefineData(UI_DRAW_TYPE_HASH).SetDefaultValue('2');
       GetShaderDefineData(TEST_SDR_HDR_SPLIT_VIEW_MODE_NATIVE_IMPL_HASH).SetDefaultValue('1');
 
@@ -164,7 +164,7 @@ public:
       shader_hashes_Copy.pixel_shaders.emplace(Shader::Hash_StrToNum("54CBE0CA"));
       shader_hashes_BlackBars.pixel_shaders.emplace(Shader::Hash_StrToNum("5473908C"));
 
-      native_shaders_definitions.emplace(CompileTimeStringHash("Draw Black PS"), ShaderDefinition{ "Luma_DrawColor_PS", D3D11_SHVER_PIXEL_SHADER, nullptr, nullptr, { { "COLOR", "float4(0.0, 0.0, 0.0, 1.0)" } } });
+      native_shaders_definitions.emplace(CompileTimeStringHash("Draw Black PS"), ShaderDefinition{"Luma_DrawColor_PS", D3D11_SHVER_PIXEL_SHADER, nullptr, nullptr, {{"COLOR", "float4(0.0, 0.0, 0.0, 1.0)"}}});
    }
 
    // Fills the sides of the screen outside of the given (centered) viewport with black
@@ -189,7 +189,7 @@ public:
 
       // Two bars, on the left and right or on the top and bottom
       const bool pillarbox = viewport.Width < fullscreen_viewport.Width;
-      D3D11_VIEWPORT bars[2] = { fullscreen_viewport, fullscreen_viewport };
+      D3D11_VIEWPORT bars[2] = {fullscreen_viewport, fullscreen_viewport};
       if (pillarbox)
       {
          bars[0].Width = viewport.TopLeftX - fullscreen_viewport.TopLeftX;
@@ -300,9 +300,7 @@ public:
                   srv->GetDesc(&srv_desc);
                   D3D11_TEXTURE2D_DESC texture_2d_desc;
                   texture_2d->GetDesc(&texture_2d_desc);
-                  if (srv_desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB && texture_2d_desc.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS
-                     && texture_2d_desc.Width == 8 && texture_2d_desc.Height == 8
-                     && texture_2d_desc.ArraySize == 1 && texture_2d_desc.MipLevels == 1)
+                  if (srv_desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB && texture_2d_desc.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS && texture_2d_desc.Width == 8 && texture_2d_desc.Height == 8 && texture_2d_desc.ArraySize == 1 && texture_2d_desc.MipLevels == 1)
                   {
                      is_background_darkening_texture = true;
                   }
@@ -374,14 +372,14 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
       Globals::SetGlobals(PROJECT_NAME, "Strider Luma mod");
       Globals::VERSION = 1;
 
-      swapchain_format_upgrade_type  = TextureFormatUpgradesType::AllowedEnabled;
-      swapchain_upgrade_type         = SwapchainUpgradeType::scRGB;
-      texture_format_upgrades_type   = TextureFormatUpgradesType::AllowedEnabled;
+      swapchain_format_upgrade_type = TextureFormatUpgradesType::AllowedEnabled;
+      swapchain_upgrade_type = SwapchainUpgradeType::scRGB;
+      texture_format_upgrades_type = TextureFormatUpgradesType::AllowedEnabled;
       texture_upgrade_formats = {
-            // Tonemap/FXAA output, until swapchain
-            DXGI_FORMAT_R8G8B8A8_TYPELESS,
-            // LUT only (there's no pre-rendered videos in the game that could accidentally use this and run into a UNORM/UNORM_SRGB views mismatch with FLOAT RT upgrades
-            DXGI_FORMAT_R8G8B8A8_UNORM,
+         // Tonemap/FXAA output, until swapchain
+         DXGI_FORMAT_R8G8B8A8_TYPELESS,
+         // LUT only (there's no pre-rendered videos in the game that could accidentally use this and run into a UNORM/UNORM_SRGB views mismatch with FLOAT RT upgrades
+         DXGI_FORMAT_R8G8B8A8_UNORM,
       };
       texture_format_upgrades_2d_size_filters = 0 | (uint32_t)TextureFormatUpgrades2DSizeFilters::SwapchainResolution | (uint32_t)TextureFormatUpgrades2DSizeFilters::SwapchainAspectRatio;
 

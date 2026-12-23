@@ -37,18 +37,21 @@ namespace BioShockShaderPatches
    {
       switch (DECODE_D3D10_SB_OPERAND_4_COMPONENT_SELECTION_MODE(operand.token))
       {
-      case D3D10_SB_OPERAND_4_COMPONENT_SWIZZLE_MODE: return DECODE_D3D10_SB_OPERAND_4_COMPONENT_SWIZZLE_SOURCE(operand.token, lane);
-      case D3D10_SB_OPERAND_4_COMPONENT_SELECT_1_MODE: return DECODE_D3D10_SB_OPERAND_4_COMPONENT_SELECT_1(operand.token);
-      default: return lane;
+      case D3D10_SB_OPERAND_4_COMPONENT_SWIZZLE_MODE:
+         return DECODE_D3D10_SB_OPERAND_4_COMPONENT_SWIZZLE_SOURCE(operand.token, lane);
+      case D3D10_SB_OPERAND_4_COMPONENT_SELECT_1_MODE:
+         return DECODE_D3D10_SB_OPERAND_4_COMPONENT_SELECT_1(operand.token);
+      default:
+         return lane;
       }
    }
 
    inline bool WritesComponent(const Operand& operand, D3D10_SB_OPERAND_TYPE type, uint32_t index, uint32_t component)
    {
       return operand.type == type && operand.index_count == 1 && operand.index[0] == index &&
-         DECODE_D3D10_SB_OPERAND_NUM_COMPONENTS(operand.token) == D3D10_SB_OPERAND_4_COMPONENT &&
-         DECODE_D3D10_SB_OPERAND_4_COMPONENT_SELECTION_MODE(operand.token) == D3D10_SB_OPERAND_4_COMPONENT_MASK_MODE &&
-         (DECODE_D3D10_SB_OPERAND_4_COMPONENT_MASK(operand.token) & (D3D10_SB_OPERAND_4_COMPONENT_MASK_X << component)) != 0;
+             DECODE_D3D10_SB_OPERAND_NUM_COMPONENTS(operand.token) == D3D10_SB_OPERAND_4_COMPONENT &&
+             DECODE_D3D10_SB_OPERAND_4_COMPONENT_SELECTION_MODE(operand.token) == D3D10_SB_OPERAND_4_COMPONENT_MASK_MODE &&
+             (DECODE_D3D10_SB_OPERAND_4_COMPONENT_MASK(operand.token) & (D3D10_SB_OPERAND_4_COMPONENT_MASK_X << component)) != 0;
    }
 
    // Only immediate indices are supported (relative ones fail, and so does the instruction)
@@ -320,7 +323,7 @@ namespace BioShockShaderPatches
          if (instruction.opcode == D3D10_SB_OPCODE_DCL_TEMPS)
             dcl_temps = instructions.size();
          const bool declaration = (instruction.opcode >= D3D10_SB_OPCODE_DCL_RESOURCE && instruction.opcode <= D3D10_SB_OPCODE_DCL_GLOBAL_FLAGS) ||
-            (instruction.opcode >= D3D11_SB_OPCODE_DCL_STREAM && instruction.opcode <= D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED) || instruction.opcode == D3D11_SB_OPCODE_DCL_GS_INSTANCE_COUNT;
+                                  (instruction.opcode >= D3D11_SB_OPCODE_DCL_STREAM && instruction.opcode <= D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED) || instruction.opcode == D3D11_SB_OPCODE_DCL_GS_INSTANCE_COUNT;
          if (first_body == SIZE_MAX && instruction.opcode != D3D10_SB_OPCODE_CUSTOMDATA && !declaration)
             first_body = instructions.size();
          instructions.push_back(instruction);
@@ -691,7 +694,7 @@ namespace BioShockShaderPatches
    inline uint32_t ConstantBufferOperand()
    {
       return ENCODE_D3D10_SB_OPERAND_NUM_COMPONENTS(D3D10_SB_OPERAND_4_COMPONENT) | ENCODE_D3D10_SB_OPERAND_TYPE(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER) | ENCODE_D3D10_SB_OPERAND_INDEX_DIMENSION(D3D10_SB_OPERAND_INDEX_2D) |
-         ENCODE_D3D10_SB_OPERAND_INDEX_REPRESENTATION(0, D3D10_SB_OPERAND_INDEX_IMMEDIATE32) | ENCODE_D3D10_SB_OPERAND_INDEX_REPRESENTATION(1, D3D10_SB_OPERAND_INDEX_IMMEDIATE32);
+             ENCODE_D3D10_SB_OPERAND_INDEX_REPRESENTATION(0, D3D10_SB_OPERAND_INDEX_IMMEDIATE32) | ENCODE_D3D10_SB_OPERAND_INDEX_REPRESENTATION(1, D3D10_SB_OPERAND_INDEX_IMMEDIATE32);
    }
    inline void PushConstant(std::vector<uint32_t>& out, uint32_t slot, uint32_t row, uint32_t component)
    {
@@ -976,7 +979,7 @@ namespace BioShockShaderPatches
    // The amount is then used to lerp to the fog color (see "PatchFog()"), to add the fog color, or to output the fog color alone.
    struct OwnFogAmount
    {
-      size_t mad; // The "mad" with "fogColor.w"
+      size_t mad;  // The "mad" with "fogColor.w"
       size_t last; // The instruction that finishes the amount (the "mul", or the "mad" if the "mul" isn't there)
       uint32_t temp;
       uint32_t component;
@@ -1018,7 +1021,7 @@ namespace BioShockShaderPatches
             continue;
          if (!is_fog_alpha(operands[1], component, true) || !is_fog_alpha(operands[3], component, false))
             continue;
-         OwnFogAmount amount{ k, k, destination.index[0], component };
+         OwnFogAmount amount{k, k, destination.index[0], component};
 
          // The "fogTransform.z" scale, if it directly follows (it only writes the amount, and reads it)
          if (k + 1 < instructions.size() && instructions[k + 1].opcode == D3D10_SB_OPCODE_MUL && !DECODE_IS_D3D10_SB_OPCODE_EXTENDED(tokens[instructions[k + 1].begin]) && ReadOperands(tokens, instructions[k + 1], next_operands) && next_operands.size() == 3)
@@ -1152,7 +1155,7 @@ namespace BioShockShaderPatches
    inline void PushImmediate(std::vector<uint32_t>& out, float x, float y, float z, float w)
    {
       out.push_back(ENCODE_D3D10_SB_OPERAND_NUM_COMPONENTS(D3D10_SB_OPERAND_4_COMPONENT) | ENCODE_D3D10_SB_OPERAND_TYPE(D3D10_SB_OPERAND_TYPE_IMMEDIATE32));
-      for (const float value : { x, y, z, w })
+      for (const float value : {x, y, z, w})
       {
          uint32_t bits;
          std::memcpy(&bits, &value, sizeof(bits));

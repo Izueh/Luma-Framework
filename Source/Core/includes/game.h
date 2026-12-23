@@ -59,10 +59,15 @@ public:
    }
 
    // Called under the exclusive shader objects lock. Replace any cached references before returning.
-   virtual void OnNativeShadersRecreated(DeviceData& device_data, const std::vector<NativeShaderReplacementData>& replacements) {}
+   virtual void OnNativeShadersRecreated(DeviceData& device_data, const std::vector<NativeShaderReplacementData>& replacements)
+   {
+   }
 
    // Direct upgrade candidates only. The device lock is shared and calls may be concurrent.
-   virtual bool FilterUpgradeResource(const ResourceDesc& original_desc, DeviceData& device_data, bool has_initial_data) { return true; }
+   virtual bool FilterUpgradeResource(const ResourceDesc& original_desc, DeviceData& device_data, bool has_initial_data)
+   {
+      return true;
+   }
 
    virtual bool OverrideCopyResource(ID3D11Device* native_device, DeviceData& device_data, ID3D11Resource*& dst_resource, ID3D11Resource*& src_resource) { return false; }
    virtual bool OverrideCopyTextureRegion(ID3D11Device* native_device, DeviceData& device_data, ID3D11Resource*& dst_resource, uint32_t dst_subresource, const D3D11_BOX* dst_box, ID3D11Resource*& src_resource, uint32_t src_subresource, const D3D11_BOX* src_box) { return false; }
@@ -199,7 +204,10 @@ public:
    virtual void PostCreateComputeShader(ID3D11Device* device, const void* bytecode, SIZE_T length, ID3D11ComputeShader* shader) {}
    virtual void OnShaderDestroyed(ID3D11Device* device, const ID3D11DeviceChild* shader) {}
    // A cache hit returns a layout with a reference owned by the caller.
-   virtual ID3D11InputLayout* PreCreateInputLayout(ID3D11Device* device, const D3D11_INPUT_ELEMENT_DESC* elements, UINT count, const void* bytecode, SIZE_T length) { return nullptr; }
+   virtual ID3D11InputLayout* PreCreateInputLayout(ID3D11Device* device, const D3D11_INPUT_ELEMENT_DESC* elements, UINT count, const void* bytecode, SIZE_T length)
+   {
+      return nullptr;
+   }
    virtual void PostCreateInputLayout(ID3D11Device* device, const D3D11_INPUT_ELEMENT_DESC* elements, UINT count, const void* bytecode, SIZE_T length, ID3D11InputLayout* layout) {}
    virtual void OnInputLayoutDestroyed(ID3D11Device* device, const ID3D11InputLayout* layout) {}
    virtual bool PreVSSetShader(ID3D11DeviceContext* context, ID3D11VertexShader*& shader) { return false; }

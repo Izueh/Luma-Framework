@@ -127,12 +127,12 @@ namespace UE::CameraHook
       const int32_t view_width = view_rect[2] - view_rect[0];
       const int32_t view_height = view_rect[3] - view_rect[1];
       const bool valid_rects = view_rect[0] >= 0 && view_rect[1] >= 0 && view_rect[2] <= max_view_size && view_rect[3] <= max_view_size && view_width > 0 && view_height > 0 &&
-         constrained_view_rect[0] >= view_rect[0] && constrained_view_rect[1] >= view_rect[1] && constrained_view_rect[2] <= view_rect[2] && constrained_view_rect[3] <= view_rect[3] &&
-         constrained_view_rect[2] > constrained_view_rect[0] && constrained_view_rect[3] > constrained_view_rect[1];
+                               constrained_view_rect[0] >= view_rect[0] && constrained_view_rect[1] >= view_rect[1] && constrained_view_rect[2] <= view_rect[2] && constrained_view_rect[3] <= view_rect[3] &&
+                               constrained_view_rect[2] > constrained_view_rect[0] && constrained_view_rect[3] > constrained_view_rect[1];
       // Perspective projection (possibly off center)
       const bool valid_projection = std::isfinite(projection[0][0]) && std::isfinite(projection[1][1]) && projection[0][0] > T(0) && projection[1][1] > T(0) &&
-         projection[0][1] == T(0) && projection[0][2] == T(0) && projection[0][3] == T(0) && projection[1][0] == T(0) && projection[1][2] == T(0) && projection[1][3] == T(0) &&
-         projection[2][3] == T(1) && projection[3][3] == T(0);
+                                    projection[0][1] == T(0) && projection[0][2] == T(0) && projection[0][3] == T(0) && projection[1][0] == T(0) && projection[1][2] == T(0) && projection[1][3] == T(0) &&
+                                    projection[2][3] == T(1) && projection[3][3] == T(0);
 
       if (valid_rects && valid_projection)
       {
@@ -289,8 +289,10 @@ namespace UE::CameraHook
          const uint8_t mod = modrm >> 6, reg = (modrm >> 3) & 7, rm = modrm & 7;
          // [rsp + disp] or [rbp + disp]
          size_t memory_length = 0;
-         if (mod == 1) memory_length = rm == 4 ? 5 : (rm == 5 ? 4 : 0);
-         else if (mod == 2) memory_length = rm == 4 ? 8 : (rm == 5 ? 7 : 0);
+         if (mod == 1)
+            memory_length = rm == 4 ? 5 : (rm == 5 ? 4 : 0);
+         else if (mod == 2)
+            memory_length = rm == 4 ? 8 : (rm == 5 ? 7 : 0);
          if (rm == 4 && memory_length != 0 && (size < 4 || code[3] != 0x24)) memory_length = 0;
 
          size_t length = 0;
@@ -405,7 +407,7 @@ namespace UE::CameraHook
             }
          }
       }
-   }
+   } // namespace Detail
 
    inline Target FindTarget(HMODULE module)
    {
@@ -418,11 +420,11 @@ namespace UE::CameraHook
       if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 || dos->e_lfanew > 1024 * 1024) return result;
       const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
       if (!IsReadable(nt, sizeof(*nt)) || nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
-         nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt->FileHeader.NumberOfSections > 96) return result;
+          nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt->FileHeader.NumberOfSections > 96) return result;
       const Image image{base, nt->OptionalHeader.SizeOfImage};
       const auto* sections = IMAGE_FIRST_SECTION(nt);
       if (!image.Contains(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections) ||
-         !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return result;
+          !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return result;
 
       std::unordered_map<const uint8_t*, Detail::TargetSites> targets;
       for (unsigned section_index = 0; section_index < nt->FileHeader.NumberOfSections; ++section_index)
@@ -470,8 +472,10 @@ namespace UE::CameraHook
          while (first < last)
          {
             const size_t middle = first + (last - first) / 2;
-            if (functions[middle].EndAddress <= offset) first = middle + 1;
-            else last = middle;
+            if (functions[middle].EndAddress <= offset)
+               first = middle + 1;
+            else
+               last = middle;
          }
          if (first == count || functions[first].BeginAddress > offset) return nullptr;
 
@@ -514,9 +518,12 @@ namespace UE::CameraHook
          {
             const uint8_t* code = function + i;
             if (code[0] != 0x48 || code[1] != 0x85 || code[2] != 0xD2) continue;
-            if (code[3] == 0x74) code += 5;
-            else if (code[3] == 0x0F && code[4] == 0x84) code += 9;
-            else continue;
+            if (code[3] == 0x74)
+               code += 5;
+            else if (code[3] == 0x0F && code[4] == 0x84)
+               code += 9;
+            else
+               continue;
             if ((code[0] == 0x48 || code[0] == 0x49) && code[1] == 0x83 && (code[2] & 0xF8) == 0x78 && (code[2] & 7) != 4 && code[4] == 0x00 && (code[5] == 0x74 || (code[5] == 0x0F && code[6] == 0x84))) return true;
          }
          return false;
@@ -569,7 +576,7 @@ namespace UE::CameraHook
          }
       }
 #endif
-   }
+   } // namespace Detail
 
    namespace Detail
    {
@@ -603,7 +610,7 @@ namespace UE::CameraHook
             }
          }
       }
-   }
+   } // namespace Detail
 
    // Finds the function that builds the projection of player views as the one that converts the FOV to radians twice, once for the views constrained to an aspect ratio and once for the others.
    // Before 4.8 that's "ULocalPlayer::GetProjectionData()", which starts by returning if it got no viewport or has no player controller.
@@ -619,11 +626,11 @@ namespace UE::CameraHook
       if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 || dos->e_lfanew > 1024 * 1024) return result;
       const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
       if (!IsReadable(nt, sizeof(*nt)) || nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
-         nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt->FileHeader.NumberOfSections > 96) return result;
+          nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt->FileHeader.NumberOfSections > 96) return result;
       const Image image{base, nt->OptionalHeader.SizeOfImage};
       const auto* sections = IMAGE_FIRST_SECTION(nt);
       if (!image.Contains(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections) ||
-         !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return result;
+          !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return result;
 
       std::vector<const uint8_t*> conversions;
       Detail::CollectFovConversions(image, nt, conversions);
@@ -714,11 +721,11 @@ namespace UE::CameraHook
          if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 || dos->e_lfanew > 1024 * 1024) return result;
          const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
          if (!IsReadable(nt, sizeof(*nt)) || nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
-            nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt->FileHeader.NumberOfSections > 96) return result;
+             nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt->FileHeader.NumberOfSections > 96) return result;
          const Image image{base, nt->OptionalHeader.SizeOfImage};
          const auto* sections = IMAGE_FIRST_SECTION(nt);
          if (!image.Contains(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections) ||
-            !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return result;
+             !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return result;
 
          constexpr size_t match_size = 31;
          for (unsigned section_index = 0; section_index < nt->FileHeader.NumberOfSections; ++section_index)
@@ -751,14 +758,14 @@ namespace UE::CameraHook
 #endif
          return result;
       }
-   }
+   } // namespace Abzu
 
    struct State
    {
       std::atomic<Status> status = Status::Disabled;
       std::atomic<bool> install_attempted = false;
       const Layout* layout = nullptr;
-      bool legacy = false; // Hooked on "ULocalPlayer::GetProjectionData()"
+      bool legacy = false;           // Hooked on "ULocalPlayer::GetProjectionData()"
       uintptr_t function_offset = 0; // From the executable's base
       uintptr_t call_site_offset = 0;
       std::atomic<bool> arguments_checked = false;
@@ -870,7 +877,8 @@ namespace UE::CameraHook
                // Get Even optionally converts the FOV to vertical itself (atan(tan(HalfFOV) * 9 / 16)).
                constexpr std::array pattern = {0xF3, 0x0F, 0x5E, 0xF0, 0x85, 0xC9, 0x74, 0x3A, 0x41, 0x0F, 0x28, 0xC4, 0xE8};
                if (std::memcmp(jump - 4, "\xF3\x0F\x5E\xF8", 4) == 0 && Matches(join - 4, 64, pattern))
-                  return {join, [](SafetyHookContext& ctx) { FixAxes(ctx.xmm6.f32[0], ctx.xmm7.f32[0], uint32_t(ctx.rcx) != 0); }};
+                  return {join, [](SafetyHookContext& ctx)
+                     { FixAxes(ctx.xmm6.f32[0], ctx.xmm7.f32[0], uint32_t(ctx.rcx) != 0); }};
                continue;
             }
 
@@ -880,11 +888,14 @@ namespace UE::CameraHook
             const std::string_view arguments(reinterpret_cast<const char*>(join), 40);
             if (!second_arm.contains("\xF3\x0F\x5E\xD8")) continue;
             if (std::memcmp(jump - 4, "\xF3\x0F\x5E\xD0", 4) == 0 && arguments.contains("\xF3\x0F\x11\x54\x24\x20"))
-               return {join, [](SafetyHookContext& ctx) { FixAxes(ctx.xmm3.f32[0], ctx.xmm2.f32[0]); }};
+               return {join, [](SafetyHookContext& ctx)
+                  { FixAxes(ctx.xmm3.f32[0], ctx.xmm2.f32[0]); }};
             if (std::memcmp(jump - 4, "\xF3\x0F\x5E\xC8", 4) == 0 && arguments.contains("\xF3\x0F\x11\x4C\x24\x20"))
-               return {join, [](SafetyHookContext& ctx) { FixAxes(ctx.xmm3.f32[0], ctx.xmm1.f32[0]); }};
+               return {join, [](SafetyHookContext& ctx)
+                  { FixAxes(ctx.xmm3.f32[0], ctx.xmm1.f32[0]); }};
             if (std::memcmp(jump - 5, "\xF3\x44\x0F\x5E\xF8", 5) == 0 && arguments.contains("\xF3\x44\x0F\x11\x7C\x24\x20"))
-               return {join, [](SafetyHookContext& ctx) { FixAxes(ctx.xmm3.f32[0], ctx.xmm15.f32[0]); }};
+               return {join, [](SafetyHookContext& ctx)
+                  { FixAxes(ctx.xmm3.f32[0], ctx.xmm15.f32[0]); }};
          }
          return {};
       }
@@ -894,7 +905,7 @@ namespace UE::CameraHook
       struct Constraint
       {
          const uint8_t* branch = nullptr;
-         uint8_t camera = 0; // Register holding the camera
+         uint8_t camera = 0;        // Register holding the camera
          int32_t aspect_offset = 0; // From the bConstrainAspectRatio bitfield to ConstrainedAspectRatio, 0 if not found
       };
 
@@ -907,7 +918,7 @@ namespace UE::CameraHook
             for (const uint8_t* branch = fixed_fov - 6; branch >= fixed_fov - 22; --branch)
             {
                if (branch[-1] != 2 || branch[0] != 0x0F || branch[1] != 0x84) continue;
-               const uint8_t* test = branch - 7; // test byte ptr [camera + disp32], 2
+               const uint8_t* test = branch - 7;                                   // test byte ptr [camera + disp32], 2
                if (test[-1] == 0xF6 && test[0] == 0x84 && test[1] == 0x24) --test; // SIB for r12
                if (test[0] != 0xF6 || (test[1] & 0xF8) != 0x80) continue;
                if (test[-1] == 0x41) --test;
@@ -1069,7 +1080,7 @@ namespace UE::CameraHook
          }
          return Status::Hooked;
       }
-   }
+   } // namespace UE3
 
    // void FMinimalViewInfo::CalculateProjectionMatrixGivenView(FMinimalViewInfo& ViewInfo, TEnumAsByte<EAspectRatioAxisConstraint> AspectRatioAxisConstraint, FViewport* Viewport, FSceneViewProjectionData& InOutProjectionData)
    // Some engine versions pass the axis constraint by value and others by pointer, so it's forwarded as the whole register
@@ -1178,8 +1189,7 @@ namespace UE::CameraHook
          const Status status = UE3::Install(module, game_id);
          state.status = status;
          if (status != Status::Hooked)
-            Luma::Utils::Log::Write(Luma::Utils::Log::Level::Warning, status == Status::HookFailed ? "UE Camera Hook: failed to hook UE3 projection." :
-               (status == Status::Ambiguous ? "UE Camera Hook: ambiguous UE3 projections." : "UE Camera Hook: UE3 projection not found."));
+            Luma::Utils::Log::Write(Luma::Utils::Log::Level::Warning, status == Status::HookFailed ? "UE Camera Hook: failed to hook UE3 projection." : (status == Status::Ambiguous ? "UE Camera Hook: ambiguous UE3 projections." : "UE Camera Hook: UE3 projection not found."));
          return;
       }
       state.layout = GetLayout(engine_version);
@@ -1203,8 +1213,10 @@ namespace UE::CameraHook
          {
             // Only UE4 passes the axis constraint by pointer
             target = FindTargetFromFovConversions(module, false);
-            if (target.function) state.layout = &layout_ue4;
-            else if (target.status == Status::NotFound) target.status = Status::UnsupportedEngine;
+            if (target.function)
+               state.layout = &layout_ue4;
+            else if (target.status == Status::NotFound)
+               target.status = Status::UnsupportedEngine;
          }
       }
       if (!target.function)
@@ -1298,13 +1310,27 @@ namespace UE::CameraHook
       const Status status = state.status.load(std::memory_order_relaxed);
       switch (status)
       {
-      case Status::Disabled: ImGui::TextUnformatted("Status: not hooked"); break;
-      case Status::Unsupported: ImGui::TextUnformatted("Status: not supported by this build"); break;
-      case Status::UnsupportedEngine: ImGui::TextUnformatted("Status: engine version unknown, and no known function found"); break;
-      case Status::NotFound: ImGui::TextUnformatted("Status: function not found"); break;
-      case Status::Ambiguous: ImGui::TextUnformatted("Status: more than one function matches"); break;
-      case Status::HookFailed: ImGui::TextUnformatted("Status: failed to hook"); break;
-      case Status::UnexpectedArguments: ImGui::TextUnformatted("Status: unexpected arguments, edits stopped"); break;
+      case Status::Disabled:
+         ImGui::TextUnformatted("Status: not hooked");
+         break;
+      case Status::Unsupported:
+         ImGui::TextUnformatted("Status: not supported by this build");
+         break;
+      case Status::UnsupportedEngine:
+         ImGui::TextUnformatted("Status: engine version unknown, and no known function found");
+         break;
+      case Status::NotFound:
+         ImGui::TextUnformatted("Status: function not found");
+         break;
+      case Status::Ambiguous:
+         ImGui::TextUnformatted("Status: more than one function matches");
+         break;
+      case Status::HookFailed:
+         ImGui::TextUnformatted("Status: failed to hook");
+         break;
+      case Status::UnexpectedArguments:
+         ImGui::TextUnformatted("Status: unexpected arguments, edits stopped");
+         break;
       case Status::Hooked:
       {
          if (is_ue3)
@@ -1329,11 +1355,20 @@ namespace UE::CameraHook
          }
          switch (state.game_fov_status.load(std::memory_order_relaxed))
          {
-         case Status::Disabled: break;
-         case Status::Hooked: ImGui::Text("Game FOV scaling: replaced at +0x%llX, %u calls", static_cast<unsigned long long>(state.game_fov_function_offset), state.game_fov_calls.load(std::memory_order_relaxed)); break;
-         case Status::Ambiguous: ImGui::TextUnformatted("Game FOV scaling: more than one function matches, not replaced"); break;
-         case Status::HookFailed: ImGui::TextUnformatted("Game FOV scaling: failed to hook, not replaced"); break;
-         default: ImGui::TextUnformatted("Game FOV scaling: not found, not replaced"); break;
+         case Status::Disabled:
+            break;
+         case Status::Hooked:
+            ImGui::Text("Game FOV scaling: replaced at +0x%llX, %u calls", static_cast<unsigned long long>(state.game_fov_function_offset), state.game_fov_calls.load(std::memory_order_relaxed));
+            break;
+         case Status::Ambiguous:
+            ImGui::TextUnformatted("Game FOV scaling: more than one function matches, not replaced");
+            break;
+         case Status::HookFailed:
+            ImGui::TextUnformatted("Game FOV scaling: failed to hook, not replaced");
+            break;
+         default:
+            ImGui::TextUnformatted("Game FOV scaling: not found, not replaced");
+            break;
          }
          break;
       }
@@ -1342,8 +1377,7 @@ namespace UE::CameraHook
       ImGui::BeginDisabled(!settings.enabled.load(std::memory_order_relaxed));
 
       checkbox("Remove Black Bars", settings.remove_black_bars, "CameraHookRemoveBlackBars",
-         is_ue3 ? "Extends fixed-aspect cameras to the whole viewport. In Shadows of the Damned, change resolution or restart after toggling this to resize the viewport." :
-         "Extends the views that are constrained to the camera's aspect ratio (pillarboxed or letterboxed) to the whole screen.\nBlack bars drawn by the UI or by materials aren't affected.");
+         is_ue3 ? "Extends fixed-aspect cameras to the whole viewport. In Shadows of the Damned, change resolution or restart after toggling this to resize the viewport." : "Extends the views that are constrained to the camera's aspect ratio (pillarboxed or letterboxed) to the whole screen.\nBlack bars drawn by the UI or by materials aren't affected.");
       if (is_ue3)
       {
          checkbox("Fix FOV Scaling", settings.fix_fov_scaling, "CameraHookFixFovScaling",
@@ -1410,4 +1444,4 @@ namespace UE::CameraHook
       ImGui::EndDisabled();
       ImGui::TreePop();
    }
-}
+} // namespace UE::CameraHook

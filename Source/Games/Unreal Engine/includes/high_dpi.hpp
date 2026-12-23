@@ -49,7 +49,7 @@ namespace UE::HighDPI
       const Image image{base, nt->OptionalHeader.SizeOfImage};
       const auto* sections = IMAGE_FIRST_SECTION(nt);
       if (!image.Contains(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections) ||
-         !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return 0;
+          !IsReadable(sections, sizeof(*sections) * nt->FileHeader.NumberOfSections)) return 0;
 
       // The engine only looks it up as a wide string. The terminator is part of the search.
       constexpr wchar_t name[] = L"bAllowHighDPIInGameMode";
@@ -98,4 +98,4 @@ namespace UE::HighDPI
 
       Luma::Utils::Log::Write(Luma::Utils::Log::Level::Info, std::format("UE High DPI: the game wasn't DPI aware, refreshed its display sizes ({} copies of the config name changed).", state.config_names_changed).c_str());
    }
-}
+} // namespace UE::HighDPI
