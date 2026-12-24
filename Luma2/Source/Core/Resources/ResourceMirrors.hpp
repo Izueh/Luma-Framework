@@ -111,6 +111,7 @@ struct MirrorState
    Resource* original = nullptr;
    uint64_t generation = 0;
    bool is_scaled = false;
+   bool was_rule_mirror = false;
 
    ~MirrorState()
    {
@@ -172,7 +173,7 @@ const Upgrade::TextureInfo* FindSpoofedDesc(Resource* resource)
 
 template <typename Resource, typename OwnedResource>
 void AttachMirror(Resource* original, OwnedResource mirror, const Upgrade::TextureInfo& original_info, const Upgrade::TextureInfo& mirror_info,
-   Chains::Origin origin = {}, uint64_t generation = 0)
+   Chains::Origin origin = {}, uint64_t generation = 0, bool was_rule_mirror = false)
 {
    const int64_t bytes = int64_t(EstimateBytes(mirror_info));
    const bool scaled = mirror_info.width != original_info.width || mirror_info.height != original_info.height;
@@ -182,7 +183,7 @@ void AttachMirror(Resource* original, OwnedResource mirror, const Upgrade::Textu
    if (scaled)
       Scaling::CountScaledMirror(1);
    if (!Hooks::Lifetime::SetState<MirrorState<Resource, OwnedResource>>(original, std::move(mirror), original_info, mirror_info, origin, bytes, original,
-          generation, scaled))
+          generation, scaled, was_rule_mirror))
       return;
 #if DEVELOPMENT
    AddInfo(original, {.original = std::format("0x{:X}", reinterpret_cast<uintptr_t>(original)), .original_desc = original_info, .mirror_desc = mirror_info, .origin = origin, .is_scaled = scaled, .frame = Shaders::GetFrame()});

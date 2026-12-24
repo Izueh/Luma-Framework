@@ -56,6 +56,8 @@ struct DeviceState
    Math::uint2 target_resolution = {};
    Math::uint2 last_render = {};
    Math::uint2 last_output = {};
+   bool used_this_frame = false;
+   bool used_last_frame = false;
 };
 
 DeviceTable<DeviceState> device_states;
@@ -141,6 +143,8 @@ void Begin(Device device)
       const uint32_t thread_id = GetCurrentThreadId();
       state->active_thread_id.store(thread_id, std::memory_order_release);
       last_active_thread.store(thread_id, std::memory_order_relaxed);
+      std::scoped_lock lock(state->mutex);
+      state->used_this_frame = true;
    }
 }
 
@@ -234,6 +238,19 @@ bool ConsumeResolutionChange(Device device, Math::uint2 render, Math::uint2 outp
    state->last_render = render;
    state->last_output = output;
    return changed;
+}
+
+bool ConsumeScalingDeactivated(Device device)
+{
+   DeviceState* state = FindDeviceState(device);
+   if (!state)
+      return false;
+   std::scoped_lock lock(state->mutex);
+   const bool enabled_now = IsEnabled();
+   const bool deactivated = state->used_last_frame && (!state->used_this_frame || !enabled_now);
+   state->used_last_frame = state->used_this_frame && enabled_now;
+   state->used_this_frame = false;
+   return deactivated;
 }
 
 bool ShouldScaleTexture(const Upgrade::TextureInfo& desc, const Upgrade::FrameState& state, ScaleContext context)

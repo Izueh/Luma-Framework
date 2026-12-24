@@ -85,6 +85,8 @@ bool ShouldDeactivateAt(uint32_t shader_hash);
 
 // Returns true if render or output resolution changed since the last check (triggers scaled mirror invalidation)
 bool ConsumeResolutionChange(Device device, Math::uint2 render, Math::uint2 output);
+// Returns true if scaling was active last frame and is now inactive or disabled (triggers suspended rule mirror restore)
+bool ConsumeScalingDeactivated(Device device);
 
 // ---- Pure scaling math helpers ----
 

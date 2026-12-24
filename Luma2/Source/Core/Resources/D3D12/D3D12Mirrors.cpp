@@ -72,12 +72,36 @@ struct DeviceRegistry
    std::mutex mutex;
    uint64_t scale_generation = 0;
    std::unordered_set<ID3D12Resource*> scaled_originals;
+   std::unordered_set<ID3D12Resource*> suspended_rule_originals;
    std::unordered_set<const ID3D12Resource*> pending_set;
    std::vector<PendingChainMirror> pending_queue;
    std::vector<RetiredD3D12Mirror> retired;
    std::vector<PooledD3D12Texture> pool;
    bool released = false;
 };
+
+std::atomic<uint32_t> suspended_rule_count = 0;
+
+bool EraseSuspendedRuleLocked(DeviceRegistry& registry, ID3D12Resource* original)
+{
+   if (registry.suspended_rule_originals.erase(original) > 0)
+   {
+      suspended_rule_count.fetch_sub(1, std::memory_order_relaxed);
+      return true;
+   }
+   return false;
+}
+
+std::vector<ID3D12Resource*> DrainSuspendedRulesLocked(DeviceRegistry& registry)
+{
+   std::vector<ID3D12Resource*> drained(registry.suspended_rule_originals.begin(), registry.suspended_rule_originals.end());
+   if (!drained.empty())
+   {
+      registry.suspended_rule_originals.clear();
+      suspended_rule_count.fetch_sub(uint32_t(drained.size()), std::memory_order_relaxed);
+   }
+   return drained;
+}
 
 struct DeviceState
 {
@@ -105,6 +129,37 @@ struct ScaledTracker
    }
 };
 
+struct SuspendedRuleTracker
+{
+   std::shared_ptr<DeviceRegistry> registry;
+   ID3D12Resource* original = nullptr;
+
+   ~SuspendedRuleTracker()
+   {
+      if (!registry || !original)
+         return;
+      std::scoped_lock lock(registry->mutex);
+      EraseSuspendedRuleLocked(*registry, original);
+   }
+};
+
+void AddSuspendedRule(DeviceState* dev, ID3D12Resource* original)
+{
+   if (!dev || !original)
+      return;
+   bool inserted = false;
+   {
+      std::scoped_lock lock(dev->registry->mutex);
+      if (!dev->registry->released && dev->registry->suspended_rule_originals.insert(original).second)
+      {
+         suspended_rule_count.fetch_add(1, std::memory_order_relaxed);
+         inserted = true;
+      }
+   }
+   if (inserted)
+      Hooks::Lifetime::SetState<SuspendedRuleTracker>(original, dev->registry, original);
+}
+
 bool DescMatches(const D3D12_RESOURCE_DESC& a, const D3D12_RESOURCE_DESC& b)
 {
    return a.Dimension == b.Dimension && a.Width == b.Width && a.Height == b.Height && a.DepthOrArraySize == b.DepthOrArraySize && a.MipLevels == b.MipLevels &&
@@ -131,10 +186,38 @@ ComPtr<ID3D12Resource> AcquireFromPool(ID3D12Device* device, const D3D12_RESOURC
 }
 
 bool MaterializeMirror(ID3D12Device* device, ID3D12Resource* resource, D3D12_RESOURCE_STATES initial_state, const D3D12_CLEAR_VALUE* clear,
-   const Upgrade::TextureInfo& described, const Upgrade::TextureInfo& mirrored, Chains::Origin origin)
+   const Upgrade::TextureInfo& described, const Upgrade::TextureInfo& mirrored, Chains::Origin origin, bool was_rule_mirror = false)
 {
-   if (!device || !resource || FindMirrorState<OwnedResource>(resource))
-      return FindMirrorState<OwnedResource>(resource) != nullptr;
+   if (!device || !resource)
+      return false;
+   const bool scaled = mirrored.width != described.width || mirrored.height != described.height;
+   ComPtr<ID3D12Resource> old_mirror;
+   bool popped_suspended = false;
+   if (const ResourceMirrorState* existing = FindMirrorState<OwnedResource>(resource))
+   {
+      if (existing->is_scaled)
+         return true;
+      if (!scaled)
+         return true;
+      // Copy out before replacing because GetState returns a raw pointer without holding a ref.
+      old_mirror = existing->mirror;
+      was_rule_mirror = existing->origin.kind == Chains::OriginKind::Rule || existing->was_rule_mirror;
+   }
+   else if (suspended_rule_count.load(std::memory_order_relaxed) != 0)
+   {
+      if (DeviceState* dev = Hooks::Lifetime::GetState<DeviceState>(device))
+      {
+         {
+            std::scoped_lock lock(dev->registry->mutex);
+            popped_suspended = EraseSuspendedRuleLocked(*dev->registry, resource);
+         }
+         if (popped_suspended)
+         {
+            Hooks::Lifetime::RemoveState<SuspendedRuleTracker>(resource);
+            was_rule_mirror = true;
+         }
+      }
+   }
    D3D12_RESOURCE_DESC mirror_desc = resource->GetDesc();
    mirror_desc.Format = mirrored.format;
    mirror_desc.Width = mirrored.width;
@@ -146,9 +229,8 @@ bool MaterializeMirror(ID3D12Device* device, ID3D12Resource* resource, D3D12_RES
       mirror_desc.SampleDesc.Quality = 0;
    mirror_desc.Flags &= ~D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
 
-   const bool scaled = mirrored.width != described.width || mirrored.height != described.height;
    ComPtr<ID3D12Resource> mirror;
-   if (scaled)
+   if (scaled || Scaling::IsNeeded())
       mirror = AcquireFromPool(device, mirror_desc, initial_state);
    if (!mirror)
    {
@@ -166,19 +248,33 @@ bool MaterializeMirror(ID3D12Device* device, ID3D12Resource* resource, D3D12_RES
       }
       if (FAILED(result) || !mirror)
       {
+         if (popped_suspended)
+            AddSuspendedRule(GetOrCreateDeviceState(device), resource);
          LogCreationFailure(std::format("a {} mirror of a {} texture", Utils::Format::GetName(mirrored.format), Utils::Format::GetName(described.format)), result);
          return false;
       }
    }
    uint64_t generation = 0;
-   if (DeviceState* dev = GetOrCreateDeviceState(device); dev && scaled)
+   if (DeviceState* dev = GetOrCreateDeviceState(device))
    {
-      std::scoped_lock lock(dev->registry->mutex);
-      generation = dev->registry->scale_generation;
-      dev->registry->scaled_originals.insert(resource);
-      Hooks::Lifetime::SetState<ScaledTracker>(resource, dev->registry, resource);
+      if (old_mirror)
+      {
+         const TrackedResourceState* tracked = Hooks::Lifetime::GetState<TrackedResourceState>(resource);
+         const D3D12_RESOURCE_STATES committed =
+            tracked ? D3D12_RESOURCE_STATES(tracked->committed_state.load(std::memory_order_relaxed)) : initial_state;
+         const D3D12_RESOURCE_DESC old_desc = old_mirror->GetDesc();
+         std::scoped_lock lock(dev->registry->mutex);
+         dev->registry->retired.push_back({std::move(old_mirror), old_desc, committed, Shaders::GetFrame(), true});
+      }
+      if (scaled)
+      {
+         std::scoped_lock lock(dev->registry->mutex);
+         generation = dev->registry->scale_generation;
+         dev->registry->scaled_originals.insert(resource);
+         Hooks::Lifetime::SetState<ScaledTracker>(resource, dev->registry, resource);
+      }
    }
-   AttachMirror(resource, std::move(mirror), described, mirrored, origin, generation);
+   AttachMirror(resource, std::move(mirror), described, mirrored, origin, generation, was_rule_mirror);
    if (const ResourceMirrorState* attached = FindMirrorState<OwnedResource>(resource))
       Internal::BackfillMirrorViews(device, resource, *attached);
    return true;
@@ -423,6 +519,7 @@ void ReleaseDeviceObjects(ID3D12Device* device)
          std::scoped_lock lock(state->registry->mutex);
          state->registry->released = true;
          state->registry->scaled_originals.clear();
+         DrainSuspendedRulesLocked(*state->registry);
          state->registry->pending_set.clear();
          pending.swap(state->registry->pending_queue);
          retired.swap(state->registry->retired);
@@ -436,40 +533,81 @@ void ReleaseDeviceObjects(ID3D12Device* device)
    Internal::ReleaseDescriptorPools(device);
 }
 
-void InvalidateScaledMirrors(ID3D12Device* device)
+void InvalidateScaledMirrors(ID3D12Device* device, bool restore_rules)
 {
    DeviceState* dev = Hooks::Lifetime::GetState<DeviceState>(device);
    if (!dev)
       return;
    std::vector<ID3D12Resource*> originals;
+   std::vector<ID3D12Resource*> drained_suspended;
    const uint64_t frame = Shaders::GetFrame();
    {
       std::scoped_lock lock(dev->registry->mutex);
       dev->registry->scale_generation++;
       originals.assign(dev->registry->scaled_originals.begin(), dev->registry->scaled_originals.end());
       dev->registry->scaled_originals.clear();
+      if (restore_rules && !dev->registry->suspended_rule_originals.empty())
+         drained_suspended = DrainSuspendedRulesLocked(*dev->registry);
    }
-   if (originals.empty())
+   if (originals.empty() && drained_suspended.empty())
       return;
-   Scaling::CountInvalidation();
+   if (!originals.empty())
+      Scaling::CountInvalidation();
    std::vector<RetiredD3D12Mirror> newly_retired;
+   std::vector<ID3D12Resource*> rules_to_restore;
    for (ID3D12Resource* original : originals)
    {
       const ResourceMirrorState* state = Hooks::Lifetime::GetState<ResourceMirrorState>(original);
       if (!state || !state->is_scaled)
          continue;
+      const bool was_rule = state->origin.kind == Chains::OriginKind::Rule || state->was_rule_mirror;
       const TrackedResourceState* tracked = Hooks::Lifetime::GetState<TrackedResourceState>(original);
       const D3D12_RESOURCE_STATES committed = tracked ? D3D12_RESOURCE_STATES(tracked->committed_state.load(std::memory_order_relaxed)) : D3D12_RESOURCE_STATE_COMMON;
       newly_retired.push_back({state->mirror, state->mirror->GetDesc(), committed, frame, true});
       Hooks::Lifetime::RemoveState<ResourceMirrorState>(original);
       Hooks::Lifetime::RemoveState<ScaledTracker>(original);
       Internal::EraseDescriptorHandlesForOriginal(original);
+      if (was_rule)
+         rules_to_restore.push_back(original);
    }
    if (!newly_retired.empty())
    {
       std::scoped_lock lock(dev->registry->mutex);
       for (RetiredD3D12Mirror& entry : newly_retired)
          dev->registry->retired.push_back(std::move(entry));
+   }
+   if (!restore_rules)
+   {
+      for (ID3D12Resource* original : rules_to_restore)
+         AddSuspendedRule(dev, original);
+      return;
+   }
+   for (ID3D12Resource* original : drained_suspended)
+   {
+      Hooks::Lifetime::RemoveState<SuspendedRuleTracker>(original);
+      rules_to_restore.push_back(original);
+   }
+   const Upgrade::FrameState frame_state = Internal::GetFrameState(device);
+   for (ID3D12Resource* original : rules_to_restore)
+   {
+      if (FindMirrorState<OwnedResource>(original) || FindInPlace(original))
+         continue;
+      const TrackedResourceState* tracked = Hooks::Lifetime::GetState<TrackedResourceState>(original);
+      if (tracked && (tracked->reserved || tracked->enhanced_barrier))
+         continue;
+      const D3D12_RESOURCE_DESC desc = original->GetDesc();
+      D3D12_HEAP_PROPERTIES properties = {D3D12_HEAP_TYPE_DEFAULT};
+      original->GetHeapProperties(&properties, nullptr);
+      const Upgrade::TextureInfo described = Internal::Describe(desc, properties.Type == D3D12_HEAP_TYPE_DEFAULT);
+      const std::optional<Upgrade::UpgradeInfo> upgrade =
+         Upgrade::GetUpgradeInfo(described, frame_state, {.allow_writable_sr = Chains::GetMode() >= Chains::Mode::Direct, .mirror = true});
+      if (!upgrade)
+         continue;
+      const D3D12_RESOURCE_STATES committed =
+         tracked ? D3D12_RESOURCE_STATES(tracked->committed_state.load(std::memory_order_acquire)) : D3D12_RESOURCE_STATE_COMMON;
+      const D3D12_CLEAR_VALUE* clear = tracked && tracked->has_clear ? &tracked->clear : nullptr;
+      const Chains::Origin origin = upgrade->resized ? Chains::Origin{Chains::OriginKind::CustomDimensions} : Chains::Origin{Chains::OriginKind::Rule};
+      MaterializeMirror(device, original, committed, clear, described, upgrade->upgraded, origin, true);
    }
 }
 
@@ -479,8 +617,13 @@ void FlushFrame(ID3D12Device* device)
       return;
    const DeviceData* data = Devices::Find(device);
    const Resolutions res = data ? data->GetResolutions() : Devices::DefaultResolutions();
-   if (Scaling::IsNeeded() && Scaling::ConsumeResolutionChange(device, res.render, res.output))
-      InvalidateScaledMirrors(device);
+   if (Scaling::IsNeeded())
+   {
+      const bool res_changed = Scaling::ConsumeResolutionChange(device, res.render, res.output);
+      const bool deactivated = Scaling::ConsumeScalingDeactivated(device);
+      if (res_changed || deactivated)
+         InvalidateScaledMirrors(device, true);
+   }
    Scaling::ResetFrame(device);
 
    DeviceState* dev = Hooks::Lifetime::GetState<DeviceState>(device);

@@ -21,6 +21,7 @@
 #include "Resources/D3D12/D3D12Descriptors.hpp"
 #include "Resources/ResourceChains.hpp"
 #include "Resources/ResourceMirrors.hpp"
+#include "Resources/ResourceScaling.hpp"
 #include "Resources/ResourceUpgrades.hpp"
 #include "Resources/SamplerMirrors.hpp"
 #include "Utils/Debug.hpp"
@@ -172,7 +173,7 @@ struct HeapState
             handles.erase(first, last);
          }
          EraseInPlaceTargets(SIZE_T(range.start), SIZE_T(range.end));
-         if (Chains::IsNeeded())
+         if (Chains::IsNeeded() || Scaling::IsNeeded())
          {
             std::scoped_lock lock(unmirrored_views_mutex);
             for (auto it = unmirrored_by_handle.lower_bound(range.start); it != unmirrored_by_handle.end() && it->first < range.end;)
@@ -337,7 +338,7 @@ void Remember(uint64_t handle, std::shared_ptr<Slot> slot)
 
 void RememberUnmirroredView(uint64_t handle, ViewKind kind, ID3D12Resource* resource, const void* desc)
 {
-   if (!Chains::IsNeeded() || !resource || kind == ViewKind::ConstantBuffer || IsShaderVisible(handle))
+   if (!(Chains::IsNeeded() || Scaling::IsNeeded()) || !resource || kind == ViewKind::ConstantBuffer || IsShaderVisible(handle))
       return;
    if (resource->GetDesc().Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D)
       return;
@@ -368,7 +369,7 @@ void RememberUnmirroredView(uint64_t handle, ViewKind kind, ID3D12Resource* reso
 
 void ForgetUnmirroredView(uint64_t handle)
 {
-   if (!Chains::IsNeeded())
+   if (!(Chains::IsNeeded() || Scaling::IsNeeded()))
       return;
    std::scoped_lock lock(unmirrored_views_mutex);
    const auto it = unmirrored_by_handle.find(handle);
@@ -616,7 +617,11 @@ std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> GetResourceDescriptors(ID3D12Resource* 
       if (const auto it = unmirrored_by_resource.find(resource); it != unmirrored_by_resource.end())
       {
          for (uint64_t h : it->second)
-            result.push_back({SIZE_T(h)});
+         {
+            const D3D12_CPU_DESCRIPTOR_HANDLE handle = {SIZE_T(h)};
+            if (std::ranges::none_of(result, [handle](const D3D12_CPU_DESCRIPTOR_HANDLE& existing) { return existing.ptr == handle.ptr; }))
+               result.push_back(handle);
+         }
       }
    }
    return result;
@@ -645,7 +650,10 @@ void TrackView(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination, Vi
          ForgetUnmirroredView(destination.ptr);
       return;
    }
-   ForgetUnmirroredView(destination.ptr);
+   if (Chains::IsNeeded() || Scaling::IsNeeded())
+      RememberUnmirroredView(destination.ptr, kind, resource, desc);
+   else
+      ForgetUnmirroredView(destination.ptr);
    if (IsShaderVisible(destination.ptr))
    {
       if (swapping)

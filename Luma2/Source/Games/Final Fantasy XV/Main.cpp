@@ -199,7 +199,7 @@ void EndScaling(DeviceData& data)
    auto device = std::get<ID3D11Device*>(data.device);
    if (Scaling::IsActive(device)) Scaling::End(device);
    // The engine recycles the same scene textures before AA on the next frame.
-   Mirrors::InvalidateScaledMirrors(device);
+   Mirrors::InvalidateScaledMirrors(device, false);
    data.game->temporal.scaling = false;
 }
 

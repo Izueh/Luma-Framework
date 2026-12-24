@@ -264,8 +264,28 @@ View* FindMirrorViewImpl(View* view)
       if (mirror && mirror->mirror.Get() == state->mirror_resource && mirror->generation == state->generation)
          return static_cast<View*>(state->mirror.Get());
       if (!mirror)
+      {
+         if (Internal::HasSuspendedRuleMirrors())
+         {
+            ComPtr<ID3D11Device> device;
+            view->GetDevice(&device);
+            if (device && !Scaling::IsActive(device.Get()) && Internal::TryRestoreSuspendedRuleMirror(device.Get(), resource))
+               return CreateMirrorViewLazily(view);
+         }
          return nullptr;
+      }
       return CreateMirrorViewLazily(view);
+   }
+   if (scaled_mirrors_needed && Internal::HasSuspendedRuleMirrors())
+   {
+      ID3D11Resource* resource = GetViewResource(view);
+      if (!FindMirrorState<OwnedResource>(resource))
+      {
+         ComPtr<ID3D11Device> device;
+         view->GetDevice(&device);
+         if (device && !Scaling::IsActive(device.Get()))
+            Internal::TryRestoreSuspendedRuleMirror(device.Get(), resource);
+      }
    }
    if (Chains::IsNeeded() || scaled_mirrors_needed)
       return CreateMirrorViewLazily(view);
@@ -275,7 +295,7 @@ View* FindMirrorViewImpl(View* view)
 template <typename View>
 bool Swap(View** views, UINT count)
 {
-   if (!views || !HasAnyMirrors())
+   if (!views || (!HasAnyMirrors() && !Internal::HasSuspendedRuleMirrors()))
       return false;
    bool any = false;
    for (UINT i = 0; i < count; i++)
@@ -382,7 +402,7 @@ void SwapViews(ID3D11DeviceContext* context, ShaderStage stage, UINT start, ID3D
    for (UINT i = 0; i < count; i++)
    {
       bool upgraded = false;
-      if (HasAnyMirrors())
+      if (HasAnyMirrors() || Internal::HasSuspendedRuleMirrors())
       {
          if (ID3D11ShaderResourceView* mirror = FindMirrorView(views[i]))
          {
@@ -409,6 +429,63 @@ void SwapViews(ID3D11DeviceContext* context, ShaderStage stage, UINT start, ID3D
 
 void SwapViews(ID3D11RenderTargetView** views, UINT count)
 {
+   if (!views || (!HasAnyMirrors() && !Internal::HasSuspendedRuleMirrors()))
+      return;
+   if (count > 1 && Scaling::IsNeeded() && Scaling::GetOptions().mode == Scaling::Mode::ResourcesAndViewports)
+   {
+      std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> candidates = {};
+      std::array<bool, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> is_scaled_mirror = {};
+      const UINT clamped = std::min<UINT>(count, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT);
+      bool any_scaled = false;
+      bool mixed = false;
+      Math::uint2 ref_size = {};
+      for (UINT i = 0; i < clamped; i++)
+      {
+         if (!views[i])
+            continue;
+         ID3D11RenderTargetView* mirror = FindMirrorViewImpl(views[i]);
+         candidates[i] = mirror ? mirror : views[i];
+         ID3D11Resource* res = GetViewResource(views[i]);
+         const ResourceMirrorState* ms = mirror ? FindMirrorState<OwnedResource>(res) : nullptr;
+         Math::uint2 sz = {};
+         if (ms)
+         {
+            sz = {ms->info.width, ms->info.height};
+            if (ms->is_scaled)
+            {
+               is_scaled_mirror[i] = true;
+               any_scaled = true;
+            }
+         }
+         else if (const std::optional<Upgrade::TextureInfo> info = Internal::DescribeResource(res))
+         {
+            sz = {info->width, info->height};
+         }
+         if (sz.x != 0 && sz.y != 0)
+         {
+            if (ref_size.x == 0)
+               ref_size = sz;
+            else if (sz != ref_size)
+               mixed = true;
+         }
+      }
+      if (any_scaled && mixed)
+      {
+         // Skip swapping scaled RTVs so PrepareDrawOrDispatch handles MRT scaling atomically
+         for (UINT i = 0; i < clamped; i++)
+         {
+            if (candidates[i] && !is_scaled_mirror[i])
+               views[i] = candidates[i];
+         }
+         return;
+      }
+      for (UINT i = 0; i < clamped; i++)
+      {
+         if (candidates[i])
+            views[i] = candidates[i];
+      }
+      return;
+   }
    Swap(views, count);
 }
 
@@ -426,7 +503,7 @@ void SwapViews(ID3D11DeviceContext* context, ShaderStage stage, UINT start, ID3D
    for (UINT i = 0; i < count; i++)
    {
       bool upgraded = false;
-      if (HasAnyMirrors())
+      if (HasAnyMirrors() || Internal::HasSuspendedRuleMirrors())
       {
          if (ID3D11UnorderedAccessView* mirror = FindMirrorView(views[i]))
          {

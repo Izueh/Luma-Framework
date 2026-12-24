@@ -27,7 +27,7 @@ ID3D12Resource* GetEffectiveResource(ID3D12Resource* resource);
 std::optional<MirrorSummary> FindMirrorSummary(ID3D12Resource* resource);
 // Presenting thread: resolution invalidation, materializes queued chain mirrors with committed states, recycles pool
 void FlushFrame(ID3D12Device* device);
-void InvalidateScaledMirrors(ID3D12Device* device);
+void InvalidateScaledMirrors(ID3D12Device* device, bool restore_rules = true);
 // The game released the device: Luma's descriptor heaps and pools on it go
 void ReleaseDeviceObjects(ID3D12Device* device);
 

@@ -39,6 +39,8 @@ bool MaterializeChainMirror(ID3D11Device* device, ID3D11Resource* resource, cons
 void QueueDeferredChainMirror(ID3D11Device* device, ID3D11Resource* resource, const Upgrade::TextureInfo& original_info, const Upgrade::TextureInfo& mirror_info,
    Chains::Origin origin);
 void TryPropagateDirectChain(ID3D11DeviceContext* context, ID3D11Resource* destination, ID3D11Resource* source);
+bool HasSuspendedRuleMirrors();
+bool TryRestoreSuspendedRuleMirror(ID3D11Device* device, ID3D11Resource* resource);
 } // namespace Internal
 } // namespace D3D11
 } // namespace Mirrors
