@@ -23,7 +23,7 @@ struct Error
 } // namespace Replies
 
 namespace {
-// Mirrored by "TIMEOUT_MS" in "Scripts/luma_mcp.py"
+// Mirrored by "TIMEOUT_MS" in "Luma2/Scripts/luma_mcp.py"
 constexpr uint32_t DEFAULT_TIMEOUT_MS = 15000;
 
 // Work that needs the render thread (the settings registry), run at the next present. Never held with another lock.

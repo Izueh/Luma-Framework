@@ -1,4 +1,4 @@
-# Luma 2.0 static analysis & naming rules (use with Scripts/Generate-Luma2CompileCommands.ps1).
+# Luma 2.0 static analysis & naming rules (use with Luma2/Scripts/Invoke-ClangTidy.ps1).
 Checks: >
   -*,
   readability-identifier-naming,

@@ -11,8 +11,8 @@
     Luma2/Resources/<ProjectName>.
 
 .EXAMPLE
-    .\Scripts\Install-Luma2Template.ps1
-    .\Scripts\Install-Luma2Template.ps1 -NoInstall -OutputZip C:\Temp\Luma2-Game.zip
+    .\Luma2\Scripts\Install-Luma2Template.ps1
+    .\Luma2\Scripts\Install-Luma2Template.ps1 -NoInstall -OutputZip C:\Temp\Luma2-Game.zip
 #>
 param(
     # The folders under "Documents" the template goes into. Luma 2.0 builds with the v145 toolset: Visual Studio 2026 is "Visual Studio 18".
@@ -23,8 +23,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repoRoot = Split-Path $PSScriptRoot -Parent
-$source = Join-Path $repoRoot "Luma2\Templates\VisualStudio\Game"
+$luma2Root = Split-Path $PSScriptRoot -Parent
+$source = Join-Path $luma2Root "Templates\VisualStudio\Game"
 $zipName = "Luma2-Game.zip"
 
 if (-not (Test-Path (Join-Path $source "MyTemplate.vstemplate"))) {
