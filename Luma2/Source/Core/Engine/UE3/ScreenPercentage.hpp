@@ -18,8 +18,10 @@ inline uint32_t UnscaleSize(uint32_t size, float screen_percentage)
 
 // Finds the view scaling percentage closest above "nominal_screen_percentage", and the matching unscaling percentage (HUD canvas),
 // so that unscaling the truncated render size gives back exactly the output size on both axes (the engine truncates both ways).
-// Some checkerboard renderers pack two half-width targets side by side. Fall back to native if no pair fits.
-inline void FindScreenPercentages(uint32_t output_width, uint32_t output_height, float nominal_screen_percentage, float& screen_percentage, float& unscale_screen_percentage, bool require_even_width = false)
+// Aligns the render size to (width_alignment, height_alignment) so half-res and tiled compute passes
+// have no partial edge tiles (e.g. 2x2 for half-res passes, 32x2 for 16x16 checkerboard tiled lighting).
+// Fall back to native if no pair fits.
+inline void FindScreenPercentages(uint32_t output_width, uint32_t output_height, float nominal_screen_percentage, float& screen_percentage, float& unscale_screen_percentage, uint32_t width_alignment = 2, uint32_t height_alignment = 2)
 {
    screen_percentage = 100.f;
    unscale_screen_percentage = 100.f;
@@ -34,7 +36,7 @@ inline void FindScreenPercentages(uint32_t output_width, uint32_t output_height,
          break;
       const uint32_t render_width = ScaleSize(output_width, candidate);
       const uint32_t render_height = ScaleSize(output_height, candidate);
-      if (require_even_width && render_width % 2 != 0)
+      if ((width_alignment > 1 && render_width % width_alignment != 0) || (height_alignment > 1 && render_height % height_alignment != 0))
       {
          continue;
       }

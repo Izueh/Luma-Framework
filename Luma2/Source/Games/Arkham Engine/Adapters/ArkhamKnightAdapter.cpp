@@ -398,7 +398,9 @@ Math::uint2 AdvanceFrame(Math::uint2 output, bool evaluated, float percentage)
    if (g_screen_percentages)
    {
       if (evaluated && *smaa_enabled)
-         FindScreenPercentages(output.x, output.y, percentage, scale, unscale, true);
+         // Tiled checkerboard deferred lighting (16x16 threads) packs diffuse and specular side by side at render_width / 2
+         // without bounds-checking trailing threads, so render_width must be a multiple of 32 (half_width % 16 == 0).
+         FindScreenPercentages(output.x, output.y, percentage, scale, unscale, 32, 2);
       g_screen_percentages[0] = scale;
       g_screen_percentages[1] = unscale;
    }
