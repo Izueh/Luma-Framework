@@ -300,6 +300,9 @@ struct CopyCall
 
 struct Events
 {
+   // After Core tracked a pipeline's stage bytecode. `hash` is the game's bytecode's: shaders are changed through variants, never here.
+   void (*on_create_shader)(ID3D12Device* device, ShaderStage stage, uint32_t hash, std::span<const uint8_t> bytecode) = nullptr;
+
    // Right after the shared on_present, for a game that submits work on the presenting queue
    void (*on_present)(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue) = nullptr;
 

@@ -67,6 +67,7 @@ struct DeviceResources
    std::deque<Shaders::D3D11::Published> late_shaders;
    uint32_t count = 0;
    std::unique_ptr<DeviceEntryObjects[]> objects;
+   std::array<ComPtr<ID3D11SamplerState>, Bindings::STATIC_SAMPLER_COUNT> samplers;
    // Lock order: before Database's publication lock (GetShader). Mutable: binding a runtime texture reads it.
    mutable std::mutex mutex;
    Shaders::D3D11::Retired retired;
@@ -81,6 +82,39 @@ struct ContextUploadState
    std::vector<Upload> uploads; // Per entry
    std::vector<std::byte> written; // Scratch for writing an entry before uploading it
 };
+
+D3D11_SAMPLER_DESC MakeSamplerDesc(Bindings::StaticSampler sampler)
+{
+   D3D11_SAMPLER_DESC desc = {};
+   desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+   desc.MaxLOD = D3D11_FLOAT32_MAX;
+   desc.MaxAnisotropy = 1;
+   switch (sampler)
+   {
+   case Bindings::StaticSampler::PointClamp:
+      desc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+      desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+      break;
+   case Bindings::StaticSampler::LinearClamp:
+      desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+      desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+      break;
+   case Bindings::StaticSampler::LinearWrap:
+      desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+      desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+      break;
+   case Bindings::StaticSampler::AnisotropicWrap:
+      desc.Filter = D3D11_FILTER_ANISOTROPIC;
+      desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+      desc.MaxAnisotropy = 16;
+      break;
+   case Bindings::StaticSampler::PointWrap:
+      desc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+      desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+      break;
+   }
+   return desc;
+}
 
 ComPtr<ID3D11Buffer> CreateBuffer(ID3D11Device* device, const Entry& entry)
 {
@@ -207,8 +241,29 @@ void ReleaseDeviceObjects(ID3D11Device* device)
    for (auto& shader : device_resources->late_shaders)
       Shaders::D3D11::Release(shader);
    device_resources->retired.lives.clear();
+   device_resources->samplers = {};
    device_resources->shader_store.reset();
    device_resources->released = true;
+}
+
+ID3D11SamplerState* GetSampler(ID3D11Device* device, Bindings::StaticSampler sampler)
+{
+   const uint32_t index = uint32_t(sampler);
+   if (!device || index >= Bindings::STATIC_SAMPLER_COUNT)
+      return nullptr;
+   DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device);
+   if (!device_resources)
+      return nullptr;
+   std::scoped_lock lock(device_resources->mutex);
+   if (device_resources->released)
+      return nullptr;
+   if (!device_resources->samplers[index])
+   {
+      const D3D11_SAMPLER_DESC desc = MakeSamplerDesc(sampler);
+      Hooks::Scope::Guard scope;
+      device->CreateSamplerState(&desc, &device_resources->samplers[index]);
+   }
+   return device_resources->samplers[index].Get();
 }
 
 const Shaders::D3D11::Live* D3D11::GetShader(ID3D11Device* device, uint64_t name_hash)

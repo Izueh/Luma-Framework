@@ -2,9 +2,22 @@
 
 #include "Display/DisplayMode.hpp"
 #include "Engine/UE/ConsoleManager.hpp"
+#include "Hooks/D3D12/D3D12Lifetime.hpp"
+#include "Hooks/HookScope.hpp"
+#include "Hooks/ObjectLifetime.hpp"
 #include "Log/Log.hpp"
 #include "Notifications/Notifications.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
+#include "Resources/D3D12/D3D12HeapTail.hpp"
+#include "Resources/D3D12/D3D12ResourceAllocator.hpp"
+#include "Resources/D3D12/D3D12ResourceDatabase.hpp"
+#include "Resources/LumaCBuffers.hpp"
+#include "Resources/ResourceDatabase.hpp"
+#include "Shaders/D3D12/D3D12Database.hpp"
+#include "Shaders/D3D12/D3D12RootSignatures.hpp"
+#include "Shaders/D3D12/D3D12Variants.hpp"
+#include "Shaders/ShaderStore.hpp"
+#include "System/Modules.hpp"
 #include "Utils/Hash.hpp"
 #include "../../../../../Source/External/WDK/includes/d3d11TokenizedProgramFormat.hpp"
 
@@ -63,9 +76,30 @@ struct Capture
    uint8_t built_mode = 0;
 };
 
+struct CaptureD3D12
+{
+   // Identity-only pointer to avoid extending game LUT texture lifetime.
+   const void* source = nullptr;
+   std::array<Hooks::Lifetime::D3D12::RetainedObject, 3> buffers;
+   std::array<std::byte*, 3> buffer_mapped = {};
+   std::array<uint32_t, 3> buffer_sizes = {};
+   std::array<D3D12_GPU_VIRTUAL_ADDRESS, 3> buffer_addresses = {};
+   std::array<bool, 3> buffer_upload = {};
+   std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, 5> textures;
+   std::array<std::optional<D3D12_SHADER_RESOURCE_VIEW_DESC>, 5> texture_descs;
+   uint64_t lut_key = 0;
+   uint8_t slot_id = 0;
+   uint64_t program = 0;
+   UINT size = 0;
+   bool flat = false;
+   bool pending_rebuild = true;
+   uint8_t built_mode = 0;
+};
+
 namespace {
 // Constants
 constexpr uint32_t FALLBACK = 0xCF000000;
+constexpr uint32_t CBV_RING_SIZE = 512 * 1024;
 
 // Types
 using Call = Game::D3D11::Call;
@@ -76,6 +110,28 @@ using Microsoft::WRL::ComPtr;
 struct StockLUTAnchors
 {
    uint32_t white_temp_register, white_temp_mask, output_device_register, output_device_mask;
+};
+
+struct CachedLutPso
+{
+   std::shared_ptr<const Shaders::CompiledShader> shader;
+   Hooks::Lifetime::D3D12::RetainedObject pso;
+   std::vector<uint32_t> entries;
+};
+
+struct LutComputeCache
+{
+   std::mutex mutex;
+   bool released = false;
+   ComPtr<ID3D12RootSignature> root_signature;
+   bool root_failed = false;
+   ComPtr<ID3D12Resource> dummy_cbv;
+   D3D12_GPU_VIRTUAL_ADDRESS dummy_cbv_address = 0;
+   Hooks::Lifetime::D3D12::RetainedObject cbv_ring;
+   std::byte* cbv_ring_mapped = nullptr;
+   D3D12_GPU_VIRTUAL_ADDRESS cbv_ring_base = 0;
+   uint32_t cbv_ring_offset = 0;
+   std::unordered_map<uint64_t, std::shared_ptr<CachedLutPso>> psos;
 };
 
 // State
@@ -292,6 +348,282 @@ bool Snapshot(const Call& call, Capture& capture)
       }
    }
    return capture.buffers[0] != nullptr;
+}
+
+bool DescribeD3D12(ID3D12Resource* source, bool& flat, UINT& size)
+{
+   if (!source)
+      return false;
+   const D3D12_RESOURCE_DESC d = source->GetDesc();
+   if (d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D)
+   {
+      if (d.Width != d.Height || d.Height != d.DepthOrArraySize)
+         return false;
+      size = d.Height;
+      flat = false;
+   }
+   else if (d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D)
+   {
+      if (d.Width != uint64_t(d.Height) * d.Height || d.DepthOrArraySize != 1)
+         return false;
+      size = d.Height;
+      flat = true;
+   }
+   else
+      return false;
+   return size >= 16 && size <= 256;
+}
+
+bool AllocateCbvRingSlice(ID3D12Device* device, ID3D12GraphicsCommandList* list, LutComputeCache& cache, uint32_t aligned, std::byte*& out_mapped, D3D12_GPU_VIRTUAL_ADDRESS& out_address)
+{
+   if (aligned == 0 || aligned > CBV_RING_SIZE)
+      return false;
+   std::scoped_lock lock(cache.mutex);
+   if (cache.released)
+      return false;
+   if (!cache.cbv_ring_mapped)
+   {
+      const D3D12_HEAP_PROPERTIES heap = {D3D12_HEAP_TYPE_UPLOAD};
+      const D3D12_RESOURCE_DESC desc = {D3D12_RESOURCE_DIMENSION_BUFFER, 0, CBV_RING_SIZE, 1, 1, 1, DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_RESOURCE_FLAG_NONE};
+      ComPtr<ID3D12Resource> ring;
+      void* mapped = nullptr;
+      Hooks::Scope::Guard scope;
+      if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&ring))) ||
+         FAILED(ring->Map(0, nullptr, &mapped)))
+         return false;
+      cache.cbv_ring_base = ring->GetGPUVirtualAddress();
+      cache.cbv_ring_mapped = static_cast<std::byte*>(mapped);
+      cache.cbv_ring_offset = 0;
+      Hooks::Lifetime::D3D12::Replace(cache.cbv_ring, std::move(ring));
+   }
+   if (cache.cbv_ring_offset + aligned > CBV_RING_SIZE)
+      cache.cbv_ring_offset = 0;
+   const uint32_t offset = cache.cbv_ring_offset;
+   cache.cbv_ring_offset += aligned;
+   if (!Hooks::Lifetime::D3D12::Reference(list, cache.cbv_ring))
+      return false;
+   out_mapped = cache.cbv_ring_mapped + offset;
+   out_address = cache.cbv_ring_base + offset;
+   return true;
+}
+
+bool SnapshotD3D12(const Game::D3D12::Call& call, CaptureD3D12& capture)
+{
+   const ShaderStage stage = call.dispatch ? ShaderStage::Compute : ShaderStage::Pixel;
+   ID3D12Device* const device = call.device;
+   ID3D12GraphicsCommandList* const list = call.command_list;
+   LutComputeCache* const cache = Hooks::Lifetime::GetOrCreateStateCached<LutComputeCache>(device);
+   if (!cache)
+      return false;
+   const Shaders::Database::D3D12::Pipeline* const tracked = Shaders::Variants::D3D12::GetBoundPipeline(list).tracked;
+   const Shaders::Database::Shader* const shader = tracked ? tracked->shaders[size_t(stage)] : nullptr;
+   constexpr uint64_t CBV_ALIGN = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
+   constexpr uint32_t MAX_CBV = 65536u;
+   for (UINT i = 0; i < capture.buffers.size(); ++i)
+   {
+      if (shader && !shader->declared.HasCBV(i))
+      {
+         capture.buffer_addresses[i] = 0;
+         capture.buffer_sizes[i] = 0;
+         capture.buffer_mapped[i] = nullptr;
+         capture.buffer_upload[i] = false;
+         Hooks::Lifetime::D3D12::Replace(capture.buffers[i], nullptr);
+         continue;
+      }
+      const auto bound = Resources::Database::D3D12::FindBoundCBuffer(list, stage, i);
+      if (!bound || bound->address == 0 || bound->size == 0)
+      {
+         capture.buffer_addresses[i] = 0;
+         capture.buffer_sizes[i] = 0;
+         capture.buffer_mapped[i] = nullptr;
+         capture.buffer_upload[i] = false;
+         Hooks::Lifetime::D3D12::Replace(capture.buffers[i], nullptr);
+         continue;
+      }
+      const uint32_t copy_size = std::min<uint32_t>(bound->size, MAX_CBV);
+      const uint32_t aligned = uint32_t((uint64_t(copy_size) + CBV_ALIGN - 1) / CBV_ALIGN * CBV_ALIGN);
+      if (bound->mapped)
+      {
+         if (capture.buffer_upload[i] && capture.buffer_mapped[i] && capture.buffer_sizes[i] >= copy_size &&
+            std::memcmp(capture.buffer_mapped[i], bound->mapped, copy_size) == 0)
+         {
+            Hooks::Lifetime::D3D12::Reference(list, cache->cbv_ring);
+            continue;
+         }
+         std::byte* mapped = nullptr;
+         D3D12_GPU_VIRTUAL_ADDRESS gpu_address = 0;
+         if (!AllocateCbvRingSlice(device, list, *cache, aligned, mapped, gpu_address))
+            return false;
+         std::memcpy(mapped, bound->mapped, copy_size);
+         if (aligned > copy_size)
+            std::memset(mapped + copy_size, 0, aligned - copy_size);
+         capture.buffer_addresses[i] = gpu_address;
+         capture.buffer_sizes[i] = aligned;
+         capture.buffer_mapped[i] = mapped;
+         capture.buffer_upload[i] = true;
+         Hooks::Lifetime::D3D12::Replace(capture.buffers[i], nullptr);
+      }
+      else if (bound->resource)
+      {
+         const D3D12_HEAP_PROPERTIES heap = {D3D12_HEAP_TYPE_DEFAULT};
+         const D3D12_RESOURCE_DESC desc = {D3D12_RESOURCE_DIMENSION_BUFFER, 0, aligned, 1, 1, 1, DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_RESOURCE_FLAG_NONE};
+         ComPtr<ID3D12Resource> buffer;
+         Hooks::Scope::Guard scope;
+         if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&buffer))))
+            return false;
+         const D3D12_RESOURCE_BARRIER to_copy = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+            .Transition = {bound->resource.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, D3D12_RESOURCE_STATE_COPY_SOURCE}};
+         list->ResourceBarrier(1, &to_copy);
+         list->CopyBufferRegion(buffer.Get(), 0, bound->resource.Get(), bound->offset, copy_size);
+         const D3D12_RESOURCE_BARRIER back[2] = {
+            {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION, .Transition = {bound->resource.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER}},
+            {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION, .Transition = {buffer.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER}},
+         };
+         list->ResourceBarrier(2, back);
+         capture.buffer_addresses[i] = buffer->GetGPUVirtualAddress();
+         capture.buffer_sizes[i] = aligned;
+         capture.buffer_mapped[i] = nullptr;
+         capture.buffer_upload[i] = false;
+         Hooks::Lifetime::D3D12::Replace(capture.buffers[i], std::move(buffer));
+         Hooks::Lifetime::D3D12::Reference(list, capture.buffers[i]);
+      }
+      else
+         return false;
+   }
+   for (UINT i = 0; i < capture.textures.size(); ++i)
+   {
+      if (shader && !shader->declared.HasSRV(i))
+      {
+         capture.textures[i].Reset();
+         capture.texture_descs[i].reset();
+         continue;
+      }
+      if (const auto srv = Resources::Database::D3D12::FindBoundSRV(list, stage, i); srv && srv->resource)
+      {
+         capture.textures[i] = srv->resource;
+         capture.texture_descs[i] = srv->desc;
+      }
+      else
+      {
+         capture.textures[i].Reset();
+         capture.texture_descs[i].reset();
+      }
+   }
+   return capture.buffer_addresses[0] != 0;
+}
+
+ID3D12RootSignature* GetLutRootSignature(ID3D12Device* device, LutComputeCache& cache)
+{
+   if (cache.root_signature || cache.root_failed)
+      return cache.root_signature.Get();
+   cache.root_failed = true;
+   const auto serialize = reinterpret_cast<PFN_D3D12_SERIALIZE_ROOT_SIGNATURE>(
+      System::Modules::FindExport(System::Modules::FindSystemModule(L"d3d12.dll"), "D3D12SerializeRootSignature"));
+   if (!serialize)
+      return nullptr;
+   const D3D12_DESCRIPTOR_RANGE srv_range = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 5, 0, 0, 0};
+   const D3D12_DESCRIPTOR_RANGE uav_range = {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 0};
+   std::array<D3D12_ROOT_PARAMETER, 5> params = {};
+   for (UINT i = 0; i < 3; ++i)
+   {
+      params[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+      params[i].Descriptor = {i, 0};
+      params[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+   }
+   params[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+   params[3].DescriptorTable = {1, &srv_range};
+   params[3].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+   params[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+   params[4].DescriptorTable = {1, &uav_range};
+   params[4].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+   std::array<D3D12_STATIC_SAMPLER_DESC, 5> samplers = {};
+   for (UINT i = 0; i < samplers.size(); ++i)
+   {
+      samplers[i] = {
+         .Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+         .AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+         .AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+         .AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+         .MaxAnisotropy = 1,
+         .ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER,
+         .BorderColor = D3D12_STATIC_BORDER_COLOR_TRANSPARENT_BLACK,
+         .MaxLOD = D3D12_FLOAT32_MAX,
+         .ShaderRegister = i,
+         .RegisterSpace = 0,
+         .ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL,
+      };
+   }
+   const D3D12_ROOT_SIGNATURE_DESC desc = {UINT(params.size()), params.data(), UINT(samplers.size()), samplers.data(), D3D12_ROOT_SIGNATURE_FLAG_NONE};
+   ComPtr<ID3DBlob> blob;
+   if (FAILED(serialize(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr)))
+      return nullptr;
+   const std::span base_blob(static_cast<const uint8_t*>(blob->GetBufferPointer()), blob->GetBufferSize());
+   const auto extended = Shaders::RootSignatures::D3D12::Extend(base_blob);
+   if (extended.blob.empty())
+      return nullptr;
+   ComPtr<ID3D12RootSignature> root;
+   {
+      Hooks::Scope::Guard scope;
+      if (FAILED(device->CreateRootSignature(0, extended.blob.data(), extended.blob.size(), IID_PPV_ARGS(&root))))
+         return nullptr;
+   }
+   Shaders::Database::D3D12::TrackRootSignature(base_blob, root.Get(), extended.luma_parameter, extended.table, extended.static_samplers);
+   const D3D12_HEAP_PROPERTIES upload = {D3D12_HEAP_TYPE_UPLOAD};
+   const D3D12_RESOURCE_DESC dummy_desc = {D3D12_RESOURCE_DIMENSION_BUFFER, 0, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT, 1, 1, 1,
+      DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_RESOURCE_FLAG_NONE};
+   ComPtr<ID3D12Resource> dummy;
+   void* mapped = nullptr;
+   {
+      Hooks::Scope::Guard scope;
+      if (FAILED(device->CreateCommittedResource(&upload, D3D12_HEAP_FLAG_NONE, &dummy_desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&dummy))) ||
+         FAILED(dummy->Map(0, nullptr, &mapped)))
+         return nullptr;
+   }
+   std::memset(mapped, 0, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT);
+   cache.dummy_cbv_address = dummy->GetGPUVirtualAddress();
+   cache.dummy_cbv = std::move(dummy);
+   cache.root_signature = std::move(root);
+   cache.root_failed = false;
+   return cache.root_signature.Get();
+}
+
+std::shared_ptr<CachedLutPso> GetLutPso(ID3D12Device* device, LutComputeCache& cache, ID3D12RootSignature* root, uint64_t shader_hash)
+{
+   const auto entry = Resources::Database::Find(shader_hash);
+   const auto store = Shaders::GetStore(device);
+   if (!entry || !store)
+      return nullptr;
+   const auto shader = Resources::Database::GetShader(*store, *entry).compiled;
+   if (!shader || shader->bytecode.empty())
+      return nullptr;
+   {
+      std::scoped_lock lock(cache.mutex);
+      if (cache.released)
+         return nullptr;
+      if (const auto it = cache.psos.find(shader_hash); it != cache.psos.end() && it->second->shader == shader)
+         return it->second;
+   }
+   D3D12_COMPUTE_PIPELINE_STATE_DESC desc = {.pRootSignature = root, .CS = {shader->bytecode.data(), shader->bytecode.size()}};
+   ComPtr<ID3D12PipelineState> pipeline;
+   {
+      Hooks::Scope::Guard scope;
+      if (FAILED(device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pipeline))))
+         return nullptr;
+   }
+   Resources::Database::D3D12::NamePipeline(pipeline.Get(), shader_hash);
+   auto built = std::make_shared<CachedLutPso>();
+   built->shader = shader;
+   for (const auto& req : Resources::LumaCBuffers::GetRequests())
+      built->entries.push_back(req.entry);
+   for (const auto& req : shader->requests)
+      if (!std::ranges::contains(built->entries, req.entry))
+         built->entries.push_back(req.entry);
+   Hooks::Lifetime::D3D12::Replace(built->pso, std::move(pipeline));
+   std::scoped_lock lock(cache.mutex);
+   if (cache.released)
+      return nullptr;
+   return cache.psos.insert_or_assign(shader_hash, std::move(built)).first->second;
 }
 } // namespace
 
@@ -656,6 +988,45 @@ Game::DrawResult CaptureDraw(State& state, const Options& options, const Call& c
    return Game::DrawResult::None;
 }
 
+Game::DrawResult CaptureDraw(State& state, const Options& options, const Game::D3D12::Call& call)
+{
+   if (IsGradingOnlyLegacyVersion(options.version) || !call.command_list || call.command_list->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT)
+      return Game::DrawResult::None;
+   std::scoped_lock lock(state.mutex);
+   const ShaderStage stage = call.dispatch ? ShaderStage::Compute : ShaderStage::Pixel;
+   auto it = state.builders.find(call.hashes[size_t(stage)]);
+   if (it == state.builders.end())
+      return Game::DrawResult::None;
+   const auto& p = it->second.permutation;
+   const ComPtr<ID3D12Resource> source = call.dispatch ? Resources::Database::D3D12::FindBoundUAV(call.command_list, ShaderStage::Compute, 0)
+                                                       : Resources::Database::D3D12::FindBoundRTV(call.command_list, 0);
+   UINT n = 0;
+   bool flat = false;
+   if (!source || !DescribeD3D12(source.Get(), flat, n))
+      return Game::DrawResult::None;
+   auto found = std::ranges::find_if(state.captures_d3d12, [&](const auto& c) { return c->source == source.Get(); });
+   if (found == state.captures_d3d12.end())
+   {
+      uint8_t slot_id = uint8_t(state.captures_d3d12.size());
+      if (state.captures_d3d12.size() >= 8)
+      {
+         slot_id = state.captures_d3d12.front()->slot_id;
+         state.captures_d3d12.erase(state.captures_d3d12.begin());
+      }
+      auto created = std::make_shared<CaptureD3D12>();
+      created->slot_id = slot_id;
+      created->lut_key = COMBINED_LUT ^ (uint64_t(slot_id + 1) * 0x9E3779B97F4A7C15ull);
+      found = state.captures_d3d12.insert(state.captures_d3d12.end(), std::move(created));
+   }
+   auto& capture = **found;
+   capture.source = source.Get();
+   capture.flat = flat;
+   capture.size = IsShaderLUTSizeVariable(options.version) ? n : GetLUTSize(options.upgrades);
+   capture.program = p && flat == (p->dimensions == Dimensions::Unwrapped2D) && SnapshotD3D12(call, capture) ? it->second.program : 0;
+   capture.pending_rebuild = true;
+   return Game::DrawResult::None;
+}
+
 bool Bind(State& state, const Options& options, const Call& call)
 {
    std::scoped_lock lock(state.mutex);
@@ -710,15 +1081,14 @@ bool Bind(State& state, const Options& options, const Call& call)
                Draw::D3D11::Restore(context, saved);
                return false;
             }
-            D3D11_SAMPLER_DESC desc{D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, 0, 1, D3D11_COMPARISON_NEVER, {}, 0, D3D11_FLOAT32_MAX};
-            ComPtr<ID3D11SamplerState> sampler;
-            if (FAILED(call.device->CreateSamplerState(&desc, &sampler)))
+            ID3D11SamplerState* sampler = Resources::Database::GetSampler(call.device, Resources::Bindings::StaticSampler::LinearClamp);
+            if (!sampler)
             {
                Draw::D3D11::Restore(context, saved);
                return false;
             }
             context->CSSetShaderResources(0, 1, input.GetAddressOf());
-            context->CSSetSamplers(0, 1, sampler.GetAddressOf());
+            context->CSSetSamplers(0, 1, &sampler);
          }
          context->CSSetUnorderedAccessViews(0, 1, capture.output.GetAddressOf(), nullptr);
          const UINT group = direct ? 4 : 8;
@@ -741,6 +1111,189 @@ bool Bind(State& state, const Options& options, const Call& call)
       return true;
    }
    return false;
+}
+
+bool Bind(State& state, const Options& options, const Game::D3D12::Call& call, bool tag_only)
+{
+   if (!call.command_list || call.command_list->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT || !call.device)
+      return false;
+   ID3D12GraphicsCommandList* const list = call.command_list;
+   ID3D12DescriptorHeap* const heap = Resources::Database::D3D12::GetBoundHeap(list);
+   if (!heap)
+      return false;
+   const ShaderStage stage = call.dispatch ? ShaderStage::Compute : ShaderStage::Pixel;
+   const Shaders::Database::D3D12::Pipeline* const tracked = Shaders::Variants::D3D12::GetBoundPipeline(list).tracked;
+   const Shaders::Database::Shader* const shader = tracked ? tracked->shaders[size_t(stage)] : nullptr;
+   constexpr D3D12_RESOURCE_STATES READ_STATE = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+   std::scoped_lock lock(state.mutex);
+   for (UINT slot = 0; slot < 16; ++slot)
+   {
+      if (shader && !shader->declared.HasSRV(slot))
+         continue;
+      const auto input = Resources::Database::D3D12::FindBoundSRV(list, stage, slot);
+      if (!input || !input->resource)
+         continue;
+      const auto found = std::ranges::find_if(state.captures_d3d12, [&](const auto& c) { return c->source == input->resource.Get(); });
+      if (found == state.captures_d3d12.end())
+         continue;
+      auto& capture = **found;
+      const uint32_t lut_width = capture.flat ? capture.size * capture.size : capture.size;
+      const uint32_t lut_height = capture.size;
+      const uint16_t lut_depth = uint16_t(capture.flat ? 1 : capture.size);
+      const auto lut = Resources::Allocator::D3D12::Acquire(call.device, capture.lut_key,
+         {.name = COMBINED_LUT_NAME,
+            .width = lut_width,
+            .height = lut_height,
+            .depth = lut_depth,
+            .format = DXGI_FORMAT_R16G16B16A16_FLOAT,
+            .usage = Resources::Allocator::Usage::ShaderRead | Resources::Allocator::Usage::UnorderedAccess},
+         D3D12_RESOURCE_STATE_COMMON);
+      if (!lut || !lut->resource || !lut->srv.ptr || !lut->uav.ptr)
+         return false;
+      const uint64_t generation = g_rebuild_generation.load(std::memory_order_acquire);
+      if (generation != state.seen_rebuild_generation)
+      {
+         state.seen_rebuild_generation = generation;
+         state.pending_rebuild = true;
+      }
+      const bool force_legacy = Display::DisplayMode::IsHdr() && (options.use_legacy_hdr || g_use_legacy_hdr.load(std::memory_order_relaxed));
+      const bool want_direct = !force_legacy && capture.program != 0;
+      const uint8_t target_mode = want_direct ? 1 : 2;
+      const bool needs_rebuild = lut->created || !want_direct || capture.pending_rebuild || state.pending_rebuild || capture.built_mode != target_mode;
+      bool direct = want_direct;
+      if (needs_rebuild)
+      {
+         LutComputeCache* const cache = Hooks::Lifetime::GetOrCreateStateCached<LutComputeCache>(call.device);
+         if (!cache)
+            return false;
+         ID3D12RootSignature* root = nullptr;
+         D3D12_GPU_VIRTUAL_ADDRESS dummy_cbv_address = 0;
+         {
+            std::scoped_lock cache_lock(cache->mutex);
+            if (cache->released)
+               return false;
+            root = GetLutRootSignature(call.device, *cache);
+            dummy_cbv_address = cache->dummy_cbv_address;
+         }
+         if (!root)
+            return false;
+         std::shared_ptr<CachedLutPso> cached = want_direct ? GetLutPso(call.device, *cache, root, capture.program) : nullptr;
+         direct = cached != nullptr;
+         if (!direct)
+         {
+            if (!options.fallback[capture.flat])
+               return false;
+            cached = GetLutPso(call.device, *cache, root, options.fallback[capture.flat]);
+            if (!cached)
+               return false;
+         }
+         auto* const pso = static_cast<ID3D12PipelineState*>(Hooks::Lifetime::D3D12::Reference(list, cached->pso));
+         const auto retained = Resources::Allocator::D3D12::ReferenceWithState(list, call.device, capture.lut_key, lut->resource);
+         if (!pso || !retained || !retained->resource)
+            return false;
+         if (direct)
+         {
+            bool has_upload_cbv = false;
+            for (UINT i = 0; i < capture.buffers.size(); ++i)
+            {
+               if (!capture.buffer_addresses[i])
+                  continue;
+               if (capture.buffer_upload[i])
+                  has_upload_cbv = true;
+               else
+                  Hooks::Lifetime::D3D12::Reference(list, capture.buffers[i]);
+            }
+            if (has_upload_cbv)
+               Hooks::Lifetime::D3D12::Reference(list, cache->cbv_ring);
+         }
+         const auto range = Resources::HeapTail::D3D12::AllocateRing(list, heap, 6);
+         if (!range)
+            return false;
+         D3D12_SHADER_RESOURCE_VIEW_DESC null_srv = {DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
+         null_srv.Texture2D.MipLevels = 1;
+         {
+            Hooks::Scope::Guard scope;
+            for (UINT i = 0; i < 5; ++i)
+            {
+               const D3D12_CPU_DESCRIPTOR_HANDLE dst = {range->cpu.ptr + SIZE_T(i) * range->increment};
+               if (direct && capture.textures[i])
+                  call.device->CreateShaderResourceView(capture.textures[i].Get(), capture.texture_descs[i] ? &*capture.texture_descs[i] : nullptr, dst);
+               else if (!direct && i == 0)
+                  call.device->CreateShaderResourceView(input->resource.Get(), input->desc ? &*input->desc : nullptr, dst);
+               else
+                  call.device->CreateShaderResourceView(nullptr, &null_srv, dst);
+            }
+            const D3D12_CPU_DESCRIPTOR_HANDLE uav_dst = {range->cpu.ptr + SIZE_T(5) * range->increment};
+            call.device->CopyDescriptorsSimple(1, uav_dst, lut->uav, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            list->SetComputeRootSignature(root);
+         }
+         Resources::Database::D3D12::SetPassRootSignature(list, true, root);
+         if (!Resources::Database::D3D12::BindRequested(list, true, cached->entries))
+         {
+            Resources::Database::D3D12::RestoreListState(list);
+            Shaders::Variants::D3D12::RestorePipeline(list);
+            return false;
+         }
+         {
+            Hooks::Scope::Guard scope;
+            if (retained->state != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+            {
+               const D3D12_RESOURCE_BARRIER to_uav = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+                  .Transition = {retained->resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, retained->state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS}};
+               list->ResourceBarrier(1, &to_uav);
+            }
+            for (UINT i = 0; i < 3; ++i)
+               list->SetComputeRootConstantBufferView(i, (direct && capture.buffer_addresses[i]) ? capture.buffer_addresses[i] : dummy_cbv_address);
+            list->SetComputeRootDescriptorTable(3, range->gpu);
+            list->SetComputeRootDescriptorTable(4, {range->gpu.ptr + UINT64(5) * range->increment});
+            list->SetPipelineState(pso);
+            const UINT group = direct ? 4 : 8;
+            const UINT groups = (capture.size + group - 1) / group;
+            list->Dispatch(capture.flat ? (capture.size * capture.size + group - 1) / group : groups, groups, capture.flat ? 1 : groups);
+            const D3D12_RESOURCE_BARRIER to_read = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+               .Transition = {retained->resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, READ_STATE}};
+            list->ResourceBarrier(1, &to_read);
+         }
+         Resources::Allocator::D3D12::SetState(call.device, capture.lut_key, READ_STATE, retained->resource);
+         Resources::Database::D3D12::RestoreListState(list);
+         Shaders::Variants::D3D12::RestorePipeline(list);
+         capture.pending_rebuild = false;
+         capture.built_mode = direct ? 1 : 2;
+         state.pending_rebuild = false;
+         ++state.rebuild_count;
+         g_rebuild_count.fetch_add(1, std::memory_order_relaxed);
+      }
+      const auto retained = Resources::Allocator::D3D12::ReferenceWithState(list, call.device, capture.lut_key, lut->resource);
+      if (!retained || !retained->resource)
+         return false;
+      Resources::Database::TagResource(list, COMBINED_LUT, retained->resource, READ_STATE, Resources::Database::Tag::Reference);
+      if (!tag_only && !Resources::Database::D3D12::OverrideBoundSRV(list, stage, slot, lut->srv))
+         return false;
+      const uint8_t mode = direct ? 1 : 2;
+      if (g_last_mode.exchange(mode, std::memory_order_relaxed) != mode)
+         Log::Info("UE::CombineLUT: active mode -> {} (size={}, {}, D3D12, {})",
+            direct ? "Direct" : "LegacyFallback", capture.size, capture.flat ? "2D" : "3D", tag_only ? "space100" : "override");
+      return true;
+   }
+   return false;
+}
+
+void ReleaseDeviceObjects(ID3D12Device* device)
+{
+   if (LutComputeCache* cache = device ? Hooks::Lifetime::GetState<LutComputeCache>(device) : nullptr)
+   {
+      std::scoped_lock lock(cache->mutex);
+      cache->released = true;
+      cache->psos.clear();
+      cache->dummy_cbv.Reset();
+      cache->dummy_cbv_address = 0;
+      Hooks::Lifetime::D3D12::Replace(cache->cbv_ring, nullptr);
+      cache->cbv_ring_mapped = nullptr;
+      cache->cbv_ring_base = 0;
+      cache->cbv_ring_offset = 0;
+      cache->root_signature.Reset();
+      cache->root_failed = false;
+   }
 }
 
 void OnPresent(const Options& options, bool enabled)

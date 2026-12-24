@@ -1,5 +1,6 @@
 #include "Engine/UE/ViewBuffer.hpp"
 #include "Log/Log.hpp"
+#include "Resources/D3D12/D3D12ResourceDatabase.hpp"
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -65,6 +66,20 @@ std::optional<View> Extract(std::span<const float4> rows, const Layout& layout)
    }
    return {};
 }
+
+bool ValidateAndPublish(const State& state, uint32_t byte_width, const View& view, uint2 output)
+{
+   const auto size = view.size;
+   if (std::abs(float(size.x) * output.y / (float(size.y) * output.x) - 1.f) > 0.025f) return false;
+   g_bytes.store(byte_width, std::memory_order_relaxed);
+   g_clip_index.store(state.layout.clip_to_prev, std::memory_order_relaxed);
+   g_width.store(size.x, std::memory_order_relaxed);
+   g_height.store(size.y, std::memory_order_relaxed);
+   if (!g_resolved.exchange(true, std::memory_order_relaxed))
+      Log::Info("UE::ViewBuffer: resolved per-view cbuffer ({} bytes, clip_to_prev={}, render={}x{})",
+         byte_width, state.layout.clip_to_prev, size.x, size.y);
+   return true;
+}
 } // namespace
 
 void PostMap(State& state, ID3D11Resource* buffer, D3D11_MAP type, const void* data)
@@ -104,16 +119,30 @@ std::optional<View> Resolve(State& state, ID3D11Buffer* buffer, int clip_index, 
    // Only the cbuffer actually bound by a verified main TAA pass can publish a camera.
    auto it = state.views.find(buffer);
    if (it == state.views.end() || desc.ByteWidth != state.layout.bytes) return {};
-   const auto size = it->second.size;
-   if (std::abs(float(size.x) * output.y / (float(size.y) * output.x) - 1.f) > 0.025f) return {};
-   g_bytes.store(desc.ByteWidth, std::memory_order_relaxed);
-   g_clip_index.store(state.layout.clip_to_prev, std::memory_order_relaxed);
-   g_width.store(size.x, std::memory_order_relaxed);
-   g_height.store(size.y, std::memory_order_relaxed);
-   if (!g_resolved.exchange(true, std::memory_order_relaxed))
-      Log::Info("UE::ViewBuffer: resolved per-view cbuffer ({} bytes, clip_to_prev={}, render={}x{})",
-         desc.ByteWidth, state.layout.clip_to_prev, size.x, size.y);
+   if (!ValidateAndPublish(state, desc.ByteWidth, it->second, output)) return {};
    return it->second;
+}
+
+std::optional<View> Resolve(State& state, ID3D12GraphicsCommandList* command_list, ShaderStage stage, uint32_t slot, uint32_t declared_bytes, int clip_index, uint2 output)
+{
+   if (!command_list || !output.x || !output.y) return {};
+   std::scoped_lock lock(state.mutex);
+   const uint32_t target_bytes = state.layout.bytes ? state.layout.bytes : declared_bytes;
+   if (target_bytes < sizeof(float4)) return {};
+   const int target_clip = state.layout.clip_to_prev >= 0 ? state.layout.clip_to_prev : clip_index;
+   if (target_clip < 0 || size_t(target_clip) + 4 > target_bytes / sizeof(float4)) return {};
+   state.scratch.resize(target_bytes);
+   const size_t read_bytes = Resources::Database::D3D12::ReadBoundCBuffer(command_list, stage, slot, state.scratch, true);
+   if (read_bytes < (size_t(target_clip) + 4) * sizeof(float4)) return {};
+   Layout layout = state.layout;
+   layout.bytes = uint32_t(read_bytes);
+   layout.clip_to_prev = target_clip;
+   const auto view = Extract({reinterpret_cast<const float4*>(state.scratch.data()), read_bytes / sizeof(float4)}, layout);
+   if (!view) return {};
+   if (!state.layout.bytes) state.layout.bytes = target_bytes;
+   if (state.layout.clip_to_prev < 0) state.layout.clip_to_prev = target_clip;
+   if (!ValidateAndPublish(state, state.layout.bytes, *view, output)) return {};
+   return view;
 }
 
 void Present(State& state)

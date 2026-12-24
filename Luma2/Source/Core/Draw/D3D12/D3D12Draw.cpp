@@ -299,6 +299,14 @@ void ForgetList(ID3D12GraphicsCommandList* command_list)
       *state = {};
 }
 
+std::optional<D3D12_VIEWPORT> GetViewport(ID3D12GraphicsCommandList* command_list, UINT index)
+{
+   const RecordedGraphicsBindings* state = command_list ? Hooks::Lifetime::GetState<RecordedGraphicsBindings>(command_list) : nullptr;
+   if (!state || index >= state->viewport_count)
+      return std::nullopt;
+   return state->viewports[index];
+}
+
 void Restore(ID3D12GraphicsCommandList* command_list)
 {
    if (!command_list)

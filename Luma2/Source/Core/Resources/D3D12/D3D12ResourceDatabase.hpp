@@ -35,6 +35,21 @@ struct Stats
    uint32_t view_tables = 0;
 };
 
+struct BoundSRV
+{
+   Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+   std::optional<D3D12_SHADER_RESOURCE_VIEW_DESC> desc;
+};
+
+struct BoundCBuffer
+{
+   D3D12_GPU_VIRTUAL_ADDRESS address = 0;
+   Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+   uint64_t offset = 0;
+   uint32_t size = 0; // Bound CBV size, or remaining buffer width for a root CBV
+   const std::byte* mapped = nullptr; // Non-null when backed by a mapped upload heap buffer
+};
+
 // Any thread; returns NO_TABLE when the layout registry is full
 uint32_t RegisterTable(const TextureEntriesBySlot& entries);
 
@@ -55,6 +70,17 @@ void RestoreListState(ID3D12GraphicsCommandList* command_list);
 void SetPassRootSignature(ID3D12GraphicsCommandList* command_list, bool compute, ID3D12RootSignature* root_signature);
 void NamePipeline(ID3D12PipelineState* pipeline, uint64_t name_hash);
 ID3D12DescriptorHeap* GetBoundHeap(ID3D12GraphicsCommandList* command_list);
+
+// ---- Bound-slot inspection and temporary SRV substitution ----
+
+std::optional<BoundSRV> FindBoundSRV(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot);
+Microsoft::WRL::ComPtr<ID3D12Resource> FindBoundRTV(ID3D12GraphicsCommandList* command_list, UINT slot);
+Microsoft::WRL::ComPtr<ID3D12Resource> FindBoundUAV(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot);
+std::optional<BoundCBuffer> FindBoundCBuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot);
+// Copies up to destination.size() bytes from the mapped upload heap CBV bound at (stage, slot, space 0). Returns bytes copied (0 on failure).
+size_t ReadBoundCBuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot, std::span<std::byte> destination, bool allow_partial);
+// Clones the descriptor table covering (stage, SRV, space 0, slot) into the bound heap's Luma ring, replaces `slot`, and rebinds that root parameter.
+bool OverrideBoundSRV(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot, D3D12_CPU_DESCRIPTOR_HANDLE replacement_srv);
 
 // ---- Managed texture lifetime and state ----
 

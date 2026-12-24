@@ -42,6 +42,7 @@ enum class Function : uint32_t
    GetResourceAllocationInfo, // Every version
    // ID3D12Resource
    GetResourceDesc, // GetDesc and GetDesc1
+   ReleaseResource, // Release (for descriptor lifetime gating)
    ResourcePool, // Release, Map, Unmap, GetGPUVirtualAddress
 
    // ID3D12GraphicsCommandList

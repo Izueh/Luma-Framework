@@ -116,13 +116,14 @@ struct Options
    bool soften = true;
    bool patch_cas = false;
    void (*after_tonemap)(const Game::D3D11::Call&) = nullptr;
+   void (*after_tonemap_d3d12)(const Game::D3D12::Call&) = nullptr;
 };
 
 struct State
 {
    std::mutex mutex;
    std::unordered_map<uint32_t, uint64_t> tonemappers;
-   std::unordered_set<ID3D11Resource*> outputs;
+   std::unordered_set<const void*> outputs;
    bool upgraded_tonemap_active = false;
    bool hdr = false;
 };
@@ -175,8 +176,11 @@ uint64_t RegisterTonemapShader(const Permutation& permutation, std::string_view 
 void Register();
 void Track(State& state, const Options& options, ShaderStage stage, uint32_t hash, std::span<const uint8_t> code);
 std::optional<std::vector<uint8_t>> Patch(const Options& options, ShaderStage stage, uint32_t hash, std::span<const uint8_t> code, std::span<const uint8_t> container);
+std::optional<Shaders::Patching::PatchOutput> PatchForApi(const Options& options, Api api, ShaderStage stage, uint32_t hash, std::span<const uint8_t> code, std::span<const uint8_t> container);
 Game::DrawResult DrawPass(State& state, CombineLUT::State* lut, const Options& options, const Game::D3D11::Call& call);
+Game::DrawResult DrawPass(State& state, CombineLUT::State* lut, const Options& options, const Game::D3D12::Call& call);
 void Gate(State& state, const Game::D3D11::Call& call);
+void Gate(State& state, const Game::D3D12::Call& call);
 void Present(State& state);
 std::string GetStatus();
 } // namespace Tonemap

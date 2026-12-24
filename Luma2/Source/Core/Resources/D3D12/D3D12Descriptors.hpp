@@ -5,6 +5,7 @@
 #include <optional>
 
 #include <d3d12.h>
+#include <wrl/client.h>
 
 namespace Luma {
 namespace Resources {
@@ -51,6 +52,12 @@ struct ResourceInfo
    const std::byte* mapped = nullptr;
 };
 
+struct LiveResource
+{
+   ResourceInfo info;
+   Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+};
+
 struct Stats
 {
    uint32_t heaps = 0;
@@ -64,6 +71,11 @@ void TrackResource(ID3D12Resource* resource);
 std::optional<ResourceInfo> FindResource(const ID3D12Resource* resource);
 // The buffer whose range has `address`
 std::optional<ResourceInfo> FindBuffer(D3D12_GPU_VIRTUAL_ADDRESS address);
+// Concurrency-safe acquisition: returns a live ComPtr without COM resurrection. When expected_id != 0, verifies identity.
+std::optional<LiveResource> AcquireResource(const ID3D12Resource* resource, uint64_t expected_id = 0);
+std::optional<LiveResource> AcquireBuffer(D3D12_GPU_VIRTUAL_ADDRESS address);
+// Synchronizes final COM release with AcquireResource/AcquireBuffer so AddRef is never called on a 0-refcount object.
+ULONG Release(ID3D12Resource* resource, ULONG(STDMETHODCALLTYPE* orig_release)(ID3D12Resource*));
 
 // A heap the game created: its descriptors are tracked until it's destroyed
 void TrackHeap(ID3D12Device* device, ID3D12DescriptorHeap* heap, const D3D12_DESCRIPTOR_HEAP_DESC& desc);

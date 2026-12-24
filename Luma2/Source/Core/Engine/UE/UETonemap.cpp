@@ -2,13 +2,18 @@
 
 #include "Display/DisplayMode.hpp"
 #include "Log/Log.hpp"
+#include "Resources/D3D12/D3D12ResourceDatabase.hpp"
+#include "Resources/ResourceBindings.hpp"
 #include "Resources/ResourceChains.hpp"
+#include "Resources/ResourceDatabase.hpp"
 #include "Shaders/D3D11/D3D11Variants.hpp"
+#include "Shaders/D3D12/D3D12Variants.hpp"
 #include "Shaders/ShaderContainer.hpp"
 #include "Shaders/ShaderStore.hpp"
 #include "System/Paths.hpp"
 #include "../../../../../Source/External/WDK/includes/d3d11TokenizedProgramFormat.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cmath>
@@ -38,12 +43,21 @@ using Call = Game::D3D11::Call;
 using CombineLUT::Upgrades;
 using Microsoft::WRL::ComPtr;
 
+struct LutBinding
+{
+   uint32_t slot = 0;
+   bool is_3d = true;
+};
+
 // State
 std::atomic<uint32_t> g_tracked_tonemappers = 0;
 std::atomic<uint32_t> g_patched_shaders = 0;
+std::atomic<uint32_t> g_sm51_upgraded_tonemappers = 0;
 std::atomic<bool> g_active = false;
 std::atomic<bool> g_logged_tracked = false;
 std::atomic<bool> g_logged_patched = false;
+std::atomic<bool> g_logged_sm51_upgrade = false;
+std::atomic<bool> g_logged_sm51_fallback = false;
 std::atomic<bool> g_logged_active = false;
 
 // Helpers
@@ -375,6 +389,285 @@ std::shared_ptr<const dxp::sm5::Recipe> LoadRecipe(const char* name)
 }
 #endif
 
+std::optional<LutBinding> FindCombinedLUTBinding(std::span<const uint8_t> code)
+{
+   if (code.size() % 4 != 0)
+      return std::nullopt;
+   const auto word = [&](size_t i) {
+      uint32_t value = 0;
+      std::memcpy(&value, code.data() + i * 4, sizeof(value));
+      return value;
+   };
+   const size_t words = code.size() / 4;
+   std::optional<uint32_t> tex3d_slot;
+   uint32_t tex3d_count = 0;
+   uint32_t tex2d_mask = 0;
+   std::array<bool, 64> lut_uv_temp{};
+   std::optional<uint32_t> tex2d_slot;
+   uint32_t tex2d_match_count = 0;
+
+   const auto matches_lut_scale = [](uint32_t v) {
+      return v == 0x3f780000u || v == 0x3c800000u; // 31/32 or 0.5/32
+   };
+   const auto decode_temp = [&](size_t op_pos, size_t end, uint32_t& reg) {
+      if (op_pos >= end)
+         return false;
+      const uint32_t op = word(op_pos);
+      if (DECODE_D3D10_SB_OPERAND_TYPE(op) != D3D10_SB_OPERAND_TYPE_TEMP ||
+         DECODE_D3D10_SB_OPERAND_INDEX_DIMENSION(op) != D3D10_SB_OPERAND_INDEX_1D ||
+         DECODE_D3D10_SB_OPERAND_INDEX_REPRESENTATION(0, op) != D3D10_SB_OPERAND_INDEX_IMMEDIATE32)
+         return false;
+      size_t idx = op_pos + 1;
+      for (uint32_t cur = op; idx < end && DECODE_IS_D3D10_SB_OPERAND_EXTENDED(cur);)
+         cur = word(idx++);
+      if (idx >= end)
+         return false;
+      reg = word(idx);
+      return true;
+   };
+   const auto decode_resource_slot = [&](size_t begin, size_t end, uint32_t& slot) {
+      for (size_t j = begin; j + 1 < end; ++j)
+      {
+         const uint32_t op = word(j);
+         if (DECODE_D3D10_SB_OPERAND_TYPE(op) != D3D10_SB_OPERAND_TYPE_RESOURCE)
+            continue;
+         size_t idx = j + 1;
+         for (uint32_t cur = op; idx < end && DECODE_IS_D3D10_SB_OPERAND_EXTENDED(cur);)
+            cur = word(idx++);
+         if (idx < end && DECODE_D3D10_SB_OPERAND_INDEX_DIMENSION(op) == D3D10_SB_OPERAND_INDEX_1D &&
+            DECODE_D3D10_SB_OPERAND_INDEX_REPRESENTATION(0, op) == D3D10_SB_OPERAND_INDEX_IMMEDIATE32)
+         {
+            slot = word(idx);
+            return true;
+         }
+      }
+      return false;
+   };
+
+   for (size_t i = 0; i < words;)
+   {
+      const uint32_t token = word(i);
+      const auto opcode = DECODE_D3D10_SB_OPCODE_TYPE(token);
+      size_t length = DECODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(token);
+      if (opcode == D3D10_SB_OPCODE_CUSTOMDATA)
+      {
+         if (i + 1 >= words)
+            break;
+         length = word(i + 1);
+      }
+      if (length == 0 || length > words - i)
+         break;
+      const size_t end = i + length;
+      if (opcode == D3D10_SB_OPCODE_DCL_RESOURCE && length >= 3 && !DECODE_IS_D3D10_SB_OPCODE_EXTENDED(token))
+      {
+         const auto dim = DECODE_D3D10_SB_RESOURCE_DIMENSION(token);
+         const uint32_t slot = word(i + 2);
+         if (dim == D3D10_SB_RESOURCE_DIMENSION_TEXTURE3D)
+         {
+            tex3d_slot = slot;
+            ++tex3d_count;
+         }
+         else if (dim == D3D10_SB_RESOURCE_DIMENSION_TEXTURE2D && slot < 32)
+            tex2d_mask |= 1u << slot;
+      }
+      else if (opcode == D3D10_SB_OPCODE_MAD || opcode == D3D10_SB_OPCODE_ADD || opcode == D3D10_SB_OPCODE_MUL)
+      {
+         bool has_scale = false;
+         for (size_t j = i + 1; j < end; ++j)
+            has_scale |= matches_lut_scale(word(j));
+         uint32_t dst = 0;
+         if (has_scale && decode_temp(i + 1, end, dst) && dst < lut_uv_temp.size())
+            lut_uv_temp[dst] = true;
+      }
+      else if (opcode == D3D10_SB_OPCODE_SAMPLE || opcode == D3D10_SB_OPCODE_SAMPLE_L || opcode == D3D10_SB_OPCODE_SAMPLE_B)
+      {
+         size_t op = i + 1;
+         if (DECODE_IS_D3D10_SB_OPCODE_EXTENDED(token))
+            for (uint32_t cur = token; op < end && DECODE_IS_D3D10_SB_OPCODE_EXTENDED(cur);)
+               cur = word(op++);
+         uint32_t dst = 0;
+         if (decode_temp(op, end, dst))
+         {
+            size_t coord_pos = op + 2;
+            uint32_t coord_reg = 0;
+            uint32_t slot = 0;
+            if (decode_temp(coord_pos, end, coord_reg) && coord_reg < lut_uv_temp.size() && lut_uv_temp[coord_reg] &&
+               decode_resource_slot(coord_pos + 1, end, slot) && slot < 32 && (tex2d_mask & (1u << slot)))
+            {
+               if (!tex2d_slot || *tex2d_slot != slot)
+               {
+                  tex2d_slot = slot;
+                  ++tex2d_match_count;
+               }
+            }
+         }
+      }
+      i = end;
+   }
+   if (tex3d_count == 1 && tex3d_slot)
+      return LutBinding{*tex3d_slot, true};
+   if (tex3d_count == 0 && tex2d_match_count == 1 && tex2d_slot)
+      return LutBinding{*tex2d_slot, false};
+   return std::nullopt;
+}
+
+bool ReferencesResourceSlotInCode(std::span<const uint8_t> code, uint32_t slot)
+{
+   if (code.size() % 4 != 0)
+      return true;
+   const auto word = [&](size_t i) {
+      uint32_t value = 0;
+      std::memcpy(&value, code.data() + i * 4, sizeof(value));
+      return value;
+   };
+   const size_t words = code.size() / 4;
+   for (size_t i = 0; i < words;)
+   {
+      const uint32_t token = word(i);
+      const auto opcode = DECODE_D3D10_SB_OPCODE_TYPE(token);
+      size_t length = DECODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(token);
+      if (opcode == D3D10_SB_OPCODE_CUSTOMDATA)
+      {
+         if (i + 1 >= words)
+            return true;
+         length = word(i + 1);
+      }
+      if (length == 0 || length > words - i)
+         return true;
+      const bool is_decl = (opcode >= D3D10_SB_OPCODE_DCL_RESOURCE && opcode <= D3D10_SB_OPCODE_DCL_GLOBAL_FLAGS) ||
+         (opcode >= D3D11_SB_OPCODE_DCL_STREAM && opcode <= D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED);
+      if (!is_decl && opcode != D3D10_SB_OPCODE_CUSTOMDATA)
+      {
+         for (size_t j = i + 1; j + 1 < i + length; ++j)
+         {
+            const uint32_t op = word(j);
+            if (DECODE_D3D10_SB_OPERAND_TYPE(op) != D3D10_SB_OPERAND_TYPE_RESOURCE)
+               continue;
+            const uint32_t dims = DECODE_D3D10_SB_OPERAND_INDEX_DIMENSION(op);
+            size_t idx = j + 1;
+            for (uint32_t cur = op; idx < i + length && DECODE_IS_D3D10_SB_OPERAND_EXTENDED(cur);)
+               cur = word(idx++);
+            // SM5.1 resource operands are 2D: [id][register]; check the register index.
+            if (dims == D3D10_SB_OPERAND_INDEX_2D && idx + 1 < i + length && word(idx + 1) == slot)
+               return true;
+            if (dims == D3D10_SB_OPERAND_INDEX_1D && idx < i + length && word(idx) == slot)
+               return true;
+         }
+      }
+      i += length;
+   }
+   return false;
+}
+
+#if LUMA_USE_DXP
+std::optional<Shaders::Patching::PatchOutput> UpgradeTonemapperToSM51(std::span<const uint8_t> container, std::span<const uint8_t> code, uint32_t hash)
+{
+   const uint32_t luma_space = Resources::Bindings::GetOptions().d3d12_space;
+   if (luma_space == 0)
+      return std::nullopt;
+   const std::optional<LutBinding> lut = FindCombinedLUTBinding(code);
+   if (!lut)
+   {
+      if (!g_logged_sm51_fallback.exchange(true, std::memory_order_relaxed))
+         Log::Warning("UE::Tonemap: could not identify combined LUT binding in 0x{:08X}; falling back to descriptor-table override", hash);
+      return std::nullopt;
+   }
+   const std::vector<uint8_t> base_container = Shaders::Container::ReplaceProgramCode(container, code);
+   if (base_container.empty())
+      return std::nullopt;
+
+   const std::string handle(CombineLUT::COMBINED_LUT_NAME);
+   dxp::sm5::Recipe recipe;
+   recipe.SetSm51Upgrade(dxp::sm5::model::Sm51Upgrade::Always);
+
+   dxp::sm5::step::AddResourceStep add;
+   add.name = "add_ue_combined_lut";
+   add.required = true;
+   add.textures.push_back(dxp::sm5::step::AddResourceStep::TextureDecl{
+      .reverse_bind = true,
+      .space = luma_space,
+      .dimension = lut->is_3d ? dxp::sm5::model::ResourceDimension::Texture3D : dxp::sm5::model::ResourceDimension::Texture2D,
+      .handle = handle,
+   });
+   recipe.AddStep(std::move(add));
+
+   const auto add_sample_rule = [&](std::string name, dxp::sm5::model::Opcode opcode, bool has_extra_operand) {
+      dxp::sm5::step::Rule rule;
+      dxp::sm5::step::InstructionPattern match;
+      match.opcode = opcode;
+      match.operands.push_back({.any = true, .capture = "dst"});
+      match.operands.push_back({.any = true, .capture = "coord"});
+      match.operands.push_back({
+         .type = dxp::sm5::model::OperandType::Resource,
+         .indices = {dxp::sm5::step::OperandIndexPattern{.immediate_lo = lut->slot}},
+         .capture = "res",
+      });
+      match.operands.push_back({.any = true, .capture = "smp"});
+      if (has_extra_operand)
+         match.operands.push_back({.any = true, .capture = "extra"});
+      rule.match_patterns.push_back(std::move(match));
+
+      dxp::sm5::step::EmitPattern emit;
+      emit.opcode = opcode;
+      emit.operands.push_back({.capture = "dst"});
+      emit.operands.push_back({.capture = "coord"});
+      emit.operands.push_back({
+         .type = dxp::sm5::model::OperandType::Resource,
+         .handle = dxp::sm5::step::OperandPattern::Handle{.name = handle},
+         .capture = "res",
+      });
+      emit.operands.push_back({.capture = "smp"});
+      if (has_extra_operand)
+         emit.operands.push_back({.capture = "extra"});
+      rule.emit_patterns.push_back(std::move(emit));
+
+      recipe.AddStep(dxp::sm5::step::ApplyRuleStep(std::move(name), false, dxp::sm5::step::RewriteKind::Replace, std::nullopt, std::move(rule), dxp::sm5::step::MatchKind::MatchAll));
+   };
+   add_sample_rule("redirect_lut_sample", dxp::sm5::model::Opcode::Sample, false);
+   add_sample_rule("redirect_lut_sample_l", dxp::sm5::model::Opcode::SampleL, true);
+   add_sample_rule("redirect_lut_sample_b", dxp::sm5::model::Opcode::SampleB, true);
+
+   std::expected<dxp::RecipeReport, std::string> report;
+   try
+   {
+      report = recipe.Execute(base_container);
+   }
+   catch (const std::exception& ex)
+   {
+      Log::Warning("UE::Tonemap: SM5.1 upgrade exception on 0x{:08X}: {}", hash, ex.what());
+      return std::nullopt;
+   }
+   if (!report || !report->modified || report->output_bytes.empty())
+   {
+      Log::Warning("UE::Tonemap: SM5.1 upgrade failed on 0x{:08X}: {}", hash, report ? "not modified" : report.error());
+      return std::nullopt;
+   }
+   const auto program = Shaders::Container::GetProgram(report->output_bytes);
+   const auto out_code = Shaders::Container::GetProgramCode(report->output_bytes);
+   const auto binding_it = report->new_bindings.find(handle);
+   if (!program || program->major != 5 || program->minor != 1 || out_code.empty() || binding_it == report->new_bindings.end())
+   {
+      Log::Warning("UE::Tonemap: SM5.1 upgrade output invalid for 0x{:08X}", hash);
+      return std::nullopt;
+   }
+   if (ReferencesResourceSlotInCode(out_code, lut->slot))
+   {
+      Log::Warning("UE::Tonemap: 0x{:08X} still references t{} space0 after SM5.1 redirect; falling back", hash, lut->slot);
+      return std::nullopt;
+   }
+
+   Shaders::Patching::PatchOutput out;
+   out.bytecode = std::move(report->output_bytes);
+   out.full_container = true;
+   out.bindings.push_back({handle, "texture", binding_it->second.register_index, binding_it->second.space});
+   g_sm51_upgraded_tonemappers.fetch_add(1, std::memory_order_relaxed);
+   if (!g_logged_sm51_upgrade.exchange(true, std::memory_order_relaxed))
+      Log::Info("UE::Tonemap: upgraded SM5.0 tonemapper 0x{:08X} to SM5.1 ({} t{} space{} -> {} t{} space{})",
+         hash, lut->is_3d ? "Texture3D" : "Texture2D", lut->slot, 0, handle, binding_it->second.register_index, binding_it->second.space);
+   return out;
+}
+#endif
+
 std::vector<uint8_t> ApplyRecipes(const Options& options, bool tone, std::span<const uint8_t> container, std::span<const uint8_t> code)
 {
 #if LUMA_USE_DXP
@@ -454,6 +747,31 @@ void TrackOutput(State& state, const Call& call)
       if (output)
          output->GetResource(&resource);
    }
+   if (resource)
+      state.outputs.insert(resource.Get());
+}
+
+bool UsesChainD3D12(const State& state, const Game::D3D12::Call& call)
+{
+   if (!state.upgraded_tonemap_active)
+      return false;
+   const ShaderStage stage = call.dispatch ? ShaderStage::Compute : ShaderStage::Pixel;
+   const Shaders::Database::D3D12::Pipeline* const tracked = Shaders::Variants::D3D12::GetBoundPipeline(call.command_list).tracked;
+   const Shaders::Database::Shader* const shader = tracked ? tracked->shaders[size_t(stage)] : nullptr;
+   for (UINT slot = 0; slot < 16; ++slot)
+   {
+      if (shader && !shader->declared.HasSRV(slot))
+         continue;
+      if (const auto srv = Resources::Database::D3D12::FindBoundSRV(call.command_list, stage, slot); srv && srv->resource && state.outputs.contains(srv->resource.Get()))
+         return true;
+   }
+   return false;
+}
+
+void TrackOutputD3D12(State& state, const Game::D3D12::Call& call)
+{
+   const ComPtr<ID3D12Resource> resource = call.dispatch ? Resources::Database::D3D12::FindBoundUAV(call.command_list, ShaderStage::Compute, 0)
+                                                         : Resources::Database::D3D12::FindBoundRTV(call.command_list, 0);
    if (resource)
       state.outputs.insert(resource.Get());
 }
@@ -677,6 +995,7 @@ uint64_t RegisterTonemapShader(const Permutation& permutation, std::string_view 
 
 void Register()
 {
+   Resources::Database::RegisterRuntimeTexture(CombineLUT::COMBINED_LUT_NAME);
    Shaders::Patching::UseGlobalRecipe(CLAMP);
    static constexpr Settings::Compatibility::Rule rules[] = {
       {.id = "ue.clamp", .setting = SETTING, .check = &RequiresHDR},
@@ -687,6 +1006,8 @@ void Register()
 std::optional<std::vector<uint8_t>> Patch(const Options& options, ShaderStage stage, uint32_t hash, std::span<const uint8_t> code, std::span<const uint8_t> container)
 {
    if ((stage != ShaderStage::Pixel && stage != ShaderStage::Compute) || options.lut.version < 408 || code.empty())
+      return {};
+   if (const auto program = Shaders::Container::GetProgram(container); !program || program->dxil || (program->major == 5 && program->minor == 1))
       return {};
    const auto match = CombineLUT::Detect(options.lut, stage, code);
    const bool tone = IsTone(options.lut.version, code);
@@ -748,9 +1069,31 @@ std::optional<std::vector<uint8_t>> Patch(const Options& options, ShaderStage st
    return result;
 }
 
+std::optional<Shaders::Patching::PatchOutput> PatchForApi(const Options& options, Api api, ShaderStage stage, uint32_t hash, std::span<const uint8_t> code, std::span<const uint8_t> container)
+{
+   std::optional<std::vector<uint8_t>> patched = Patch(options, stage, hash, code, container);
+#if LUMA_USE_DXP
+   if (api == Api::D3D12 && options.enabled && options.lut.enabled && options.lut.version >= 408 &&
+      (stage == ShaderStage::Pixel || stage == ShaderStage::Compute) && IsTone(options.lut.version, code))
+   {
+      if (const auto program = Shaders::Container::GetProgram(container); program && !program->dxil && program->major == 5 && program->minor == 0)
+      {
+         const std::span<const uint8_t> effective = patched ? std::span<const uint8_t>(*patched) : code;
+         if (std::optional<Shaders::Patching::PatchOutput> upgraded = UpgradeTonemapperToSM51(container, effective, hash))
+            return upgraded;
+      }
+   }
+#else
+   (void)api;
+#endif
+   if (!patched)
+      return std::nullopt;
+   return Shaders::Patching::PatchOutput{.bytecode = std::move(*patched), .full_container = false};
+}
+
 void Track(State& state, const Options& options, ShaderStage stage, uint32_t hash, std::span<const uint8_t> code)
 {
-   if (options.lut.version < 400 || (!options.enabled && !options.after_tonemap && (!options.lut.enabled || options.lut.version <= 407)))
+   if (options.lut.version < 400 || (!options.enabled && !options.after_tonemap && !options.after_tonemap_d3d12 && (!options.lut.enabled || options.lut.version <= 407)))
       return;
    uint64_t replacement = 0;
    if (options.lut.version <= 407)
@@ -823,6 +1166,67 @@ Game::DrawResult DrawPass(State& state, CombineLUT::State* lut, const Options& o
    return result;
 }
 
+Game::DrawResult DrawPass(State& state, CombineLUT::State* lut, const Options& options, const Game::D3D12::Call& call)
+{
+   if (!call.command_list || call.command_list->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT)
+      return Game::DrawResult::None;
+   std::scoped_lock lock(state.mutex);
+   const ShaderStage stage = call.dispatch ? ShaderStage::Compute : ShaderStage::Pixel;
+   auto it = state.tonemappers.find(call.hashes[size_t(stage)]);
+   if (it == state.tonemappers.end())
+   {
+      if (UsesChainD3D12(state, call))
+         TrackOutputD3D12(state, call);
+      return Game::DrawResult::None;
+   }
+   static const std::optional<uint32_t> LUT_ENTRY = Resources::Database::Find(CombineLUT::COMBINED_LUT);
+   const Shaders::Variants::D3D12::BoundPipeline bp = Shaders::Variants::D3D12::GetBoundPipeline(call.command_list);
+   const bool sm51_lut = bp.built && LUT_ENTRY && std::ranges::contains(bp.built->entries, *LUT_ENTRY);
+   auto result = Game::DrawResult::None;
+   bool upgraded = false;
+   if (lut && options.lut.version >= 408)
+   {
+      if (sm51_lut)
+      {
+         if (CombineLUT::Bind(*lut, options.lut, call, true))
+            upgraded = true;
+         else
+            Shaders::Variants::UseOriginal(call.command_list);
+      }
+      else if (CombineLUT::Bind(*lut, options.lut, call, false))
+      {
+         Draw::RunOriginal(call);
+         Resources::Database::D3D12::RestoreListState(call.command_list);
+         Shaders::Variants::D3D12::RestorePipeline(call.command_list);
+         result = Game::DrawResult::Replaced;
+         upgraded = true;
+      }
+   }
+   if (options.after_tonemap_d3d12 && Effects::FG::ShouldGenerate())
+   {
+      if (result == Game::DrawResult::None)
+      {
+         if (upgraded && sm51_lut && bp.built &&
+            !Resources::Database::D3D12::BindRequested(call.command_list, bp.built->compute, bp.built->entries, {}, bp.built->table))
+         {
+            Shaders::Variants::UseOriginal(call.command_list);
+            upgraded = false;
+         }
+         Draw::RunOriginal(call);
+         result = Game::DrawResult::Replaced;
+      }
+      options.after_tonemap_d3d12(call);
+   }
+   if (upgraded)
+   {
+      state.upgraded_tonemap_active = true;
+      TrackOutputD3D12(state, call);
+      if (!g_logged_active.exchange(true, std::memory_order_relaxed))
+         Log::Info("UE::Tonemap: upgraded tonemap pass active (D3D12, {})", sm51_lut ? "space100" : "override");
+   }
+   return result;
+}
+
 void Gate(State& state, const Call& call)
 {
    if (!call.draw || !call.variant_stages.Has(ShaderStage::Pixel))
@@ -842,6 +1246,27 @@ void Gate(State& state, const Call& call)
    std::scoped_lock lock(state.mutex);
    if (!Display::DisplayMode::IsHdr() || !UsesChain(state, call))
       Shaders::Variants::UseOriginal(call.context, ShaderStage::Pixel);
+}
+
+void Gate(State& state, const Game::D3D12::Call& call)
+{
+   if (!call.draw || !call.variant_stages.Has(ShaderStage::Pixel))
+      return;
+   const auto* bound = Shaders::Variants::D3D12::GetBound(call.command_list);
+   if (!bound || bound->sources[size_t(ShaderStage::Pixel)] != Shaders::Variants::Source::Patch)
+      return;
+   const auto store = Shaders::GetStore(call.device);
+   if (!store)
+      return;
+   {
+      std::scoped_lock lock(store->patching.patches_mutex);
+      const auto it = store->patching.patches.find(call.hashes[size_t(ShaderStage::Pixel)]);
+      if (it == store->patching.patches.end() || it->second.recipes.size() != 1 || it->second.recipes.front() != CLAMP)
+         return;
+   }
+   std::scoped_lock lock(state.mutex);
+   if (!Display::DisplayMode::IsHdr() || !UsesChainD3D12(state, call))
+      Shaders::Variants::UseOriginal(call.command_list);
 }
 
 void Present(State& state)
@@ -865,8 +1290,9 @@ std::string GetStatus()
 {
    const uint32_t tracked = g_tracked_tonemappers.load(std::memory_order_relaxed);
    const uint32_t patched = g_patched_shaders.load(std::memory_order_relaxed);
+   const uint32_t sm51 = g_sm51_upgraded_tonemappers.load(std::memory_order_relaxed);
    const char* phase = g_active.load(std::memory_order_relaxed) ? "Active" : (tracked > 0 ? "Tracked" : "Waiting");
-   return std::format("{} (shaders={}, patched={})", phase, tracked, patched);
+   return std::format("{} (shaders={}, patched={}, sm51={})", phase, tracked, patched, sm51);
 }
 } // namespace Tonemap
 } // namespace UE

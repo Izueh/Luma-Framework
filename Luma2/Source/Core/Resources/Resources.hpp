@@ -23,6 +23,20 @@
 
 namespace Luma {
 namespace Resources {
+namespace Bindings {
+// Order matches HLSL s0 through s4 in Luma's D3D12 register space.
+enum class StaticSampler : uint32_t
+{
+   PointClamp,
+   LinearClamp,
+   LinearWrap,
+   AnisotropicWrap,
+   PointWrap,
+};
+
+inline constexpr uint32_t STATIC_SAMPLER_COUNT = uint32_t(StaticSampler::PointWrap) + 1;
+} // namespace Bindings
+
 namespace Database {
 // What a tag gives the entry's readers (SR in the game's call, FG at present, Luma's shaders). Only the game knows whether it writes
 // or moves the resource before a read: it picks per tag. A tag lasts until present.
@@ -145,6 +159,8 @@ std::optional<D3D11::Texture> GetTexture(ID3D11Device* device, uint64_t name_has
 // with the device).
 std::optional<D3D11::Texture> FindTexture(ID3D11Device* device, uint64_t name_hash);
 D3D11::EntryResource FindResource(ID3D11Device* device, uint64_t name_hash);
+// Cached per-device D3D11 sampler matching Luma's D3D12 static sampler presets.
+ID3D11SamplerState* GetSampler(ID3D11Device* device, Bindings::StaticSampler sampler);
 
 // `state` is the resource's on the list where it's tagged: a Reference's readers move it from there and back, a Copy reads it there.
 // The bound tags work it out from the binding (a shader resource, a render target, a writable depth stencil) unless given: give it when

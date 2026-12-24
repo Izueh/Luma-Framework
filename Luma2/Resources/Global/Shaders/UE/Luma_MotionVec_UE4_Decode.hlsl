@@ -1,14 +1,30 @@
 #include "Includes/GameCBuffers.hlsl"
 #include "Includes/Core/Common.hlsl"
 
+#if _D3D12
+#ifdef LUMA_TEXTURE_SPACE
+Texture2D<float4> scene_depth : register(t112, LUMA_TEXTURE_SPACE);
+Texture2D<float4> ue_velocity : register(t113, LUMA_TEXTURE_SPACE);
+#else
+Texture2D<float4> scene_depth : register(t0);
+Texture2D<float4> ue_velocity : register(t1);
+#endif
+#define SceneDepthTex scene_depth
+#define MotionVectorTex ue_velocity
+#else
 Texture2D<float4> SceneDepthTex : register(t0);
 Texture2D<float4> MotionVectorTex : register(t1);
+#endif
 
 #if CS
 RWTexture2D<float2> OutMotionVectorTex : register(u0);
 #endif
 
+#if _D3D12 && defined(LUMA_POINT_CLAMP_SAMPLER_INDEX)
+SamplerState s0_s : register(LUMA_POINT_CLAMP_SAMPLER_INDEX);
+#else
 SamplerState s0_s : register(s0);
+#endif
 
 #define MOTIONDILATIONRADIUS 1
 

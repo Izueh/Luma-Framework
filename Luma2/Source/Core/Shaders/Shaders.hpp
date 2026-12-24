@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "Settings/Settings.hpp"
+#include "Common/Api.hpp"
 #include "Common/ShaderStage.hpp"
 
 struct ID3D11DeviceContext;
@@ -90,16 +91,35 @@ void UseOriginal(ID3D12GraphicsCommandList* command_list);
 namespace Luma {
 namespace Shaders {
 namespace Patching {
+struct PatchBinding
+{
+   std::string handle;
+   std::string kind; // "texture", "cbuffer"...
+   uint32_t slot = 0;
+   uint32_t space = 0;
+};
+
+struct PatchOutput
+{
+   std::vector<uint8_t> bytecode;
+   // True when `bytecode` is a complete DXBC container (e.g., upgraded SM5.1) instead of raw program instructions.
+   bool full_container = false;
+   std::vector<PatchBinding> bindings;
+};
+
 // A game's bytecode patch: `code` is the program's instructions
 // (Container::GetProgramCode), `container` the whole shader. The new instructions, or nothing to leave the shader as it is.
 // Luma puts them back in the container and signs it.
 using BytecodePatcher = std::optional<std::vector<uint8_t>> (*)(ShaderStage stage, uint32_t hash, std::span<const uint8_t> code, std::span<const uint8_t> container);
+using ContainerPatcher = std::optional<PatchOutput> (*)(Api api, ShaderStage stage, uint32_t hash, std::span<const uint8_t> code, std::span<const uint8_t> container);
 
 // Game::Options::patching: fixed for the process
 struct Options
 {
    // In the game's creation call, so the patch is there before the shader's first bind
    BytecodePatcher patch_sync = nullptr;
+   // Optional API-aware sync patcher that can return a full container and resource bindings (preferred over patch_sync when set).
+   ContainerPatcher patch_sync_container = nullptr;
    // On a job, after the creation
    BytecodePatcher patch_async = nullptr;
 };

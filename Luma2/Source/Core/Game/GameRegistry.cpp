@@ -210,6 +210,7 @@ Hooks::D3D12::Functions GetRequestedD3D12Functions()
          functions.set(size_t(function));
    }
    const D3D12::Events& events = declarations.d3d12_events;
+   Request(functions, events.on_create_shader, {CreatePipelineState});
    Request(functions, events.on_map, {ResourcePool});
    Request(functions, events.on_unmap, {ResourcePool});
    Request(functions, events.on_copy, {Copy});

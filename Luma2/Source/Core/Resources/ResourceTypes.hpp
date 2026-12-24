@@ -38,6 +38,7 @@ namespace Pool {
 struct Options
 {
    bool enabled = false;
+   bool default_active = true;
    bool pool_upload_buffers = true;
    bool pool_readback_buffers = true;
    bool pool_default_buffers = false;

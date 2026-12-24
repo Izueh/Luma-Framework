@@ -1,9 +1,12 @@
 #pragma once
+#include "Common/ShaderStage.hpp"
 #include "DeviceData/DeviceData.hpp"
 #include <array>
 #include <d3d11.h>
+#include <d3d12.h>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace Luma::Engine::UE::ViewBuffer {
 // All indices are in float4 registers. A game with a known layout can supply them at construction.
@@ -31,12 +34,14 @@ struct State
    Layout layout;
    std::unordered_map<ID3D11Resource*, const void*> mapped;
    std::unordered_map<ID3D11Resource*, View> views;
+   std::vector<std::byte> scratch;
    View current;
 };
 
 void PostMap(State& state, ID3D11Resource* buffer, D3D11_MAP type, const void* data);
 void PreUnmap(State& state, ID3D11Resource* buffer);
 std::optional<View> Resolve(State& state, ID3D11Buffer* buffer, int clip_index, uint2 output);
+std::optional<View> Resolve(State& state, ID3D12GraphicsCommandList* command_list, ShaderStage stage, uint32_t slot, uint32_t declared_bytes, int clip_index, uint2 output);
 void Present(State& state);
 std::string GetStatus();
 } // namespace Luma::Engine::UE::ViewBuffer

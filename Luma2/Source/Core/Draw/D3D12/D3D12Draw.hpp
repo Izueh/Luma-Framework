@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 #include <d3d12.h>
 
@@ -16,6 +17,7 @@ void RecordViewports(ID3D12GraphicsCommandList* command_list, UINT count, const 
 void RecordScissorRects(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_RECT* rects);
 void RecordTopology(ID3D12GraphicsCommandList* command_list, D3D12_PRIMITIVE_TOPOLOGY topology);
 void ForgetList(ID3D12GraphicsCommandList* command_list);
+std::optional<D3D12_VIEWPORT> GetViewport(ID3D12GraphicsCommandList* command_list, UINT index = 0);
 
 // Inside a Luma scope: restores recorded render targets, viewports, scissors, topology and pipeline only.
 void Restore(ID3D12GraphicsCommandList* command_list);

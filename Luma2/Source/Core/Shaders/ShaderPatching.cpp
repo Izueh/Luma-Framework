@@ -793,7 +793,25 @@ Outcome Patch(const Database::Shader& shader, const Job& job)
       return outcome;
    // The game's patches win over recipes. The sync one runs here too when everything is patched again (a load).
    std::vector<uint8_t> bytecode;
-   if (options.patch_sync)
+   if (options.patch_sync_container)
+   {
+      const std::span<const uint8_t> code = Container::GetProgramCode(shader.bytecode);
+      if (!code.empty())
+      {
+         if (std::optional<PatchOutput> output = options.patch_sync_container(job.api, shader.stage, shader.hash, code, shader.bytecode))
+         {
+            bytecode = output->full_container ? std::move(output->bytecode) : Container::ReplaceProgramCode(shader.bytecode, output->bytecode);
+            if (bytecode.empty())
+               Log::Error("Shaders: the game's patch of 0x{:08X} isn't a valid shader container, it's ignored", shader.hash);
+            else
+            {
+               for (PatchBinding& binding : output->bindings)
+                  info.bindings.push_back({std::move(binding.handle), std::move(binding.kind), binding.slot, binding.space});
+            }
+         }
+      }
+   }
+   if (bytecode.empty() && options.patch_sync)
       bytecode = RunCallback(options.patch_sync, shader);
    if (bytecode.empty() && !job.sync && options.patch_async)
       bytecode = RunCallback(options.patch_async, shader);
@@ -1019,7 +1037,7 @@ void Register()
    if (std::filesystem::exists(System::Paths::GetRecipes(), error) && !std::filesystem::is_empty(System::Paths::GetRecipes(), error))
       Log::Warning("Shaders: this build has no DXP (UseLumaDXP), the recipes are ignored");
 #endif
-   needed |= options.patch_sync != nullptr || options.patch_async != nullptr;
+   needed |= options.patch_sync != nullptr || options.patch_sync_container != nullptr || options.patch_async != nullptr;
    if (needed)
       Settings::AddChangeListener(&OnSettingChanged);
 }
@@ -1053,7 +1071,7 @@ void TrackShader(Store& store, const Database::Shader& shader)
          state.published.wait(lock, [&] { return creator == std::thread::id{}; });
       return;
    }
-   if (!loaded || (!options.patch_sync && !has_sync_recipes))
+   if (!loaded || (!options.patch_sync && !options.patch_sync_container && !has_sync_recipes))
    {
       state.created.push_back(&shader);
       state.pending.push_back(&shader);

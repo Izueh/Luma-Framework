@@ -11,5 +11,6 @@ void SetOptions(const Options& options);
 Options GetRecorded();
 // The native functions to hook: the binds of the recorded groups, and what resets a context's state
 Hooks::D3D11::Functions GetD3D11Functions();
+Hooks::D3D12::Functions GetD3D12Functions();
 } // namespace Draw
 } // namespace Luma

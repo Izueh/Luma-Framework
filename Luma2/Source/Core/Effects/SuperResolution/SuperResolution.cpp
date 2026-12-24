@@ -341,7 +341,7 @@ Hooks::D3D12::Functions GetD3D12Functions()
       return functions;
    using enum Hooks::D3D12::Function;
    for (const Hooks::D3D12::Function fn : {CreateResource, CreateDescriptorHeap, CreateView, CopyDescriptors, SetDescriptorHeaps, SetRootSignature,
-           SetRootArguments, SetPipelineState, OMSetRenderTargets, ResourceBarrier, Reset, ClearState})
+           SetRootArguments, SetPipelineState, OMSetRenderTargets, ResourceBarrier, Reset, ClearState, ReleaseResource})
       functions.set(size_t(fn));
    return functions;
 }

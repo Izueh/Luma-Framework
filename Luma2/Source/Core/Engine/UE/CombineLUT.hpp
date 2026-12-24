@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/Game.hpp"
+#include "Utils/Hash.hpp"
 
 #include <array>
 #include <cstdint>
@@ -73,6 +74,8 @@ enum class Upgrades : uint32_t
    All = FixEarlyLog | ImprovePrecision | FixOutputScale | ExtendLogRange,
 };
 
+inline constexpr std::string_view COMBINED_LUT_NAME = "ue_combined_lut";
+inline constexpr uint64_t COMBINED_LUT = Utils::Hash::Name(COMBINED_LUT_NAME);
 inline constexpr Dimensions DefaultDimensions = Dimensions::Volume3D; // Always true in SM5 DX11/DX12
 inline constexpr uint32_t OriginalLUTSize = 32;
 inline constexpr uint32_t ImprovedLUTSize = 48;
@@ -206,12 +209,14 @@ struct Match
 };
 
 struct Capture;
+struct CaptureD3D12;
 
 struct State
 {
    std::mutex mutex;
    std::unordered_map<uint32_t, Match> builders;
    std::vector<std::shared_ptr<Capture>> captures;
+   std::vector<std::shared_ptr<CaptureD3D12>> captures_d3d12;
    bool warned = false;
    bool pending_rebuild = false;
    uint64_t seen_rebuild_generation = 0;
@@ -333,7 +338,10 @@ std::optional<Permutation> DeterminePermutationFromBytecode(uint16_t version, St
 Match Detect(const Options& options, ShaderStage stage, std::span<const uint8_t> code);
 void Track(State& state, const Options& options, uint32_t hash, Match match);
 Game::DrawResult CaptureDraw(State& state, const Options& options, const Game::D3D11::Call& call);
+Game::DrawResult CaptureDraw(State& state, const Options& options, const Game::D3D12::Call& call);
 bool Bind(State& state, const Options& options, const Game::D3D11::Call& call);
+bool Bind(State& state, const Options& options, const Game::D3D12::Call& call, bool tag_only = false);
+void ReleaseDeviceObjects(ID3D12Device* device);
 void OnPresent(const Options& options, bool enabled);
 void RequestRebuild();
 void SetUseLegacyHDR(bool enabled);

@@ -116,6 +116,7 @@ Hooks::D3D12::Functions GetCoreD3D12Functions()
    functions |= Resources::Scaling::GetD3D12Functions();
    functions |= Resources::Bindings::GetD3D12Functions();
    functions |= Resources::Pool::GetD3D12Functions();
+   functions |= Draw::GetD3D12Functions();
    functions |= Effects::SR::GetD3D12Functions();
    functions |= Game::Registry::GetRequestedD3D12Functions();
 #if DEVELOPMENT

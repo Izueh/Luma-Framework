@@ -339,8 +339,11 @@ Version ParseVersionString(std::wstring_view text)
 
 Version GetStaticVersion()
 {
-   auto resource = Resource();
-   return resource.IsValid() ? resource : Detect(GetModuleHandleW(nullptr), false);
+   static const Version CACHED = [] {
+      auto resource = Resource();
+      return resource.IsValid() ? resource : Detect(GetModuleHandleW(nullptr), false);
+   }();
+   return CACHED;
 }
 
 const char* SourceName(Source source)

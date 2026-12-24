@@ -337,12 +337,17 @@ HRESULT CreateResource(ID3D12Device* device, const Desc* desc, const D3D12_CLEAR
    return ReportResource(guard, result, resource, device, state, clear, false, caller);
 }
 
+ULONG STDMETHODCALLTYPE ReleaseTrackedResource(ID3D12Resource* resource)
+{
+   return Resources::Descriptors::D3D12::Release(resource, original<&ReleaseTrackedResource>);
+}
+
 ULONG STDMETHODCALLTYPE ReleaseResource(ID3D12Resource* resource)
 {
    ULONG remaining = 0;
-   if (Resources::Pool::D3D12::OnRelease(resource, original<&ReleaseResource>, remaining))
+   if (Resources::Pool::IsNeeded() && Resources::Pool::D3D12::OnRelease(resource, &ReleaseTrackedResource, remaining))
       return remaining;
-   return original<&ReleaseResource>(resource);
+   return ReleaseTrackedResource(resource);
 }
 
 HRESULT STDMETHODCALLTYPE MapResource(ID3D12Resource* resource, UINT subresource, const D3D12_RANGE* read_range, void** data)
@@ -378,7 +383,7 @@ void SyncResourcePoolHooks()
    static std::once_flag once;
    std::call_once(once, [] {
       Resources::Pool::D3D12::SetOriginalFunctions(
-         original<&ReleaseResource>, original<&MapResource>, original<&UnmapResource>);
+         &ReleaseTrackedResource, original<&MapResource>, original<&UnmapResource>);
    });
 }
 
@@ -650,8 +655,10 @@ void InstallD3D12Device(const D3D12::Functions& functions)
                                      MethodHook<&GetResourceDesc<ID3D12Resource, D3D12_RESOURCE_DESC>>(Interface::D3D12Resource, LumaSlot_ID3D12Resource_GetDesc, "ID3D12Resource::GetDesc"),
                                      MethodHook<&GetResourceDesc<ID3D12Resource2, D3D12_RESOURCE_DESC1>>(Interface::D3D12Resource, LumaSlot_ID3D12Resource2_GetDesc1, "ID3D12Resource2::GetDesc1", __uuidof(ID3D12Resource2)),
                                   });
+   if (functions.test(size_t(Function::ResourcePool)) || functions.test(size_t(Function::ReleaseResource)))
+      hooks.push_back({VtableTarget{Interface::D3D12Resource, LumaSlot_ID3D12Resource_Release, "ID3D12Resource::Release"},
+         reinterpret_cast<void*>(&ReleaseResource), reinterpret_cast<void**>(&original<&ReleaseTrackedResource>)});
    add(Function::ResourcePool, {
-                                  MethodHook<&ReleaseResource>(Interface::D3D12Resource, LumaSlot_ID3D12Resource_Release, "ID3D12Resource::Release"),
                                   MethodHook<&MapResource>(Interface::D3D12Resource, LumaSlot_ID3D12Resource_Map, "ID3D12Resource::Map"),
                                   MethodHook<&UnmapResource>(Interface::D3D12Resource, LumaSlot_ID3D12Resource_Unmap, "ID3D12Resource::Unmap"),
                                   MethodHook<&GetResourceGPUVirtualAddress>(Interface::D3D12Resource, LumaSlot_ID3D12Resource_GetGPUVirtualAddress, "ID3D12Resource::GetGPUVirtualAddress"),

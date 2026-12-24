@@ -416,16 +416,13 @@ bool Copy(Context* context, ID3D11ShaderResourceView* source, ID3D11RenderTarget
 
 bool Scale(Context* context, ID3D11ShaderResourceView* source, ID3D11RenderTargetView* target, CopyOptions options)
 {
-   // The API returns the same object for the same desc: no state to keep
    ComPtr<ID3D11Device> device;
    context->GetDevice(&device);
-   const D3D11_SAMPLER_DESC desc = {D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, 0.f, 1,
-      D3D11_COMPARISON_NEVER, {}, 0.f, D3D11_FLOAT32_MAX};
-   ComPtr<ID3D11SamplerState> linear_sampler;
-   if (FAILED(device->CreateSamplerState(&desc, &linear_sampler)))
+   ID3D11SamplerState* const linear_sampler = Resources::Database::GetSampler(device.Get(), Resources::Bindings::StaticSampler::LinearClamp);
+   if (!linear_sampler)
       return false;
    return DrawFullscreen(
-      context, {.shaders = {.name = "Luma Scale", .vertex_shader = "Scale_VS"_h, .pixel_shader = "Scale_PS"_h}, .source = source, .target = target, .sampler = linear_sampler.Get(), .while_off = options.while_off, .state_mask = options.state_mask});
+      context, {.shaders = {.name = "Luma Scale", .vertex_shader = "Scale_VS"_h, .pixel_shader = "Scale_PS"_h}, .source = source, .target = target, .sampler = linear_sampler, .while_off = options.while_off, .state_mask = options.state_mask});
 }
 } // namespace D3D11
 

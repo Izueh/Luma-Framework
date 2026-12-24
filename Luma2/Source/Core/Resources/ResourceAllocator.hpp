@@ -48,6 +48,7 @@ struct TextureDesc
    std::string_view name; // For the stats and the debug layer
    uint32_t width = 0;
    uint32_t height = 0;
+   uint16_t depth = 1; // > 1 creates a TEXTURE3D resource
    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
    Usage usage = Usage::ShaderRead;
    Sharing sharing = Sharing::None;
@@ -58,8 +59,8 @@ struct TextureDesc
 // may read a texture's size.
 constexpr bool Fits(const TextureDesc& existing, const TextureDesc& requested)
 {
-   return existing.width == requested.width && existing.height == requested.height && existing.format == requested.format &&
-      existing.sharing == requested.sharing && (existing.usage & requested.usage) == requested.usage;
+   return existing.width == requested.width && existing.height == requested.height && existing.depth == requested.depth &&
+      existing.format == requested.format && existing.sharing == requested.sharing && (existing.usage & requested.usage) == requested.usage;
 }
 
 struct Stats

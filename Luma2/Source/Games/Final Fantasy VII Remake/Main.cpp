@@ -49,8 +49,6 @@ struct Luma::Game::GameDeviceData
       Math::uint2 size = {};
    } light_excess_history;
 
-   Microsoft::WRL::ComPtr<ID3D11SamplerState> linear_sampler;
-
    struct SsrHistory
    {
       std::mutex mutex;
@@ -750,22 +748,8 @@ Game::DrawResult OnDrawDofAndMotionBlur(const Game::D3D11::Call& call)
 {
    if (!call.device || !call.device_data || call.device_data->HasPass(PassMarker::MainPostProcessing) || !call.device_data->HasPass(PassMarker::Taa))
       return Game::DrawResult::None;
-   if (GameDeviceData* data = call.device_data->game)
-   {
-      if (!data->linear_sampler)
-      {
-         D3D11_SAMPLER_DESC desc = {};
-         desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-         desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-         desc.MaxLOD = D3D11_FLOAT32_MAX;
-         call.device->CreateSamplerState(&desc, &data->linear_sampler);
-      }
-      if (data->linear_sampler)
-      {
-         ID3D11SamplerState* sampler = data->linear_sampler.Get();
-         call.context->PSSetSamplers(0, 1, &sampler);
-      }
-   }
+   if (ID3D11SamplerState* sampler = Resources::Database::GetSampler(call.device, Resources::Bindings::StaticSampler::LinearClamp))
+      call.context->PSSetSamplers(0, 1, &sampler);
    return Game::DrawResult::None;
 }
 

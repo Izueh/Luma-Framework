@@ -2,8 +2,12 @@
 
 #include "Engine/UE/CombineLUT.hpp"
 #include "Engine/UE/Resolution.hpp"
+#include "Draw/D3D12/D3D12Draw.hpp"
+#include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
+#include "Resources/D3D12/D3D12ResourceDatabase.hpp"
+#include "Shaders/D3D12/D3D12Variants.hpp"
 #include "System/MemoryScan.hpp"
 #include "Utils/Hash.hpp"
 #include "../../../../../Source/External/WDK/includes/d3d11TokenizedProgramFormat.hpp"
@@ -25,6 +29,7 @@ namespace {
 constexpr std::string_view MOTION = "UE/Luma_MotionVec_UE4_Decode.hlsl";
 constexpr auto PS = Utils::Hash::Name("UE_MotionPS");
 constexpr auto CS = Utils::Hash::Name("UE_MotionCS");
+constexpr uint64_t UE_VELOCITY = Utils::Hash::Name("ue_velocity");
 
 // Types
 union word_t
@@ -40,6 +45,16 @@ struct Inputs
    ComPtr<ID3D11ShaderResourceView> depth, velocity;
    ComPtr<ID3D11Texture2D> color, target;
    D3D11_TEXTURE2D_DESC source_desc{}, output_desc{};
+   uint2 depth_size{}, velocity_size{};
+};
+
+struct InputsD3D12
+{
+   ComPtr<ID3D12Resource> depth;
+   ComPtr<ID3D12Resource> velocity;
+   ComPtr<ID3D12Resource> color;
+   ComPtr<ID3D12Resource> target;
+   D3D12_RESOURCE_DESC source_desc{}, output_desc{};
    uint2 depth_size{}, velocity_size{};
 };
 
@@ -633,6 +648,98 @@ bool DecodeMotionVectorsCS(const Call& call, const Inputs& inputs, const DB::D3D
    Draw::D3D11::Restore(context, saved);
    return true;
 }
+
+bool CollectD3D12(const Game::D3D12::Call& call, const TAAShaderInfo& info, InputsD3D12& inputs)
+{
+   const ShaderStage stage = call.dispatch ? ShaderStage::Compute : ShaderStage::Pixel;
+   inputs.target = call.dispatch ? DB::D3D12::FindBoundUAV(call.command_list, ShaderStage::Compute, 0) : DB::D3D12::FindBoundRTV(call.command_list, 0);
+   if (!inputs.target) return false;
+   inputs.output_desc = inputs.target->GetDesc();
+   if (inputs.output_desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || inputs.output_desc.SampleDesc.Count != 1 || inputs.output_desc.DepthOrArraySize != 1)
+      return false;
+   const Shaders::Database::D3D12::Pipeline* const tracked = Shaders::Variants::D3D12::GetBoundPipeline(call.command_list).tracked;
+   const Shaders::Database::Shader* const shader = tracked ? tracked->shaders[size_t(stage)] : nullptr;
+   const UINT max_slots = std::min<UINT>(UINT(info.max_texture_register) + 1u, 16u);
+   int colors = 0;
+   for (UINT slot = 0; slot < max_slots; ++slot)
+   {
+      if (shader && !shader->declared.HasSRV(slot)) continue;
+      const auto srv = DB::D3D12::FindBoundSRV(call.command_list, stage, slot);
+      if (!srv || !srv->resource) continue;
+      const D3D12_RESOURCE_DESC desc = srv->resource->GetDesc();
+      if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.Width <= 32 || desc.Height <= 32 || desc.SampleDesc.Count != 1) continue;
+      switch (desc.Format)
+      {
+      case DXGI_FORMAT_R11G11B10_FLOAT:
+      case DXGI_FORMAT_R16G16B16A16_FLOAT:
+         if (!colors++)
+         {
+            inputs.color = srv->resource;
+            inputs.source_desc = desc;
+         }
+         break;
+      case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS:
+      case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+      case DXGI_FORMAT_R24G8_TYPELESS:
+      case DXGI_FORMAT_R32G8X24_TYPELESS:
+      case DXGI_FORMAT_D24_UNORM_S8_UINT:
+      case DXGI_FORMAT_R32_TYPELESS:
+      case DXGI_FORMAT_D16_UNORM:
+         if (!inputs.depth)
+         {
+            inputs.depth = srv->resource;
+            inputs.depth_size = {UINT(desc.Width), desc.Height};
+         }
+         break;
+      case DXGI_FORMAT_R16G16_UNORM:
+      case DXGI_FORMAT_R16G16B16A16_UNORM:
+         if (!inputs.velocity)
+         {
+            inputs.velocity = srv->resource;
+            inputs.velocity_size = {UINT(desc.Width), desc.Height};
+         }
+         break;
+      default: break;
+      }
+   }
+   return colors >= 2 && inputs.depth && inputs.velocity;
+}
+
+uint2 GetSROutputSizeD3D12(const Game::D3D12::Call& call, const InputsD3D12& inputs, uint2 render)
+{
+   const auto& src = inputs.source_desc;
+   const auto& dst = inputs.output_desc;
+   if (inputs.velocity_size != inputs.depth_size || render.x > inputs.depth_size.x || render.y > inputs.depth_size.y) return {};
+   if (render.x > UINT(src.Width) || render.y > src.Height || render.x > UINT(dst.Width) || render.y > dst.Height) return {};
+   if (call.dispatch)
+      return src.Width == dst.Width && src.Height == dst.Height ? render : uint2{UINT(dst.Width), dst.Height};
+   const auto viewport = Draw::D3D12::GetViewport(call.command_list, 0);
+   if (!viewport) return {UINT(dst.Width), dst.Height};
+   if (viewport->TopLeftX || viewport->TopLeftY || viewport->Width < 1.f || viewport->Height < 1.f) return {};
+   return {std::min(UINT(dst.Width), UINT(viewport->Width + 0.5f)), std::min(dst.Height, UINT(viewport->Height + 0.5f))};
+}
+
+void CopySROutputD3D12(ID3D12GraphicsCommandList* command_list, ID3D12Resource* target, D3D12_RESOURCE_STATES target_state, ID3D12Resource* source,
+   D3D12_RESOURCE_STATES source_state, uint2 size)
+{
+   std::array<D3D12_RESOURCE_BARRIER, 2> pre = {};
+   UINT count = 0;
+   if (source_state != D3D12_RESOURCE_STATE_COPY_SOURCE)
+      pre[count++] = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION, .Transition = {source, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, source_state, D3D12_RESOURCE_STATE_COPY_SOURCE}};
+   if (target_state != D3D12_RESOURCE_STATE_COPY_DEST)
+      pre[count++] = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION, .Transition = {target, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, target_state, D3D12_RESOURCE_STATE_COPY_DEST}};
+   Hooks::Scope::Guard scope;
+   if (count)
+      command_list->ResourceBarrier(count, pre.data());
+   const D3D12_TEXTURE_COPY_LOCATION to = {.pResource = target, .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = 0};
+   const D3D12_TEXTURE_COPY_LOCATION from = {.pResource = source, .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = 0};
+   const D3D12_BOX area{0, 0, 0, size.x, size.y, 1};
+   command_list->CopyTextureRegion(&to, 0, 0, 0, &from, &area);
+   for (UINT i = 0; i < count; ++i)
+      std::swap(pre[i].Transition.StateBefore, pre[i].Transition.StateAfter);
+   if (count)
+      command_list->ResourceBarrier(count, pre.data());
+}
 } // namespace
 
 void Register()
@@ -640,6 +747,7 @@ void Register()
    constexpr std::pair<std::string_view, std::string_view> pixel[] = {{"CS", "0"}}, compute[] = {{"CS", "1"}};
    Shaders::Files::AddCustom({.name = "UE_MotionPS", .file = MOTION, .target = "ps_5_0", .defines = pixel});
    Shaders::Files::AddCustom({.name = "UE_MotionCS", .file = MOTION, .target = "cs_5_0", .defines = compute});
+   Resources::Database::RegisterRuntimeTexture("ue_velocity", Resources::Database::Invalidation::SwapchainResize | Resources::Database::Invalidation::RenderResolutionChange);
 }
 
 void Track(State& state, uint32_t hash, std::span<const uint8_t> code)
@@ -711,10 +819,9 @@ Game::DrawResult DrawPass(State& state, ViewBuffer::State& views, const Call& ca
    auto mv = DB::GetTexture(call.device, DB::Scene::MOTION_VECTORS, size.x, size.y, DXGI_FORMAT_R32G32_FLOAT,
       D3D11_BIND_SHADER_RESOURCE | (call.dispatch ? D3D11_BIND_UNORDERED_ACCESS : D3D11_BIND_RENDER_TARGET));
    if (!mv) return none;
-   D3D11_SAMPLER_DESC desc{D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, 0, 1, D3D11_COMPARISON_NEVER, {}, 0, D3D11_FLOAT32_MAX};
-   ComPtr<ID3D11SamplerState> sampler;
-   if (FAILED(call.device->CreateSamplerState(&desc, &sampler))) return none;
-   if (!(call.dispatch ? DecodeMotionVectorsCS(call, inputs, *mv, sampler.Get(), size) : DecodeMotionVectorsPS(call, inputs, *mv, sampler.Get(), size))) return none;
+   ID3D11SamplerState* const sampler = DB::GetSampler(call.device, Resources::Bindings::StaticSampler::PointClamp);
+   if (!sampler) return none;
+   if (!(call.dispatch ? DecodeMotionVectorsCS(call, inputs, *mv, sampler, size) : DecodeMotionVectorsPS(call, inputs, *mv, sampler, size))) return none;
    ComPtr<ID3D11Resource> depth;
    inputs.depth->GetResource(&depth);
    DB::TagResource(call.context, DB::Scene::DEPTH, depth.Get());
@@ -737,11 +844,86 @@ Game::DrawResult DrawPass(State& state, ViewBuffer::State& views, const Call& ca
    return replaced;
 }
 
+Game::DrawResult DrawPass(State& state, ViewBuffer::State& views, const Game::D3D12::Call& call)
+{
+   constexpr auto NONE = Game::DrawResult::None;
+   constexpr auto REPLACED = Game::DrawResult::Replaced;
+   if (!call.command_list || call.command_list->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT || !call.device_data)
+      return NONE;
+   const ShaderStage stage = call.dispatch ? ShaderStage::Compute : ShaderStage::Pixel;
+   std::scoped_lock lock(state.mutex);
+   const auto it = state.candidates.find(call.hashes[size_t(stage)]);
+   if (it == state.candidates.end()) return NONE;
+   const auto& info = it->second;
+   InputsD3D12 inputs;
+   if (!CollectD3D12(call, info, inputs)) return NONE;
+   auto& device = *call.device_data;
+   const auto output = device.GetResolutions().output;
+   auto view = ViewBuffer::Resolve(views, call.command_list, stage, uint32_t(info.global_buffer_register_index),
+      uint32_t(info.declared_cbuffer_size * 16), info.clip_to_prev_clip_start_index, output);
+   if (!view) return NONE;
+   const auto size = view->size;
+   if (GetSROutputSizeD3D12(call, inputs, size) != size) return NONE;
+   const D3D12_RESOURCE_STATES srv_state = call.dispatch ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+   const D3D12_RESOURCE_STATES target_state = call.dispatch ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_RENDER_TARGET;
+   if (state.result_d3d12)
+   {
+      if (inputs.color.Get() != state.source_d3d12.Get() || state.size != size || inputs.output_desc.Format != state.result_d3d12->GetDesc().Format) return NONE;
+      const auto cached = DB::FindTexture(call.device, DB::Sr::OUTPUT);
+      if (!cached || !cached->resource) return NONE;
+      if (info.has_multiple_render_targets) Draw::RunOriginal(call);
+      CopySROutputD3D12(call.command_list, inputs.target.Get(), target_state, cached->resource.Get(), cached->state, size);
+      return REPLACED;
+   }
+   {
+      std::scoped_lock view_lock(views.mutex);
+      views.current = *view;
+   }
+   device.SetRenderResolution(size, &view->camera);
+   device.SetRenderRange(GetRenderSizeRange(size, output));
+   const bool active = Effects::SR::IsActive();
+   SyncTemporalAASamples(size, size, active);
+   if (!active && !Effects::FG::ShouldGenerate()) return NONE;
+   auto mv = DB::GetTexture(call.device, DB::Scene::MOTION_VECTORS, size.x, size.y, DXGI_FORMAT_R32G32_FLOAT,
+      D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+   if (!mv) return NONE;
+   // Copy depth and velocity so the compute decode pass and FG read them from managed copies in a shader-resource state.
+   DB::TagResource(call.command_list, DB::Scene::DEPTH, inputs.depth.Get(), srv_state, DB::Tag::Copy);
+   DB::TagResource(call.command_list, UE_VELOCITY, inputs.velocity.Get(), srv_state, DB::Tag::Copy);
+   if (!Draw::D3D12::DispatchCompute(call.command_list, {
+                                                           .name = "UE_MotionDecode",
+                                                           .shader = CS,
+                                                           .outputs = {DB::Scene::MOTION_VECTORS},
+                                                           .groups = {(size.x + 7) / 8, (size.y + 7) / 8},
+                                                        }))
+      return NONE;
+   DB::TagResource(call.command_list, DB::Scene::MOTION_VECTORS);
+   DB::TagResource(call.command_list, DB::Sr::COLOR, inputs.color.Get(), srv_state, DB::Tag::Reference);
+   auto result = DB::GetTexture(call.device, DB::Sr::OUTPUT, size.x, size.y, inputs.output_desc.Format,
+      D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+   if (!result) return NONE;
+   DB::TagResource(call.command_list, DB::Sr::OUTPUT);
+   if (!Effects::SR::Draw(call.command_list, {.output_size = size, .render_size = size})) return NONE;
+   const auto updated_result = DB::FindTexture(call.device, DB::Sr::OUTPUT);
+   if (!updated_result || !updated_result->resource) return NONE;
+   if (info.has_multiple_render_targets) Draw::RunOriginal(call);
+   CopySROutputD3D12(call.command_list, inputs.target.Get(), target_state, updated_result->resource.Get(), updated_result->state, size);
+   state.source_d3d12 = inputs.color;
+   state.result_d3d12 = updated_result->resource;
+   state.size = size;
+   device.MarkPass(PassMarker::Upscaling);
+   g_active.store(true, std::memory_order_relaxed);
+   if (!g_logged_active.exchange(true, std::memory_order_relaxed))
+      Log::Info("UE::SuperResolution: active ({}x{}, {} D3D12)", size.x, size.y, call.dispatch ? "CS" : "PS");
+   return REPLACED;
+}
+
 void Present(State& state, DeviceData& device)
 {
    std::scoped_lock lock(state.mutex);
-   g_active.store(state.result != nullptr, std::memory_order_relaxed);
-   if (state.result)
+   const bool has_result = state.result != nullptr || state.result_d3d12 != nullptr;
+   g_active.store(has_result, std::memory_order_relaxed);
+   if (has_result)
    {
       const auto output = device.GetResolutions().output;
       Resources::Samplers::SetLodBias(device.device, std::min(std::log2(float(state.size.y) / float(output.y)) - 1.f, 0.f));
@@ -753,6 +935,8 @@ void Present(State& state, DeviceData& device)
    }
    state.source.Reset();
    state.result.Reset();
+   state.source_d3d12.Reset();
+   state.result_d3d12.Reset();
 }
 
 std::string GetStatus()
@@ -779,6 +963,18 @@ void TagHudless(const Call& call)
    }
    else
       DB::TagBoundRTV(call.context, 0, DB::Fg::HUDLESS, DB::Tag::Copy);
+}
+
+void TagHudless(const Game::D3D12::Call& call)
+{
+   if (!Effects::FG::ShouldGenerate()) return;
+   if (call.dispatch)
+   {
+      if (const ComPtr<ID3D12Resource> resource = DB::D3D12::FindBoundUAV(call.command_list, ShaderStage::Compute, 0))
+         DB::TagResource(call.command_list, DB::Fg::HUDLESS, resource.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, DB::Tag::Copy);
+   }
+   else
+      DB::TagBoundRTV(call.command_list, 0, DB::Fg::HUDLESS, DB::Tag::Copy);
 }
 } // namespace SuperResolution
 } // namespace UE

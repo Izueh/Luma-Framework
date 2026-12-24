@@ -158,15 +158,25 @@ void WriteViews(ID3D12Device* device, DeviceState& state, Slot& slot, ID3D12Reso
    // A typeless texture's views read and write it as its default typed format (a depth family's: its depth)
    const bool typeless = Utils::Format::DXGI::IsTypeless(slot.desc.format);
    const DXGI_FORMAT typed = Utils::Format::DXGI::GetDefaultTyped(slot.desc.format);
+   const bool is_3d = slot.desc.depth > 1;
    const D3D12_RENDER_TARGET_VIEW_DESC rtv_desc = {.Format = typed, .ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D};
-   const D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {.Format = typed,
-      .ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D,
-      .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-      .Texture2D = {.MipLevels = 1}};
-   const D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc = {.Format = typed, .ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D};
+   D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {.Format = typed,
+      .ViewDimension = is_3d ? D3D12_SRV_DIMENSION_TEXTURE3D : D3D12_SRV_DIMENSION_TEXTURE2D,
+      .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
+   D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc = {.Format = typed,
+      .ViewDimension = is_3d ? D3D12_UAV_DIMENSION_TEXTURE3D : D3D12_UAV_DIMENSION_TEXTURE2D};
+   if (is_3d)
+   {
+      srv_desc.Texture3D = {.MipLevels = 1};
+      uav_desc.Texture3D = {.WSize = slot.desc.depth};
+   }
+   else
+   {
+      srv_desc.Texture2D = {.MipLevels = 1};
+   }
    const Usage usage = slot.desc.usage;
    Hooks::Scope::Guard scope;
-   if (HasUsage(usage, Usage::RenderTarget))
+   if (!is_3d && HasUsage(usage, Usage::RenderTarget))
    {
       if (!slot.rtv.ptr)
          slot.rtv = state.rtv_heaps.Allocate(device);
@@ -174,7 +184,7 @@ void WriteViews(ID3D12Device* device, DeviceState& state, Slot& slot, ID3D12Reso
          device->CreateRenderTargetView(resource, typeless ? &rtv_desc : nullptr, slot.rtv);
    }
    // A typeless depth stencil texture needs its user's view
-   if (HasUsage(usage, Usage::DepthStencil) && !typeless)
+   if (!is_3d && HasUsage(usage, Usage::DepthStencil) && !typeless)
    {
       if (!slot.dsv.ptr)
          slot.dsv = state.dsv_heaps.Allocate(device);
@@ -227,7 +237,7 @@ void ReleaseDeviceObjects(ID3D12Device* device)
 std::optional<Texture> Acquire(ID3D12Device* device, uint64_t key, const TextureDesc& desc, D3D12_RESOURCE_STATES initial_state)
 {
    DeviceState* state = GetDeviceState(device);
-   if (!state || desc.width == 0 || desc.height == 0 || desc.format == DXGI_FORMAT_UNKNOWN)
+   if (!state || desc.width == 0 || desc.height == 0 || desc.depth == 0 || desc.format == DXGI_FORMAT_UNKNOWN)
       return std::nullopt;
    std::scoped_lock lock(state->mutex);
    if (state->released)
@@ -241,15 +251,16 @@ std::optional<Texture> Acquire(ID3D12Device* device, uint64_t key, const Texture
    if (slot->object.current.load(std::memory_order_relaxed) && Fits(slot->desc, desc))
       return ToTexture(*slot);
 
-   const D3D12_RESOURCE_DESC resource_desc = {D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, desc.width, desc.height, 1, 1, desc.format, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN,
-      GetFlags(desc.usage)};
+   const bool is_3d = desc.depth > 1;
+   const D3D12_RESOURCE_DESC resource_desc = {is_3d ? D3D12_RESOURCE_DIMENSION_TEXTURE3D : D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, desc.width, desc.height,
+      desc.depth, 1, desc.format, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, GetFlags(desc.usage)};
    const D3D12_HEAP_PROPERTIES heap = {D3D12_HEAP_TYPE_DEFAULT};
    ComPtr<ID3D12Resource> resource;
    {
       Hooks::Scope::Guard scope;
       if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &resource_desc, initial_state, nullptr, IID_PPV_ARGS(&resource))))
       {
-         Log::Error("Resources: couldn't create {} ({}x{}, format {})", desc.name, desc.width, desc.height, int(desc.format));
+         Log::Error("Resources: couldn't create {} ({}x{}x{}, format {})", desc.name, desc.width, desc.height, desc.depth, int(desc.format));
          return std::nullopt;
       }
       const std::string name = std::format("Luma {}", desc.name);

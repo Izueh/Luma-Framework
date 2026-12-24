@@ -13,20 +13,10 @@ namespace Bindings {
 inline constexpr uint32_t D3D12_TEXTURE_REGISTERS = 16;
 inline constexpr uint32_t D3D12_FIRST_TEXTURE_REGISTER = 128 - D3D12_TEXTURE_REGISTERS;
 
-// Order is HLSL s0 through s4 in Luma's register space.
-enum class StaticSampler : uint32_t
-{
-   PointClamp,
-   LinearClamp,
-   LinearWrap,
-   AnisotropicWrap,
-   PointWrap,
-};
-
 inline constexpr const char* D3D12_STATIC_SAMPLER_DEFINES[] = {"LUMA_POINT_CLAMP_SAMPLER_INDEX", "LUMA_LINEAR_CLAMP_SAMPLER_INDEX",
    "LUMA_LINEAR_WRAP_SAMPLER_INDEX", "LUMA_ANISOTROPIC_WRAP_SAMPLER_INDEX", "LUMA_POINT_WRAP_SAMPLER_INDEX"};
 inline constexpr uint32_t D3D12_STATIC_SAMPLERS = uint32_t(std::size(D3D12_STATIC_SAMPLER_DEFINES));
-static_assert(uint32_t(StaticSampler::PointWrap) + 1 == D3D12_STATIC_SAMPLERS);
+static_assert(STATIC_SAMPLER_COUNT == D3D12_STATIC_SAMPLERS);
 
 // Init only (Game::SetOptions)
 void SetOptions(const Options& options);

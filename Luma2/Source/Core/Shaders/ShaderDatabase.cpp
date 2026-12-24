@@ -439,6 +439,42 @@ void CheckLumaSpace(const Shader& shader)
 #endif
 
 namespace {
+DeclaredSlots ExtractDeclaredSlots(const Container::Bindings& bindings)
+{
+   DeclaredSlots declared;
+   declared.found = bindings.found;
+   if (!bindings.found)
+      return declared;
+   if (bindings.resource_heap_indexed)
+   {
+      declared.any_srv = true;
+      declared.any_uav = true;
+      declared.any_cbv = true;
+   }
+   for (const Container::Binding& binding : bindings.bindings)
+   {
+      if (binding.space != 0 || binding.count == 0)
+         continue;
+      const auto mark = [&](auto& bits, bool& any) {
+         if (binding.count == UINT32_MAX || binding.base >= bits.size() || binding.count > bits.size() - binding.base)
+         {
+            any = true;
+            return;
+         }
+         for (uint32_t i = 0; i < binding.count; ++i)
+            bits.set(binding.base + i);
+      };
+      switch (binding.type)
+      {
+      case Container::BindingType::ShaderResource: mark(declared.srvs, declared.any_srv); break;
+      case Container::BindingType::UnorderedAccess: mark(declared.uavs, declared.any_uav); break;
+      case Container::BindingType::ConstantBuffer: mark(declared.cbvs, declared.any_cbv); break;
+      default: break;
+      }
+   }
+   return declared;
+}
+
 Shader& FindOrAdd(ShaderStage stage, std::span<const uint8_t> bytecode, uint32_t hash)
 {
    if (Shader* shader = Find(hash))
@@ -460,7 +496,10 @@ Shader& FindOrAdd(ShaderStage stage, std::span<const uint8_t> bytecode, uint32_t
    added->reflection = Reflect(*added);
    added->signature = Container::GetSignature(bytecode);
    added->bindings = Container::GetBindings(bytecode);
+   added->declared = ExtractDeclaredSlots(added->bindings);
    CheckLumaSpace(*added);
+#else
+   added->declared = ExtractDeclaredSlots(Container::GetBindings(bytecode));
 #endif
    return Add(std::move(added));
 }
