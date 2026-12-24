@@ -113,7 +113,7 @@ void UploadIfDirty(const Entry& entry, Upload& upload, std::vector<std::byte>& s
 }
 
 void RegisterRuntimeDefaults();
-// Init only, before any device. Null for duplicates, except Core replaces a game entry of the same name; Core wins in either order.
+// Init only except for new shader names registered by AddCustom. Core wins duplicate game names during init.
 std::optional<uint32_t> Register(Entry entry);
 std::optional<uint32_t> Find(uint64_t name_hash);
 // Init only, after the entry's registration: what says Core reads the entry now

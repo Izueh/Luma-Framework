@@ -1,0 +1,6 @@
+// A game version outside the UE range and a valid engine product version.
+1 VERSIONINFO
+ FILEVERSION 1,0,0,0
+ PRODUCTVERSION 5,4,3,123
+BEGIN
+END

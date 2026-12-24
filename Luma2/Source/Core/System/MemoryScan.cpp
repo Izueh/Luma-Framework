@@ -50,7 +50,7 @@ std::vector<const std::byte*> ScanForPattern(std::span<const std::byte> memory, 
    return matches;
 }
 
-std::vector<std::byte*> ScanModuleForPattern(std::span<const BytePattern> pattern, HMODULE module, size_t step_size)
+std::vector<std::byte*> ScanModuleForPattern(std::span<const BytePattern> pattern, HMODULE module, size_t step_size, bool executable)
 {
    std::vector<std::byte*> matches;
    auto* base = reinterpret_cast<std::byte*>(module ? module : GetModuleHandleW(nullptr));
@@ -64,9 +64,11 @@ std::vector<std::byte*> ScanModuleForPattern(std::span<const BytePattern> patter
    for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section)
    {
       const DWORD rva = section->VirtualAddress;
-      if (!(section->Characteristics & IMAGE_SCN_MEM_EXECUTE) || rva >= nt->OptionalHeader.SizeOfImage)
+      if (((section->Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0) != executable || rva >= nt->OptionalHeader.SizeOfImage)
          continue;
       const size_t size = std::min(section->Misc.VirtualSize, nt->OptionalHeader.SizeOfImage - rva);
+      if (!IsReadable(base + rva, size))
+         continue;
       for (const auto* address : ScanForPattern({base + rva, size}, pattern, false, step_size))
          matches.push_back(const_cast<std::byte*>(address));
    }

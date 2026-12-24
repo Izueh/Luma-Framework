@@ -46,6 +46,7 @@ struct Options
    AutoSource auto_source = AutoSource::Display;
    // The game's exclusive fullscreen becomes a borderless window
    bool borderless = true;
+   bool force_dpi_aware = false;
 };
 } // namespace Swapchain
 } // namespace Display

@@ -606,8 +606,10 @@ void PrepareDrawOrDispatch(ID3D12GraphicsCommandList* command_list, bool is_disp
    // Seed discovery on bound RTVs: queues PendingChainMirror for next Present (safe across parallel command lists)
    if (chains_active && !is_dispatch && shader_hash != 0)
    {
-      if (const Chains::Seed* seed = Chains::FindSeed(shader_hash))
+      if (const std::optional<Chains::Seed> seed = Chains::FindSeed(shader_hash))
       {
+         if (seed->mode != Chains::Mode::None)
+            Chains::OnSeedTriggered(seed->mode);
          const Upgrade::FrameState frame_state = Internal::GetFrameState(device.Get());
          const Upgrade::Rules& rules = Upgrade::GetRules();
          const bool can_scale = scaling_active && seed->scale && Scaling::GetOptions().mode == Scaling::Mode::ResourcesAndViewports && Scaling::IsActiveOnCurrentThread(device.Get());

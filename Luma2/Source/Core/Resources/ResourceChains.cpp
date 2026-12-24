@@ -5,6 +5,8 @@
 #include <array>
 #include <atomic>
 #include <cfloat>
+#include <mutex>
+#include <shared_mutex>
 
 #include "Game/GameRegistry.hpp"
 #include "Settings/Settings.hpp"
@@ -16,7 +18,11 @@ namespace Resources {
 namespace Chains {
 namespace {
 Options options;
+std::shared_mutex seeds_mutex;
+std::unordered_map<uint32_t, std::vector<Seed>> seeds_by_hash;
 std::atomic<uint8_t> active_mode = uint8_t(Mode::None);
+std::atomic<uint8_t> frame_seed_mode = uint8_t(Mode::None);
+std::atomic<bool> has_indirect_seed = false;
 std::atomic<uint32_t> direct_propagations = 0;
 std::atomic<uint32_t> indirect_propagations = 0;
 std::atomic<int32_t> deferred_queued = 0;
@@ -35,6 +41,15 @@ const std::array SETTINGS = {
       .is_visible = [] { return Game::Registry::HasSupportedApi({Api::D3D11, Api::D3D12}) && IsNeeded(); },
    },
 };
+
+void MergeSlots(std::vector<uint8_t>& dst, const std::vector<uint8_t>& src)
+{
+   for (uint8_t slot : src)
+   {
+      if (std::ranges::find(dst, slot) == dst.end())
+         dst.push_back(slot);
+   }
+}
 } // namespace
 
 void Register()
@@ -48,8 +63,19 @@ void Register()
 
 void SetOptions(const Options& value)
 {
+   std::unique_lock lock(seeds_mutex);
    options = value;
+   seeds_by_hash.clear();
+   bool any_indirect = false;
+   for (const auto& [hash, seed] : options.seeds)
+   {
+      if (seed.mode >= Mode::DirectAndIndirect)
+         any_indirect = true;
+      seeds_by_hash[hash].push_back(seed);
+   }
    active_mode.store(uint8_t(options.mode), std::memory_order_relaxed);
+   frame_seed_mode.store(uint8_t(Mode::None), std::memory_order_relaxed);
+   has_indirect_seed.store(any_indirect, std::memory_order_relaxed);
    Settings::SetDefault(Resources::Keys::CHAINS, int32_t(options.mode));
 }
 
@@ -63,22 +89,115 @@ Mode GetMode()
    return Mode(active_mode.load(std::memory_order_relaxed));
 }
 
-bool IsNeeded()
+Mode GetEffectiveMode()
 {
-   return options.mode != Mode::None || !options.seeds.empty();
+   const Mode base = GetMode();
+   if (base == Mode::None)
+      return Mode::None;
+   const Mode override_mode = Mode(frame_seed_mode.load(std::memory_order_relaxed));
+   return std::max(base, override_mode);
 }
 
-const Seed* FindSeed(uint32_t shader_hash)
+bool IsNeeded()
 {
-   if (options.seeds.empty())
-      return nullptr;
-   const auto it = options.seeds.find(shader_hash);
-   return it != options.seeds.end() ? &it->second : nullptr;
+   std::shared_lock lock(seeds_mutex);
+   return options.mode != Mode::None || options.dynamic_seeds || !seeds_by_hash.empty();
+}
+
+bool TracksIndirect()
+{
+   const Mode base = GetMode();
+   if (base == Mode::None)
+      return false;
+   return base >= Mode::DirectAndIndirect || options.dynamic_seeds || has_indirect_seed.load(std::memory_order_relaxed);
+}
+
+bool IsIndirectActive()
+{
+   return GetEffectiveMode() >= Mode::DirectAndIndirect;
+}
+
+void OnSeedTriggered(Mode seed_mode)
+{
+   const uint8_t target = uint8_t(seed_mode);
+   uint8_t current = frame_seed_mode.load(std::memory_order_relaxed);
+   while (target > current && !frame_seed_mode.compare_exchange_weak(current, target, std::memory_order_relaxed))
+   {
+   }
+}
+
+void OnPresent()
+{
+   frame_seed_mode.store(uint8_t(Mode::None), std::memory_order_relaxed);
+}
+
+void AddSeed(uint32_t shader_hash, Seed seed)
+{
+   if (shader_hash == 0)
+      return;
+   if (seed.mode >= Mode::DirectAndIndirect)
+      has_indirect_seed.store(true, std::memory_order_relaxed);
+   std::unique_lock lock(seeds_mutex);
+   auto& list = seeds_by_hash[shader_hash];
+   // Merge directly when an entry has the same enabled gate (including both unconditional)
+   for (Seed& existing : list)
+   {
+      if (existing.enabled == seed.enabled)
+      {
+         MergeSlots(existing.rtv_slots, seed.rtv_slots);
+         MergeSlots(existing.uav_slots, seed.uav_slots);
+         existing.scale |= seed.scale;
+         existing.mode = std::max(existing.mode, seed.mode);
+         return;
+      }
+   }
+   list.push_back(std::move(seed));
+}
+
+std::optional<Seed> FindSeed(uint32_t shader_hash)
+{
+   std::shared_lock lock(seeds_mutex);
+   const auto it = seeds_by_hash.find(shader_hash);
+   if (it == seeds_by_hash.end())
+      return std::nullopt;
+   const auto& list = it->second;
+   if (list.size() == 1)
+   {
+      const Seed& single = list.front();
+      if (single.enabled && !single.enabled())
+         return std::nullopt;
+      return single;
+   }
+   std::optional<Seed> merged;
+   for (const Seed& entry : list)
+   {
+      if (entry.enabled && !entry.enabled())
+         continue;
+      if (!merged)
+      {
+         merged = entry;
+         merged->enabled = nullptr;
+      }
+      else
+      {
+         MergeSlots(merged->rtv_slots, entry.rtv_slots);
+         MergeSlots(merged->uav_slots, entry.uav_slots);
+         merged->scale |= entry.scale;
+         merged->mode = std::max(merged->mode, entry.mode);
+      }
+   }
+   return merged;
 }
 
 bool HasScaleSeeds()
 {
-   return std::ranges::any_of(options.seeds, [](const auto& pair) { return pair.second.scale; });
+   std::shared_lock lock(seeds_mutex);
+   for (const auto& [hash, list] : seeds_by_hash)
+   {
+      if (std::ranges::any_of(list, [](const Seed& seed) { return seed.scale; }))
+         return true;
+   }
+   return false;
 }
 
 bool CanPropagate(const Upgrade::TextureInfo& source, const Upgrade::TextureInfo& target, uint32_t aspect_ratio_pixel_threshold)
@@ -145,7 +264,7 @@ Hooks::D3D11::Functions GetD3D11Functions()
    Hooks::D3D11::Functions functions;
    if (!IsNeeded())
       return functions;
-   if (options.mode >= Mode::DirectAndIndirect || !options.seeds.empty())
+   if (options.mode >= Mode::DirectAndIndirect || options.dynamic_seeds || !options.seeds.empty())
    {
       for (const Hooks::D3D11::Function function : {CreatePixelShader, CreateComputeShader, PSSetShader, CSSetShader, Draw, DrawInstanced, DrawIndexed,
               DrawIndexedInstanced, DrawAuto, DrawInstancedIndirect, DrawIndexedInstancedIndirect, Dispatch, DispatchIndirect, ClearState, FinishCommandList,
@@ -161,7 +280,7 @@ Hooks::D3D12::Functions GetD3D12Functions()
    Hooks::D3D12::Functions functions;
    if (!IsNeeded())
       return functions;
-   if (options.mode >= Mode::DirectAndIndirect || !options.seeds.empty())
+   if (options.mode >= Mode::DirectAndIndirect || options.dynamic_seeds || !options.seeds.empty())
    {
       for (const Hooks::D3D12::Function function : {CreatePipelineState, SetPipelineState, Draw, Dispatch, ExecuteIndirect, Reset, ClearState, ResourceBarrier})
          functions.set(size_t(function));
@@ -186,9 +305,14 @@ void CountDeferredQueued(int32_t delta)
 
 Stats GetStats()
 {
+   uint32_t seed_count = 0;
+   {
+      std::shared_lock lock(seeds_mutex);
+      seed_count = uint32_t(seeds_by_hash.size());
+   }
    return {
       .mode = GetMode(),
-      .seeds = uint32_t(options.seeds.size()),
+      .seeds = seed_count,
       .direct_propagations = direct_propagations.load(std::memory_order_relaxed),
       .indirect_propagations = indirect_propagations.load(std::memory_order_relaxed),
       .deferred_queued = uint32_t(std::max<int32_t>(deferred_queued.load(std::memory_order_relaxed), 0)),

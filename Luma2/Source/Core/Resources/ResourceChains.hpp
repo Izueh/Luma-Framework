@@ -42,8 +42,14 @@ void Register();
 void SetOptions(const Options& options);
 const Options& GetOptions();
 Mode GetMode();
+Mode GetEffectiveMode();
 bool IsNeeded();
-const Seed* FindSeed(uint32_t shader_hash);
+bool TracksIndirect();
+bool IsIndirectActive();
+void OnSeedTriggered(Mode seed_mode);
+void OnPresent();
+void AddSeed(uint32_t shader_hash, Seed seed);
+std::optional<Seed> FindSeed(uint32_t shader_hash);
 bool HasScaleSeeds();
 bool CanPropagate(const Upgrade::TextureInfo& source, const Upgrade::TextureInfo& target, uint32_t aspect_ratio_pixel_threshold = 1);
 // The mirror format of a target chained from a source mirror: the source's, but never narrower than the target (a wide float target is kept, R11G11B10 becomes RGBA16F).

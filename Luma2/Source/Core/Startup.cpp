@@ -265,6 +265,7 @@ void InitializeOnce(bool from_loader)
    else if (std::error_code error; !std::filesystem::exists(settings_path, error) && !Settings::Storage::Save(settings_path))
       Log::Warning("Core: {} couldn't be created", Utils::Strings::ToUtf8(settings_path));
    Settings::RecordLaunchValues();
+   Display::Swapchain::ApplyLaunchSettings();
    UI::SaveSettingsTo(settings_path);
    // LumaSettings with what the settings bound to it loaded, for the draws before the first present
    Resources::LumaCBuffers::MarkSettingsDirty();

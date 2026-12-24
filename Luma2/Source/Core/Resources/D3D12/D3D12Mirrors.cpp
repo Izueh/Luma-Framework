@@ -613,6 +613,7 @@ void InvalidateScaledMirrors(ID3D12Device* device, bool restore_rules)
 
 void FlushFrame(ID3D12Device* device)
 {
+   Chains::OnPresent();
    if (!device)
       return;
    const DeviceData* data = Devices::Find(device);

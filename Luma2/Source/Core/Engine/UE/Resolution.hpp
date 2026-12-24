@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 
 #include "DeviceData/DeviceData.hpp"
 
@@ -37,6 +38,19 @@ struct ResolutionResult
    DynamicResTuning tuning;
 };
 
+struct ConsoleTweaks
+{
+   bool method = false;
+   bool quality = false;
+   bool primary = false;
+   bool secondary = false;
+   int32_t shadow_base = 0;
+   int32_t shadow_target = 0;
+};
+
+void RegisterConsoleTweaks();
+void UpdateConsoleTweaks(ConsoleTweaks& state, uint32_t version, uint2 output, bool sr_active, bool enabled = true);
+
 // Scale the heuristics to keep wall-clock hysteresis consistent across frame rates.
 DynamicResTuning ComputeDynamicResTuning(float target_fps);
 
@@ -46,8 +60,13 @@ void EnableResolutionControls(const ResolutionConfig& config = {});
 // Presenting thread, after console variables initialize (e.g. the on_init_swapchain event).
 ResolutionResult ApplyResolutionControls();
 
+// Presenting thread. SR takes precedence while active, then yields to the DRS floor.
+void SyncTemporalAASamples(uint2 render_size, uint2 output_size, bool sr_active);
+
 // The sizes the engine's dynamic resolution can render at, from its console variables. None when the resolution is fixed.
 std::optional<RenderSizeRange> GetRenderSizeRange(uint2 render_size, uint2 output_size);
+std::string GetResolutionStatus();
+std::string GetConsoleTweaksStatus();
 } // namespace UE
 } // namespace Engine
 } // namespace Luma

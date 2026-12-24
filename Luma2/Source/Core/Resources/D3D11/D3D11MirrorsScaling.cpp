@@ -292,7 +292,7 @@ bool CanScaleSameFormat(const Upgrade::TextureInfo& source, const Upgrade::Textu
 
 ID3D11RenderTargetView* SeedScaledTarget(ID3D11Device* device, ID3D11RenderTargetView* target, uint32_t shader_hash)
 {
-   if (!device || !target || !IsSwapping() || Chains::GetMode() != Chains::Mode::DirectAndIndirect || Scaling::GetOptions().mode != Scaling::Mode::ResourcesAndViewports ||
+   if (!device || !target || !IsSwapping() || !Chains::IsIndirectActive() || Scaling::GetOptions().mode != Scaling::Mode::ResourcesAndViewports ||
       !Scaling::IsEnabled() || !Scaling::IsActiveOnCurrentThread(device))
       return nullptr;
    ComPtr<ID3D11Resource> resource;
@@ -450,8 +450,10 @@ void PrepareDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch)
    if (scaling_active && Scaling::CheckCrossThreadOverlap(device.Get()))
       state->scaling.cross_thread_overlap = true;
 
-   const Chains::Seed* seed = chains_active && shader_hash != 0 ? Chains::FindSeed(shader_hash) : nullptr;
-   const bool indirect = chains_active && !seed && Chains::GetMode() >= Chains::Mode::DirectAndIndirect &&
+   const std::optional<Chains::Seed> seed = chains_active && shader_hash != 0 ? Chains::FindSeed(shader_hash) : std::nullopt;
+   if (seed && seed->mode != Chains::Mode::None)
+      Chains::OnSeedTriggered(seed->mode);
+   const bool indirect = chains_active && !seed && Chains::IsIndirectActive() &&
       (is_dispatch ? (state->any_cs_srvs_upgraded || state->any_cs_uavs_upgraded) : (state->any_ps_srvs_upgraded || state->any_ps_uavs_upgraded));
 
    const bool is_immediate = context->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE;

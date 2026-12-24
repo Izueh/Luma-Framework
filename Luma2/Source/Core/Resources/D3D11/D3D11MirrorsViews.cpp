@@ -397,7 +397,7 @@ void SwapViews(ID3D11DeviceContext* context, ShaderStage stage, UINT start, ID3D
 {
    if (!views)
       return;
-   const bool track_indirect = Chains::GetMode() >= Chains::Mode::DirectAndIndirect && (stage == ShaderStage::Pixel || stage == ShaderStage::Compute);
+   const bool track_indirect = Chains::TracksIndirect() && (stage == ShaderStage::Pixel || stage == ShaderStage::Compute);
    ContextChainState* state = track_indirect ? Hooks::Lifetime::GetOrCreateStateCached<ContextChainState>(context) : nullptr;
    for (UINT i = 0; i < count; i++)
    {
@@ -498,7 +498,7 @@ void SwapViews(ID3D11DeviceContext* context, ShaderStage stage, UINT start, ID3D
 {
    if (!views)
       return;
-   const bool track_indirect = Chains::GetMode() >= Chains::Mode::DirectAndIndirect && (stage == ShaderStage::Pixel || stage == ShaderStage::Compute);
+   const bool track_indirect = Chains::TracksIndirect() && (stage == ShaderStage::Pixel || stage == ShaderStage::Compute);
    ContextChainState* state = track_indirect ? Hooks::Lifetime::GetOrCreateStateCached<ContextChainState>(context) : nullptr;
    for (UINT i = 0; i < count; i++)
    {

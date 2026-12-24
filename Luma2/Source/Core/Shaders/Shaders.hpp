@@ -70,7 +70,7 @@ struct CustomShader
    std::span<const std::pair<std::string_view, std::string_view>> defines = {};
 };
 
-// Init only, before Start. The strings are copied. Only what a game or module uses is worth registering: each one is compiled.
+// Any thread. Strings are copied. After Start, new programs compile asynchronously for live devices.
 void AddCustom(const CustomShader& shader);
 } // namespace Files
 } // namespace Shaders

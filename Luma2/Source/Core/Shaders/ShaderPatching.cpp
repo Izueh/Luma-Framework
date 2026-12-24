@@ -483,7 +483,7 @@ std::shared_ptr<const Chain> MakeChain(Api api)
    Chain chain;
    for (const Recipe& recipe : recipes)
    {
-      if (!recipe.parsed || !Settings::Get<bool>(recipe.key))
+      if (!recipe.parsed || Settings::Compatibility::GetEffectiveOption(recipe.key, Settings::Get<bool>(recipe.key) ? 1 : 0) == 0)
          continue;
       Link& link = chain.emplace_back();
       link.mode = recipe.mode;

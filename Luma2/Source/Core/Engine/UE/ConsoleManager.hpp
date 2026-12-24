@@ -16,6 +16,7 @@ namespace Console {
 enum class ValueKind : uint8_t
 {
    Unknown,
+   Bool,
    Int,
    Float,
    String,
@@ -27,10 +28,14 @@ struct Variable
    void** data_slot = nullptr; // Global holding TConsoleVariableData<T>* (ShadowedValue[2])
    ValueKind kind = ValueKind::Unknown;
 
-   explicit operator bool() const { return data_slot != nullptr && *data_slot != nullptr; }
+   void* object = nullptr;
+   void* game_value = nullptr;
+   void* render_value = nullptr;
+
+   explicit operator bool() const { return game_value || (data_slot && *data_slot); }
 };
 
-using Value = std::variant<int32_t, float>;
+using Value = std::variant<int32_t, float, bool>;
 
 enum class ApplyMode : uint8_t
 {
@@ -71,11 +76,14 @@ Variable FindVariable(std::wstring_view name);
 
 // Reads the game-thread shadow value. Writes store separately to the game-thread and render-thread slots.
 // Setting lock = true also attempts to raise the IConsoleVariable's ECVF_SetByMask priority.
-// The type is the variable's own: UE stores either in the same 32 bits, a mismatch reads the bits as the other type.
+// Type mismatches and string writes are rejected.
 template <typename T>
-   requires std::is_same_v<T, int32_t> || std::is_same_v<T, float>
+   requires std::is_same_v<T, int32_t> || std::is_same_v<T, float> || std::is_same_v<T, bool>
 std::optional<T> Get(std::wstring_view name);
 bool Set(std::wstring_view name, Value value, bool lock = false);
+
+bool Restore(std::wstring_view name);
+std::vector<std::wstring> Enumerate();
 
 ApplyResult Apply(std::span<const CVar> cvars);
 

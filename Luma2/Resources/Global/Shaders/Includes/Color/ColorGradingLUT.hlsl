@@ -464,13 +464,14 @@ float3 ColorGradingLUTTransferFunctionOut(float3 col, uint transferFunction, boo
 // this is because LUTs are baked with a gamma mismatch, but for extrapolation, we might only want to replicate the gamma mismatch within the 0-1 range.
 float3 ColorGradingLUTTransferFunctionInCorrected(float3 col, uint transferFunctionIn, uint transferFunctionOut)
 {
+  float3 result = ColorGradingLUTTransferFunctionIn(col, transferFunctionIn, true);
   if (transferFunctionIn != transferFunctionOut)
   {
     float3 reEncodedColor = ColorGradingLUTTransferFunctionIn(col, transferFunctionOut, true);
     float3 colorInExcess = reEncodedColor - saturate(reEncodedColor);
-    return ColorGradingLUTTransferFunctionIn(saturate(col), transferFunctionIn, false) + colorInExcess;
+    result = ColorGradingLUTTransferFunctionIn(saturate(col), transferFunctionIn, false) + colorInExcess;
   }
-  return ColorGradingLUTTransferFunctionIn(col, transferFunctionIn, true);
+  return result;
 }
 
 // This perfectly mirrors "ColorGradingLUTTransferFunctionInCorrected()" (e.g. running this after that results in the original color).
@@ -489,13 +490,14 @@ float3 ColorGradingLUTTransferFunctionInCorrectedInverted(float3 col, uint trans
 // this is because LUTs are baked with a gamma mismatch, but we only want to replicate the gamma mismatch within the 0-1 range.
 float3 ColorGradingLUTTransferFunctionOutCorrected(float3 col, uint transferFunctionIn, uint transferFunctionOut)
 {
+  float3 result = ColorGradingLUTTransferFunctionOut(col, transferFunctionOut, true);
   if (transferFunctionIn != transferFunctionOut)
   {
     float3 reEncodedColor = ColorGradingLUTTransferFunctionOut(col, transferFunctionIn, true);
     float3 colorInExcess = reEncodedColor - saturate(reEncodedColor);
-    return ColorGradingLUTTransferFunctionOut(saturate(col), transferFunctionOut, false) + colorInExcess;
+    result = ColorGradingLUTTransferFunctionOut(saturate(col), transferFunctionOut, false) + colorInExcess;
   }
-  return ColorGradingLUTTransferFunctionOut(col, transferFunctionOut, true);
+  return result;
 }
 
 // Optimized merged version of "ColorGradingLUTTransferFunctionInCorrected" and "ColorGradingLUTTransferFunctionOutCorrected".

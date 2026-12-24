@@ -32,4 +32,7 @@
     </Project>
   </Folder>
   <Project Path="Source/Core/Core.vcxitems" Id="90863f95-7fb1-4575-86f4-005003b20d8a" />
+  <Project Path="Source/Tests/Tests.vcxproj" Id="90e08a7c-d7a9-43ed-a355-dac3133cee75">
+    <Build Solution="*|Win32" Project="false" />
+  </Project>
 </Solution>

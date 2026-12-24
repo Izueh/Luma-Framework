@@ -58,12 +58,10 @@ Category GetCategory(std::string_view name)
 
    const std::array entries = {
       Entry{"overlay", Icons::OVERLAY},
-      Entry{"general", Icons::POWER},
       Entry{"luma", Icons::POWER},
       Entry{"swapchain", Icons::DISPLAY},
       Entry{"composition", Icons::LAYERS},
       Entry{"display", Icons::DISPLAY},
-      Entry{"hdr", Icons::HDR},
       Entry{"color", Icons::COLOR},
       Entry{"reshade", Icons::LAYERS},
       Entry{"resource", Icons::LAYERS},

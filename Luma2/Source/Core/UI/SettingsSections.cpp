@@ -43,7 +43,7 @@ std::vector<SettingsSection> CollectSettingsSections(SettingsTab tab)
       const Section id = setting.section;
       const auto title = Settings::GetCategory(setting);
       auto section = std::ranges::find_if(sections, [&](const SettingsSection& group) {
-         return group.id == id && (id != Section::Game || group.title == title);
+         return group.id == id && ((id != Section::Game && id != Section::UnrealEngine) || group.title == title);
       });
       if (section == sections.end())
       {

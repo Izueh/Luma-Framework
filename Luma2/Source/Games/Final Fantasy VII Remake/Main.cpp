@@ -358,45 +358,10 @@ uint64_t GetHudlessSceneShader(const std::array<uint32_t, N>& hashes)
    return FindPostProcessSceneShader(hashes[size_t(ShaderStage::Pixel)]);
 }
 
-void SyncTemporalAASamples(uint2 render_size, uint2 upscaled_size, bool sr_active)
-{
-   if (!Engine::UE::Console::GetManager())
-      return;
-
-   static std::mutex taa_samples_mutex;
-   static std::optional<int32_t> original_taa_samples;
-   static std::optional<int32_t> applied_taa_samples;
-
-   std::scoped_lock lock(taa_samples_mutex);
-   if (!sr_active)
-   {
-      if (applied_taa_samples && original_taa_samples)
-      {
-         Engine::UE::Console::Set(L"r.TemporalAASamples", *original_taa_samples);
-         applied_taa_samples.reset();
-         original_taa_samples.reset();
-      }
-      return;
-   }
-
-   if (render_size.y == 0)
-      return;
-   const float ratio = std::max(float(upscaled_size.y) / float(render_size.y), 1.f);
-   const float raw = std::clamp(8.f * ratio * ratio, 8.f, 64.f);
-   const int32_t target_samples = 1 << int(std::lround(std::log2(raw)));
-   if (applied_taa_samples == target_samples)
-      return;
-
-   if (!original_taa_samples)
-      original_taa_samples = Engine::UE::Console::Get<int32_t>(L"r.TemporalAASamples");
-   if (Engine::UE::Console::Set(L"r.TemporalAASamples", target_samples))
-      applied_taa_samples = target_samples;
-}
-
 Effects::SR::DrawOverrides PrepareTaaSr(DeviceData& device_data, uint2 render_size, uint2 upscaled_size)
 {
    Resources::Scaling::SetTargetResolution(device_data.device, upscaled_size);
-   SyncTemporalAASamples(render_size, upscaled_size, Effects::SR::IsActive());
+   Engine::UE::SyncTemporalAASamples(render_size, upscaled_size, Effects::SR::IsActive());
    Effects::SR::DrawOverrides overrides;
    overrides.output_size = upscaled_size;
    overrides.render_size = render_size;

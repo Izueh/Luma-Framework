@@ -325,11 +325,17 @@ struct Seed
    std::vector<uint8_t> uav_slots;
    // When scaling is active this frame, the mirror created by this seed scales to output resolution
    bool scale = false;
+   // Optional chain mode override for the rest of the frame when this seed runs (highest priority wins; reset on Present)
+   Mode mode = Mode::None;
+   // Optional runtime profile check, evaluated only after a shader hash match.
+   bool (*enabled)() = nullptr;
 };
 
 struct Options
 {
    Mode mode = Mode::None;
+   // Opt-in when seeds are registered at runtime via AddSeed() after Init()
+   bool dynamic_seeds = false;
    std::unordered_map<uint32_t, Seed> seeds;
 };
 } // namespace Chains

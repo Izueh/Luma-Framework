@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <memory>
 #include <mutex>
+#include <deque>
 #include <optional>
 #include <span>
 #include <vector>
@@ -62,6 +63,8 @@ struct DeviceResources
 {
    // Null for a device created inside Luma's scope: Luma's shaders aren't made on it
    std::shared_ptr<Shaders::Store> shader_store;
+   // Only late shaders need storage beyond the immutable device arrays.
+   std::deque<Shaders::D3D11::Published> late_shaders;
    uint32_t count = 0;
    std::unique_ptr<DeviceEntryObjects[]> objects;
    // Lock order: before Database's publication lock (GetShader). Mutable: binding a runtime texture reads it.
@@ -109,11 +112,13 @@ void UpdateShaders(ID3D11Device* device, DeviceResources& device_resources)
    if (device_resources.generation == generation)
       return;
    device_resources.generation = generation;
-   for (uint32_t index = 0; index < device_resources.count; index++)
+   const uint32_t count = GetCount();
+   device_resources.late_shaders.resize(count - device_resources.count);
+   for (uint32_t index = 0; index < count; index++)
    {
       const Entry& entry = Get(index);
       if (entry.kind == Kind::Shader &&
-         !Shaders::D3D11::Publish(device, entry.stage, device_resources.objects[index].shader, Database::GetShader(*device_resources.shader_store, index).compiled,
+         !Shaders::D3D11::Publish(device, entry.stage, index < device_resources.count ? device_resources.objects[index].shader : device_resources.late_shaders[index - device_resources.count], Database::GetShader(*device_resources.shader_store, index).compiled,
             device_resources.retired, nullptr))
          Log::Error("Resources: the device refused shader \"{}\"", entry.name);
    }
@@ -199,6 +204,8 @@ void ReleaseDeviceObjects(ID3D11Device* device)
       device_resources->objects[index].view.Reset();
       device_resources->objects[index].runtime = {};
    }
+   for (auto& shader : device_resources->late_shaders)
+      Shaders::D3D11::Release(shader);
    device_resources->retired.lives.clear();
    device_resources->shader_store.reset();
    device_resources->released = true;
@@ -208,8 +215,14 @@ const Shaders::D3D11::Live* D3D11::GetShader(ID3D11Device* device, uint64_t name
 {
    const DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device);
    const std::optional<uint32_t> index = Find(name_hash);
-   if (!device_resources || !index || *index >= device_resources->count)
+   if (!device_resources || !index)
       return nullptr;
+   if (*index >= device_resources->count)
+   {
+      std::scoped_lock lock(device_resources->mutex);
+      const auto late = *index - device_resources->count;
+      return late < device_resources->late_shaders.size() ? device_resources->late_shaders[late].current.load(std::memory_order_acquire) : nullptr;
+   }
    return device_resources->objects[*index].shader.current.load(std::memory_order_acquire);
 }
 

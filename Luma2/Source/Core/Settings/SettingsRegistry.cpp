@@ -490,7 +490,7 @@ std::string_view GetCategory(const Setting& setting)
    case Section::SuperResolution: return "Super Resolution";
    case Section::FrameGeneration: return "Frame Generation";
    case Section::Display: return "Display";
-   case Section::UnrealEngine: return "Unreal Engine";
+   case Section::UnrealEngine: return setting.category.empty() ? "Unreal Engine" : setting.category;
    case Section::Recipes: return "Recipes";
    case Section::Overlay: return "Overlay";
    case Section::System: return "System";
