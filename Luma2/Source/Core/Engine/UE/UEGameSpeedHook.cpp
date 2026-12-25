@@ -278,12 +278,9 @@ std::optional<std::string> DisabledReason()
 void Register()
 {
    static const std::array options = {
-      Settings::WithSchema(ENABLED, {GAME_SPEED_TABLE, "Enabled"}, false, Settings::Setting{
-         .label = "Game speed controls", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Game Speed"}),
-      Settings::WithSchema(PAUSED, {GAME_SPEED_TABLE, "Paused"}, false, Settings::Setting{
-         .label = "Pause game", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Game Speed"}),
-      Settings::WithSchema(SPEED, {GAME_SPEED_TABLE, "Multiplier"}, 1.f, Settings::Setting{
-         .label = "Game speed multiplier", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Game Speed", .range = Settings::Range{0.01f, 4.f}, .live = true}),
+      Settings::WithSchema(ENABLED, {GAME_SPEED_TABLE, "Enabled"}, false, Settings::Setting{.label = "Game speed controls", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Game Speed"}),
+      Settings::WithSchema(PAUSED, {GAME_SPEED_TABLE, "Paused"}, false, Settings::Setting{.label = "Pause game", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Game Speed"}),
+      Settings::WithSchema(SPEED, {GAME_SPEED_TABLE, "Multiplier"}, 1.f, Settings::Setting{.label = "Game speed multiplier", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Game Speed", .range = Settings::Range{0.01f, 4.f}, .live = true}),
    };
    Settings::Register(options, Settings::Kind::Luma);
    static const Settings::Compatibility::Rule rules[] = {

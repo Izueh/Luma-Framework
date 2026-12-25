@@ -4,7 +4,7 @@
 
 namespace Luma::Log {
 void Write(Level, std::string_view) {}
-}
+} // namespace Luma::Log
 
 int main()
 {

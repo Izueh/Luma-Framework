@@ -655,8 +655,7 @@ void Files::RegisterCustom(File file)
    const auto hash = Utils::Hash::Name(declaration.name);
    // Start may have already picked up this registration in its scan.
    if (Resources::Database::Find(hash) ||
-      !Resources::Database::Register({.name_hash = hash, .name = declaration.name, .kind = Resources::Database::Kind::Shader,
-         .stage = GetStage(declaration.target), .file = file.path}))
+      !Resources::Database::Register({.name_hash = hash, .name = declaration.name, .kind = Resources::Database::Kind::Shader, .stage = GetStage(declaration.target), .file = file.path}))
       return;
    builds = true;
    ++custom_revision;
@@ -670,16 +669,11 @@ void Files::RegisterCustom(File file)
       auto build = std::make_shared<Build>();
       std::weak_ptr<Store> weak = store;
       ++active_builds;
-      System::Jobs::Queue("Compiling " + declaration.name,
-         [weak, build, defines = std::move(defines), api = store->api, file] {
-            *build = Run(defines, api, weak, System::Jobs::Concurrency::Background, &file);
-         },
-         [weak, build] {
+      System::Jobs::Queue("Compiling " + declaration.name, [weak, build, defines = std::move(defines), api = store->api, file] { *build = Run(defines, api, weak, System::Jobs::Concurrency::Background, &file); }, [weak, build] {
             --active_builds;
             if (auto alive = weak.lock())
                Resources::Database::PublishShaders(*alive, std::move(build->luma_shaders));
-            return System::Jobs::Outcome{build->info.failed != 0, build->info.errors};
-         });
+            return System::Jobs::Outcome{build->info.failed != 0, build->info.errors}; });
    }
 }
 

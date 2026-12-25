@@ -45,13 +45,13 @@ void Register()
 {
    static const std::array settings = {
       Settings::WithSchema(HIGH_DPI, {ADVANCED_TABLE, "HighDPI"}, true, Settings::Setting{
-         .label = "Fix High-DPI Scaling",
-         .tooltip = "Patches Unreal Engine's Slate bAllowHighDPIInGameMode flag so UI and viewport scaling work properly on high-DPI displays.",
-         .section = Settings::Section::UnrealEngine,
-         .category = "Unreal Engine - Advanced",
-         .requires_restart = &Settings::ChangedSinceLaunch,
-         .is_visible = [] { const uint32_t v = GetStaticVersion().Value(); return v == 0 || v >= 419; },
-      }),
+                                                                           .label = "Fix High-DPI Scaling",
+                                                                           .tooltip = "Patches Unreal Engine's Slate bAllowHighDPIInGameMode flag so UI and viewport scaling work properly on high-DPI displays.",
+                                                                           .section = Settings::Section::UnrealEngine,
+                                                                           .category = "Unreal Engine - Advanced",
+                                                                           .requires_restart = &Settings::ChangedSinceLaunch,
+                                                                           .is_visible = [] { const uint32_t v = GetStaticVersion().Value(); return v == 0 || v >= 419; },
+                                                                        }),
    };
    Settings::Register(settings, Settings::Kind::Luma);
    static constexpr Settings::Compatibility::Rule rules[] = {

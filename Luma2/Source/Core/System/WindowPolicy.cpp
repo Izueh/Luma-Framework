@@ -116,8 +116,7 @@ void EnablePerMonitorDpiAwareness()
    // A manifest or an earlier call may already have fixed the process policy.
    const auto set_context = reinterpret_cast<decltype(&SetProcessDpiAwarenessContext)>(
       Modules::FindExport(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext"));
-   if (!set_context || (!set_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) && GetLastError() == ERROR_INVALID_PARAMETER &&
-                          !set_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE) && GetLastError() == ERROR_INVALID_PARAMETER))
+   if (!set_context || (!set_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) && GetLastError() == ERROR_INVALID_PARAMETER && !set_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE) && GetLastError() == ERROR_INVALID_PARAMETER))
       SetProcessDPIAware();
 }
 

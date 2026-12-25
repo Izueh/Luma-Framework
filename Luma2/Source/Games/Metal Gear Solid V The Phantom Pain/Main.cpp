@@ -530,10 +530,7 @@ void DrawSR(ID3D11DeviceContext* context, DeviceData& device_data, const SRJob& 
    const bool drawn = input && output && Draw::D3D11::Copy(context, job.source.Get(), input->rtv.Get()) &&
       SR::Draw(context, {.output_size = job.size, .render_size = job.size, .reset = game.reset_sr_history}) &&
       Draw::D3D11::DrawFullscreen(context, {
-                                              .shaders = {.name = "MGSV SR Output", .vertex_shader = "Copy_VS"_h, .pixel_shader = "Copy_PS"_h},
-                                              .source = output->srv.Get(),
-                                              .target = job.target.Get(),
-                                              .blend = game.color_only_blend_state.Get(),
+                                              .shaders = {.name = "MGSV SR Output", .vertex_shader = "Copy_VS"_h, .pixel_shader = "Copy_PS"_h}, .source = output->srv.Get(), .target = job.target.Get(), .blend = game.color_only_blend_state.Get(),
                                               .state_mask = Draw::FULL_GRAPHICS, // The target can be bound as any of the game's inputs
                                            });
    if (drawn)

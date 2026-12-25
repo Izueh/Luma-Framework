@@ -532,6 +532,7 @@ void PrepareDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch)
                bool is_mrt_coscale = false;
                Math::uint2 final_size = {};
             };
+
             std::array<RtvPlan, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> plans = {};
             UINT max_rtv = 0;
             UINT bound_count = 0;

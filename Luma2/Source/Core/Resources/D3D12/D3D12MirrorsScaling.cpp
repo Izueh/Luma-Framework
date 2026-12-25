@@ -627,6 +627,7 @@ void PrepareDrawOrDispatch(ID3D12GraphicsCommandList* command_list, bool is_disp
             bool is_coscale = false;
             Math::uint2 final_size = {};
          };
+
          std::array<RtvPlan, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT> plans = {};
          const UINT count = std::min<UINT>(state->game_render_target_count, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT);
          UINT bound_count = 0;

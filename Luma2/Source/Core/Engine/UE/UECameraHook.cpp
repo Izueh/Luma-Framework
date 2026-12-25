@@ -1165,26 +1165,16 @@ std::optional<std::string> OffsetReason()
 void Register()
 {
    static const std::array options = {
-      Settings::WithSchema(ENABLED, {CAMERA_TABLE, "Enabled"}, false, Settings::Setting{
-         .label = "Camera controls", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera"}),
-      Settings::WithSchema(REMOVE_BLACK_BARS, {CAMERA_TABLE, "RemoveBlackBars"}, true, Settings::Setting{
-         .label = "Remove black bars", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera"}),
-      Settings::WithSchema(FIX_FOV_SCALING, {CAMERA_TABLE, "FixFOVScaling"}, true, Settings::Setting{
-         .label = "Correct field of view", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera"}),
-      Settings::WithSchema(YAW, {CAMERA_TABLE, "Yaw"}, 0.f, Settings::Setting{
-         .label = "Camera yaw (degrees)", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera", .range = Settings::Range{-180.f, 180.f}, .live = true}),
-      Settings::WithSchema(PITCH, {CAMERA_TABLE, "Pitch"}, 0.f, Settings::Setting{
-         .label = "Camera pitch (degrees)", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera", .range = Settings::Range{-180.f, 180.f}, .live = true}),
-      Settings::WithSchema(ROLL, {CAMERA_TABLE, "Roll"}, 0.f, Settings::Setting{
-         .label = "Camera roll (degrees)", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera", .range = Settings::Range{-180.f, 180.f}, .live = true}),
-      Settings::WithSchema(RIGHT, {CAMERA_TABLE, "Right"}, 0.f, Settings::Setting{
-         .label = "Camera right (cm)", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera", .range = Settings::Range{-500.f, 500.f}, .live = true}),
-      Settings::WithSchema(UP, {CAMERA_TABLE, "Up"}, 0.f, Settings::Setting{
-         .label = "Camera up (cm)", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera", .range = Settings::Range{-500.f, 500.f}, .live = true}),
-      Settings::WithSchema(FORWARD, {CAMERA_TABLE, "Forward"}, 0.f, Settings::Setting{
-         .label = "Camera forward (cm)", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera", .range = Settings::Range{-500.f, 500.f}, .live = true}),
-      Settings::WithSchema(PIVOT_DISTANCE, {CAMERA_TABLE, "PivotDistance"}, 0.f, Settings::Setting{
-         .label = "Pivot distance (m)", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera", .range = Settings::Range{0.f, 100.f}, .live = true}),
+      Settings::WithSchema(ENABLED, {CAMERA_TABLE, "Enabled"}, false, Settings::Setting{.label = "Camera controls", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera"}),
+      Settings::WithSchema(REMOVE_BLACK_BARS, {CAMERA_TABLE, "RemoveBlackBars"}, true, Settings::Setting{.label = "Remove black bars", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera"}),
+      Settings::WithSchema(FIX_FOV_SCALING, {CAMERA_TABLE, "FixFOVScaling"}, true, Settings::Setting{.label = "Correct field of view", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera"}),
+      Settings::WithSchema(YAW, {CAMERA_TABLE, "Yaw"}, 0.f, Settings::Setting{.label = "Camera yaw (degrees)", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera", .range = Settings::Range{-180.f, 180.f}, .live = true}),
+      Settings::WithSchema(PITCH, {CAMERA_TABLE, "Pitch"}, 0.f, Settings::Setting{.label = "Camera pitch (degrees)", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera", .range = Settings::Range{-180.f, 180.f}, .live = true}),
+      Settings::WithSchema(ROLL, {CAMERA_TABLE, "Roll"}, 0.f, Settings::Setting{.label = "Camera roll (degrees)", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera", .range = Settings::Range{-180.f, 180.f}, .live = true}),
+      Settings::WithSchema(RIGHT, {CAMERA_TABLE, "Right"}, 0.f, Settings::Setting{.label = "Camera right (cm)", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera", .range = Settings::Range{-500.f, 500.f}, .live = true}),
+      Settings::WithSchema(UP, {CAMERA_TABLE, "Up"}, 0.f, Settings::Setting{.label = "Camera up (cm)", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera", .range = Settings::Range{-500.f, 500.f}, .live = true}),
+      Settings::WithSchema(FORWARD, {CAMERA_TABLE, "Forward"}, 0.f, Settings::Setting{.label = "Camera forward (cm)", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera", .range = Settings::Range{-500.f, 500.f}, .live = true}),
+      Settings::WithSchema(PIVOT_DISTANCE, {CAMERA_TABLE, "PivotDistance"}, 0.f, Settings::Setting{.label = "Pivot distance (m)", .section = Settings::Section::UnrealEngine, .category = "Unreal Engine - Camera", .range = Settings::Range{0.f, 100.f}, .live = true}),
    };
    Settings::Register(options, Settings::Kind::Luma);
    static const Settings::Compatibility::Rule rules[] = {

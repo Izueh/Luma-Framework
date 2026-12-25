@@ -92,50 +92,50 @@ bool UpdateSamples()
 
 const std::array SETTINGS = {
    Settings::WithSchema(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION, {RESOLUTION_TABLE, "DynamicResolution"}, 0, Settings::Setting{
-      .label = "Dynamic Resolution",
-      .tooltip = "Controls Unreal Engine dynamic resolution scaling (r.DynamicRes.OperationMode).\n"
-                 "Game Default: keeps the game's own setting and resolution scales, with improved DRS heuristics when active.\n"
-                 "Force Off: disables dynamic resolution (the game keeps control of its own resolution).\n"
-                 "Force On: enables dynamic resolution with improved heuristics.",
-      .section = Settings::Section::UnrealEngine,
-      .category = "Unreal Engine - Resolution",
-      .enum_labels = DYNAMIC_RES_MODE_LABELS,
-   }),
+                                                                                                                            .label = "Dynamic Resolution",
+                                                                                                                            .tooltip = "Controls Unreal Engine dynamic resolution scaling (r.DynamicRes.OperationMode).\n"
+                                                                                                                                       "Game Default: keeps the game's own setting and resolution scales, with improved DRS heuristics when active.\n"
+                                                                                                                                       "Force Off: disables dynamic resolution (the game keeps control of its own resolution).\n"
+                                                                                                                                       "Force On: enables dynamic resolution with improved heuristics.",
+                                                                                                                            .section = Settings::Section::UnrealEngine,
+                                                                                                                            .category = "Unreal Engine - Resolution",
+                                                                                                                            .enum_labels = DYNAMIC_RES_MODE_LABELS,
+                                                                                                                         }),
    Settings::WithSchema(Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE, {RESOLUTION_TABLE, "MinScale"}, 50.f, Settings::Setting{
-      .label = "Minimum Resolution Scale",
-      .tooltip = "Lowest internal resolution percentage dynamic resolution is allowed to drop to (r.DynamicRes.MinScreenPercentage).",
-      .section = Settings::Section::UnrealEngine,
-      .category = "Unreal Engine - Resolution",
-      .range = Settings::Range{50.f, 100.f},
-      .format = "%.0f%%",
-      .live = true,
-      .is_visible = &IsDynamicResBoundsVisible,
-   }),
+                                                                                                                 .label = "Minimum Resolution Scale",
+                                                                                                                 .tooltip = "Lowest internal resolution percentage dynamic resolution is allowed to drop to (r.DynamicRes.MinScreenPercentage).",
+                                                                                                                 .section = Settings::Section::UnrealEngine,
+                                                                                                                 .category = "Unreal Engine - Resolution",
+                                                                                                                 .range = Settings::Range{50.f, 100.f},
+                                                                                                                 .format = "%.0f%%",
+                                                                                                                 .live = true,
+                                                                                                                 .is_visible = &IsDynamicResBoundsVisible,
+                                                                                                              }),
    Settings::WithSchema(Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE, {RESOLUTION_TABLE, "MaxScale"}, 100.f, Settings::Setting{
-      .label = "Maximum Resolution Scale",
-      .tooltip = "Highest internal resolution percentage dynamic resolution is allowed to reach (r.DynamicRes.MaxScreenPercentage).",
-      .section = Settings::Section::UnrealEngine,
-      .category = "Unreal Engine - Resolution",
-      .range = Settings::Range{50.f, 100.f},
-      .format = "%.0f%%",
-      .live = true,
-      .is_visible = &IsDynamicResBoundsVisible,
-   }),
+                                                                                                                  .label = "Maximum Resolution Scale",
+                                                                                                                  .tooltip = "Highest internal resolution percentage dynamic resolution is allowed to reach (r.DynamicRes.MaxScreenPercentage).",
+                                                                                                                  .section = Settings::Section::UnrealEngine,
+                                                                                                                  .category = "Unreal Engine - Resolution",
+                                                                                                                  .range = Settings::Range{50.f, 100.f},
+                                                                                                                  .format = "%.0f%%",
+                                                                                                                  .live = true,
+                                                                                                                  .is_visible = &IsDynamicResBoundsVisible,
+                                                                                                               }),
    Settings::WithSchema(Engine::UE::Resolution::Keys::UE_MAX_FPS, {RESOLUTION_TABLE, "MaxFps"}, 0.f, Settings::Setting{
-      .label = "Frame Rate Limit",
-      .tooltip = "Frame rate limit (t.MaxFPS), up to the display's refresh rate. 0 leaves it to the game's own frame rate option.",
-      .section = Settings::Section::UnrealEngine,
-      .category = "Unreal Engine - Resolution",
-      .range = Settings::Range{0.f, MAX_FPS_LIMIT},
-      .format = "%.0f fps",
-      .live = true,
-   }),
+                                                                                                        .label = "Frame Rate Limit",
+                                                                                                        .tooltip = "Frame rate limit (t.MaxFPS), up to the display's refresh rate. 0 leaves it to the game's own frame rate option.",
+                                                                                                        .section = Settings::Section::UnrealEngine,
+                                                                                                        .category = "Unreal Engine - Resolution",
+                                                                                                        .range = Settings::Range{0.f, MAX_FPS_LIMIT},
+                                                                                                        .format = "%.0f fps",
+                                                                                                        .live = true,
+                                                                                                     }),
    Settings::WithSchema(Engine::UE::Resolution::Keys::UE_FORCE_SCREEN_PERCENTAGE_100, {RESOLUTION_TABLE, "ForceScreenPercentage100"}, false, Settings::Setting{
-      .label = "Force 100% Screen Percentage",
-      .tooltip = "Forces r.ScreenPercentage and r.SecondaryScreenPercentage.GameViewport to 100%.",
-      .section = Settings::Section::UnrealEngine,
-      .category = "Unreal Engine - Resolution",
-   }),
+                                                                                                                                                .label = "Force 100% Screen Percentage",
+                                                                                                                                                .tooltip = "Forces r.ScreenPercentage and r.SecondaryScreenPercentage.GameViewport to 100%.",
+                                                                                                                                                .section = Settings::Section::UnrealEngine,
+                                                                                                                                                .category = "Unreal Engine - Resolution",
+                                                                                                                                             }),
 };
 
 void OnSettingChanged(const Settings::Setting& setting, const Settings::Value&)
@@ -252,15 +252,15 @@ void RegisterConsoleTweaks()
 {
    static const std::array tweaks = {
       Settings::WithSchema(FORCE_TAA, {ADVANCED_TABLE, "ForceTAA"}, false, Settings::Setting{
-         .label = "Force temporal anti-aliasing",
-         .section = Settings::Section::UnrealEngine,
-         .category = "Unreal Engine - Advanced",
-      }),
+                                                                              .label = "Force temporal anti-aliasing",
+                                                                              .section = Settings::Section::UnrealEngine,
+                                                                              .category = "Unreal Engine - Advanced",
+                                                                           }),
       Settings::WithSchema(SCALE_SHADOWS, {ADVANCED_TABLE, "ScaleShadowsWithAspectRatio"}, false, Settings::Setting{
-         .label = "Scale shadow resolution for wider displays",
-         .section = Settings::Section::UnrealEngine,
-         .category = "Unreal Engine - Advanced",
-      }),
+                                                                                                     .label = "Scale shadow resolution for wider displays",
+                                                                                                     .section = Settings::Section::UnrealEngine,
+                                                                                                     .category = "Unreal Engine - Advanced",
+                                                                                                  }),
    };
    Settings::Register(tweaks, Settings::Kind::Luma);
 }
@@ -279,18 +279,12 @@ void UpdateConsoleTweaks(ConsoleTweaks& state, uint32_t version, uint2 output, b
          const bool was_owned = owned;
          owned = Console::Set(name, value) || owned;
          if (!was_owned && owned)
-            Log::Info("UE::ConsoleTweaks: overriding {}", name == std::wstring_view(L"r.ScreenPercentage") ? "r.ScreenPercentage" :
-               (name == std::wstring_view(L"r.SecondaryScreenPercentage.GameViewport") ? "r.SecondaryScreenPercentage.GameViewport" :
-               (name == std::wstring_view(L"r.AntiAliasingMethod") ? "r.AntiAliasingMethod" :
-               (name == std::wstring_view(L"r.DefaultFeature.AntiAliasing") ? "r.DefaultFeature.AntiAliasing" : "r.PostProcessAAQuality"))));
+            Log::Info("UE::ConsoleTweaks: overriding {}", name == std::wstring_view(L"r.ScreenPercentage") ? "r.ScreenPercentage" : (name == std::wstring_view(L"r.SecondaryScreenPercentage.GameViewport") ? "r.SecondaryScreenPercentage.GameViewport" : (name == std::wstring_view(L"r.AntiAliasingMethod") ? "r.AntiAliasingMethod" : (name == std::wstring_view(L"r.DefaultFeature.AntiAliasing") ? "r.DefaultFeature.AntiAliasing" : "r.PostProcessAAQuality"))));
       }
       else if (owned && Console::Restore(name))
       {
          owned = false;
-         Log::Info("UE::ConsoleTweaks: restored {}", name == std::wstring_view(L"r.ScreenPercentage") ? "r.ScreenPercentage" :
-            (name == std::wstring_view(L"r.SecondaryScreenPercentage.GameViewport") ? "r.SecondaryScreenPercentage.GameViewport" :
-            (name == std::wstring_view(L"r.AntiAliasingMethod") ? "r.AntiAliasingMethod" :
-            (name == std::wstring_view(L"r.DefaultFeature.AntiAliasing") ? "r.DefaultFeature.AntiAliasing" : "r.PostProcessAAQuality"))));
+         Log::Info("UE::ConsoleTweaks: restored {}", name == std::wstring_view(L"r.ScreenPercentage") ? "r.ScreenPercentage" : (name == std::wstring_view(L"r.SecondaryScreenPercentage.GameViewport") ? "r.SecondaryScreenPercentage.GameViewport" : (name == std::wstring_view(L"r.AntiAliasingMethod") ? "r.AntiAliasingMethod" : (name == std::wstring_view(L"r.DefaultFeature.AntiAliasing") ? "r.DefaultFeature.AntiAliasing" : "r.PostProcessAAQuality"))));
       }
    };
    int32_t aa = -1;
@@ -310,16 +304,16 @@ void UpdateConsoleTweaks(ConsoleTweaks& state, uint32_t version, uint2 output, b
    apply(state.secondary, L"r.SecondaryScreenPercentage.GameViewport", enabled && version >= 419 && version <= 427, 100.f);
 
    constexpr auto shadow = L"r.Shadow.MaxCSMResolution";
-   constexpr double reference = 16.0/9.0;
-   const double aspect = output.y ? double(output.x)/output.y : 0;
+   constexpr double reference = 16.0 / 9.0;
+   const double aspect = output.y ? double(output.x) / output.y : 0;
    if (enabled && Settings::Get(SCALE_SHADOWS) && aspect > reference)
    {
       auto current = Console::Get<int32_t>(shadow);
       if (current && *current > 0 && *current <= 16384)
       {
          if (*current != state.shadow_target) state.shadow_base = *current;
-         const double scale = std::sqrt((aspect*aspect+1)/(reference*reference+1));
-         const auto target = int32_t(std::lround(std::min(16384.0, state.shadow_base*scale)));
+         const double scale = std::sqrt((aspect * aspect + 1) / (reference * reference + 1));
+         const auto target = int32_t(std::lround(std::min(16384.0, state.shadow_base * scale)));
          if (Console::Set(shadow, target))
          {
             if (state.shadow_target != target)
