@@ -49,14 +49,34 @@ struct State
    std::atomic<uint32_t> burst_count = 0;
 };
 
+thread_local Job* current_job = nullptr;
+
+struct ParallelContext
+{
+   const std::function<void(size_t)>* body = nullptr;
+   size_t count = 0;
+   std::atomic<size_t> next = 0;
+   bool burst = false;
+};
+
+struct BurstGuard
+{
+   State& state;
+   bool active = false;
+
+   BurstGuard(State& state, bool enable);
+   ~BurstGuard();
+
+   BurstGuard(const BurstGuard&) = delete;
+   BurstGuard& operator=(const BurstGuard&) = delete;
+};
+
 // Leaked: a worker may still be running while the dll unloads
 State& GetState()
 {
    static State* state = new State();
    return *state;
 }
-
-thread_local Job* current_job = nullptr;
 
 uint32_t GetBurstThreadCount(const State& state)
 {
@@ -118,14 +138,6 @@ void CALLBACK Run(PTP_CALLBACK_INSTANCE, void* context)
    state.active.fetch_sub(1, std::memory_order_release);
 }
 
-struct ParallelContext
-{
-   const std::function<void(size_t)>* body = nullptr;
-   size_t count = 0;
-   std::atomic<size_t> next = 0;
-   bool burst = false;
-};
-
 void RunParallelSlice(ParallelContext& ctx)
 {
    for (;;)
@@ -144,32 +156,23 @@ void CALLBACK RunParallelWork(PTP_CALLBACK_INSTANCE, void* context, PTP_WORK)
    RunParallelSlice(*ctx);
 }
 
-struct BurstGuard
+BurstGuard::BurstGuard(State& state, bool enable) : state(state), active(enable)
 {
-   State& state;
-   bool active = false;
-
-   BurstGuard(State& state, bool enable) : state(state), active(enable)
+   if (active)
    {
-      if (active)
-      {
-         state.burst_count.fetch_add(1, std::memory_order_acq_rel);
-         ApplyThreadCount(state);
-      }
+      state.burst_count.fetch_add(1, std::memory_order_acq_rel);
+      ApplyThreadCount(state);
    }
+}
 
-   ~BurstGuard()
+BurstGuard::~BurstGuard()
+{
+   if (active)
    {
-      if (active)
-      {
-         state.burst_count.fetch_sub(1, std::memory_order_acq_rel);
-         ApplyThreadCount(state);
-      }
+      state.burst_count.fetch_sub(1, std::memory_order_acq_rel);
+      ApplyThreadCount(state);
    }
-
-   BurstGuard(const BurstGuard&) = delete;
-   BurstGuard& operator=(const BurstGuard&) = delete;
-};
+}
 
 } // namespace
 

@@ -62,6 +62,12 @@ struct ActiveFlex
 std::unordered_map<ImGuiID, FlexState> flex_states;
 std::vector<ActiveFlex> flex_stack;
 
+struct Mark
+{
+   const char* icon;
+   ImVec4 tint;
+};
+
 bool ContainsIgnoreCase(std::string_view text, std::string_view part)
 {
    return !std::ranges::search(text, part, [](char a, char b) { return std::tolower(uint8_t(a)) == std::tolower(uint8_t(b)); }).empty();
@@ -225,12 +231,6 @@ bool IconTextButton(const char* icon, ImVec4 tint, std::string_view label, std::
    DrawIcon(ImVec2(min.x + ImGui::GetStyle().FramePadding.x, min.y + ImGui::GetStyle().FramePadding.y), icon, tint);
    return clicked;
 }
-
-struct Mark
-{
-   const char* icon;
-   ImVec4 tint;
-};
 
 Mark GetMark(std::string_view url)
 {

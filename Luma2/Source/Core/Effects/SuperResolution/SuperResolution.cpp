@@ -32,30 +32,10 @@ constexpr std::array<std::string_view, 7> DLSS_PRESET_LABELS = {"Default", "E (C
 constexpr std::array<uint32_t, 7> DLSS_PRESET_VALUES = {0u, 5u, 6u, 10u, 11u, 12u, 13u};
 constexpr std::array<std::string_view, 3> AUTO_EXPOSURE_LABELS = {"Default", "Force Off", "Force On"};
 
-// Compatibility rules. Known once the device's backends have loaded.
-std::optional<std::string> GetUnavailableReason(Type type)
-{
-   const RuntimeInfo info = GetRuntimeInfo();
-   if (info.backends[size_t(type)].supported)
-      return std::nullopt;
-   switch (type)
-   {
-   case Type::Dlss: return "Needs an NVIDIA GPU, and NGX (see Luma.log)";
-   case Type::Fsr4: return "Didn't load on this GPU (see Luma.log)";
-   case Type::Fsr3:
-   case Type::XeSS: return "Didn't load (see Luma.log)";
-   case Type::None:
-   case Type::Count: break;
-   }
-   return std::nullopt;
-}
+std::optional<std::string> GetUnavailableReason(Type type);
 
 template <::FidelityFX::Fsr4Model model>
-std::optional<std::string> GetFsr4ModelUnavailableReason()
-{
-   const uint32_t supported = GetRuntimeInfo().backends[size_t(Type::Fsr4)].fsr4_supported_models;
-   return ::FidelityFX::SupportsFsr4Model(supported, model) ? std::nullopt : std::optional<std::string>("Unavailable on this GPU with the loaded FidelityFX runtime");
-}
+std::optional<std::string> GetFsr4ModelUnavailableReason();
 
 constexpr std::array RULES = {
    Settings::Compatibility::Rule{.id = "sr.auto-unavailable",
@@ -95,6 +75,31 @@ constexpr std::array RULES = {
       .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8Lite>,
       .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
 };
+
+// Compatibility rules. Known once the device's backends have loaded.
+std::optional<std::string> GetUnavailableReason(Type type)
+{
+   const RuntimeInfo info = GetRuntimeInfo();
+   if (info.backends[size_t(type)].supported)
+      return std::nullopt;
+   switch (type)
+   {
+   case Type::Dlss: return "Needs an NVIDIA GPU, and NGX (see Luma.log)";
+   case Type::Fsr4: return "Didn't load on this GPU (see Luma.log)";
+   case Type::Fsr3:
+   case Type::XeSS: return "Didn't load (see Luma.log)";
+   case Type::None:
+   case Type::Count: break;
+   }
+   return std::nullopt;
+}
+
+template <::FidelityFX::Fsr4Model model>
+std::optional<std::string> GetFsr4ModelUnavailableReason()
+{
+   const uint32_t supported = GetRuntimeInfo().backends[size_t(Type::Fsr4)].fsr4_supported_models;
+   return ::FidelityFX::SupportsFsr4Model(supported, model) ? std::nullopt : std::optional<std::string>("Unavailable on this GPU with the loaded FidelityFX runtime");
+}
 
 } // namespace
 

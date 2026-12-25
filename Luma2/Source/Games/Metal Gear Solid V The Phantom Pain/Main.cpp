@@ -77,12 +77,6 @@ constexpr Settings::Id<bool> FLIP_JITTER_X = {"FlipJitterX"};
 constexpr Settings::Id<bool> FLIP_JITTER_Y = {"FlipJitterY"};
 #endif
 
-// The game's maps are reported while Luma is off too
-bool SrActive()
-{
-   return Settings::IsEnabled() && SR::IsActive();
-}
-
 // Worked out at every present, so the map and draw callbacks only read flags
 std::atomic<bool> g_follow_camera = false; // SR is picked and not paused: read the camera, so SR's first frame already has its own
 std::atomic<bool> g_request_velocity = false; // SR also has a point to run at
@@ -91,30 +85,6 @@ std::atomic<bool> g_run_sr = false; // SR also has its motion vectors: jitter th
 std::atomic<bool> g_velocity_drawn = false;
 std::atomic<bool> g_sr_point_drawn = false; // The bloom reduction or FXAA. At Post-Processing Off there's neither.
 std::atomic<uint32_t> g_presents = 0;
-
-#if DEVELOPMENT || TEST
-// Right after creating its device, the game checks that entries 3 to 99 of its context's vtable point into d3d11.dll (it's how it detects
-// wrappers such as ReShade's) and quits without a message if one doesn't. Luma hooks the methods in place, so the check passes. This repeats
-// it for the log.
-void LogWrapperCheck(ID3D11Device* device)
-{
-   ComPtr<ID3D11DeviceContext> context;
-   device->GetImmediateContext(&context);
-   void* const* const vtable = *reinterpret_cast<void* const* const*>(context.Get());
-   const HMODULE d3d11 = GetModuleHandleW(L"d3d11.dll");
-   for (int entry = 3; entry < 100; entry++)
-   {
-      HMODULE module = nullptr;
-      GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(vtable[entry]), &module);
-      if (module != d3d11)
-      {
-         Log::Error("MGSV: the game's wrapper check will fail and the game will quit: entry {} of its device context's vtable points outside d3d11.dll", entry);
-         return;
-      }
-   }
-   Log::Info("MGSV: the game's wrapper check will pass (entries 3 to 99 of its device context's vtable point into d3d11.dll)");
-}
-#endif
 
 // The game only draws its velocity passes when "GrPluginMotionBlur::PreExec()" asks for them: with Motion Blur on and Post-Processing High
 // or higher. The blur itself ("Exec()") checks the same settings on its own, so asking for the passes doesn't turn the blur on.
@@ -125,35 +95,6 @@ constexpr size_t PASS_FLAGS_OFFSET = 0xD0;
 constexpr uint64_t VELOCITY_PASSES_FLAG = 1;
 
 safetyhook::InlineHook g_pre_exec_hook;
-
-void HookedPreExec(void* plugin, uint8_t* context, void* view)
-{
-   g_pre_exec_hook.call<void>(plugin, context, view);
-   if (!g_request_velocity)
-      return;
-   if (uint64_t* const pass_flags = *reinterpret_cast<uint64_t**>(context + PASS_FLAGS_OFFSET))
-      *pass_flags |= VELOCITY_PASSES_FLAG; // PreExec's own write, on the same recording thread
-}
-
-// At device creation, before the game records its first frame. Never unhooked: its recording threads call PreExec until the process exits.
-void InstallPreExecHook()
-{
-   if (g_pre_exec_hook)
-      return;
-   std::vector<System::Memory::BytePattern> pattern(std::begin(PRE_EXEC_START), std::end(PRE_EXEC_START));
-   pattern.resize(PRE_EXEC_REQUEST_OFFSET, System::Memory::ANY);
-   pattern.insert(pattern.end(), std::begin(PRE_EXEC_REQUEST), std::end(PRE_EXEC_REQUEST));
-   const std::vector<std::byte*> matches = System::Memory::ScanModuleForPattern(pattern);
-   if (matches.size() == 1)
-   {
-      if (auto hook = safetyhook::InlineHook::create(matches.front(), &HookedPreExec))
-         g_pre_exec_hook = std::move(*hook);
-   }
-   if (g_pre_exec_hook)
-      Log::Info("MGSV: SR asks for the game's velocity passes itself (motion blur plugin at exe + 0x{:X})", matches.front() - reinterpret_cast<std::byte*>(GetModuleHandleW(nullptr)));
-   else
-      Log::Warning("MGSV: couldn't hook the motion blur plugin (another game build, or another mod's hook?), so SR needs Motion Blur on and Post-Processing High or higher");
-}
 
 // Fox Engine's scene constants ("cVSScene" and "cPSScene", the same 30 float4 rows for both stages) carry the camera, and shaders dot
 // the rows with the position (clip.x = dot(row 0, position)).
@@ -221,6 +162,133 @@ uint32_t g_generation = 0;
 uint32_t g_last_upload_present = UINT32_MAX; // "g_presents" at the last main view upload
 std::chrono::steady_clock::time_point g_last_upload_time;
 
+// The scene cbuffer this thread mapped (each deferred context is recorded by one thread at a time)
+struct PendingSceneCBMap
+{
+   const ID3D11Buffer* buffer = nullptr; // Not owned, only compared
+   void* data = nullptr;
+};
+
+thread_local PendingSceneCBMap t_pending_scene_cb_map;
+
+// This thread's last jittered upload, while the buffer still holds it, with the game's own rows (see "OnDrawOutlines()")
+struct JitteredUpload
+{
+   const ID3D11Buffer* buffer = nullptr; // Not owned, only compared
+   SceneRows game_rows;
+};
+
+thread_local JitteredUpload t_last_jittered_upload;
+
+// A split command list waiting for SR, until the game executes the rest of it
+struct SRJob
+{
+   ComPtr<ID3D11CommandList> first_half;
+   ComPtr<ID3D11ShaderResourceView> source; // The scene before bloom, or FXAA's input (a copy of the tonemapped image)
+   ComPtr<ID3D11RenderTargetView> target; // The same scene, or FXAA's output (where the UI draws next)
+   ComPtr<ID3D11Texture2D> motion_vectors; // The textures this frame's decode wrote (they're made again on resolution changes)
+   ComPtr<ID3D11Texture2D> depth;
+   Math::uint2 size;
+   Camera camera;
+   uint32_t present = 0; // "g_presents" at the split
+};
+
+std::mutex g_sr_jobs_mutex;
+std::unordered_map<ID3D11DeviceContext*, SRJob> g_sr_jobs_by_context; // Split, until the game finishes the rest of the list
+std::unordered_map<ID3D11CommandList*, SRJob> g_sr_jobs_by_command_list; // Until that command list executes
+
+// If SR keeps failing, it and its jitter pause (FXAA meanwhile), then it tries again
+constexpr uint32_t FAILURES_TO_PAUSE_SR = 10;
+constexpr uint32_t PRESENTS_PER_SR_PAUSE = 300; // About 5 seconds at 60 fps, doubled by each pause until SR draws again
+constexpr uint32_t MAX_SR_PAUSE_DOUBLINGS = 6; // About 5 minutes
+
+#if DEVELOPMENT
+constinit const std::array DEV_SETTINGS = {
+   Settings::Setting{.key = SKIP_FXAA.key, .label = "Skip FXAA", .category = "Development", .visibility = Settings::Visibility::Development, .default_value = false},
+   Settings::Setting{.key = JITTER_WITHOUT_SR.key, .label = "Jitter without SR (Halton 2,3, 8 phases)", .category = "Development", .visibility = Settings::Visibility::Development, .default_value = false},
+   Settings::Setting{.key = DECODE_WITHOUT_SR.key, .label = "Decode motion vectors without SR", .category = "Development", .visibility = Settings::Visibility::Development, .default_value = true},
+   Settings::Setting{.key = FLIP_JITTER_X.key, .label = "SR: flip jitter X", .category = "Development", .visibility = Settings::Visibility::Development, .default_value = false},
+   Settings::Setting{.key = FLIP_JITTER_Y.key, .label = "SR: flip jitter Y", .category = "Development", .visibility = Settings::Visibility::Development, .default_value = false},
+};
+#endif
+
+constexpr std::string_view DESCRIPTION =
+   "Luma for \"Metal Gear Solid V: The Phantom Pain\" is developed by PetarBadzhakov and is open source and free.\n"
+   "It replaces the game's FXAA with FSR 4, FSR 3, DLSS or XeSS at native resolution.\n"
+   "Thanks to the Luma team and contributors.";
+constexpr std::array<std::string_view, 11> CREDITS = {
+   "Main:",
+   "PetarBadzhakov",
+   "Acknowledgments:",
+   "ghostinthecamera (found the game's wrapper check)",
+   "PhantomFX (the motion blur plugin gates the velocity passes)",
+   "Third Party:",
+   "ImGui",
+   "SafetyHook",
+   "AMD FidelityFX Super Resolution",
+   "NVIDIA DLSS",
+   "Intel XeSS",
+};
+
+// The game's maps are reported while Luma is off too
+bool SrActive()
+{
+   return Settings::IsEnabled() && SR::IsActive();
+}
+
+#if DEVELOPMENT || TEST
+// Right after creating its device, the game checks that entries 3 to 99 of its context's vtable point into d3d11.dll (it's how it detects
+// wrappers such as ReShade's) and quits without a message if one doesn't. Luma hooks the methods in place, so the check passes. This repeats
+// it for the log.
+void LogWrapperCheck(ID3D11Device* device)
+{
+   ComPtr<ID3D11DeviceContext> context;
+   device->GetImmediateContext(&context);
+   void* const* const vtable = *reinterpret_cast<void* const* const*>(context.Get());
+   const HMODULE d3d11 = GetModuleHandleW(L"d3d11.dll");
+   for (int entry = 3; entry < 100; entry++)
+   {
+      HMODULE module = nullptr;
+      GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(vtable[entry]), &module);
+      if (module != d3d11)
+      {
+         Log::Error("MGSV: the game's wrapper check will fail and the game will quit: entry {} of its device context's vtable points outside d3d11.dll", entry);
+         return;
+      }
+   }
+   Log::Info("MGSV: the game's wrapper check will pass (entries 3 to 99 of its device context's vtable point into d3d11.dll)");
+}
+#endif
+
+void HookedPreExec(void* plugin, uint8_t* context, void* view)
+{
+   g_pre_exec_hook.call<void>(plugin, context, view);
+   if (!g_request_velocity)
+      return;
+   if (uint64_t* const pass_flags = *reinterpret_cast<uint64_t**>(context + PASS_FLAGS_OFFSET))
+      *pass_flags |= VELOCITY_PASSES_FLAG; // PreExec's own write, on the same recording thread
+}
+
+// At device creation, before the game records its first frame. Never unhooked: its recording threads call PreExec until the process exits.
+void InstallPreExecHook()
+{
+   if (g_pre_exec_hook)
+      return;
+   std::vector<System::Memory::BytePattern> pattern(std::begin(PRE_EXEC_START), std::end(PRE_EXEC_START));
+   pattern.resize(PRE_EXEC_REQUEST_OFFSET, System::Memory::ANY);
+   pattern.insert(pattern.end(), std::begin(PRE_EXEC_REQUEST), std::end(PRE_EXEC_REQUEST));
+   const std::vector<std::byte*> matches = System::Memory::ScanModuleForPattern(pattern);
+   if (matches.size() == 1)
+   {
+      if (auto hook = safetyhook::InlineHook::create(matches.front(), &HookedPreExec))
+         g_pre_exec_hook = std::move(*hook);
+   }
+   if (g_pre_exec_hook)
+      Log::Info("MGSV: SR asks for the game's velocity passes itself (motion blur plugin at exe + 0x{:X})", matches.front() - reinterpret_cast<std::byte*>(GetModuleHandleW(nullptr)));
+   else
+      Log::Warning("MGSV: couldn't hook the motion blur plugin (another game build, or another mod's hook?), so SR needs Motion Blur on and Post-Processing High or higher");
+}
+
 uint32_t GetJitterPhase(const SceneRows& rows, bool velocity_upload)
 {
    FrameKey key;
@@ -244,24 +312,6 @@ uint32_t GetJitterPhase(const SceneRows& rows, bool velocity_upload)
       g_main_frames++;
    return frame.phase;
 }
-
-// The scene cbuffer this thread mapped (each deferred context is recorded by one thread at a time)
-struct PendingSceneCBMap
-{
-   const ID3D11Buffer* buffer = nullptr; // Not owned, only compared
-   void* data = nullptr;
-};
-
-thread_local PendingSceneCBMap t_pending_scene_cb_map;
-
-// This thread's last jittered upload, while the buffer still holds it, with the game's own rows (see "OnDrawOutlines()")
-struct JitteredUpload
-{
-   const ID3D11Buffer* buffer = nullptr; // Not owned, only compared
-   SceneRows game_rows;
-};
-
-thread_local JitteredUpload t_last_jittered_upload;
 
 // Only the velocity pass gets the previous view projection, whose depth row is the previous camera's unit forward axis (plus its distance
 // term). A view matrix has zeros there.
@@ -375,28 +425,6 @@ void OnUnmapSceneCB(const ID3D11Buffer* buffer, void* data)
       t_velocity_camera.camera.jitter_pixels = jitter;
    }
 }
-
-// A split command list waiting for SR, until the game executes the rest of it
-struct SRJob
-{
-   ComPtr<ID3D11CommandList> first_half;
-   ComPtr<ID3D11ShaderResourceView> source; // The scene before bloom, or FXAA's input (a copy of the tonemapped image)
-   ComPtr<ID3D11RenderTargetView> target; // The same scene, or FXAA's output (where the UI draws next)
-   ComPtr<ID3D11Texture2D> motion_vectors; // The textures this frame's decode wrote (they're made again on resolution changes)
-   ComPtr<ID3D11Texture2D> depth;
-   Math::uint2 size;
-   Camera camera;
-   uint32_t present = 0; // "g_presents" at the split
-};
-
-std::mutex g_sr_jobs_mutex;
-std::unordered_map<ID3D11DeviceContext*, SRJob> g_sr_jobs_by_context; // Split, until the game finishes the rest of the list
-std::unordered_map<ID3D11CommandList*, SRJob> g_sr_jobs_by_command_list; // Until that command list executes
-
-// If SR keeps failing, it and its jitter pause (FXAA meanwhile), then it tries again
-constexpr uint32_t FAILURES_TO_PAUSE_SR = 10;
-constexpr uint32_t PRESENTS_PER_SR_PAUSE = 300; // About 5 seconds at 60 fps, doubled by each pause until SR draws again
-constexpr uint32_t MAX_SR_PAUSE_DOUBLINGS = 6; // About 5 minutes
 
 // Recorded in the game's own deferred command list, right before its velocity pass draws: its depth and object velocity are bound there
 bool DecodeMotionVectors(const Game::D3D11::Call& call)
@@ -748,33 +776,6 @@ void PrintImGuiInfo(DeviceData& device_data)
 }
 #endif
 
-#if DEVELOPMENT
-constinit const std::array DEV_SETTINGS = {
-   Settings::Setting{.key = SKIP_FXAA.key, .label = "Skip FXAA", .category = "Development", .visibility = Settings::Visibility::Development, .default_value = false},
-   Settings::Setting{.key = JITTER_WITHOUT_SR.key, .label = "Jitter without SR (Halton 2,3, 8 phases)", .category = "Development", .visibility = Settings::Visibility::Development, .default_value = false},
-   Settings::Setting{.key = DECODE_WITHOUT_SR.key, .label = "Decode motion vectors without SR", .category = "Development", .visibility = Settings::Visibility::Development, .default_value = true},
-   Settings::Setting{.key = FLIP_JITTER_X.key, .label = "SR: flip jitter X", .category = "Development", .visibility = Settings::Visibility::Development, .default_value = false},
-   Settings::Setting{.key = FLIP_JITTER_Y.key, .label = "SR: flip jitter Y", .category = "Development", .visibility = Settings::Visibility::Development, .default_value = false},
-};
-#endif
-
-constexpr std::string_view DESCRIPTION =
-   "Luma for \"Metal Gear Solid V: The Phantom Pain\" is developed by PetarBadzhakov and is open source and free.\n"
-   "It replaces the game's FXAA with FSR 4, FSR 3, DLSS or XeSS at native resolution.\n"
-   "Thanks to the Luma team and contributors.";
-constexpr std::array<std::string_view, 11> CREDITS = {
-   "Main:",
-   "PetarBadzhakov",
-   "Acknowledgments:",
-   "ghostinthecamera (found the game's wrapper check)",
-   "PhantomFX (the motion blur plugin gates the velocity passes)",
-   "Third Party:",
-   "ImGui",
-   "SafetyHook",
-   "AMD FidelityFX Super Resolution",
-   "NVIDIA DLSS",
-   "Intel XeSS",
-};
 } // namespace
 
 void Luma::Game::Init()

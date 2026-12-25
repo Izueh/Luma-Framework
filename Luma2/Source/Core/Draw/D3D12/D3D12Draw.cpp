@@ -80,6 +80,65 @@ struct CopyState
    std::vector<CopyPipelineEntry> pipelines;
 };
 
+struct FullscreenPsoKey
+{
+   ID3D12RootSignature* root_sig = nullptr;
+   uint64_t vs_hash = 0;
+   uint64_t ps_hash = 0;
+   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+   DXGI_FORMAT second_format = DXGI_FORMAT_UNKNOWN;
+   uint64_t generation = 0;
+
+   bool operator==(const FullscreenPsoKey&) const = default;
+};
+
+struct FullscreenPsoKeyHash
+{
+   size_t operator()(const FullscreenPsoKey& k) const noexcept
+   {
+      size_t h = reinterpret_cast<uintptr_t>(k.root_sig);
+      h ^= k.vs_hash + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+      h ^= k.ps_hash + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+      h ^= size_t(k.format) * 0x517cc1b727220a95ULL;
+      h ^= size_t(k.second_format) * 0x94d049bb133111ebULL;
+      h ^= k.generation;
+      return h;
+   }
+};
+
+struct FullscreenCachedPso
+{
+   Hooks::Lifetime::D3D12::RetainedObject pso;
+   ComPtr<ID3D12RootSignature> root_signature;
+   std::vector<uint32_t> entries;
+   uint32_t table = Luma::Resources::Database::D3D12::NO_TABLE;
+};
+
+struct FullscreenPsoCache
+{
+   std::mutex mutex; // Before a retained PSO mutex.
+   uint64_t generation = 0;
+   std::unordered_map<FullscreenPsoKey, std::shared_ptr<FullscreenCachedPso>, FullscreenPsoKeyHash> psos;
+};
+
+constexpr UINT COMPUTE_OUTPUTS = std::tuple_size_v<decltype(ComputePass::outputs)>;
+
+struct ComputeCachedPso
+{
+   std::shared_ptr<const Shaders::CompiledShader> shader;
+   Hooks::Lifetime::D3D12::RetainedObject pso;
+   std::vector<uint32_t> entries;
+   uint32_t table = Luma::Resources::Database::D3D12::NO_TABLE;
+};
+
+struct ComputeCache
+{
+   std::mutex mutex; // Before a retained PSO mutex.
+   ComPtr<ID3D12RootSignature> root;
+   bool root_failed = false;
+   std::unordered_map<uint64_t, std::shared_ptr<ComputeCachedPso>> psos;
+};
+
 CopyState* GetOrCreateCopyState(ID3D12Device* device)
 {
    return Hooks::Lifetime::GetOrCreateState<CopyState>(device, [] { return new CopyState(); });
@@ -236,65 +295,6 @@ bool DrawTextureCopy(ID3D12GraphicsCommandList* command_list, ID3D12Resource* de
    Restore(command_list);
    return true;
 }
-
-struct FullscreenPsoKey
-{
-   ID3D12RootSignature* root_sig = nullptr;
-   uint64_t vs_hash = 0;
-   uint64_t ps_hash = 0;
-   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
-   DXGI_FORMAT second_format = DXGI_FORMAT_UNKNOWN;
-   uint64_t generation = 0;
-
-   bool operator==(const FullscreenPsoKey&) const = default;
-};
-
-struct FullscreenPsoKeyHash
-{
-   size_t operator()(const FullscreenPsoKey& k) const noexcept
-   {
-      size_t h = reinterpret_cast<uintptr_t>(k.root_sig);
-      h ^= k.vs_hash + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-      h ^= k.ps_hash + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-      h ^= size_t(k.format) * 0x517cc1b727220a95ULL;
-      h ^= size_t(k.second_format) * 0x94d049bb133111ebULL;
-      h ^= k.generation;
-      return h;
-   }
-};
-
-struct FullscreenCachedPso
-{
-   Hooks::Lifetime::D3D12::RetainedObject pso;
-   ComPtr<ID3D12RootSignature> root_signature;
-   std::vector<uint32_t> entries;
-   uint32_t table = Luma::Resources::Database::D3D12::NO_TABLE;
-};
-
-struct FullscreenPsoCache
-{
-   std::mutex mutex; // Before a retained PSO mutex.
-   uint64_t generation = 0;
-   std::unordered_map<FullscreenPsoKey, std::shared_ptr<FullscreenCachedPso>, FullscreenPsoKeyHash> psos;
-};
-
-constexpr UINT COMPUTE_OUTPUTS = std::tuple_size_v<decltype(ComputePass::outputs)>;
-
-struct ComputeCachedPso
-{
-   std::shared_ptr<const Shaders::CompiledShader> shader;
-   Hooks::Lifetime::D3D12::RetainedObject pso;
-   std::vector<uint32_t> entries;
-   uint32_t table = Luma::Resources::Database::D3D12::NO_TABLE;
-};
-
-struct ComputeCache
-{
-   std::mutex mutex; // Before a retained PSO mutex.
-   ComPtr<ID3D12RootSignature> root;
-   bool root_failed = false;
-   std::unordered_map<uint64_t, std::shared_ptr<ComputeCachedPso>> psos;
-};
 
 // The outputs' UAV table at parameter 0, then Luma's parameters, as a game's signature Luma extended
 ID3D12RootSignature* GetComputeRoot(ID3D12Device* device, ComputeCache& cache)

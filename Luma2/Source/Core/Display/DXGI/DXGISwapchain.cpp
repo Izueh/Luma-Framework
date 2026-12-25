@@ -117,6 +117,8 @@ struct State
 };
 
 constexpr uint8_t COLOR_SPACE_PUBLISH_FRAMES = 2;
+std::mutex status_mutex;
+Status status;
 
 void ScheduleColorSpacePublish(State& state)
 {
@@ -133,9 +135,6 @@ bool ConsumeColorSpacePublish(State& state)
    }
    return false;
 }
-
-std::mutex status_mutex;
-Status status;
 
 State* Find(IDXGISwapChain* swapchain)
 {

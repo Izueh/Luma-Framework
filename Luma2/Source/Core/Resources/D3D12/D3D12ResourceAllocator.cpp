@@ -25,12 +25,6 @@ namespace {
 
 using Internal::counters;
 
-bool SameDesc(const D3D12_RESOURCE_DESC& a, const D3D12_RESOURCE_DESC& b)
-{
-   return a.Dimension == b.Dimension && a.Width == b.Width && a.Height == b.Height && a.DepthOrArraySize == b.DepthOrArraySize && a.MipLevels == b.MipLevels &&
-      a.Format == b.Format && a.SampleDesc.Count == b.SampleDesc.Count && a.SampleDesc.Quality == b.SampleDesc.Quality && a.Layout == b.Layout && a.Flags == b.Flags;
-}
-
 // Non-shader-visible descriptors of one type, in heaps of DESCRIPTORS_PER_HEAP added as needed. A key keeps its descriptors for the
 // device's life, so none is ever freed.
 struct DescriptorHeaps
@@ -92,6 +86,12 @@ struct DeviceState
    DescriptorHeaps dsv_heaps = {.type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV};
    std::vector<std::unique_ptr<TransientEntry>> transients;
 };
+
+bool SameDesc(const D3D12_RESOURCE_DESC& a, const D3D12_RESOURCE_DESC& b)
+{
+   return a.Dimension == b.Dimension && a.Width == b.Width && a.Height == b.Height && a.DepthOrArraySize == b.DepthOrArraySize && a.MipLevels == b.MipLevels &&
+      a.Format == b.Format && a.SampleDesc.Count == b.SampleDesc.Count && a.SampleDesc.Quality == b.SampleDesc.Quality && a.Layout == b.Layout && a.Flags == b.Flags;
+}
 
 DeviceState* GetDeviceState(ID3D12Device* device)
 {

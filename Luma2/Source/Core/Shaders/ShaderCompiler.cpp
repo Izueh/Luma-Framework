@@ -50,6 +50,126 @@ std::once_flag load_once;
 DxcLibrary dxc_library;
 std::once_flag dxc_load_once;
 
+std::optional<std::string> ReadPath(const std::filesystem::path& path);
+std::optional<std::string> ReadFile(std::span<const std::filesystem::path> roots, std::string_view name, std::filesystem::path* resolved);
+bool IsInRoots(std::span<const std::filesystem::path> roots, const std::filesystem::path& path);
+
+struct Include final : ID3DInclude
+{
+   std::span<const std::filesystem::path> roots;
+   std::vector<std::filesystem::path> dependencies;
+   // Where each open buffer came from: a quoted include is first looked up next to the file that includes it
+   std::unordered_map<LPCVOID, std::filesystem::path> opened;
+
+   explicit Include(std::span<const std::filesystem::path> roots) : roots(roots) {}
+
+   HRESULT STDMETHODCALLTYPE Open(D3D_INCLUDE_TYPE type, LPCSTR name, LPCVOID parent_data, LPCVOID* data, UINT* size) override
+   {
+      std::filesystem::path resolved;
+      std::optional<std::string> text;
+      if (const auto parent = type == D3D_INCLUDE_LOCAL ? opened.find(parent_data) : opened.end(); parent != opened.end())
+      {
+         const std::filesystem::path sibling = (parent->second.parent_path() / std::filesystem::path(std::u8string(name, name + std::strlen(name)))).lexically_normal();
+         if (IsInRoots(roots, sibling) && (text = ReadPath(sibling)))
+            resolved = sibling;
+      }
+      if (!text)
+         text = ReadFile(roots, name, &resolved);
+      if (!text)
+         return E_FAIL;
+      char* copy = static_cast<char*>(std::malloc(text->size() + 1));
+      std::memcpy(copy, text->c_str(), text->size() + 1);
+      *data = copy;
+      *size = UINT(text->size());
+      if (!resolved.empty())
+      {
+         if (!std::ranges::contains(dependencies, resolved))
+            dependencies.push_back(resolved);
+         opened[copy] = std::move(resolved);
+      }
+      return S_OK;
+   }
+
+   HRESULT STDMETHODCALLTYPE Close(LPCVOID data) override
+   {
+      opened.erase(data);
+      std::free(const_cast<void*>(data));
+      return S_OK;
+   }
+};
+
+struct WritableDxcBlob final : IDxcBlob
+{
+   Bytecode* bytes = nullptr;
+
+   explicit WritableDxcBlob(Bytecode& bytes) : bytes(&bytes) {}
+
+   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override
+   {
+      if (riid == __uuidof(IDxcBlob) || riid == __uuidof(IUnknown))
+      {
+         *object = this;
+         return S_OK;
+      }
+      *object = nullptr;
+      return E_NOINTERFACE;
+   }
+
+   ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+
+   ULONG STDMETHODCALLTYPE Release() override { return 1; }
+
+   LPVOID STDMETHODCALLTYPE GetBufferPointer() override { return bytes->data(); }
+
+   SIZE_T STDMETHODCALLTYPE GetBufferSize() override { return bytes->size(); }
+};
+
+struct DxcInclude final : IDxcIncludeHandler
+{
+   IDxcUtils* utils = nullptr;
+   std::span<const std::filesystem::path> roots;
+   std::vector<std::filesystem::path> dependencies;
+
+   DxcInclude(IDxcUtils* utils, std::span<const std::filesystem::path> roots) : utils(utils), roots(roots) {}
+
+   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override
+   {
+      if (riid == __uuidof(IDxcIncludeHandler) || riid == __uuidof(IUnknown))
+      {
+         *object = this;
+         return S_OK;
+      }
+      *object = nullptr;
+      return E_NOINTERFACE;
+   }
+
+   ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+
+   ULONG STDMETHODCALLTYPE Release() override { return 1; }
+
+   HRESULT STDMETHODCALLTYPE LoadSource(LPCWSTR filename, IDxcBlob** include_source) override
+   {
+      if (!filename || !include_source || !utils)
+         return E_INVALIDARG;
+      std::string normalized = Utils::Strings::ToUtf8(std::wstring_view(filename));
+      std::ranges::replace(normalized, '\\', '/');
+      while (normalized.starts_with("./"))
+         normalized.erase(0, 2);
+      std::filesystem::path resolved;
+      const std::optional<std::string> text = ReadFile(roots, normalized, &resolved);
+      if (!text)
+         return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+      if (!resolved.empty() && !std::ranges::contains(dependencies, resolved))
+         dependencies.push_back(std::move(resolved));
+      ComPtr<IDxcBlobEncoding> blob;
+      const HRESULT hr = utils->CreateBlob(text->data(), UINT32(text->size()), DXC_CP_UTF8, &blob);
+      if (FAILED(hr))
+         return hr;
+      *include_source = blob.Detach();
+      return S_OK;
+   }
+};
+
 uint64_t GetProductVersion(const std::filesystem::path& path)
 {
    HMODULE version = System::Modules::FindSystemModule(L"version.dll");
@@ -222,50 +342,6 @@ bool IsInRoots(std::span<const std::filesystem::path> roots, const std::filesyst
    });
 }
 
-struct Include final : ID3DInclude
-{
-   std::span<const std::filesystem::path> roots;
-   std::vector<std::filesystem::path> dependencies;
-   // Where each open buffer came from: a quoted include is first looked up next to the file that includes it
-   std::unordered_map<LPCVOID, std::filesystem::path> opened;
-
-   explicit Include(std::span<const std::filesystem::path> roots) : roots(roots) {}
-
-   HRESULT STDMETHODCALLTYPE Open(D3D_INCLUDE_TYPE type, LPCSTR name, LPCVOID parent_data, LPCVOID* data, UINT* size) override
-   {
-      std::filesystem::path resolved;
-      std::optional<std::string> text;
-      if (const auto parent = type == D3D_INCLUDE_LOCAL ? opened.find(parent_data) : opened.end(); parent != opened.end())
-      {
-         const std::filesystem::path sibling = (parent->second.parent_path() / std::filesystem::path(std::u8string(name, name + std::strlen(name)))).lexically_normal();
-         if (IsInRoots(roots, sibling) && (text = ReadPath(sibling)))
-            resolved = sibling;
-      }
-      if (!text)
-         text = ReadFile(roots, name, &resolved);
-      if (!text)
-         return E_FAIL;
-      char* copy = static_cast<char*>(std::malloc(text->size() + 1));
-      std::memcpy(copy, text->c_str(), text->size() + 1);
-      *data = copy;
-      *size = UINT(text->size());
-      if (!resolved.empty())
-      {
-         if (!std::ranges::contains(dependencies, resolved))
-            dependencies.push_back(resolved);
-         opened[copy] = std::move(resolved);
-      }
-      return S_OK;
-   }
-
-   HRESULT STDMETHODCALLTYPE Close(LPCVOID data) override
-   {
-      opened.erase(data);
-      std::free(const_cast<void*>(data));
-      return S_OK;
-   }
-};
-
 // FXC makes the source's name absolute with the current directory. The file is included by a one line source instead, so
 // every #line and message names it from the Shaders root: only that line's #line carries a machine's path.
 std::string GetSource(std::string_view file)
@@ -298,78 +374,6 @@ std::string GetDxcText(IDxcResult* result, DXC_OUT_KIND kind)
       return {};
    return std::string(text->GetStringPointer(), text->GetStringLength());
 }
-
-struct WritableDxcBlob final : IDxcBlob
-{
-   Bytecode* bytes = nullptr;
-
-   explicit WritableDxcBlob(Bytecode& bytes) : bytes(&bytes) {}
-
-   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override
-   {
-      if (riid == __uuidof(IDxcBlob) || riid == __uuidof(IUnknown))
-      {
-         *object = this;
-         return S_OK;
-      }
-      *object = nullptr;
-      return E_NOINTERFACE;
-   }
-
-   ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
-
-   ULONG STDMETHODCALLTYPE Release() override { return 1; }
-
-   LPVOID STDMETHODCALLTYPE GetBufferPointer() override { return bytes->data(); }
-
-   SIZE_T STDMETHODCALLTYPE GetBufferSize() override { return bytes->size(); }
-};
-
-struct DxcInclude final : IDxcIncludeHandler
-{
-   IDxcUtils* utils = nullptr;
-   std::span<const std::filesystem::path> roots;
-   std::vector<std::filesystem::path> dependencies;
-
-   DxcInclude(IDxcUtils* utils, std::span<const std::filesystem::path> roots) : utils(utils), roots(roots) {}
-
-   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override
-   {
-      if (riid == __uuidof(IDxcIncludeHandler) || riid == __uuidof(IUnknown))
-      {
-         *object = this;
-         return S_OK;
-      }
-      *object = nullptr;
-      return E_NOINTERFACE;
-   }
-
-   ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
-
-   ULONG STDMETHODCALLTYPE Release() override { return 1; }
-
-   HRESULT STDMETHODCALLTYPE LoadSource(LPCWSTR filename, IDxcBlob** include_source) override
-   {
-      if (!filename || !include_source || !utils)
-         return E_INVALIDARG;
-      std::string normalized = Utils::Strings::ToUtf8(std::wstring_view(filename));
-      std::ranges::replace(normalized, '\\', '/');
-      while (normalized.starts_with("./"))
-         normalized.erase(0, 2);
-      std::filesystem::path resolved;
-      const std::optional<std::string> text = ReadFile(roots, normalized, &resolved);
-      if (!text)
-         return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
-      if (!resolved.empty() && !std::ranges::contains(dependencies, resolved))
-         dependencies.push_back(std::move(resolved));
-      ComPtr<IDxcBlobEncoding> blob;
-      const HRESULT hr = utils->CreateBlob(text->data(), UINT32(text->size()), DXC_CP_UTF8, &blob);
-      if (FAILED(hr))
-         return hr;
-      *include_source = blob.Detach();
-      return S_OK;
-   }
-};
 
 std::wstring ToWide(std::string_view text)
 {

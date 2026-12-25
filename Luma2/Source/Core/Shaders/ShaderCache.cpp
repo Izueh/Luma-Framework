@@ -27,6 +27,11 @@ constexpr uint64_t VERSION = 1;
 constexpr uint64_t FNV_OFFSET = 0xCBF29CE484222325ull;
 constexpr uint64_t FNV_PRIME = 0x100000001B3ull;
 
+// Reflection entries, read once: they're asked for inside the game's shader and pipeline creation calls (which the game's render
+// thread may wait on), where a file open per shader would add disk I/O
+std::mutex reflection_mutex;
+std::optional<std::unordered_map<uint32_t, std::string>> reflections;
+
 uint64_t Hash(std::string_view text, uint64_t hash)
 {
    for (const char c : text)
@@ -80,11 +85,6 @@ std::filesystem::path GetReflectionPath(uint32_t hash)
 {
    return GetDirectory() / L"Reflection" / std::format(L"0x{:08X}.json", hash);
 }
-
-// Reflection entries, read once: they're asked for inside the game's shader and pipeline creation calls (which the game's render
-// thread may wait on), where a file open per shader would add disk I/O
-std::mutex reflection_mutex;
-std::optional<std::unordered_map<uint32_t, std::string>> reflections;
 
 std::unordered_map<uint32_t, std::string>& GetReflectionsLocked()
 {

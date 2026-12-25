@@ -24,6 +24,9 @@ namespace D3D12Interop {
 namespace {
 
 constexpr uint64_t COPY_DEPTH_CS_HASH = "CopyDepth_CS"_h;
+constexpr std::array<std::string_view, size_t(TextureSlot::Count)> SLOT_NAMES = {
+   "SR color", "Scene depth", "Scene motion vectors", "SR exposure", "SR reactive", "SR transparency", "SR output", "FG hudless", "FG UI", "FG back buffer"};
+constexpr uint64_t TEST_KEY = "d3d12_interop_test"_h;
 
 void LogError(Context& context, const std::string& message)
 {
@@ -41,10 +44,6 @@ bool WaitForFence(Context& context, UINT64 value)
    }
    return SUCCEEDED(hr);
 }
-
-constexpr std::array<std::string_view, size_t(TextureSlot::Count)> SLOT_NAMES = {
-   "SR color", "Scene depth", "Scene motion vectors", "SR exposure", "SR reactive", "SR transparency", "SR output", "FG hudless", "FG UI", "FG back buffer"};
-constexpr uint64_t TEST_KEY = "d3d12_interop_test"_h;
 
 size_t GetSlot(const Context& context, const SharedTexture& texture)
 {

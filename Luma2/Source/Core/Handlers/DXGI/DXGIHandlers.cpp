@@ -94,6 +94,14 @@ struct KnownSwapchain
 std::shared_mutex known_mutex;
 std::vector<KnownSwapchain> known;
 
+// Overlays hooking DXGI too explain most present and resize issues
+constexpr std::array<const wchar_t*, 4> OVERLAY_MODULES = {
+   L"RTSSHooks64.dll",
+   L"GameOverlayRenderer64.dll", // Steam
+   L"DiscordHook64.dll",
+   L"nvspcap64.dll", // NVIDIA overlay
+};
+
 std::optional<Presenter> FindPresenter(const void* swapchain)
 {
    std::shared_lock lock(known_mutex);
@@ -129,14 +137,6 @@ std::optional<Presenter> GetPresenter(IUnknown* creator)
       return device.Get();
    return std::nullopt;
 }
-
-// Overlays hooking DXGI too explain most present and resize issues
-constexpr std::array<const wchar_t*, 4> OVERLAY_MODULES = {
-   L"RTSSHooks64.dll",
-   L"GameOverlayRenderer64.dll", // Steam
-   L"DiscordHook64.dll",
-   L"nvspcap64.dll", // NVIDIA overlay
-};
 
 // When the set changes: overlays are often injected after the first swapchain
 void LogOverlays()

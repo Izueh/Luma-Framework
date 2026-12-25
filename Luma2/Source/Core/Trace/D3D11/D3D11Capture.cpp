@@ -64,6 +64,12 @@ constexpr size_t MAX_TRACKED_COPIES = 8;
 std::mutex tracked_mutex;
 std::vector<TrackedCopy> tracked;
 
+// Never held with another lock
+std::mutex pending_mutex;
+std::vector<Pending> pending;
+constexpr uint64_t MAX_COPIED_BYTES = 64ull << 20;
+std::atomic<uint64_t> copied_bytes = 0;
+
 void QueueTrackedCopy(TrackedCopy copy)
 {
    std::scoped_lock lock(tracked_mutex);
@@ -71,12 +77,6 @@ void QueueTrackedCopy(TrackedCopy copy)
    if (tracked.size() > MAX_TRACKED_COPIES)
       tracked.erase(tracked.begin());
 }
-
-// Never held with another lock
-std::mutex pending_mutex;
-std::vector<Pending> pending;
-constexpr uint64_t MAX_COPIED_BYTES = 64ull << 20;
-std::atomic<uint64_t> copied_bytes = 0;
 
 Resource DescribeOwn(ID3D11Resource* resource)
 {
