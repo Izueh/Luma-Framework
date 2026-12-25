@@ -15,6 +15,7 @@
 #include "System/MonitorDisplay.hpp"
 #include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
+#include "Utils/Strings.hpp"
 
 namespace Luma {
 namespace Engine {
@@ -221,7 +222,7 @@ void SyncTemporalAASamples(uint2 render_size, uint2 output_size, bool sr_active)
       if (!render_size.y || !output_size.y)
          return;
       const float ratio = float(output_size.y) / float(render_size.y);
-      sr_samples = 1 << int(std::lround(std::log2(std::clamp(8.f * ratio * ratio, 8.f, 64.f))));
+      sr_samples = int32_t(std::ceil(8.f * ratio * ratio));
    }
    else
       sr_samples.reset();
@@ -268,38 +269,45 @@ void RegisterConsoleTweaks()
 void UpdateConsoleTweaks(ConsoleTweaks& state, uint32_t version, uint2 output, bool sr_active, bool enabled)
 {
    if (version < 400) return;
-   const bool force = enabled && Settings::Get(FORCE_TAA);
+   const bool force = enabled && (sr_active || Settings::Get(FORCE_TAA));
    // Automatically force 100% screen percentage for UE 4.3-4.27 when neither AA nor SR is active.
-   const bool check_scale = enabled && !sr_active && !force && version >= 403 && version <= 427;
-   const auto method = version >= 500 ? L"r.AntiAliasingMethod" : L"r.DefaultFeature.AntiAliasing";
-   constexpr auto quality = L"r.PostProcessAAQuality";
+   const bool check_scale = enabled && !force && version >= 403 && version <= 427;
+   constexpr auto DEFAULT_AA_NAME = L"r.DefaultFeature.AntiAliasing";
+   constexpr auto AA_METHOD_NAME = L"r.AntiAliasingMethod";
+   constexpr auto QUALITY_NAME = L"r.PostProcessAAQuality";
+   constexpr int32_t TAA_METHOD_VALUE = 2;
+   constexpr int32_t TAA_QUALITY_VALUE = 6;
    auto apply = [](bool& owned, const wchar_t* name, bool wanted, Console::Value value) {
       if (wanted)
       {
          const bool was_owned = owned;
          owned = Console::Set(name, value) || owned;
          if (!was_owned && owned)
-            Log::Info("UE::ConsoleTweaks: overriding {}", name == std::wstring_view(L"r.ScreenPercentage") ? "r.ScreenPercentage" : (name == std::wstring_view(L"r.SecondaryScreenPercentage.GameViewport") ? "r.SecondaryScreenPercentage.GameViewport" : (name == std::wstring_view(L"r.AntiAliasingMethod") ? "r.AntiAliasingMethod" : (name == std::wstring_view(L"r.DefaultFeature.AntiAliasing") ? "r.DefaultFeature.AntiAliasing" : "r.PostProcessAAQuality"))));
+            Log::Info("UE::ConsoleTweaks: overriding {}", Utils::Strings::ToUtf8(name));
       }
       else if (owned && Console::Restore(name))
       {
          owned = false;
-         Log::Info("UE::ConsoleTweaks: restored {}", name == std::wstring_view(L"r.ScreenPercentage") ? "r.ScreenPercentage" : (name == std::wstring_view(L"r.SecondaryScreenPercentage.GameViewport") ? "r.SecondaryScreenPercentage.GameViewport" : (name == std::wstring_view(L"r.AntiAliasingMethod") ? "r.AntiAliasingMethod" : (name == std::wstring_view(L"r.DefaultFeature.AntiAliasing") ? "r.DefaultFeature.AntiAliasing" : "r.PostProcessAAQuality"))));
+         Log::Info("UE::ConsoleTweaks: restored {}", Utils::Strings::ToUtf8(name));
       }
    };
-   int32_t aa = -1;
-   int32_t level = -1;
-   if (force || check_scale || state.method || state.quality)
+   int32_t default_aa = -1;
+   int32_t aa_method = -1;
+   int32_t quality = -1;
+   if (force || check_scale || state.default_aa || state.aa_method || state.quality)
    {
-      aa = Console::Get<int32_t>(method).value_or(-1);
-      level = version < 500 ? Console::Get<int32_t>(quality).value_or(-1) : -1;
-      apply(state.method, method, force && aa >= 0 && (aa <= 1 || (state.method && aa == 2)), 2);
-      apply(state.quality, quality, force && level >= 0 && (level < 3 || (state.quality && level == 4)), 4);
+      default_aa = Console::Get<int32_t>(DEFAULT_AA_NAME).value_or(-1);
+      aa_method = Console::Get<int32_t>(AA_METHOD_NAME).value_or(-1);
+      quality = Console::Get<int32_t>(QUALITY_NAME).value_or(-1);
+      apply(state.default_aa, DEFAULT_AA_NAME, force && default_aa >= 0 && (default_aa != TAA_METHOD_VALUE || state.default_aa), TAA_METHOD_VALUE);
+      apply(state.aa_method, AA_METHOD_NAME, force && aa_method >= 0 && (aa_method != TAA_METHOD_VALUE || state.aa_method), TAA_METHOD_VALUE);
+      apply(state.quality, QUALITY_NAME, force && quality >= 0 && (quality != TAA_QUALITY_VALUE || state.quality), TAA_QUALITY_VALUE);
    }
+   const int32_t active_aa = version >= 500 ? aa_method : default_aa;
    const bool force_screen_100 = enabled && Settings::Find(Engine::UE::Resolution::Keys::UE_FORCE_SCREEN_PERCENTAGE_100.key) &&
       Settings::Get(Engine::UE::Resolution::Keys::UE_FORCE_SCREEN_PERCENTAGE_100) &&
       Settings::Get(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION) != 2;
-   const bool native = force_screen_100 || (check_scale && (aa == 0 || (version < 500 && level == 0)));
+   const bool native = force_screen_100 || (check_scale && (active_aa == 0 || (version < 500 && quality == 0)));
    apply(state.primary, L"r.ScreenPercentage", native, 100.f);
    apply(state.secondary, L"r.SecondaryScreenPercentage.GameViewport", enabled && version >= 419 && version <= 427, 100.f);
 
@@ -329,7 +337,7 @@ void UpdateConsoleTweaks(ConsoleTweaks& state, uint32_t version, uint2 output, b
    }
 
    const std::string summary = std::format("taa={}, screen100={}, shadow={}",
-      state.method || state.quality ? "forced" : "auto",
+      state.default_aa || state.aa_method || state.quality ? "forced" : "auto",
       state.primary || state.secondary ? "100%" : "auto",
       state.shadow_target ? std::to_string(state.shadow_target) : "auto");
    std::scoped_lock lock(status_mutex);

@@ -40,7 +40,8 @@ struct ResolutionResult
 
 struct ConsoleTweaks
 {
-   bool method = false;
+   bool default_aa = false;
+   bool aa_method = false;
    bool quality = false;
    bool primary = false;
    bool secondary = false;
