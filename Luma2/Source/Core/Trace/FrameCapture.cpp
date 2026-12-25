@@ -15,6 +15,7 @@ namespace Luma {
 namespace Trace {
 namespace Capture {
 namespace {
+
 std::atomic<bool> capturing = false;
 std::atomic<bool> requested = false;
 // Never held with another lock
@@ -25,6 +26,13 @@ uint64_t count = 0;
 // Of the capture running, so contents read back late don't land in the next one
 uint64_t started = 0;
 std::string tracked_resource;
+
+// A mirror swapped in, or upgraded in place
+bool IsUpgraded(const Resource& resource)
+{
+   return resource.mirror.has_value() || resource.mirror_info.has_value() || resource.in_place_from.has_value();
+}
+
 } // namespace
 
 const Shader* GetPrimaryShader(const Event& event)
@@ -153,14 +161,6 @@ std::string GetTrackedResource()
    std::scoped_lock lock(mutex);
    return tracked_resource;
 }
-
-namespace {
-// A mirror swapped in, or upgraded in place
-bool IsUpgraded(const Resource& resource)
-{
-   return resource.mirror.has_value() || resource.mirror_info.has_value() || resource.in_place_from.has_value();
-}
-} // namespace
 
 bool HasUpgradedResource(const Event& event)
 {

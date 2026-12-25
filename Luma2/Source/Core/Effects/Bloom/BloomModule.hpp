@@ -5,6 +5,7 @@
 #include <array>
 
 namespace Luma::Effects::Bloom {
+
 void SetEnabled(bool enabled);
 bool IsEnabled();
 void RegisterResources();

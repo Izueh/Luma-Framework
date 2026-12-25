@@ -5,6 +5,7 @@
 
 namespace Luma {
 namespace Draw {
+
 // Init only (Game::SetOptions)
 void SetOptions(const Options& options);
 // What the game declared, everything in Development (trace reads it)

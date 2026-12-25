@@ -15,6 +15,7 @@ namespace Resources {
 namespace LumaCBuffers {
 namespace D3D11 {
 namespace {
+
 struct Slot
 {
    // Held: the game may release a buffer it bound, which Luma's bind then unbinds

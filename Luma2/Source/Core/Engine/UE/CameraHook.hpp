@@ -3,6 +3,7 @@
 #include <string_view>
 
 namespace Luma::Engine::UE::CameraHook {
+
 enum class Profile
 {
    Generic,

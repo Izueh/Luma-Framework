@@ -29,6 +29,7 @@ namespace Luma {
 namespace Draw {
 namespace D3D11 {
 namespace {
+
 using Context = ID3D11DeviceContext;
 using Context1 = ID3D11DeviceContext1;
 

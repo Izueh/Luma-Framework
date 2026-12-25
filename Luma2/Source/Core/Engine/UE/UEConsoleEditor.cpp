@@ -12,6 +12,7 @@ namespace Engine {
 namespace UE {
 namespace Console {
 namespace {
+
 template <typename T>
 std::string Current(std::wstring_view name)
 {

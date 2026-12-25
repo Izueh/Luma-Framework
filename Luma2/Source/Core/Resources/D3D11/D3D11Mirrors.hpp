@@ -16,6 +16,7 @@
 namespace Luma {
 namespace Resources {
 namespace Mirrors {
+
 // GetDesc: the game's desc of a texture upgraded in place, when the rules spoof it
 void SpoofDesc(ID3D11Resource* texture, D3D11_TEXTURE1D_DESC& desc);
 void SpoofDesc(ID3D11Resource* texture, D3D11_TEXTURE2D_DESC& desc);
@@ -44,6 +45,7 @@ void PrepareDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch);
 void FinishDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch);
 
 namespace D3D11 {
+
 struct ContextScalingSnapshot
 {
    bool viewports_scaled = false;

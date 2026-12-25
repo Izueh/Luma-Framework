@@ -5,6 +5,7 @@
 #include "Effects/Bloom/Bloom.hpp"
 
 namespace Luma::Effects::Bloom::D3D12 {
+
 // From a graphics draw with an extended root signature and nonzero binding space.
 // Source must be pixel-readable and live through execution. Draw leaves the distinct managed
 // target entry shader-readable. GeneratePyramid returns an AddRef'd shader-readable resource.

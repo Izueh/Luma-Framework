@@ -3,6 +3,7 @@
 #include <cstdio>
 
 namespace Luma::Log {
+
 void Write(Level, std::string_view) {}
 } // namespace Luma::Log
 

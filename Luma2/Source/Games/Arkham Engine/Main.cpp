@@ -7,6 +7,7 @@
 #endif
 
 namespace Luma::Game {
+
 void Init()
 {
    SetInfo({.name = "Arkham Engine", .version = "2.0",

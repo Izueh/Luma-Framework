@@ -3,6 +3,7 @@
 #include <string_view>
 
 namespace Luma::Engine::UE::GameSpeedHook {
+
 void Register();
 void Update();
 std::string_view GetStatus();

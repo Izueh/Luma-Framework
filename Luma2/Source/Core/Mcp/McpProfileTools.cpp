@@ -14,6 +14,7 @@
 namespace Luma {
 namespace Mcp {
 namespace Tools {
+
 struct ProfileReply
 {
    bool ok = true;
@@ -69,6 +70,7 @@ struct HitchGetReply
 };
 
 namespace {
+
 std::optional<float> GetFloat(const Request& request, std::string_view key)
 {
    const auto it = request.args.find(key);

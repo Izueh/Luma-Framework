@@ -37,6 +37,7 @@ namespace Trace {
 namespace Stats {
 namespace D3D12 {
 namespace {
+
 using Shaders::Database::D3D12::Pipeline;
 using Shaders::Database::D3D12::PipelineDesc;
 using Shaders::Database::D3D12::PipelineKind;

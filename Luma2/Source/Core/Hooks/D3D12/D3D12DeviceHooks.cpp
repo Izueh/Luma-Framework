@@ -28,6 +28,7 @@ using Microsoft::WRL::ComPtr;
 namespace Luma {
 namespace Hooks {
 namespace {
+
 using Detours::original;
 
 thread_local uint32_t device_depth = 0;

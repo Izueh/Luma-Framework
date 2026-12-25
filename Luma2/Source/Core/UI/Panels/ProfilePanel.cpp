@@ -18,6 +18,7 @@ namespace Luma {
 namespace UI {
 namespace Panels {
 namespace {
+
 using Widgets::PropertyRow;
 using Widgets::TableColumn;
 using Widgets::TableRow;

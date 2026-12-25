@@ -18,6 +18,7 @@ namespace Luma {
 namespace Engine {
 namespace UE {
 namespace Tonemap {
+
 enum Feature : uint16_t
 {
    ColorMatrix = 0x0002,

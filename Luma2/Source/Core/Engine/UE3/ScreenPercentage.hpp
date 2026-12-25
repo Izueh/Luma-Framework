@@ -4,6 +4,7 @@
 #include <cstdint>
 
 namespace Luma::Engine::UE3 {
+
 inline uint32_t ScaleSize(uint32_t size, float screen_percentage)
 {
    const float scale = std::clamp(screen_percentage * 0.01f, 0.f, 1.f);

@@ -20,6 +20,7 @@ namespace Luma {
 namespace UI {
 namespace D3D11 {
 namespace {
+
 bool initialized = false;
 ComPtr<ID3D11Device> bound_device;
 ComPtr<ID3D11DeviceContext> bound_context;

@@ -3,6 +3,7 @@
 #include "Game/Game.hpp"
 
 namespace Luma::Engine::UE::SuperResolution {
+
 struct TAAShaderInfo
 {
    size_t declared_cbuffer_size = 0;

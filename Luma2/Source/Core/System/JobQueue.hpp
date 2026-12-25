@@ -7,6 +7,7 @@
 namespace Luma {
 namespace System {
 namespace Jobs {
+
 struct Outcome
 {
    bool failed = false;

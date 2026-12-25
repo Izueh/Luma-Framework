@@ -8,9 +8,11 @@
 #include "Settings/SettingsRegistry.hpp"
 
 namespace Luma {
+
 struct DeviceData;
 
 namespace UI {
+
 enum class SettingsTab : uint8_t
 {
    Settings, // Game and framework settings, including non-development recipes

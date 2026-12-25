@@ -18,6 +18,7 @@
 namespace Luma {
 namespace Trace {
 namespace DebugDraw {
+
 enum class ViewMode : uint32_t
 {
    Resource, // Direct resource address (ResourcesPanel or non-shader events)

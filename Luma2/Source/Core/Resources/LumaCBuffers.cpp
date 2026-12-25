@@ -30,6 +30,7 @@
 namespace Luma {
 namespace Resources {
 namespace LumaCBuffers {
+
 // Display mode and white levels are defaults until Display::DisplayMode updates them. Sizes and the frame index are the uploading device's and frame's.
 CB::LumaGlobalSettings cb_luma_global_settings = {
    .DisplayMode = 1, // HDR
@@ -43,6 +44,7 @@ CB::LumaGlobalSettings cb_luma_global_settings = {
 };
 
 namespace {
+
 constexpr uint32_t SLOT_COUNT = 14; // D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT
 constexpr size_t DEV_SETTING_COUNT = 10;
 

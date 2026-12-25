@@ -12,6 +12,7 @@
 namespace Luma {
 namespace Display {
 namespace Composition {
+
 inline constexpr uint64_t VERTEX_SHADER = "Copy_VS"_h;
 inline constexpr uint64_t PIXEL_SHADER = "DisplayComposition"_h;
 

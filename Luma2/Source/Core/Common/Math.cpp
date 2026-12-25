@@ -6,6 +6,7 @@
 
 namespace Luma {
 namespace Math {
+
 uint2 FindClosestIntegerResolutionForAspectRatio(double width, double height, double aspect_ratio)
 {
    // Rounding both sides the same way can move the aspect ratio further from the target, so try the floor/ceil combinations and keep the closest.

@@ -7,6 +7,7 @@
 #include <wrl/client.h>
 
 namespace Luma::Engine::UE3 {
+
 // Immediate context, with compute state saved by the caller.
 struct SceneMotion
 {

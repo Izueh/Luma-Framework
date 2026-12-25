@@ -25,6 +25,7 @@ struct Luma::Game::GameDeviceData
 
 namespace Luma::Game {
 namespace {
+
 using Microsoft::WRL::ComPtr;
 namespace Db = Resources::Database;
 namespace SR = Effects::SR;

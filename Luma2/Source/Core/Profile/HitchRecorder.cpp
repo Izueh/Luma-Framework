@@ -30,7 +30,16 @@
 namespace Luma {
 namespace Profile {
 namespace HitchRecorder {
+
+int64_t GetTicks()
+{
+   LARGE_INTEGER value;
+   QueryPerformanceCounter(&value);
+   return value.QuadPart;
+}
+
 namespace {
+
 int64_t GetFrequency()
 {
    static const int64_t frequency = [] {
@@ -50,17 +59,8 @@ int64_t FromMs(double ms)
 {
    return int64_t(ms * double(GetFrequency()) / 1000.0);
 }
-} // namespace
-
-int64_t GetTicks()
-{
-   LARGE_INTEGER value;
-   QueryPerformanceCounter(&value);
-   return value.QuadPart;
-}
 
 #if DEVELOPMENT
-namespace {
 constexpr size_t FRAME_HISTORY = 120;
 constexpr uint64_t WARMUP_FRAMES = 60;
 constexpr double HISTORY_SECONDS = 4.0;
@@ -969,8 +969,10 @@ void StopLocked()
    samples_per_second = 0;
    sampler_load = 0.f;
 }
+#endif
 } // namespace
 
+#if DEVELOPMENT
 void Start(const Config& config, const std::filesystem::path& folder)
 {
    std::scoped_lock lifecycle_lock(lifecycle_mutex);

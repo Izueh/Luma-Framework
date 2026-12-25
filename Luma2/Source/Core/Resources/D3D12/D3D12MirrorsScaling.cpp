@@ -25,6 +25,7 @@ namespace Luma {
 namespace Resources {
 namespace Mirrors {
 namespace {
+
 using namespace D3D12;
 using Internal::BarrierTransition;
 using Internal::InPlaceTarget;
@@ -423,6 +424,7 @@ void ScaleInPlaceScissors(ID3D12GraphicsCommandList* command_list, UINT& count, 
 
 namespace D3D12 {
 namespace Internal {
+
 void TryQueueDirectChain(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source)
 {
    if (Chains::GetMode() < Chains::Mode::Direct || !destination || !source)

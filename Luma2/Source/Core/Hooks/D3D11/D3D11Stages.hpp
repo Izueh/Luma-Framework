@@ -10,6 +10,7 @@
 namespace Luma {
 namespace Hooks {
 namespace D3D11 {
+
 template <ShaderStage Stage>
 struct StageTraits;
 

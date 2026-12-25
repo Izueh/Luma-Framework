@@ -15,6 +15,7 @@ namespace Effects {
 namespace SR {
 namespace D3D12 {
 namespace XeSS {
+
 struct State
 {
    Capabilities capabilities;

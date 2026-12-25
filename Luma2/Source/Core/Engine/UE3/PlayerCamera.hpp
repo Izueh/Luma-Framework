@@ -6,6 +6,7 @@
 #include "Engine/UE3/TemporalView.hpp"
 
 namespace Luma::Engine::UE3 {
+
 // Non-translated FSceneView matrices. Match the game-thread projection to its
 // render-thread copy, including when the renderer is a frame behind.
 struct PlayerCamera

@@ -4,6 +4,7 @@ namespace Luma {
 namespace Resources {
 namespace Bindings {
 namespace {
+
 Options options;
 } // namespace
 

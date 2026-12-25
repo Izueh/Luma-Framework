@@ -6,6 +6,7 @@ namespace Luma {
 namespace Effects {
 namespace RCAS {
 namespace D3D11 {
+
 // sharpness is in [0, 1].
 bool Draw(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11RenderTargetView* target, float sharpness);
 } // namespace D3D11

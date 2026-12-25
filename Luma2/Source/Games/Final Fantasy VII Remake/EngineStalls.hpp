@@ -4,6 +4,7 @@
 // calls off the worker-contended allocator lock onto a background thread.
 namespace FF7R {
 namespace EngineStalls {
+
 void Install();
 void SetSkipContendedPageTrim(bool enabled);
 } // namespace EngineStalls

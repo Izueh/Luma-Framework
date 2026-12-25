@@ -37,6 +37,7 @@
 namespace Luma {
 namespace Shaders {
 namespace {
+
 std::atomic<uint64_t> frame = 0;
 
 // Decided by Start, before the hooks

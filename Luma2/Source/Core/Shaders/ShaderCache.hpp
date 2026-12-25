@@ -11,6 +11,7 @@
 namespace Luma {
 namespace Shaders {
 namespace Cache {
+
 // All cache operations are safe from any thread.
 // Ignore #line paths, which do not reach non-debug bytecode, so caches are portable between machines.
 uint64_t GetKey(std::string_view preprocessed, std::string_view target, std::string_view entry);

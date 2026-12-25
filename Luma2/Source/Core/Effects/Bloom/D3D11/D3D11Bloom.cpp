@@ -11,6 +11,7 @@
 
 namespace Luma::Effects::Bloom::D3D11 {
 namespace {
+
 using Microsoft::WRL::ComPtr;
 namespace DB = Resources::Database;
 

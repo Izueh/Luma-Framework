@@ -10,6 +10,7 @@
 namespace Luma {
 namespace Draw {
 namespace D3D12 {
+
 void RecordRootSignature(ID3D12GraphicsCommandList* command_list, ID3D12RootSignature* root_signature);
 void RecordRenderTargets(ID3D12GraphicsCommandList* command_list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* render_targets, BOOL single_range,
    const D3D12_CPU_DESCRIPTOR_HANDLE* depth_stencil);

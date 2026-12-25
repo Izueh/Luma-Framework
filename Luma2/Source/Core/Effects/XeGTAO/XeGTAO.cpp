@@ -6,6 +6,7 @@
 
 namespace Luma::Effects::XeGTAO {
 namespace {
+
 bool enabled = false;
 }
 

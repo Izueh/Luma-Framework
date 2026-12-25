@@ -17,6 +17,7 @@
 namespace FF7R {
 namespace EngineStalls {
 namespace {
+
 // Verified FF7R Steam (ff7remake_.exe) RVAs.
 // The D3D12 upload allocator (lock at +1992) allocates a committed page under its lock when full; skipping end-of-frame
 // spare-page release when that lock is taken prevents RHI-thread stalls behind streaming allocations.

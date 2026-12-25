@@ -11,6 +11,7 @@
 namespace Luma {
 namespace Resources {
 namespace Samplers {
+
 void SetOptions(const Options& options);
 const Options& GetOptions();
 void Register();

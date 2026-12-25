@@ -19,6 +19,7 @@
 namespace Luma {
 namespace Resources {
 namespace Mirrors {
+
 struct Stats
 {
    uint32_t mirrors = 0;

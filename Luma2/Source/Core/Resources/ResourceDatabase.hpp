@@ -20,12 +20,14 @@
 #include "Utils/Hash.hpp"
 
 namespace Luma {
+
 struct DeviceData;
 }
 
 namespace Luma {
 namespace Resources {
 namespace Database {
+
 enum class Kind : uint8_t
 {
    Shader,

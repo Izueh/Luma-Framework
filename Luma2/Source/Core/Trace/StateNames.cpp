@@ -8,6 +8,7 @@ namespace Luma {
 namespace Trace {
 namespace StateNames {
 namespace {
+
 template <size_t N>
 std::string LookupName(const std::array<std::string_view, N>& names, uint32_t value)
 {

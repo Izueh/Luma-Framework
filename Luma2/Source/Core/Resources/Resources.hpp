@@ -24,6 +24,7 @@
 namespace Luma {
 namespace Resources {
 namespace Bindings {
+
 // Order matches HLSL s0 through s4 in Luma's D3D12 register space.
 enum class StaticSampler : uint32_t
 {
@@ -38,6 +39,7 @@ inline constexpr uint32_t STATIC_SAMPLER_COUNT = uint32_t(StaticSampler::PointWr
 } // namespace Bindings
 
 namespace Database {
+
 // What a tag gives the entry's readers (SR in the game's call, FG at present, Luma's shaders). Only the game knows whether it writes
 // or moves the resource before a read: it picks per tag. A tag lasts until present.
 enum class Tag : uint8_t
@@ -52,11 +54,13 @@ enum class Tag : uint8_t
 
 // Scene inputs are shared by SR and FG; Sr/Fg inputs have one reader.
 namespace Scene {
+
 inline constexpr uint64_t DEPTH = "scene_depth"_h;
 inline constexpr uint64_t MOTION_VECTORS = "scene_motion_vectors"_h;
 } // namespace Scene
 
 namespace Sr {
+
 inline constexpr uint64_t COLOR = "sr_color"_h;
 inline constexpr uint64_t OUTPUT = "sr_output"_h;
 inline constexpr uint64_t EXPOSURE = "sr_exposure"_h;
@@ -66,12 +70,14 @@ inline constexpr uint64_t TRANSPARENCY = "sr_transparency"_h;
 
 // Optional: FG interpolates the back buffer without them
 namespace Fg {
+
 inline constexpr uint64_t HUDLESS = "fg_hudless"_h;
 inline constexpr uint64_t UI = "fg_ui"_h;
 } // namespace Fg
 
 // What an entry is now (FindResource): this frame's tag, or else Luma's own texture for it. Null without either.
 namespace D3D11 {
+
 struct EntryResource
 {
    Microsoft::WRL::ComPtr<ID3D11Resource> resource;
@@ -97,6 +103,7 @@ struct Texture
 } // namespace D3D11
 
 namespace D3D12 {
+
 struct EntryResource
 {
    Microsoft::WRL::ComPtr<ID3D12Resource> resource;
@@ -190,6 +197,7 @@ bool ReadBoundCBuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage
 namespace Luma {
 namespace Resources {
 namespace Upgrade {
+
 enum class SizeFilters : uint32_t
 {
    // No bit: every size
@@ -292,6 +300,7 @@ void SetRules(const Rules& rules);
 namespace Luma {
 namespace Resources {
 namespace Scaling {
+
 enum class Mode : uint8_t
 {
    None,
@@ -325,6 +334,7 @@ std::optional<D3D12_VIEWPORT> GetViewport(ID3D12GraphicsCommandList* command_lis
 namespace Luma {
 namespace Resources {
 namespace Chains {
+
 enum class Mode : uint8_t
 {
    None,
@@ -361,6 +371,7 @@ struct Options
 namespace Luma {
 namespace Resources {
 namespace Bindings {
+
 struct Options
 {
    uint32_t d3d12_space = 100; // 0 falls back to space 0 at D3D11's slots
@@ -375,6 +386,7 @@ struct Options
 namespace Luma {
 namespace Resources {
 namespace Samplers {
+
 struct Options
 {
    bool upgrade = false;
@@ -390,6 +402,7 @@ void SetLodBias(Device device, std::optional<float> offset);
 namespace Luma {
 namespace Resources {
 namespace Textures {
+
 // Game::Options::textures: fixed for the process
 struct Options
 {
@@ -402,6 +415,7 @@ struct Options
 
 // The HLSL types the cbuffer structs below are written with, for their C++ side: Core's job, so the game's file holds only its structs
 namespace CB {
+
 using namespace Luma::Math;
 using uint = uint32_t;
 } // namespace CB
@@ -425,9 +439,11 @@ static_assert(offsetof(CB::LumaInstanceData, GameData) % 16 == 0, "LumaData's pa
 static_assert(alignof(CB::LumaGameSettings) == 4 && alignof(CB::LumaGameData) == 4, "A game's cbuffer part has 32 bit members only");
 
 namespace Luma {
+
 struct Resolutions;
 
 namespace Game {
+
 struct GameDeviceData;
 }
 } // namespace Luma
@@ -435,6 +451,7 @@ struct GameDeviceData;
 namespace Luma {
 namespace Resources {
 namespace LumaCBuffers {
+
 // The game's part of LumaData is filled on any recording thread. Use the same resolution snapshot as Core.
 // The context may have no game-owned device data.
 using UpdateLumaInstanceData = void (*)(CB::LumaInstanceData& data, const Game::GameDeviceData* game_data, const Resolutions& resolutions);

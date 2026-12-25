@@ -5,6 +5,7 @@
 namespace Luma {
 namespace System {
 namespace Window {
+
 void EnablePerMonitorDpiAwareness();
 // Borderless and centered on its monitor, shrunk to it if bigger: in place of exclusive fullscreen. Doesn't wait for the window's thread.
 void MakeBorderless(HWND window);

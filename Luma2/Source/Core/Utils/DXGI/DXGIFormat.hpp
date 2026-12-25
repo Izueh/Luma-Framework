@@ -11,6 +11,7 @@ namespace Luma {
 namespace Utils {
 namespace Format {
 namespace DXGI {
+
 enum class Encoding : uint8_t
 {
    Typeless,

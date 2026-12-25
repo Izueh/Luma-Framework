@@ -12,6 +12,7 @@ namespace Engine {
 namespace UE {
 namespace ViewBuffer {
 namespace {
+
 // Types
 using Math::float4;
 

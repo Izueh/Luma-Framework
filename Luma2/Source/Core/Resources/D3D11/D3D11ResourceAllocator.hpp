@@ -12,6 +12,7 @@ namespace Luma {
 namespace Resources {
 namespace Allocator {
 namespace D3D11 {
+
 struct Texture
 {
    // Held by the allocator: valid until the key is acquired with what doesn't fit it, invalidated, released or the device is. D3D11

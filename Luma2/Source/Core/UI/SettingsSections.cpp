@@ -5,6 +5,7 @@
 namespace Luma {
 namespace UI {
 namespace {
+
 using Settings::Section;
 
 std::optional<SettingsTab> GetTab(const Settings::Setting& setting)

@@ -32,6 +32,7 @@ namespace Trace {
 namespace Capture {
 namespace D3D11 {
 namespace {
+
 struct Pending
 {
    Added event;
@@ -596,11 +597,9 @@ Recording BeginGameCall(ID3D11DeviceContext* context, EventType type, Shaders::S
    DescribeState(recording, main_stage, true);
    return recording;
 }
-} // namespace
 
 // ---- Event capture ----
 
-namespace {
 void SetDrawArguments(Event& event, const Game::D3D11::DrawCall& draw)
 {
    using Function = Hooks::D3D11::Function;
@@ -612,6 +611,12 @@ void SetDrawArguments(Event& event, const Game::D3D11::DrawCall& draw)
    event.indexed = draw.function == Function::DrawIndexed || draw.function == Function::DrawIndexedInstanced || draw.function == Function::DrawIndexedInstancedIndirect;
    event.indirect = draw.arguments != nullptr;
 }
+
+Event MakeResourceEvent(ID3D11DeviceContext* context, EventType type, std::string_view name)
+{
+   return {.type = type, .thread = GetCurrentThreadId(), .deferred = context->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED, .name = std::string(name)};
+}
+
 } // namespace
 
 Recording BeginDraw(ID3D11DeviceContext* context, const Game::D3D11::DrawCall& draw)
@@ -673,13 +678,6 @@ void End(Recording recording, Outcome outcome)
    for (auto& [constant_buffer, copy] : recording.copies)
       pending.push_back({added, constant_buffer, std::move(copy), recording.context});
 }
-
-namespace {
-Event MakeResourceEvent(ID3D11DeviceContext* context, EventType type, std::string_view name)
-{
-   return {.type = type, .thread = GetCurrentThreadId(), .deferred = context->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED, .name = std::string(name)};
-}
-} // namespace
 
 void AddCopy(ID3D11DeviceContext* context, std::string_view name, ID3D11Resource* destination, ID3D11Resource* source, const Copy& copy)
 {

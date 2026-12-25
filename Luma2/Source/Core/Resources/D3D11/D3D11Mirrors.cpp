@@ -32,6 +32,7 @@ namespace Luma {
 namespace Resources {
 namespace Mirrors {
 namespace {
+
 using namespace D3D11;
 using namespace Utils::Format::DXGI;
 using Internal::OwnedResource;
@@ -444,6 +445,7 @@ void SpoofInPlaceDesc(ID3D11Resource* texture, Desc& desc)
 
 namespace D3D11 {
 namespace Internal {
+
 std::optional<Upgrade::TextureInfo> DescribeResource(ID3D11Resource* resource)
 {
    if (!resource)

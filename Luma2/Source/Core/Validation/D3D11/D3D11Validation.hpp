@@ -5,6 +5,7 @@
 namespace Luma {
 namespace Validation {
 namespace D3D11 {
+
 UINT GetCreateFlags(UINT flags);
 void WatchDeviceMessages(ID3D11Device* device);
 // At every present

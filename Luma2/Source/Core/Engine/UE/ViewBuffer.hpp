@@ -9,6 +9,7 @@
 #include <vector>
 
 namespace Luma::Engine::UE::ViewBuffer {
+
 // All indices are in float4 registers. A game with a known layout can supply them at construction.
 struct Layout
 {

@@ -25,6 +25,7 @@ namespace Luma {
 namespace UI {
 namespace DXGI {
 namespace {
+
 // A launcher's or a capability probe's swapchain is a few pixels
 constexpr UINT MIN_SIZE = 64;
 // The overlay stays on a swapchain that presented this recently

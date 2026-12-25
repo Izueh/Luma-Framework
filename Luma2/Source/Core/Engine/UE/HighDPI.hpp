@@ -8,6 +8,7 @@ namespace Luma {
 namespace Engine {
 namespace UE {
 namespace HighDPI {
+
 void Register();
 // Before UE reads its Slate config. Returns whether Slate needs a display refresh.
 bool Prepare(uint32_t version);

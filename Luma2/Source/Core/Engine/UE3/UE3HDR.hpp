@@ -12,6 +12,7 @@ namespace Luma {
 namespace Engine {
 namespace UE3 {
 namespace HDR {
+
 struct State
 {
    std::mutex mutex;

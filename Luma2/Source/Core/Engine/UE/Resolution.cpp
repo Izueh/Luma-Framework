@@ -21,6 +21,7 @@ namespace Luma {
 namespace Engine {
 namespace UE {
 namespace {
+
 // Constants
 constexpr std::string_view RESOLUTION_TABLE[] = {"Luma", "Engine", "Unreal", "Resolution"};
 constexpr std::string_view ADVANCED_TABLE[] = {"Luma", "Engine", "Unreal", "Advanced"};

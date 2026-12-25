@@ -20,6 +20,7 @@
 namespace Luma {
 namespace Trace {
 namespace Capture {
+
 struct SrInfo;
 } // namespace Capture
 } // namespace Trace
@@ -29,6 +30,7 @@ struct SrInfo;
 namespace Luma {
 namespace Effects {
 namespace SR {
+
 enum class Provider : uint8_t
 {
    None = 0,

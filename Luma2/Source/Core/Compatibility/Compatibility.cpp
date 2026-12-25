@@ -18,6 +18,7 @@
 namespace Luma {
 namespace Compatibility {
 namespace {
+
 constexpr std::array<std::string_view, 3> FORCE_HDR_LABELS = {"Default", "Force Off", "Force On"};
 
 const std::array SETTINGS = {

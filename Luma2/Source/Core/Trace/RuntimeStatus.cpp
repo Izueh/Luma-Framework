@@ -54,6 +54,7 @@
 namespace Luma {
 namespace Trace {
 namespace {
+
 // Older than this, the game isn't presenting (minimized, paused, a loading screen, a debugger)
 constexpr uint64_t PRESENTING_MS = 1000;
 

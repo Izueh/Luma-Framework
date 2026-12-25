@@ -13,6 +13,7 @@ namespace Effects {
 namespace SR {
 namespace D3D11 {
 namespace Dlss {
+
 struct State
 {
    Capabilities capabilities;

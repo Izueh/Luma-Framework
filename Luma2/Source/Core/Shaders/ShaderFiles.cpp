@@ -16,6 +16,7 @@ namespace Luma {
 namespace Shaders {
 namespace Files {
 namespace {
+
 constexpr std::string_view EXTENSION = ".hlsl";
 constexpr std::string_view LUMA_PREFIX = "Luma_";
 constexpr std::string_view REDIRECTED_HASH = "########";

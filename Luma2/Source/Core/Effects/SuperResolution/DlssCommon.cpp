@@ -13,6 +13,7 @@ namespace Luma {
 namespace Effects {
 namespace SR {
 namespace DlssCommon {
+
 int SelectPerfQualityMode([[maybe_unused]] NVSDK_NGX_Parameter* capabilities, [[maybe_unused]] const SettingsData& settings)
 {
 #if defined(LUMA_USE_NGX) && LUMA_USE_NGX

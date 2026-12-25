@@ -21,6 +21,7 @@
 namespace Luma {
 namespace Shaders {
 namespace Database {
+
 // Declared space0 register masks populated in all builds so runtime lookups skip undeclared/stale slots.
 struct DeclaredSlots
 {

@@ -9,6 +9,7 @@ namespace Effects {
 namespace SR {
 namespace D3D11 {
 namespace Fsr3 {
+
 struct State
 {
    Capabilities capabilities;

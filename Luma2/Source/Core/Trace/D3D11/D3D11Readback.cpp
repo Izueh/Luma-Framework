@@ -29,6 +29,7 @@ namespace Trace {
 namespace Readback {
 namespace D3D11 {
 namespace {
+
 using namespace Utils::Format::DXGI;
 
 struct Copy

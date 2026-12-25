@@ -9,6 +9,7 @@ namespace Luma {
 namespace Compatibility {
 namespace ReShade {
 namespace ABI {
+
 // Private DXGISwapChain marker set and cleared by the 6.8 wrapper on its downstream swapchain.
 constexpr GUID DXGI_WRAPPER = {0x1f445f9f, 0x9887, 0x4c4c, {0x90, 0x55, 0x4e, 0x3b, 0xad, 0xaf, 0xcc, 0xa8}};
 

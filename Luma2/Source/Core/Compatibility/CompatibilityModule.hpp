@@ -8,6 +8,7 @@
 
 namespace Luma {
 namespace Compatibility {
+
 // The game-shipped SR and FG libraries, for luma_status and the overlay
 struct Status
 {

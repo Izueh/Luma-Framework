@@ -20,6 +20,7 @@ namespace Hooks {
 namespace Lifetime {
 namespace D3D12 {
 namespace {
+
 using References = std::vector<ComPtr<IUnknown>>;
 
 // In the command list's private data. A list is recorded by one thread at a time, and executed after it's closed.

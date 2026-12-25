@@ -25,6 +25,7 @@ namespace Luma {
 namespace Trace {
 namespace DebugDraw {
 namespace {
+
 using Internal::DIM_BIT_2D;
 using Internal::DIM_BIT_3D;
 using Internal::DIM_BIT_ARRAY;
@@ -838,6 +839,7 @@ ExtractedView FindBoundSrvD3D11(ID3D11DeviceContext* context, uintptr_t address,
 } // namespace
 
 namespace Internal {
+
 void ClearD3D11StateLocked(bool clear_frozen_inputs)
 {
    active_snapshot = {};

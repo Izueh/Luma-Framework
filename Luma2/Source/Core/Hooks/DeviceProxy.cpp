@@ -21,6 +21,7 @@ namespace Luma {
 namespace Hooks {
 namespace DeviceProxy {
 namespace {
+
 // More than any device interface has
 constexpr size_t SLOT_COUNT = 256;
 #ifdef _WIN64

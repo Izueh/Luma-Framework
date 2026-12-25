@@ -22,6 +22,7 @@
 namespace Luma {
 namespace Mcp {
 namespace {
+
 constexpr uint32_t MAX_REQUEST_SIZE = 1u << 20;
 
 std::atomic<bool> stopping = false;

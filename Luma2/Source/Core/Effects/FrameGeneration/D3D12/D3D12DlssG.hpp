@@ -14,6 +14,7 @@ namespace Effects {
 namespace FG {
 namespace D3D12 {
 namespace DlssG {
+
 struct State
 {
 #if defined(LUMA_USE_STREAMLINE) && LUMA_USE_STREAMLINE

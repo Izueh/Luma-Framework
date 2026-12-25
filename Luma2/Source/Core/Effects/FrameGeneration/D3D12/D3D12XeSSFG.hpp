@@ -11,6 +11,7 @@ namespace Effects {
 namespace FG {
 namespace D3D12 {
 namespace XeSSFG {
+
 struct State
 {
    void* handle = nullptr; // xefg_swapchain_handle_t

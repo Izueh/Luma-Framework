@@ -18,6 +18,7 @@ namespace Luma {
 namespace Resources {
 namespace Mirrors {
 namespace {
+
 std::atomic<bool> upgrades = true;
 std::atomic<uint32_t> mirrors = 0;
 std::atomic<int64_t> bytes = 0;

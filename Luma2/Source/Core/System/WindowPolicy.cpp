@@ -10,6 +10,7 @@ namespace Luma {
 namespace System {
 namespace Window {
 namespace {
+
 struct SavedWindow
 {
    LONG_PTR style = 0;

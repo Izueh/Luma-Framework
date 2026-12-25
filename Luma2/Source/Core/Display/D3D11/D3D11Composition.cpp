@@ -17,6 +17,7 @@ namespace Display {
 namespace Composition {
 namespace D3D11 {
 namespace {
+
 // The UI and the debug draw views the shader reads (t1 to t8): unbound, so it doesn't take the game's for them
 constexpr Draw::Range EXTRA_VIEWS = {1, 8};
 } // namespace

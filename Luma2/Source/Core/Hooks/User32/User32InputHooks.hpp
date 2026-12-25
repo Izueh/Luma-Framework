@@ -8,6 +8,7 @@ namespace Luma {
 namespace Hooks {
 namespace Input {
 namespace User32 {
+
 void Install();
 // Releases the game's cursor clip while the overlay is open, and restores it afterwards
 void OnOpenChanged(bool open);

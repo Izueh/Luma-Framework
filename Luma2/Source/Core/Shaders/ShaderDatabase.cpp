@@ -39,6 +39,7 @@
 namespace Luma {
 namespace Shaders {
 namespace Database {
+
 #if DEVELOPMENT
 // A shader's reflection in the cache, slots as lists. Not in an anonymous namespace: glaze can't reflect types with internal
 // linkage.
@@ -54,6 +55,7 @@ struct CachedReflection
 #endif
 
 namespace {
+
 // Never held with another lock
 std::shared_mutex mutex;
 std::unordered_map<uint32_t, std::unique_ptr<Shader>> shaders;
@@ -344,7 +346,84 @@ Reflection Reflect(const Shader& shader)
    Cache::WriteReflection(shader.hash, Utils::Json::Write(CachedReflection{ToList(reflection.constant_buffers), ToList(reflection.samplers), ToList(reflection.shader_resources), ToList(reflection.unordered_access), ToList(reflection.render_targets), reflection.found}));
    return reflection;
 }
+
+// A game shader declaring a register in Luma's own space (SM5.1, SM6) would read Luma's bindings: its root signature isn't
+// extended (Shaders::RootSignatures::D3D12), and the mod picks another space
+void CheckLumaSpace(const Shader& shader)
+{
+   const uint32_t space = Resources::Bindings::GetOptions().d3d12_space;
+   if (space == 0 || !Container::UsesSpace(shader.bindings, space))
+      return;
+   Log::Error("Shaders: 0x{:08X} ({}) declares registers in space {}, Luma's: pick another in Game::Options::bindings", shader.hash, shader.target, space);
+   ASSERT_ONCE_MSG(false, std::format("Game shader 0x{:08X} uses register space {}, Luma's: pick another in Game::Options::bindings", shader.hash, space));
+}
 #endif
+
+DeclaredSlots ExtractDeclaredSlots(const Container::Bindings& bindings)
+{
+   DeclaredSlots declared;
+   declared.found = bindings.found;
+   if (!bindings.found)
+      return declared;
+   if (bindings.resource_heap_indexed)
+   {
+      declared.any_srv = true;
+      declared.any_uav = true;
+      declared.any_cbv = true;
+   }
+   for (const Container::Binding& binding : bindings.bindings)
+   {
+      if (binding.space != 0 || binding.count == 0)
+         continue;
+      const auto mark = [&](auto& bits, bool& any) {
+         if (binding.count == UINT32_MAX || binding.base >= bits.size() || binding.count > bits.size() - binding.base)
+         {
+            any = true;
+            return;
+         }
+         for (uint32_t i = 0; i < binding.count; ++i)
+            bits.set(binding.base + i);
+      };
+      switch (binding.type)
+      {
+      case Container::BindingType::ShaderResource: mark(declared.srvs, declared.any_srv); break;
+      case Container::BindingType::UnorderedAccess: mark(declared.uavs, declared.any_uav); break;
+      case Container::BindingType::ConstantBuffer: mark(declared.cbvs, declared.any_cbv); break;
+      default: break;
+      }
+   }
+   return declared;
+}
+
+Shader& FindOrAdd(ShaderStage stage, std::span<const uint8_t> bytecode, uint32_t hash)
+{
+   if (Shader* shader = Find(hash))
+      return *shader;
+   auto added = std::make_unique<Shader>();
+   added->hash = hash;
+   added->stage = stage;
+   added->target = Container::GetTarget(bytecode);
+   added->size = uint32_t(bytecode.size());
+   added->name = GetName(hash);
+   added->draw_callback = Game::Registry::FindDrawCallback(hash) != nullptr || Game::Registry::FindD3D12DrawCallback(hash) != nullptr;
+#if DEVELOPMENT || TEST
+   added->bytecode.assign(bytecode.begin(), bytecode.end());
+#else
+   if (Patching::IsNeeded())
+      added->bytecode.assign(bytecode.begin(), bytecode.end());
+#endif
+#if DEVELOPMENT
+   added->reflection = Reflect(*added);
+   added->signature = Container::GetSignature(bytecode);
+   added->bindings = Container::GetBindings(bytecode);
+   added->declared = ExtractDeclaredSlots(added->bindings);
+   CheckLumaSpace(*added);
+#else
+   added->declared = ExtractDeclaredSlots(Container::GetBindings(bytecode));
+#endif
+   return Add(std::move(added));
+}
+
 } // namespace
 
 void Register()
@@ -422,88 +501,6 @@ Shader& Add(std::unique_ptr<Shader> shader)
 #endif
    return *kept;
 }
-
-#if DEVELOPMENT
-namespace {
-// A game shader declaring a register in Luma's own space (SM5.1, SM6) would read Luma's bindings: its root signature isn't
-// extended (Shaders::RootSignatures::D3D12), and the mod picks another space
-void CheckLumaSpace(const Shader& shader)
-{
-   const uint32_t space = Resources::Bindings::GetOptions().d3d12_space;
-   if (space == 0 || !Container::UsesSpace(shader.bindings, space))
-      return;
-   Log::Error("Shaders: 0x{:08X} ({}) declares registers in space {}, Luma's: pick another in Game::Options::bindings", shader.hash, shader.target, space);
-   ASSERT_ONCE_MSG(false, std::format("Game shader 0x{:08X} uses register space {}, Luma's: pick another in Game::Options::bindings", shader.hash, space));
-}
-} // namespace
-#endif
-
-namespace {
-DeclaredSlots ExtractDeclaredSlots(const Container::Bindings& bindings)
-{
-   DeclaredSlots declared;
-   declared.found = bindings.found;
-   if (!bindings.found)
-      return declared;
-   if (bindings.resource_heap_indexed)
-   {
-      declared.any_srv = true;
-      declared.any_uav = true;
-      declared.any_cbv = true;
-   }
-   for (const Container::Binding& binding : bindings.bindings)
-   {
-      if (binding.space != 0 || binding.count == 0)
-         continue;
-      const auto mark = [&](auto& bits, bool& any) {
-         if (binding.count == UINT32_MAX || binding.base >= bits.size() || binding.count > bits.size() - binding.base)
-         {
-            any = true;
-            return;
-         }
-         for (uint32_t i = 0; i < binding.count; ++i)
-            bits.set(binding.base + i);
-      };
-      switch (binding.type)
-      {
-      case Container::BindingType::ShaderResource: mark(declared.srvs, declared.any_srv); break;
-      case Container::BindingType::UnorderedAccess: mark(declared.uavs, declared.any_uav); break;
-      case Container::BindingType::ConstantBuffer: mark(declared.cbvs, declared.any_cbv); break;
-      default: break;
-      }
-   }
-   return declared;
-}
-
-Shader& FindOrAdd(ShaderStage stage, std::span<const uint8_t> bytecode, uint32_t hash)
-{
-   if (Shader* shader = Find(hash))
-      return *shader;
-   auto added = std::make_unique<Shader>();
-   added->hash = hash;
-   added->stage = stage;
-   added->target = Container::GetTarget(bytecode);
-   added->size = uint32_t(bytecode.size());
-   added->name = GetName(hash);
-   added->draw_callback = Game::Registry::FindDrawCallback(hash) != nullptr || Game::Registry::FindD3D12DrawCallback(hash) != nullptr;
-#if DEVELOPMENT || TEST
-   added->bytecode.assign(bytecode.begin(), bytecode.end());
-#else
-   if (Patching::IsNeeded())
-      added->bytecode.assign(bytecode.begin(), bytecode.end());
-#endif
-#if DEVELOPMENT
-   added->reflection = Reflect(*added);
-   added->signature = Container::GetSignature(bytecode);
-   added->bindings = Container::GetBindings(bytecode);
-   added->declared = ExtractDeclaredSlots(added->bindings);
-   CheckLumaSpace(*added);
-#else
-   added->declared = ExtractDeclaredSlots(Container::GetBindings(bytecode));
-#endif
-   return Add(std::move(added));
-}
-} // namespace
 
 Shader& Track(Store* store, ShaderStage stage, std::span<const uint8_t> bytecode)
 {

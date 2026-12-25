@@ -51,6 +51,7 @@
 namespace Luma {
 namespace Handlers {
 namespace {
+
 const Game::D3D11::Events& GameEvents()
 {
    return Game::Registry::GetD3D11Events();

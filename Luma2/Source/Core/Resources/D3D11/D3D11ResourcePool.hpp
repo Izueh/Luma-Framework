@@ -6,6 +6,7 @@ namespace Luma {
 namespace Resources {
 namespace Pool {
 namespace D3D11 {
+
 using ReleaseFn = ULONG(STDMETHODCALLTYPE*)(IUnknown*);
 
 void SetOriginalFunctions(ReleaseFn buffer_release, ReleaseFn texture2d_release);

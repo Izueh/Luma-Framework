@@ -8,6 +8,7 @@ namespace Luma {
 namespace Display {
 namespace Composition {
 namespace D3D11 {
+
 // Inside a Luma scope. `source` (the game's image) into the whole of `target` (a real back buffer), whether Luma is on or off (off,
 // the shader passes the game's image through). False when Luma's shaders aren't compiled yet.
 bool Compose(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, ID3D11Texture2D* target, const Pass& pass);

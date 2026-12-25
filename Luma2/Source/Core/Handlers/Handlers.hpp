@@ -23,6 +23,7 @@
 
 namespace Luma {
 namespace Handlers {
+
 template <Api api, typename Device, typename StartValidationFn, typename CreateCoreFn>
 void HandlePostCreateDevice(Device* device, std::string_view details, StartValidationFn&& start_validation, CreateCoreFn&& create_core_objects)
 {

@@ -24,6 +24,7 @@ namespace Engine {
 namespace UE {
 namespace Console {
 namespace {
+
 // Constants
 // Stock UE4 registration names used to find the shared console manager slot.
 constexpr std::array SINGLETON_SCAN_ANCHORS = {

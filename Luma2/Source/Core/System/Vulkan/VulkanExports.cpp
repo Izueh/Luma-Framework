@@ -281,6 +281,7 @@ LUMA_VULKAN_EXPORT(vkWaitForFences)
 LUMA_VULKAN_EXPORT(vkWaitSemaphores)
 
 namespace {
+
 void* FindSystemExport(const char* name)
 {
    HMODULE module = Luma::System::Modules::FindSystemModule(L"vulkan-1.dll");

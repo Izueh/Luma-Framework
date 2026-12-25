@@ -6,6 +6,7 @@
 namespace Luma {
 namespace Trace {
 namespace Performance {
+
 struct FramePacing
 {
    float native_fps = 0.f;

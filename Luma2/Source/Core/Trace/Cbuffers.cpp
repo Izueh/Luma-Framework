@@ -15,6 +15,7 @@ namespace Luma {
 namespace Trace {
 namespace Cbuffers {
 namespace {
+
 using Shaders::Compiler::Variable;
 
 constexpr uint32_t REGISTER = 16;

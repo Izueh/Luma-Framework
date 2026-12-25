@@ -24,8 +24,10 @@
 
 namespace Luma {
 namespace Mcp {
+
 // In a named namespace: glaze can't reflect types with internal linkage
 namespace Replies {
+
 struct Stats
 {
    bool ok = true;
@@ -125,6 +127,7 @@ struct ReloadShaders
 } // namespace Replies
 
 namespace {
+
 std::optional<std::string> GetName(const Shaders::Database::Shader& shader)
 {
    std::string name = Shaders::Database::GetDisplayName(shader.hash);
@@ -159,6 +162,7 @@ std::vector<const Shaders::Database::Shader*> GetSortedShaders()
 } // namespace
 
 namespace Tools {
+
 std::string ShaderList(const Request& request)
 {
    const auto stage = request.args.find("stage");

@@ -21,6 +21,7 @@ namespace Luma {
 namespace Effects {
 namespace SR {
 namespace {
+
 Options options;
 std::mutex runtime_info_mutex; // Never held with another
 RuntimeInfo runtime_info;
@@ -30,6 +31,71 @@ constexpr std::array<std::string_view, 6> PROVIDER_LABELS = {"Off", "Auto", "DLS
 constexpr std::array<std::string_view, 7> DLSS_PRESET_LABELS = {"Default", "E (CNN)", "F (CNN)", "J", "K", "L", "M"};
 constexpr std::array<uint32_t, 7> DLSS_PRESET_VALUES = {0u, 5u, 6u, 10u, 11u, 12u, 13u};
 constexpr std::array<std::string_view, 3> AUTO_EXPOSURE_LABELS = {"Default", "Force Off", "Force On"};
+
+// Compatibility rules. Known once the device's backends have loaded.
+std::optional<std::string> GetUnavailableReason(Type type)
+{
+   const RuntimeInfo info = GetRuntimeInfo();
+   if (info.backends[size_t(type)].supported)
+      return std::nullopt;
+   switch (type)
+   {
+   case Type::Dlss: return "Needs an NVIDIA GPU, and NGX (see Luma.log)";
+   case Type::Fsr4: return "Didn't load on this GPU (see Luma.log)";
+   case Type::Fsr3:
+   case Type::XeSS: return "Didn't load (see Luma.log)";
+   case Type::None:
+   case Type::Count: break;
+   }
+   return std::nullopt;
+}
+
+template <::FidelityFX::Fsr4Model model>
+std::optional<std::string> GetFsr4ModelUnavailableReason()
+{
+   const uint32_t supported = GetRuntimeInfo().backends[size_t(Type::Fsr4)].fsr4_supported_models;
+   return ::FidelityFX::SupportsFsr4Model(supported, model) ? std::nullopt : std::optional<std::string>("Unavailable on this GPU with the loaded FidelityFX runtime");
+}
+
+constexpr std::array RULES = {
+   Settings::Compatibility::Rule{.id = "sr.auto-unavailable",
+      .setting = Effects::SR::Keys::SR_PROVIDER.key,
+      .option = int32_t(Provider::Auto),
+      .check = []() -> std::optional<std::string> {
+         if (GetAutoProvider(GetRuntimeInfo().backends) != Type::None)
+            return std::nullopt;
+         return "No super resolution backend loaded here (see Luma.log)";
+      }},
+   Settings::Compatibility::Rule{
+      .id = "sr.dlss-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Dlss), .check = [] { return GetUnavailableReason(Type::Dlss); }, .fallback = int32_t(Provider::Auto)},
+   Settings::Compatibility::Rule{
+      .id = "sr.fsr3-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Fsr3), .check = [] { return GetUnavailableReason(Type::Fsr3); }, .fallback = int32_t(Provider::Auto)},
+   Settings::Compatibility::Rule{
+      .id = "sr.fsr4-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Fsr4), .check = [] { return GetUnavailableReason(Type::Fsr4); }, .fallback = int32_t(Provider::Auto)},
+   Settings::Compatibility::Rule{
+      .id = "sr.xess-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::XeSS), .check = [] { return GetUnavailableReason(Type::XeSS); }, .fallback = int32_t(Provider::Auto)},
+   Settings::Compatibility::Rule{.id = "sr.fsr4-fp8-unavailable",
+      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
+      .option = int32_t(::FidelityFX::Fsr4Model::FP8),
+      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::FP8>,
+      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
+   Settings::Compatibility::Rule{.id = "sr.fsr4-int8-unavailable",
+      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
+      .option = int32_t(::FidelityFX::Fsr4Model::Int8),
+      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8>,
+      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
+   Settings::Compatibility::Rule{.id = "sr.fsr4-int8-rdna2-unavailable",
+      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
+      .option = int32_t(::FidelityFX::Fsr4Model::Int8Rdna2),
+      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8Rdna2>,
+      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
+   Settings::Compatibility::Rule{.id = "sr.fsr4-int8-lite-unavailable",
+      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
+      .option = int32_t(::FidelityFX::Fsr4Model::Int8Lite),
+      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8Lite>,
+      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
+};
+
 } // namespace
 
 bool SettingsData::operator==(const SettingsData& other) const
@@ -148,72 +214,6 @@ const Options& GetOptions()
 {
    return options;
 }
-
-namespace {
-// Compatibility rules. Known once the device's backends have loaded.
-std::optional<std::string> GetUnavailableReason(Type type)
-{
-   const RuntimeInfo info = GetRuntimeInfo();
-   if (info.backends[size_t(type)].supported)
-      return std::nullopt;
-   switch (type)
-   {
-   case Type::Dlss: return "Needs an NVIDIA GPU, and NGX (see Luma.log)";
-   case Type::Fsr4: return "Didn't load on this GPU (see Luma.log)";
-   case Type::Fsr3:
-   case Type::XeSS: return "Didn't load (see Luma.log)";
-   case Type::None:
-   case Type::Count: break;
-   }
-   return std::nullopt;
-}
-
-template <::FidelityFX::Fsr4Model model>
-std::optional<std::string> GetFsr4ModelUnavailableReason()
-{
-   const uint32_t supported = GetRuntimeInfo().backends[size_t(Type::Fsr4)].fsr4_supported_models;
-   return ::FidelityFX::SupportsFsr4Model(supported, model) ? std::nullopt : std::optional<std::string>("Unavailable on this GPU with the loaded FidelityFX runtime");
-}
-
-constexpr std::array RULES = {
-   Settings::Compatibility::Rule{.id = "sr.auto-unavailable",
-      .setting = Effects::SR::Keys::SR_PROVIDER.key,
-      .option = int32_t(Provider::Auto),
-      .check = []() -> std::optional<std::string> {
-         if (GetAutoProvider(GetRuntimeInfo().backends) != Type::None)
-            return std::nullopt;
-         return "No super resolution backend loaded here (see Luma.log)";
-      }},
-   Settings::Compatibility::Rule{
-      .id = "sr.dlss-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Dlss), .check = [] { return GetUnavailableReason(Type::Dlss); }, .fallback = int32_t(Provider::Auto)},
-   Settings::Compatibility::Rule{
-      .id = "sr.fsr3-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Fsr3), .check = [] { return GetUnavailableReason(Type::Fsr3); }, .fallback = int32_t(Provider::Auto)},
-   Settings::Compatibility::Rule{
-      .id = "sr.fsr4-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Fsr4), .check = [] { return GetUnavailableReason(Type::Fsr4); }, .fallback = int32_t(Provider::Auto)},
-   Settings::Compatibility::Rule{
-      .id = "sr.xess-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::XeSS), .check = [] { return GetUnavailableReason(Type::XeSS); }, .fallback = int32_t(Provider::Auto)},
-   Settings::Compatibility::Rule{.id = "sr.fsr4-fp8-unavailable",
-      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
-      .option = int32_t(::FidelityFX::Fsr4Model::FP8),
-      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::FP8>,
-      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
-   Settings::Compatibility::Rule{.id = "sr.fsr4-int8-unavailable",
-      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
-      .option = int32_t(::FidelityFX::Fsr4Model::Int8),
-      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8>,
-      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
-   Settings::Compatibility::Rule{.id = "sr.fsr4-int8-rdna2-unavailable",
-      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
-      .option = int32_t(::FidelityFX::Fsr4Model::Int8Rdna2),
-      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8Rdna2>,
-      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
-   Settings::Compatibility::Rule{.id = "sr.fsr4-int8-lite-unavailable",
-      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
-      .option = int32_t(::FidelityFX::Fsr4Model::Int8Lite),
-      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8Lite>,
-      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
-};
-} // namespace
 
 void Register()
 {

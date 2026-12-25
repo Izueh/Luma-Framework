@@ -10,6 +10,7 @@ namespace Luma {
 namespace Utils {
 namespace Format {
 namespace DXGI {
+
 bool IsBlockCompressed(DXGI_FORMAT format)
 {
    return (format >= DXGI_FORMAT_BC1_TYPELESS && format <= DXGI_FORMAT_BC5_SNORM) || (format >= DXGI_FORMAT_BC6H_TYPELESS && format <= DXGI_FORMAT_BC7_UNORM_SRGB);
@@ -677,6 +678,7 @@ bool AreCopyCompatible(DXGI_FORMAT a, DXGI_FORMAT b)
 }
 
 namespace {
+
 using Reader = void (*)(const std::byte* texel, float rgba[4]);
 
 void ReadRgba8(const std::byte* texel, float rgba[4])

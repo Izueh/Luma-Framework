@@ -28,11 +28,13 @@ namespace Effects {
 namespace SR {
 namespace D3D11 {
 namespace Fsr4 {
+
 namespace D3D12Interop = Display::D3D11::D3D12Interop;
 #if defined(LUMA_USE_FSR4) && LUMA_USE_FSR4 && defined(LUMA_USE_D3D12_INTEROP) && LUMA_USE_D3D12_INTEROP
 namespace Fsr4Provider = ::FidelityFX::Fsr4Provider;
 
 namespace {
+
 constexpr UINT VENDOR_ID_AMD = 0x1002;
 constexpr const wchar_t* FFX_LOADER_DLL = L"amd_fidelityfx_loader_dx12.dll";
 constexpr const wchar_t* FFX_UPSCALER_DLL = L"amd_fidelityfx_upscaler_dx12.dll";

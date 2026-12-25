@@ -18,8 +18,10 @@ namespace Effects {
 namespace FG {
 namespace D3D12 {
 namespace XeLL {
+
 #if defined(LUMA_USE_XESS_FG) && LUMA_USE_XESS_FG
 namespace {
+
 // libxell.dll's exports, loaded once and kept for the process (ignored by Luma's hooks)
 struct Api
 {

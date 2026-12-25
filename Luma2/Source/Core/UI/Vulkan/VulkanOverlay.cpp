@@ -20,6 +20,7 @@ namespace Luma {
 namespace UI {
 namespace Vulkan {
 namespace {
+
 constexpr uint32_t MIN_SIZE = 64;
 constexpr ULONGLONG HANDOFF_MS = 1000;
 

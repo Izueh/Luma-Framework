@@ -26,6 +26,7 @@
 namespace Luma {
 namespace Hooks {
 namespace {
+
 using Vulkan::DeviceDispatch;
 using Vulkan::InstanceDispatch;
 

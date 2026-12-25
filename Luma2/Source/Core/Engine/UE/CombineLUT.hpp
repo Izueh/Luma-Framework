@@ -18,6 +18,7 @@
 namespace Luma {
 namespace Engine {
 namespace UE {
+
 // Layouts are independent of a mod's serialized game IDs.
 enum class Layout
 {
@@ -37,6 +38,7 @@ bool BindShader(const Game::D3D11::Call& call, uint64_t hash, ShaderStage stage)
 Game::DrawResult ReplacePixelShader(const Game::D3D11::Call& call, uint64_t hash);
 
 namespace CombineLUT {
+
 enum class Stage : uint8_t
 {
    Pixel,

@@ -14,6 +14,7 @@ namespace Engine {
 namespace UE3 {
 namespace HDR {
 namespace {
+
 // Types
 enum class UE3PostProcessPass : uint8_t
 {

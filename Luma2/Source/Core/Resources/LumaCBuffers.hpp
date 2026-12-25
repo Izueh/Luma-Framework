@@ -18,17 +18,20 @@
 
 namespace Luma {
 namespace Game {
+
 // Defined by a game that has per-device data (Luma.hpp)
 struct GameDeviceData;
 } // namespace Game
 
 namespace Resources {
 namespace Database {
+
 struct CustomData;
 struct WriteTarget;
 } // namespace Database
 
 namespace LumaCBuffers {
+
 constexpr uint32_t SETTINGS_SIZE = (sizeof(CB::LumaGlobalSettings) + 15) / 16 * 16;
 constexpr uint32_t DATA_SIZE = (sizeof(CB::LumaInstanceData) + 15) / 16 * 16;
 

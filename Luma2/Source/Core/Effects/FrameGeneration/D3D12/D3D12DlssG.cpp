@@ -14,8 +14,10 @@ namespace Effects {
 namespace FG {
 namespace D3D12 {
 namespace DlssG {
+
 #if defined(LUMA_USE_STREAMLINE) && LUMA_USE_STREAMLINE
 namespace {
+
 const sl::ViewportHandle VIEWPORT{0u};
 
 void Warn(State& state, const char* operation, uint32_t result)

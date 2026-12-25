@@ -33,6 +33,7 @@ namespace Luma {
 namespace Display {
 namespace Composition {
 namespace D3D12 {
+
 // Reuse each in-flight frame's allocator, descriptors and cbuffers only after its fence passes.
 constexpr uint32_t FRAMES = 3;
 // t0 the game's image, t1 the UI, t2 to t8 the debug draw's (Luma_DisplayComposition.ps_5_0.hlsl)
@@ -83,6 +84,7 @@ struct Renderer
 };
 
 namespace {
+
 bool Wait(Renderer& renderer, uint64_t value)
 {
    if (renderer.submission_failed)

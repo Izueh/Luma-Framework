@@ -12,6 +12,7 @@
 namespace Luma {
 namespace Profile {
 namespace HitchRecorder {
+
 struct Config
 {
    // A hitch must exceed both factor * median and median + min_extra_ms.

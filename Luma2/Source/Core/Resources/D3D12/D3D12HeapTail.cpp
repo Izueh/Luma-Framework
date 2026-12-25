@@ -24,6 +24,7 @@ namespace Resources {
 namespace HeapTail {
 namespace D3D12 {
 namespace {
+
 std::atomic<uint32_t> heaps = 0;
 std::atomic<uint32_t> fixed_only = 0;
 std::atomic<uint32_t> refused = 0;

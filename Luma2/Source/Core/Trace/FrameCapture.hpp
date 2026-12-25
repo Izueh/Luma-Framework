@@ -26,6 +26,7 @@
 namespace Luma {
 namespace Trace {
 namespace Capture {
+
 enum class EventType : uint8_t
 {
    Draw,

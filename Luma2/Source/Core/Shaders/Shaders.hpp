@@ -18,6 +18,7 @@ struct ID3D12GraphicsCommandList;
 namespace Luma {
 namespace Shaders {
 namespace Defines {
+
 // A game's own define. Its key ("Defines.<name>"), category and source are generated.
 struct Definition
 {
@@ -49,6 +50,7 @@ bool SetDefault(const Id<T>& define, U value)
 namespace Luma {
 namespace Shaders {
 namespace Database {
+
 // Init only: names game shaders in the dev tools. The span and string must outlive Luma (static arrays, literals).
 void SetDebugName(std::string_view name, std::span<const uint32_t> hashes);
 } // namespace Database
@@ -58,6 +60,7 @@ void SetDebugName(std::string_view name, std::span<const uint32_t> hashes);
 namespace Luma {
 namespace Shaders {
 namespace Files {
+
 // Init only: the hashes a "<name>_0x########.ps_5_0.hlsl" replacement file stands for. The span and string must outlive Luma.
 void AddRedirect(std::string_view name, std::span<const uint32_t> hashes);
 
@@ -80,6 +83,7 @@ void AddCustom(const CustomShader& shader);
 namespace Luma {
 namespace Shaders {
 namespace Variants {
+
 // The game's shader back on `stage` in place of its variant, until the game binds another. Nothing on a stage without a variant.
 void UseOriginal(ID3D11DeviceContext* context, ShaderStage stage);
 // D3D12 can't put one stage back: the game's whole pipeline is bound, until the game binds another
@@ -91,6 +95,7 @@ void UseOriginal(ID3D12GraphicsCommandList* command_list);
 namespace Luma {
 namespace Shaders {
 namespace Patching {
+
 struct PatchBinding
 {
    std::string handle;

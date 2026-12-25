@@ -4,6 +4,7 @@
 
 namespace Luma {
 namespace Hooks {
+
 // Counts nested entries through a thread local counter, to only handle the outermost of nested calls to hooked functions
 class DepthGuard
 {

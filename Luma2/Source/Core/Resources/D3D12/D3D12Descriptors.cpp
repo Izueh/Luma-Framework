@@ -17,6 +17,7 @@ namespace Resources {
 namespace Descriptors {
 namespace D3D12 {
 namespace {
+
 // A heap's descriptors, allocated a chunk at a time as they're written: a large shader-visible heap is mostly never read
 constexpr uint32_t CHUNK = 1024;
 constexpr size_t RESOURCE_SHARDS = 32;

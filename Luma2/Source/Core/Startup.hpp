@@ -2,6 +2,7 @@
 
 namespace Luma {
 namespace Startup {
+
 // Graphics entry points wait for startup to finish. Loader callbacks must never wait on another initializer.
 void Initialize();
 void InitializeFromLoader();

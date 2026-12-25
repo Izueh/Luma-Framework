@@ -5,6 +5,7 @@
 namespace Luma {
 namespace UI {
 namespace Keys {
+
 inline constexpr Settings::Id<Settings::Key> OVERLAY_KEY = {"Luma.Overlay.Key"};
 
 inline constexpr Settings::Id<float> OVERLAY_FONT_SIZE = {"Luma.Overlay.FontSize"};

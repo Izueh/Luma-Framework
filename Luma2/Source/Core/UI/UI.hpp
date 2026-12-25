@@ -16,6 +16,7 @@
 namespace Luma {
 namespace UI {
 namespace Widgets {
+
 // IDs must be unique within the current window or section.
 enum class ButtonKind : uint8_t
 {

@@ -14,6 +14,7 @@ namespace Luma {
 namespace System {
 namespace Modules {
 namespace {
+
 HMODULE self = nullptr;
 std::atomic<bool> pinned = false;
 

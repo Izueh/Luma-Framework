@@ -19,6 +19,7 @@ namespace Effects {
 namespace SR {
 namespace D3D12 {
 namespace Dlss {
+
 bool Init([[maybe_unused]] State& state, [[maybe_unused]] ID3D12Device* device)
 {
    Deinit(state);

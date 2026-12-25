@@ -6,6 +6,7 @@
 namespace Luma {
 namespace Effects {
 namespace FG {
+
 // Core's present and display composition integration. Games supply database tags.
 void UpdateAtPresent(ID3D11Device* device, ID3D11DeviceContext* context, bool attached, bool mirror);
 // Null suppresses the raw HUD-less tag when required display composition failed.

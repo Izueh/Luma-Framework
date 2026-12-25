@@ -10,6 +10,7 @@ namespace Luma {
 namespace Display {
 namespace Composition {
 namespace D3D12 {
+
 struct Renderer;
 
 struct RendererDeleter

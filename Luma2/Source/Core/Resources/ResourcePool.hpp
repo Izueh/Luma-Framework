@@ -8,6 +8,7 @@
 namespace Luma {
 namespace Resources {
 namespace Pool {
+
 struct Stats
 {
    bool enabled = false;

@@ -23,6 +23,7 @@ namespace Luma {
 namespace Shaders {
 namespace Defines {
 namespace {
+
 using Settings::Setting;
 using Settings::Visibility;
 using Settings::Sources::Define;

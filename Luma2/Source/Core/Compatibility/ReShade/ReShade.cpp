@@ -36,6 +36,7 @@ namespace Luma {
 namespace Compatibility {
 namespace ReShade {
 namespace {
+
 #ifdef _WIN64
 constexpr const wchar_t* FILE_NAME = L"ReShade64.dll";
 #else

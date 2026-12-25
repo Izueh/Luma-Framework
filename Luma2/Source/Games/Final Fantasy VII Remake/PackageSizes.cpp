@@ -14,6 +14,7 @@
 namespace FF7R {
 namespace PackageSizes {
 namespace {
+
 // Verified FF7R Steam (ff7remake_.exe) RVAs
 constexpr uintptr_t RVA_PLATFORM_FILE_MANAGER = 0x59E0C68; // FPlatformFileManager singleton (0x141C2F0C0 returns it); +0 = TopmostPlatformFile
 constexpr uintptr_t RVA_FSTRING_COPY = 0x63F940; // FString::FString(const FString&)

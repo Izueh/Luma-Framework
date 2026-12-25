@@ -30,6 +30,7 @@ namespace Shaders {
 namespace RootSignatures {
 namespace D3D12 {
 namespace {
+
 constexpr uint32_t MAX_SIZE = 64; // DWORDs
 constexpr uint32_t LUMA_SIZE = LUMA_PARAMETER_COUNT * 2; // Root descriptors are 2 DWORDs
 constexpr uint32_t LUMA_TABLE_SIZE = 1; // A table is 1 DWORD

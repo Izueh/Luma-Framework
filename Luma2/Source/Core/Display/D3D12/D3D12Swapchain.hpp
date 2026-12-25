@@ -10,6 +10,7 @@ namespace Luma {
 namespace Display {
 namespace Swapchain {
 namespace D3D12 {
+
 // One of the game's back buffers, in the common state (a back buffer's at creation), with a mirror when the upgrade rules match it
 Microsoft::WRL::ComPtr<ID3D12Resource> CreateBuffer(ID3D12Device* device, const DXGI::BufferDesc& desc, UINT index);
 // Null game_buffer composes the real buffer in place; otherwise composes the game's mirror buffer.

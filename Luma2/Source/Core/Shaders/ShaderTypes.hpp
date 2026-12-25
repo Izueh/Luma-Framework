@@ -5,6 +5,7 @@
 
 namespace Luma {
 namespace Shaders {
+
 using Bytecode = std::vector<uint8_t>;
 
 struct Store;

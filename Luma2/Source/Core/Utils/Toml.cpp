@@ -13,6 +13,7 @@ namespace Luma {
 namespace Utils {
 namespace Toml {
 namespace {
+
 bool IsBareKey(std::string_view key)
 {
    if (key.empty())

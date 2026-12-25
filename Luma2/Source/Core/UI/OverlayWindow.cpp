@@ -46,6 +46,7 @@
 namespace Luma {
 namespace UI {
 namespace {
+
 using Widgets::Tone;
 
 enum class Tab : uint8_t

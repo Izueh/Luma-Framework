@@ -7,6 +7,7 @@
 
 namespace Luma {
 namespace Mcp {
+
 struct Request
 {
    std::string tool;

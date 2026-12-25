@@ -5,6 +5,7 @@
 namespace Luma {
 namespace Compatibility {
 namespace Keys {
+
 // Game-shipped SR and FG compatibility
 inline constexpr Settings::Id<bool> COMPATIBILITY_MIRROR_RESOURCES = {"Luma.Compatibility.MirrorResources"};
 

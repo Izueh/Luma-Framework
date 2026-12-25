@@ -5,6 +5,7 @@
 namespace Luma {
 namespace Resources {
 namespace Keys {
+
 inline constexpr Settings::Id<bool> RESOURCE_POOL = {"Luma.Resources.Pool"};
 
 // Luma's mirrors of the game's textures swapped in (Resources::Mirrors), Development

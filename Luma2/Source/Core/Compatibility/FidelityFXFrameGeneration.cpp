@@ -7,6 +7,7 @@
 namespace Luma {
 namespace Compatibility {
 namespace FidelityFX {
+
 bool IsFrameGenerationCreate(const ffxApiHeader& header)
 {
    return header.type == FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;

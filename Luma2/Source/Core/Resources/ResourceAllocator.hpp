@@ -12,6 +12,7 @@
 namespace Luma {
 namespace Resources {
 namespace Allocator {
+
 enum class Usage : uint8_t
 {
    None = 0,
@@ -78,6 +79,7 @@ struct Stats
 Stats GetStats();
 
 namespace Internal {
+
 struct Counters
 {
    std::atomic<int64_t> textures = 0;

@@ -11,6 +11,7 @@
 namespace Luma {
 namespace Hooks {
 namespace Vtables {
+
 enum class Interface : uint8_t
 {
    DXGIFactory,

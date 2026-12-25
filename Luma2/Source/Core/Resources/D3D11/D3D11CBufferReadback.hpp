@@ -11,6 +11,7 @@ namespace Luma {
 namespace Resources {
 namespace CBufferReadback {
 namespace D3D11 {
+
 // Immediate context only. Waits for the GPU. Reads the entire requested range or returns false.
 // For a slot the offset is relative to the bound window, including on D3D11.1.
 bool ReadBytes(ID3D11DeviceContext* context, ID3D11Buffer* buffer, UINT byte_offset, std::span<std::byte> out);

@@ -6,6 +6,7 @@
 namespace Luma {
 namespace Display {
 namespace DisplayMode {
+
 void Register();
 // Presenting thread, when the output mode or the display changes: SDR output is SDR at 80 nits; HDR uses the
 // Display settings, the peak the display's unless the user set one. `shader_sdr` forces SDR in shaders when an

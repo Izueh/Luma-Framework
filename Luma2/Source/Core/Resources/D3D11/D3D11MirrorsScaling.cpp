@@ -22,6 +22,7 @@ namespace Luma {
 namespace Resources {
 namespace Mirrors {
 namespace {
+
 using namespace D3D11;
 using Internal::ContextChainState;
 using Internal::OwnedResource;
@@ -313,6 +314,7 @@ ID3D11RenderTargetView* SeedScaledTarget(ID3D11Device* device, ID3D11RenderTarge
 
 namespace D3D11 {
 namespace Internal {
+
 void TryPropagateDirectChain(ID3D11DeviceContext* context, ID3D11Resource* destination, ID3D11Resource* source)
 {
    if (Chains::GetMode() < Chains::Mode::Direct || !destination || !source)

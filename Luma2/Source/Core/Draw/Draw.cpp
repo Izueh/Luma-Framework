@@ -5,6 +5,7 @@
 namespace Luma {
 namespace Draw {
 namespace {
+
 Options recorded;
 } // namespace
 

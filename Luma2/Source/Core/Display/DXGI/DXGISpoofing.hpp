@@ -6,6 +6,7 @@ namespace Luma {
 namespace Display {
 namespace Spoofing {
 namespace DXGI {
+
 // Its setting, before the game's Init (which sets its default with Settings::SetDefault)
 void Register();
 // While SDR spoofing is enabled: report SDR color/luminance and no HDR support.

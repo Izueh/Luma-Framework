@@ -28,6 +28,7 @@ namespace Resources {
 namespace Mirrors {
 namespace D3D12 {
 namespace {
+
 using Internal::InPlaceTarget;
 using Internal::NO_SCALE;
 using Internal::OwnedResource;

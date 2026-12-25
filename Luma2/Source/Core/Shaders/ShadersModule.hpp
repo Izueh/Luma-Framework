@@ -14,6 +14,7 @@
 
 namespace Luma {
 namespace Shaders {
+
 struct BuildInfo
 {
    uint64_t id = 0; // Of the last finished build, 0 before the first one

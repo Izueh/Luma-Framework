@@ -22,6 +22,7 @@ namespace Display {
 namespace Swapchain {
 namespace D3D11 {
 namespace {
+
 // The allocator's keys, one pair per composition (a device can present several swapchains)
 void SetKeys(ID3D11Device* device, Composition& composition)
 {

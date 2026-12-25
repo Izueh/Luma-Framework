@@ -39,6 +39,7 @@
 namespace Luma {
 namespace Game {
 namespace {
+
 struct Declarations
 {
    Info info;
@@ -141,6 +142,7 @@ void SetOptions(const Options& options)
 }
 
 namespace Registry {
+
 const Info& GetInfo()
 {
    return declarations.info;

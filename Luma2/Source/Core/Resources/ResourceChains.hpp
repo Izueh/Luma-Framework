@@ -12,6 +12,7 @@
 namespace Luma {
 namespace Resources {
 namespace Chains {
+
 enum class OriginKind : uint8_t
 {
    Rule,

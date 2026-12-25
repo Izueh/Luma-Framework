@@ -6,6 +6,7 @@
 namespace Luma {
 namespace System {
 namespace DXGI {
+
 struct VideoMemoryInfo
 {
    uint64_t dedicated_mb = 0;

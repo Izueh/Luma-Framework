@@ -11,6 +11,7 @@ namespace Luma {
 namespace Resources {
 namespace Pool {
 namespace D3D12 {
+
 using ReleaseFn = ULONG(STDMETHODCALLTYPE*)(ID3D12Resource*);
 using MapFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Resource*, UINT, const D3D12_RANGE*, void**);
 using UnmapFn = void(STDMETHODCALLTYPE*)(ID3D12Resource*, UINT, const D3D12_RANGE*);

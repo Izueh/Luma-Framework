@@ -5,6 +5,7 @@
 
 namespace Luma::Draw {
 namespace {
+
 using Microsoft::WRL::ComPtr;
 
 template <class Texture>

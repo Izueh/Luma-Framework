@@ -78,6 +78,7 @@ using Microsoft::WRL::ComPtr;
 namespace Luma {
 namespace Handlers {
 namespace {
+
 using Display::Swapchain::DXGI::GetApi;
 using Display::Swapchain::DXGI::Presenter;
 
@@ -195,11 +196,9 @@ void ReportInitSwapchain(IDXGISwapChain* swapchain, const Presenter& presenter, 
    if (DeviceData* device_data = Devices::Find(GetPresenterDevice(presenter)))
       Game::Registry::Call(Game::Registry::GetEvents().on_init_swapchain, *device_data, swapchain, resize);
 }
-} // namespace
 
 // ---- Swapchain creation and destruction ----
 
-namespace {
 // Only an identified game device can host the private presenter. Combined device creation starts direct.
 bool StartsInterop(IUnknown* creator, HWND window, DXGI_FORMAT format, BOOL windowed)
 {
@@ -211,6 +210,7 @@ bool StartsInterop(IUnknown* creator, HWND window, DXGI_FORMAT format, BOOL wind
    std::shared_lock lock(known_mutex);
    return std::ranges::none_of(known, [&](const KnownSwapchain& entry) { return entry.logical && entry.presenter == *presenter; });
 }
+
 } // namespace
 
 bool IsTrackedGamePresenter(IUnknown* creator)

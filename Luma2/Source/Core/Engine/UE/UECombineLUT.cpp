@@ -29,6 +29,7 @@
 namespace Luma {
 namespace Engine {
 namespace UE {
+
 uint64_t RegisterShader(uint32_t key, std::string_view file, std::string_view entry, bool compute, ShaderDefines defines, std::string_view game_define)
 {
    auto name = std::format("Unreal_{:08X}", key);
@@ -61,6 +62,7 @@ Game::DrawResult ReplacePixelShader(const Game::D3D11::Call& call, uint64_t hash
 }
 
 namespace CombineLUT {
+
 struct Capture
 {
    Microsoft::WRL::ComPtr<ID3D11Resource> source;
@@ -97,6 +99,7 @@ struct CaptureD3D12
 };
 
 namespace {
+
 // Constants
 constexpr uint32_t FALLBACK = 0xCF000000;
 constexpr uint32_t CBV_RING_SIZE = 512 * 1024;

@@ -23,6 +23,7 @@ namespace Engine {
 namespace UE {
 namespace CameraHook {
 namespace {
+
 // Constants
 // The aspect ratio games set their FOV for, when the view isn't constrained to the camera's own
 constexpr double reference_aspect_ratio = 16.0 / 9.0;
@@ -288,6 +289,7 @@ inline uint32_t EditProjectionData(const Layout& layout, const uint8_t* view_inf
 }
 
 namespace Detail {
+
 // Length of an instruction that loads the 1st (rcx), 3rd (r8) or 4th (r9) argument register from the stack or another register, or 0.
 inline size_t MatchArgumentLoad(const uint8_t* code, size_t size, uint32_t& argument_mask)
 {
@@ -465,6 +467,7 @@ Target FindTarget(HMODULE module)
 }
 
 namespace Detail {
+
 #if defined(_M_X64)
 // Start of the function that holds an address, from the exception table of the image (functions split in several ranges chain back to their first one), or null.
 const uint8_t* FindFunctionStart(const System::Memory::Image& image, const IMAGE_NT_HEADERS64* nt, const uint8_t* address)
@@ -588,6 +591,7 @@ void CollectFovConversions(const System::Memory::Image& image, const IMAGE_NT_HE
 } // namespace Detail
 
 namespace Detail {
+
 // Calls to the given functions that pass a byte on the stack by pointer as the second argument: "mov byte ptr [rsp + disp8], reg" and "lea rdx, [rsp + disp8]" shortly before the call
 inline void FindByPointerCallSites(const uint8_t* code, size_t size, const std::unordered_map<const uint8_t*, uint32_t>& functions, std::unordered_map<const uint8_t*, const uint8_t*>& call_sites)
 {
@@ -701,6 +705,7 @@ Target FindTargetFromFovConversions(HMODULE module, bool before_4_8)
 // The conversion is redone with the reference aspect ratio, so the view info keeps the FOV the game has at 16:9 (and its cap), and the FOV fix extends it.
 // Its other uses of the aspect ratio (e.g. the horizontal framing of the player) are left as they are.
 namespace Abzu {
+
 // Offsets in the camera settings (the second argument) and in "FMinimalViewInfo" (the third)
 constexpr size_t settings_vertical_fov = 0x18;
 constexpr size_t view_info_fov = 0x18;
@@ -774,6 +779,7 @@ Target FindTarget(HMODULE module)
 // UE3 builds the matrix in ULocalPlayer::CalcSceneView and sometimes also in FastProject and FastDeProject.
 // Edit the unconstrained projection in all three so world and screen coordinates still agree.
 namespace UE3 {
+
 inline bool Enabled()
 {
    return state.status.load(std::memory_order_relaxed) == Status::Hooked && settings.enabled.load(std::memory_order_relaxed);

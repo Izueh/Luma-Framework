@@ -9,6 +9,7 @@ namespace Luma {
 namespace Game {
 namespace DrawEvents {
 namespace D3D11 {
+
 struct Result
 {
    DrawResult result = DrawResult::None;

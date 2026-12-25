@@ -13,6 +13,7 @@ namespace Luma {
 namespace Display {
 namespace Swapchain {
 namespace {
+
 Options options;
 
 constexpr std::array<std::string_view, 4> OUTPUT_MODES = {"Auto", "HDR10", "scRGB", "SDR"};

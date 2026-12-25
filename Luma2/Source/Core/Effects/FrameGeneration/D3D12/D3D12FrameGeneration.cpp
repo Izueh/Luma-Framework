@@ -27,6 +27,7 @@ namespace Luma {
 namespace Effects {
 namespace FG {
 namespace {
+
 using D3D12::FrameInputs;
 using D3D12::SwapchainRequest;
 

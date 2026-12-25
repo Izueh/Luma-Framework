@@ -14,6 +14,7 @@ namespace Engine {
 namespace UE {
 namespace HighDPI {
 namespace {
+
 // Constants
 constexpr std::string_view ADVANCED_TABLE[] = {"Luma", "Engine", "Unreal", "Advanced"};
 constexpr Settings::Id<bool> HIGH_DPI{"Luma.Engine.Unreal.Advanced.HighDPI"};

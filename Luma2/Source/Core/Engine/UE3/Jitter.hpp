@@ -8,6 +8,7 @@
 #include "Effects/SuperResolution/SuperResolutionModule.hpp"
 
 namespace Luma::Engine::UE3 {
+
 inline uint32_t ComputeJitterPhases(Math::uint2 render_size, Math::uint2 output_size)
 {
    const uint32_t base_phases = uint32_t(Effects::SR::GetDefaultJitterPhases());

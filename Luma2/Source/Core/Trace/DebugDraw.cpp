@@ -14,6 +14,7 @@ namespace Luma {
 namespace Trace {
 namespace DebugDraw {
 namespace Internal {
+
 std::atomic<bool> active = false;
 std::atomic<bool> pass_active = false;
 std::atomic<uintptr_t> target_address = 0;
@@ -110,6 +111,7 @@ uintptr_t ParseAddress(std::string_view text)
 } // namespace Internal
 
 namespace {
+
 std::string_view GetStageName(ShaderStage stage)
 {
    constexpr std::string_view NAMES[] = {"VS", "HS", "DS", "GS", "PS", "CS", "AS", "MS"};

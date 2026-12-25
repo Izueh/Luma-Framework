@@ -25,6 +25,7 @@ namespace Luma {
 namespace Shaders {
 namespace Decompiler {
 namespace {
+
 std::mutex mutex;
 std::unordered_map<std::string, Result> results;
 

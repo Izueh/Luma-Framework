@@ -29,6 +29,7 @@ namespace Engine {
 namespace UE {
 namespace Tonemap {
 namespace {
+
 // Constants
 constexpr std::string_view CLAMP = "Global/SM5/PS/UE_PostTonemapOutputClamp.recipe.yml";
 constexpr std::string_view SETTING = "Recipes.Global/SM5/PS/UE_PostTonemapOutputClamp.recipe.yml";

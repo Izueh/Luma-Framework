@@ -22,6 +22,7 @@
 
 namespace Luma {
 namespace Validation {
+
 inline constexpr bool DEBUG_LAYER = LUMA_DEBUG_LAYER != 0;
 inline constexpr bool GPU_VALIDATION = LUMA_GPU_VALIDATION != 0;
 

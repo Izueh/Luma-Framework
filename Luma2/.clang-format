@@ -57,10 +57,10 @@ SpacesBeforeTrailingComments: 1
 AlignTrailingComments: false
 InsertNewlineAtEOF: true
 
-# One blank line between definitions, no blank line opening a block, never two in a row
+# One blank line between definitions, allow blank line after opening brace (for namespaces), never two in a row
 SeparateDefinitionBlocks: Always
 KeepEmptyLines:
-  AtStartOfBlock: false
+  AtStartOfBlock: true
 MaxEmptyLinesToKeep: 1
 
 # const before the type, braces only where written

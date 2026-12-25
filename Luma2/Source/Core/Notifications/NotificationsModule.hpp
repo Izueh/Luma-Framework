@@ -10,6 +10,7 @@
 
 namespace Luma {
 namespace Notifications {
+
 // The oldest go first past this
 inline constexpr size_t MAX_SHOWN = 5;
 

@@ -12,6 +12,7 @@
 
 namespace Luma {
 namespace {
+
 int64_t GetQpcFrequency()
 {
    static const int64_t FREQUENCY = [] {
@@ -168,6 +169,7 @@ void DeviceData::AdvanceFrame()
 }
 
 namespace Devices {
+
 DeviceData* Create(Device device)
 {
    return device_table.Emplace(Hooks::DeviceProxy::GetDeviceKey(device), device, DefaultResolutions());

@@ -6,6 +6,7 @@
 #include "Effects/SuperResolution/D3D11/D3D11SRBridge.hpp"
 
 namespace Luma::Effects::SR::Providers {
+
 template <Type Kind>
 using BridgeProvider = Provider<Kind, Bridge::State, &Bridge::Init<Kind>>;
 using BridgeBackends = Set<BridgeProvider<Type::Dlss>, BridgeProvider<Type::Fsr3>, BridgeProvider<Type::Fsr4>, BridgeProvider<Type::XeSS>>;
@@ -18,6 +19,7 @@ using BridgeBackends = Set<BridgeProvider<Type::Dlss>, BridgeProvider<Type::Fsr3
 #include "Effects/SuperResolution/D3D11/D3D11XeSS.hpp"
 
 namespace Luma::Effects::SR::Native {
+
 using DlssProvider = Providers::Provider<Type::Dlss, D3D11::Dlss::State, &D3D11::Dlss::Init>;
 using Fsr3Provider = Providers::Provider<Type::Fsr3, D3D11::Fsr3::State, &D3D11::Fsr3::Init>;
 using Fsr4Provider = Providers::Provider<Type::Fsr4, D3D11::Fsr4::State, [](D3D11::Fsr4::State& state, ID3D11Device* device) {

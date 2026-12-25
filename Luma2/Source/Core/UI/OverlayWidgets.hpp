@@ -11,6 +11,7 @@
 namespace Luma {
 namespace UI {
 namespace Widgets {
+
 struct StageName
 {
    std::string_view abbreviation;

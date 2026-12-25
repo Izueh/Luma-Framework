@@ -20,6 +20,7 @@
 namespace Luma {
 namespace Settings {
 namespace {
+
 std::string_view WithoutPrefix(std::string_view key, std::string_view prefix)
 {
    if (key.size() > prefix.size() + 1 && key.starts_with(prefix) && key[prefix.size()] == '.')

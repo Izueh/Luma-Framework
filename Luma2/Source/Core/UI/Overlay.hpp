@@ -9,9 +9,11 @@
 #include "Common/Api.hpp"
 
 namespace Luma {
+
 struct DeviceData;
 
 namespace UI {
+
 struct Extent
 {
    uint32_t width = 0;

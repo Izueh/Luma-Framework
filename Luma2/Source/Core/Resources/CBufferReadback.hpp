@@ -14,6 +14,7 @@ namespace Luma {
 namespace Resources {
 namespace CBufferReadback {
 namespace Detail {
+
 template <typename T, typename Reader>
 std::optional<T> ReadValue(Reader reader)
 {

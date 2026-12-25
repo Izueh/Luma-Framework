@@ -7,6 +7,7 @@ namespace Shaders {
 namespace Database {
 namespace D3D11 {
 namespace {
+
 // In the private data of each of the game's shader objects
 struct Object
 {

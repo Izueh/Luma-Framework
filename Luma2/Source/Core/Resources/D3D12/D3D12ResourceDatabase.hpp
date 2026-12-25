@@ -23,6 +23,7 @@ void ReleaseDeviceObjects(ID3D12Device* device);
 void ClearFrameTags(ID3D12Device* device);
 
 namespace D3D12 {
+
 using TextureEntriesBySlot = std::array<uint32_t, Bindings::D3D12_TEXTURE_REGISTERS>;
 inline constexpr uint32_t NO_TABLE = UINT32_MAX;
 

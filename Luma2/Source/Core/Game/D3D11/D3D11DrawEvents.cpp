@@ -17,6 +17,7 @@ namespace Game {
 namespace DrawEvents {
 namespace D3D11 {
 namespace {
+
 using Context = ID3D11DeviceContext;
 
 struct Running

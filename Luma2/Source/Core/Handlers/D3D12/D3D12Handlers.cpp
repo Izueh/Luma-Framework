@@ -53,6 +53,7 @@
 namespace Luma {
 namespace Handlers {
 namespace {
+
 using Shaders::Database::D3D12::PipelineKind;
 
 Shaders::Database::D3D12::PipelineDesc Describe(PipelineKind kind, const void* desc)
@@ -216,6 +217,7 @@ void PostExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12Comman
 }
 
 namespace {
+
 template <typename T>
 Microsoft::WRL::ComPtr<T> GetCreatedObject(HRESULT result, void** object)
 {

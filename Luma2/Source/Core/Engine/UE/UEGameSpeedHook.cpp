@@ -23,6 +23,7 @@ namespace Engine {
 namespace UE {
 namespace GameSpeedHook {
 namespace {
+
 // Constants
 // The engine's default lower limit for the global time dilation, low enough to look frozen without the divisions by zero of a null time step
 constexpr float pause_speed = 0.0001f;
@@ -93,6 +94,7 @@ float ScaleDeltaSeconds(float delta_seconds)
 }
 
 namespace Detail {
+
 // "mulss xmm, dword ptr [reg + disp32]"
 constexpr size_t member_multiply_length = 8;
 

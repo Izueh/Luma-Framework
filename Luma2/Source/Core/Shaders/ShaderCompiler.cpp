@@ -29,6 +29,7 @@ namespace Luma {
 namespace Shaders {
 namespace Compiler {
 namespace {
+
 struct Library
 {
    pD3DPreprocess preprocess = nullptr;
@@ -495,6 +496,98 @@ Compiled CompileDxc(std::span<const std::filesystem::path> roots, std::string_vi
       compiled.messages = std::format("DXC compile failed (0x{:08X})", uint32_t(status));
    return compiled;
 }
+
+#if DEVELOPMENT
+Variable::Kind GetKind(D3D_SHADER_VARIABLE_TYPE type)
+{
+   switch (type)
+   {
+   case D3D_SVT_FLOAT: return Variable::Kind::Float;
+   case D3D_SVT_INT: return Variable::Kind::Int;
+   case D3D_SVT_UINT: return Variable::Kind::Uint;
+   case D3D_SVT_BOOL: return Variable::Kind::Bool;
+   default: return Variable::Kind::Other;
+   }
+}
+
+// A variable of `type` at `offset`, or its members for a struct (an array of structs stays one raw variable)
+template <typename TypeDesc, typename ReflectionType>
+void AddVariables(ReflectionType* type, const std::string& name, uint32_t offset, uint32_t size, std::vector<Variable>& variables)
+{
+   TypeDesc desc = {};
+   if (!type || FAILED(type->GetDesc(&desc)))
+      return;
+   if (desc.Class == D3D_SVC_STRUCT && desc.Elements == 0)
+   {
+      for (UINT i = 0; i < desc.Members; i++)
+      {
+         ReflectionType* member = type->GetMemberTypeByIndex(i);
+         TypeDesc member_desc = {};
+         if (!member || FAILED(member->GetDesc(&member_desc)))
+            continue;
+         // The member's size isn't given: until the next member, or the struct's end
+         uint32_t member_size = size - member_desc.Offset;
+         if (i + 1 < desc.Members)
+         {
+            TypeDesc next_desc = {};
+            if (ReflectionType* next = type->GetMemberTypeByIndex(i + 1); next && SUCCEEDED(next->GetDesc(&next_desc)))
+               member_size = next_desc.Offset - member_desc.Offset;
+         }
+         AddVariables<TypeDesc>(member, std::format("{}.{}", name, type->GetMemberTypeName(i)), offset + member_desc.Offset, member_size, variables);
+      }
+      return;
+   }
+   const bool numeric = desc.Class == D3D_SVC_SCALAR || desc.Class == D3D_SVC_VECTOR || desc.Class == D3D_SVC_MATRIX_ROWS || desc.Class == D3D_SVC_MATRIX_COLUMNS;
+   variables.push_back({
+      .name = name,
+      .type = desc.Name ? desc.Name : "",
+      .offset = offset,
+      .size = size,
+      .kind = numeric ? GetKind(desc.Type) : Variable::Kind::Other,
+      .rows = desc.Rows,
+      .columns = desc.Columns,
+      .elements = desc.Elements,
+      .column_major = desc.Class == D3D_SVC_MATRIX_COLUMNS,
+   });
+}
+
+std::vector<ConstantBuffer> ReflectDxilConstantBuffers(std::span<const uint8_t> bytecode)
+{
+   std::vector<ConstantBuffer> buffers;
+   const DxcLibrary& dxc = GetDxc();
+   if (!dxc.create_instance)
+      return buffers;
+   ComPtr<IDxcUtils> utils;
+   if (FAILED(dxc.create_instance(CLSID_DxcUtils, IID_PPV_ARGS(&utils))))
+      return buffers;
+   const DxcBuffer container = {.Ptr = bytecode.data(), .Size = bytecode.size(), .Encoding = 0};
+   ComPtr<ID3D12ShaderReflection> reflector;
+   if (FAILED(utils->CreateReflection(&container, IID_PPV_ARGS(&reflector))))
+      return buffers;
+   D3D12_SHADER_DESC desc = {};
+   if (FAILED(reflector->GetDesc(&desc)))
+      return buffers;
+   for (UINT i = 0; i < desc.ConstantBuffers; i++)
+   {
+      ID3D12ShaderReflectionConstantBuffer* buffer = reflector->GetConstantBufferByIndex(i);
+      D3D12_SHADER_BUFFER_DESC buffer_desc = {};
+      D3D12_SHADER_INPUT_BIND_DESC binding = {};
+      if (!buffer || FAILED(buffer->GetDesc(&buffer_desc)) || buffer_desc.Type != D3D_CT_CBUFFER ||
+         FAILED(reflector->GetResourceBindingDescByName(buffer_desc.Name, &binding)))
+         continue;
+      ConstantBuffer& reflected = buffers.emplace_back(buffer_desc.Name, binding.BindPoint, buffer_desc.Size);
+      for (UINT j = 0; j < buffer_desc.Variables; j++)
+      {
+         ID3D12ShaderReflectionVariable* variable = buffer->GetVariableByIndex(j);
+         D3D12_SHADER_VARIABLE_DESC variable_desc = {};
+         if (variable && SUCCEEDED(variable->GetDesc(&variable_desc)))
+            AddVariables<D3D12_SHADER_TYPE_DESC>(variable->GetType(), variable_desc.Name, variable_desc.StartOffset, variable_desc.Size, reflected.variables);
+      }
+   }
+   return buffers;
+}
+#endif
+
 } // namespace
 
 bool IsDxilTarget(std::string_view target)
@@ -715,97 +808,6 @@ std::vector<Binding> ReflectTextureBindings(std::span<const uint8_t> bytecode)
 }
 
 #if DEVELOPMENT
-namespace {
-Variable::Kind GetKind(D3D_SHADER_VARIABLE_TYPE type)
-{
-   switch (type)
-   {
-   case D3D_SVT_FLOAT: return Variable::Kind::Float;
-   case D3D_SVT_INT: return Variable::Kind::Int;
-   case D3D_SVT_UINT: return Variable::Kind::Uint;
-   case D3D_SVT_BOOL: return Variable::Kind::Bool;
-   default: return Variable::Kind::Other;
-   }
-}
-
-// A variable of `type` at `offset`, or its members for a struct (an array of structs stays one raw variable)
-template <typename TypeDesc, typename ReflectionType>
-void AddVariables(ReflectionType* type, const std::string& name, uint32_t offset, uint32_t size, std::vector<Variable>& variables)
-{
-   TypeDesc desc = {};
-   if (!type || FAILED(type->GetDesc(&desc)))
-      return;
-   if (desc.Class == D3D_SVC_STRUCT && desc.Elements == 0)
-   {
-      for (UINT i = 0; i < desc.Members; i++)
-      {
-         ReflectionType* member = type->GetMemberTypeByIndex(i);
-         TypeDesc member_desc = {};
-         if (!member || FAILED(member->GetDesc(&member_desc)))
-            continue;
-         // The member's size isn't given: until the next member, or the struct's end
-         uint32_t member_size = size - member_desc.Offset;
-         if (i + 1 < desc.Members)
-         {
-            TypeDesc next_desc = {};
-            if (ReflectionType* next = type->GetMemberTypeByIndex(i + 1); next && SUCCEEDED(next->GetDesc(&next_desc)))
-               member_size = next_desc.Offset - member_desc.Offset;
-         }
-         AddVariables<TypeDesc>(member, std::format("{}.{}", name, type->GetMemberTypeName(i)), offset + member_desc.Offset, member_size, variables);
-      }
-      return;
-   }
-   const bool numeric = desc.Class == D3D_SVC_SCALAR || desc.Class == D3D_SVC_VECTOR || desc.Class == D3D_SVC_MATRIX_ROWS || desc.Class == D3D_SVC_MATRIX_COLUMNS;
-   variables.push_back({
-      .name = name,
-      .type = desc.Name ? desc.Name : "",
-      .offset = offset,
-      .size = size,
-      .kind = numeric ? GetKind(desc.Type) : Variable::Kind::Other,
-      .rows = desc.Rows,
-      .columns = desc.Columns,
-      .elements = desc.Elements,
-      .column_major = desc.Class == D3D_SVC_MATRIX_COLUMNS,
-   });
-}
-
-std::vector<ConstantBuffer> ReflectDxilConstantBuffers(std::span<const uint8_t> bytecode)
-{
-   std::vector<ConstantBuffer> buffers;
-   const DxcLibrary& dxc = GetDxc();
-   if (!dxc.create_instance)
-      return buffers;
-   ComPtr<IDxcUtils> utils;
-   if (FAILED(dxc.create_instance(CLSID_DxcUtils, IID_PPV_ARGS(&utils))))
-      return buffers;
-   const DxcBuffer container = {.Ptr = bytecode.data(), .Size = bytecode.size(), .Encoding = 0};
-   ComPtr<ID3D12ShaderReflection> reflector;
-   if (FAILED(utils->CreateReflection(&container, IID_PPV_ARGS(&reflector))))
-      return buffers;
-   D3D12_SHADER_DESC desc = {};
-   if (FAILED(reflector->GetDesc(&desc)))
-      return buffers;
-   for (UINT i = 0; i < desc.ConstantBuffers; i++)
-   {
-      ID3D12ShaderReflectionConstantBuffer* buffer = reflector->GetConstantBufferByIndex(i);
-      D3D12_SHADER_BUFFER_DESC buffer_desc = {};
-      D3D12_SHADER_INPUT_BIND_DESC binding = {};
-      if (!buffer || FAILED(buffer->GetDesc(&buffer_desc)) || buffer_desc.Type != D3D_CT_CBUFFER ||
-         FAILED(reflector->GetResourceBindingDescByName(buffer_desc.Name, &binding)))
-         continue;
-      ConstantBuffer& reflected = buffers.emplace_back(buffer_desc.Name, binding.BindPoint, buffer_desc.Size);
-      for (UINT j = 0; j < buffer_desc.Variables; j++)
-      {
-         ID3D12ShaderReflectionVariable* variable = buffer->GetVariableByIndex(j);
-         D3D12_SHADER_VARIABLE_DESC variable_desc = {};
-         if (variable && SUCCEEDED(variable->GetDesc(&variable_desc)))
-            AddVariables<D3D12_SHADER_TYPE_DESC>(variable->GetType(), variable_desc.Name, variable_desc.StartOffset, variable_desc.Size, reflected.variables);
-      }
-   }
-   return buffers;
-}
-} // namespace
-
 std::vector<ConstantBuffer> ReflectConstantBuffers(std::span<const uint8_t> bytecode)
 {
    if (Container::HasChunk(bytecode, "DXIL"))

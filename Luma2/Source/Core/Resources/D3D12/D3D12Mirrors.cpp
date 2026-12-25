@@ -33,6 +33,7 @@ namespace Luma {
 namespace Resources {
 namespace Mirrors {
 namespace {
+
 using namespace D3D12;
 using Internal::OwnedResource;
 using Internal::ResourceMirrorState;
@@ -413,6 +414,7 @@ void CreateMirror(ID3D12Device* device, ID3D12Resource* resource, std::optional<
 
 namespace D3D12 {
 namespace Internal {
+
 Upgrade::TextureInfo Describe(const D3D12_RESOURCE_DESC& desc, bool gpu_only)
 {
    Upgrade::TextureInfo described = {

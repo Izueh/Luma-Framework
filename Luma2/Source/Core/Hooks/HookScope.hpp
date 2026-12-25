@@ -6,6 +6,7 @@
 namespace Luma {
 namespace Hooks {
 namespace Scope {
+
 class Guard
 {
 public:

@@ -4,6 +4,7 @@ namespace Luma {
 namespace Engine {
 namespace UE {
 namespace Console {
+
 // Opt in by calling this from a game's overlay draw callback.
 void DrawEditor();
 } // namespace Console

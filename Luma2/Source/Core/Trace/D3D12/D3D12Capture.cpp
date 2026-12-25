@@ -38,6 +38,7 @@ namespace Trace {
 namespace Capture {
 namespace D3D12 {
 namespace {
+
 using Resources::Descriptors::D3D12::Descriptor;
 using Resources::Descriptors::D3D12::Kind;
 using Resources::Descriptors::D3D12::ResourceInfo;
@@ -695,6 +696,22 @@ void AddResourceEvent(ID3D12GraphicsCommandList* command_list, Event event)
       state->events.push_back(std::move(event));
    }
 }
+
+void SetDrawArguments(Event& event, const Game::D3D12::DrawCall& draw)
+{
+   using Game::D3D12::DrawFunction;
+   event.vertex_or_index_count = draw.vertex_or_index_count;
+   event.instance_count = draw.instance_count;
+   event.start_vertex_or_index = draw.start_vertex_or_index;
+   event.base_vertex = draw.base_vertex;
+   event.start_instance = draw.start_instance;
+   event.indexed = draw.function == DrawFunction::DrawIndexedInstanced;
+   if (draw.function == DrawFunction::DispatchMesh)
+      event.dispatch = {draw.mesh_groups[0], draw.mesh_groups[1], draw.mesh_groups[2]};
+   if (draw.function == DrawFunction::ExecuteIndirect)
+      SetIndirect(event, draw.indirect);
+}
+
 } // namespace
 
 // ---- Command-list state recording ----
@@ -823,23 +840,6 @@ void RecordBarrier(ID3D12GraphicsCommandList* command_list, UINT count, const D3
 }
 
 // ---- Event capture ----
-
-namespace {
-void SetDrawArguments(Event& event, const Game::D3D12::DrawCall& draw)
-{
-   using Game::D3D12::DrawFunction;
-   event.vertex_or_index_count = draw.vertex_or_index_count;
-   event.instance_count = draw.instance_count;
-   event.start_vertex_or_index = draw.start_vertex_or_index;
-   event.base_vertex = draw.base_vertex;
-   event.start_instance = draw.start_instance;
-   event.indexed = draw.function == DrawFunction::DrawIndexedInstanced;
-   if (draw.function == DrawFunction::DispatchMesh)
-      event.dispatch = {draw.mesh_groups[0], draw.mesh_groups[1], draw.mesh_groups[2]};
-   if (draw.function == DrawFunction::ExecuteIndirect)
-      SetIndirect(event, draw.indirect);
-}
-} // namespace
 
 Recording BeginDraw(ID3D12GraphicsCommandList* command_list, const Game::D3D12::DrawCall& draw)
 {

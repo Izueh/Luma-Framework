@@ -13,6 +13,7 @@
 namespace Luma {
 namespace System {
 namespace Memory {
+
 struct BytePattern
 {
    std::byte value{};

@@ -13,6 +13,7 @@ namespace Luma {
 namespace Engine {
 namespace UE {
 namespace Console {
+
 enum class ValueKind : uint8_t
 {
    Unknown,

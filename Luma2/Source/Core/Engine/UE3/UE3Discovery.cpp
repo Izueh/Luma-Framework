@@ -9,6 +9,7 @@
 
 namespace Luma::Engine::UE3 {
 namespace {
+
 using Bytes = const uint8_t*;
 
 uint32_t Word(Bytes p)

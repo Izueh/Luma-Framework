@@ -9,6 +9,7 @@
 
 namespace Luma::Engine::UE3::UE3RendererHooks {
 namespace {
+
 struct Layout : DiscoveredLayout
 {
    uint32_t factory_offset{};

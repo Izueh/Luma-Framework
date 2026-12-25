@@ -11,6 +11,7 @@
 // Not thread-safe: one thread owns the cache (LevelStreaming's measurement worker).
 namespace FF7R {
 namespace PackageSizes {
+
 bool Init(uintptr_t base);
 bool IsReady();
 

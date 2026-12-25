@@ -14,10 +14,12 @@
 
 // Core's game registration entry point. The helper never starts the game hooks.
 namespace Luma::Game {
+
 void Init() {}
 } // namespace Luma::Game
 
 namespace {
+
 using namespace Luma::Effects::SR;
 using namespace Luma::Effects::SR::Bridge;
 using Microsoft::WRL::ComPtr;

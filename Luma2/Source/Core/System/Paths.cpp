@@ -12,6 +12,7 @@ namespace Luma {
 namespace System {
 namespace Paths {
 namespace {
+
 std::filesystem::path root;
 std::vector<std::filesystem::path> shader_roots;
 std::vector<std::filesystem::path> texture_roots;

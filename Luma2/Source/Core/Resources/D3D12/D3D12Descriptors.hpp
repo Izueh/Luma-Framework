@@ -11,6 +11,7 @@ namespace Luma {
 namespace Resources {
 namespace Descriptors {
 namespace D3D12 {
+
 // Any thread; resource pointers in returned records are borrowed.
 enum class Kind : uint8_t
 {

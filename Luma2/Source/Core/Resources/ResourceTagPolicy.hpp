@@ -8,6 +8,7 @@
 namespace Luma {
 namespace Resources {
 namespace Database {
+
 // A managed texture can itself be the source of a copy.
 constexpr uint64_t CopyKey(uint64_t name_hash)
 {

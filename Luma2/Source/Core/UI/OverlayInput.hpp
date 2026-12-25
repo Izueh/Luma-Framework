@@ -9,6 +9,7 @@
 namespace Luma {
 namespace UI {
 namespace Input {
+
 // Before saved settings load.
 void Initialize();
 

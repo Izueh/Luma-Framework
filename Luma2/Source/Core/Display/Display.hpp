@@ -5,6 +5,7 @@
 namespace Luma {
 namespace Display {
 namespace DisplayMode {
+
 // Any thread; applied next present to image mode/white levels, leaving the output mode unchanged.
 void SetGameHdr(bool hdr);
 } // namespace DisplayMode
@@ -14,6 +15,7 @@ void SetGameHdr(bool hdr);
 namespace Luma {
 namespace Display {
 namespace Swapchain {
+
 enum class Mode : uint8_t
 {
    Mirror, // The game draws to Luma's textures in its own size and format; composition alone writes the real buffers, so the output mode changes at any present
@@ -55,6 +57,7 @@ struct Options
 namespace Luma {
 namespace Display {
 namespace Composition {
+
 struct Options
 {
    int32_t post_process_space = 0; // 0 Gamma, 1 Linear, 2 Linear until UI, 3 PQ

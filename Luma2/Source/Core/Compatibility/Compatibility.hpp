@@ -5,6 +5,7 @@
 
 namespace Luma {
 namespace Compatibility {
+
 struct SrOptions
 {
    std::optional<bool> force_hdr;

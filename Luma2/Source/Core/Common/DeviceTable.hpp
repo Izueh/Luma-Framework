@@ -8,6 +8,7 @@
 #include <vector>
 
 namespace Luma {
+
 // Thread-safe table keyed by normalized device pointer. Each T is heap-allocated, so T* stays valid until Erase or replacement.
 // Never held with another lock.
 template <typename T>

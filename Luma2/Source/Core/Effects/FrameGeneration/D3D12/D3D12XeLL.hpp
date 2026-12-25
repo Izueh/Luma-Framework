@@ -11,6 +11,7 @@ namespace Effects {
 namespace FG {
 namespace D3D12 {
 namespace XeLL {
+
 struct State
 {
    void* context = nullptr; // xell_context_handle_t

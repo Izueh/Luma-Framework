@@ -7,6 +7,7 @@
 #include "Shaders/ShaderContainer.hpp"
 
 namespace Luma::Engine::UE3 {
+
 // Replay only the geometry subset of RenderVelocities. Native color, resolve,
 // downsampled depth, radial blur and material constants remain the game's.
 struct ObjectVelocity

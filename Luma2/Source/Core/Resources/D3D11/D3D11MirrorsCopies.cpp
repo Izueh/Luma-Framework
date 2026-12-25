@@ -25,6 +25,7 @@ namespace Resources {
 namespace Mirrors {
 namespace D3D11 {
 namespace {
+
 using namespace Utils::Format::DXGI;
 using Internal::OwnedResource;
 using Internal::ResourceMirrorState;

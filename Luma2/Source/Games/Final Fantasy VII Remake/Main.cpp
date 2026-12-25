@@ -80,6 +80,7 @@ private:
 };
 
 namespace {
+
 using Game::GameDeviceData;
 using Resources::LumaCBuffers::cb_luma_global_settings;
 
@@ -501,6 +502,7 @@ uint32_t ResolveLightExcess(const Call& call, GameDeviceData& data, uint32_t wid
 }
 
 namespace D3D11Events {
+
 struct MappedPerViewGlobal
 {
    ID3D11Resource* resource = nullptr;
@@ -833,6 +835,7 @@ Game::DrawResult OnDrawOutputSdr(const Game::D3D11::Call& call)
 } // namespace D3D11Events
 
 namespace D3D12Events {
+
 Game::DrawResult OnDrawSsr(const Game::D3D12::Call& call)
 {
    if (!call.device_data || !call.device_data->game)

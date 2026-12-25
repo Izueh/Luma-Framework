@@ -8,6 +8,7 @@ namespace Luma {
 namespace Effects {
 namespace SMAA {
 namespace D3D12 {
+
 // Enable Game::Options::smaa. From a graphics draw with Luma's extended root signature and texture table.
 // Inputs are full-size single-sample textures already readable by the pixel shader, held by the caller through execution.
 // Optional edge_source is perceptual color for a linear source, predication is depth. target is a distinct GetTexture

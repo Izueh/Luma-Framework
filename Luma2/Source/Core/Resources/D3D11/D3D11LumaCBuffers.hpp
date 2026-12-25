@@ -11,6 +11,7 @@ namespace Luma {
 namespace Resources {
 namespace LumaCBuffers {
 namespace D3D11 {
+
 // The game binds constant buffers: what lands at Luma's slots is recorded (Luma's own binds, in a Luma scope, aren't seen)
 void RecordGameBuffers(ID3D11DeviceContext* context, ShaderStage stage, UINT start, UINT count, ID3D11Buffer* const* buffers, const UINT* first_constants,
    const UINT* constant_counts);

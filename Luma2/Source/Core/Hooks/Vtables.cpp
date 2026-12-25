@@ -15,6 +15,7 @@ namespace Luma {
 namespace Hooks {
 namespace Vtables {
 namespace {
+
 using SlotMethod = std::pair<uint32_t, void*>;
 
 struct Entry

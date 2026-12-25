@@ -14,6 +14,7 @@ namespace Luma {
 namespace Resources {
 namespace Pool {
 namespace {
+
 Options g_options;
 std::atomic<bool> g_options_enabled{false};
 std::atomic<bool> g_active{true};

@@ -14,6 +14,7 @@ namespace Luma {
 namespace Shaders {
 namespace RootSignatures {
 namespace D3D12 {
+
 // Luma's root parameters after the game's, in this order: LumaSettings and LumaData as root CBVs, every stage
 inline constexpr uint32_t LUMA_PARAMETER_COUNT = 2;
 // Then, when the signature has room and Luma has a space of its own, a table of Luma's textures (Resources::Bindings'

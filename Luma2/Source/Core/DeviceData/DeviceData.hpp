@@ -11,6 +11,7 @@
 
 namespace Luma {
 namespace Game {
+
 struct GameDeviceData;
 }
 
@@ -114,6 +115,7 @@ private:
 };
 
 namespace Devices {
+
 // Before Core's objects; resolutions start at the screen size until a swapchain supplies them.
 DeviceData* Create(Device device);
 void Destroy(Device device);

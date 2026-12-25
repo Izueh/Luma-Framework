@@ -24,6 +24,7 @@ namespace Resources {
 namespace Samplers {
 namespace D3D11 {
 namespace {
+
 constexpr uint32_t NO_GENERATION = UINT32_MAX;
 
 struct SamplerState;

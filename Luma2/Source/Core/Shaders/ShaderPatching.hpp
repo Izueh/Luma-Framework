@@ -19,13 +19,16 @@
 
 namespace Luma {
 namespace Shaders {
+
 struct Store;
 
 namespace Database {
+
 struct Shader;
 }
 
 namespace Patching {
+
 // For the dev tools and MCP. Any thread.
 struct EnvValue
 {

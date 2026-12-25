@@ -10,6 +10,7 @@
 namespace Luma {
 namespace Game {
 namespace Registry {
+
 // Written only while Init runs, so read without a lock
 const Info& GetInfo();
 const Events& GetEvents();

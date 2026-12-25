@@ -24,6 +24,7 @@ namespace Resources {
 namespace Allocator {
 namespace D3D11 {
 namespace {
+
 using Internal::counters;
 
 struct Slot

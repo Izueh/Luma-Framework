@@ -15,6 +15,7 @@ namespace Luma {
 namespace UI {
 namespace Encoding {
 namespace {
+
 // ImGui's own pixel shader (the same inputs in both backends), then ReShade's imgui_hdr.hlsl conversion
 constexpr const char* PIXEL_SHADER = R"(
 struct PS_INPUT

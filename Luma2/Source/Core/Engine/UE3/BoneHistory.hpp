@@ -12,8 +12,10 @@
 #include <tuple>
 
 namespace Luma::Engine::UE3 {
+
 #if LUMA_USE_DXP
 namespace ReplayShader {
+
 inline auto Load(const wchar_t* relative, const char* name)
 {
    const auto path = System::Paths::Find(System::Paths::GetShaderRoots(), relative);

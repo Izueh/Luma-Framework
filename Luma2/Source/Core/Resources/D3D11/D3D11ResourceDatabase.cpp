@@ -39,6 +39,7 @@ namespace Luma {
 namespace Resources {
 namespace Database {
 namespace {
+
 struct RuntimeSlot
 {
    ComPtr<ID3D11Resource> tagged; // Cleared at present.
@@ -192,6 +193,130 @@ void CheckSlot(ID3D11DeviceContext* context, ShaderStage stage, uint32_t slot, I
    ASSERT_ONCE_MSG(!bound || bound.Get() == buffer, "The game has a cbuffer bound at a slot Luma binds its own to");
 }
 #endif
+
+ID3D11Resource* ResolveActiveResource(ID3D11Resource* resource)
+{
+   if (!resource)
+      return nullptr;
+   if (Mirrors::IsSwapping())
+   {
+      if (ID3D11Resource* mirror = Mirrors::FindMirror(resource))
+         return mirror;
+   }
+   return resource;
+}
+
+ComPtr<ID3D11Texture2D> CopyResourceIntoSlot(ID3D11DeviceContext* context, ID3D11Resource* source, uint64_t name_hash, DXGI_FORMAT format_override, UINT extra_bind_flags, bool snapshot = false)
+{
+   if (!context || !source)
+      return nullptr;
+   ComPtr<ID3D11Texture2D> source_texture;
+   if (FAILED(source->QueryInterface(IID_PPV_ARGS(source_texture.GetAddressOf()))))
+   {
+      LUMA_UNIMPLEMENTED("a copy of a resource that isn't a 2D texture (a buffer) into a runtime texture");
+      return nullptr;
+   }
+   D3D11_TEXTURE2D_DESC desc = {};
+   source_texture->GetDesc(&desc);
+   if (desc.SampleDesc.Count != 1)
+   {
+      LUMA_UNIMPLEMENTED("a copy of a texture with samples into a runtime texture");
+      return nullptr;
+   }
+   DXGI_FORMAT format = format_override;
+   if (format == DXGI_FORMAT_UNKNOWN)
+      format = Mirrors::FindBufferFormat(source);
+   if (format == DXGI_FORMAT_UNKNOWN)
+      format = desc.Format;
+   // A depth format can't be a shader resource: its family's typeless one, which copies the same
+   if (Utils::Format::DXGI::IsDepthStencil(format) && !Utils::Format::DXGI::IsTypeless(format))
+      format = Utils::Format::DXGI::GetTypeless(format);
+   const UINT bind_flags = D3D11_BIND_SHADER_RESOURCE | extra_bind_flags;
+   ComPtr<ID3D11Device> device;
+   context->GetDevice(device.GetAddressOf());
+   ComPtr<ID3D11Texture2D> managed;
+   if (snapshot)
+   {
+      DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device.Get());
+      const auto index = Find(name_hash);
+      if (!device_resources || !index)
+         return nullptr;
+      std::scoped_lock lock(device_resources->mutex);
+      if (device_resources->released)
+         return nullptr;
+      const Entry& entry = Get(*index);
+      const auto copy = Allocator::D3D11::Acquire(device.Get(), CopyKey(name_hash),
+         {.name = entry.name, .width = desc.Width, .height = desc.Height, .format = format, .usage = Allocator::Usage::ShaderRead, .invalidation = entry.invalidation});
+      managed = copy ? copy->resource : nullptr;
+   }
+   else if (const std::optional<D3D11::Texture> texture = GetTexture(device.Get(), name_hash, desc.Width, desc.Height, format, bind_flags))
+      managed = texture->resource;
+   if (!managed)
+      return nullptr;
+   Hooks::Scope::Guard scope;
+   // The top mip of the first slice: Luma's texture has one
+   if (desc.MipLevels == 1 && desc.ArraySize == 1)
+      context->CopyResource(managed.Get(), source);
+   else
+      context->CopySubresourceRegion(managed.Get(), 0, 0, 0, 0, source, 0, nullptr);
+   return managed;
+}
+
+// With the device resources locked: the references are taken before another thread can drop the texture
+D3D11::Texture ToTexture(const Allocator::D3D11::Texture& texture)
+{
+   return {.resource = texture.resource, .srv = texture.srv, .rtv = texture.rtv, .uav = texture.uav, .dsv = texture.dsv, .created = texture.created};
+}
+
+bool BindAvailableRequests(ID3D11DeviceContext* context, ContextUploadState& upload_state, const DeviceResources& device_resources, ShaderStage stage,
+   std::span<const Shaders::Request> requests, const CustomData& custom)
+{
+   upload_state.uploads.resize(device_resources.count);
+   bool bound = false;
+   for (const Shaders::Request& request : requests)
+   {
+      if (request.entry >= device_resources.count)
+         continue;
+      const Entry& entry = Get(request.entry);
+      if (IsTexture(entry.kind))
+      {
+         ComPtr<ID3D11ShaderResourceView> view;
+         if (entry.kind == Kind::RuntimeTexture)
+         {
+            std::scoped_lock lock(device_resources.mutex);
+            const RuntimeSlot& runtime = device_resources.objects[request.entry].runtime;
+            if (runtime.HasOwn())
+            {
+               if (const auto texture = Allocator::D3D11::Find(std::get<ID3D11Device*>(upload_state.target.device), runtime.GetOwnKey(entry.name_hash)))
+                  view = texture->srv;
+            }
+            // A reference-only entry can have an eligible key but no allocated texture.
+            if (!view)
+               view = runtime.tagged_srv;
+         }
+         else
+            view = device_resources.objects[request.entry].view;
+         ID3D11ShaderResourceView* const raw = view.Get();
+         Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() { (context->*Hooks::D3D11::StageTraits<Stage>::SetShaderResources)(request.slot, 1, &raw); });
+         bound = bound || raw != nullptr;
+         continue;
+      }
+      ID3D11Buffer* buffer = device_resources.objects[request.entry].buffer.Get();
+      if (entry.kind != Kind::ConstantBuffer || !buffer)
+         continue;
+      UploadIfDirty(entry, upload_state.uploads[request.entry], upload_state.written, custom, upload_state.target,
+         [&](auto&& write) { return WriteBuffer(context, buffer, entry.size, write); });
+#if DEVELOPMENT && defined(_DEBUG)
+      // With the game's buffers restored after the draw, Luma's in a slot of the game's is expected
+      if (!LumaCBuffers::GetOptions().restore_after_draw)
+         CheckSlot(context, stage, request.slot, buffer);
+#endif
+      Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() { (context->*Hooks::D3D11::StageTraits<Stage>::SetConstantBuffers)(request.slot, 1, &buffer); });
+      bound = true;
+   }
+   return bound;
+}
+
 } // namespace
 
 void CreateDeviceObjects(ID3D11Device* device)
@@ -301,76 +426,6 @@ void BindShader(ID3D11DeviceContext* context, uint64_t name_hash, const CustomDa
    if (D3D11::BindRequested(context, stage, *shader->compiled, custom))
       Game::DrawEvents::D3D11::RecordLumaStage(context, stage);
 }
-
-namespace {
-ID3D11Resource* ResolveActiveResource(ID3D11Resource* resource)
-{
-   if (!resource)
-      return nullptr;
-   if (Mirrors::IsSwapping())
-   {
-      if (ID3D11Resource* mirror = Mirrors::FindMirror(resource))
-         return mirror;
-   }
-   return resource;
-}
-
-ComPtr<ID3D11Texture2D> CopyResourceIntoSlot(ID3D11DeviceContext* context, ID3D11Resource* source, uint64_t name_hash, DXGI_FORMAT format_override, UINT extra_bind_flags, bool snapshot = false)
-{
-   if (!context || !source)
-      return nullptr;
-   ComPtr<ID3D11Texture2D> source_texture;
-   if (FAILED(source->QueryInterface(IID_PPV_ARGS(source_texture.GetAddressOf()))))
-   {
-      LUMA_UNIMPLEMENTED("a copy of a resource that isn't a 2D texture (a buffer) into a runtime texture");
-      return nullptr;
-   }
-   D3D11_TEXTURE2D_DESC desc = {};
-   source_texture->GetDesc(&desc);
-   if (desc.SampleDesc.Count != 1)
-   {
-      LUMA_UNIMPLEMENTED("a copy of a texture with samples into a runtime texture");
-      return nullptr;
-   }
-   DXGI_FORMAT format = format_override;
-   if (format == DXGI_FORMAT_UNKNOWN)
-      format = Mirrors::FindBufferFormat(source);
-   if (format == DXGI_FORMAT_UNKNOWN)
-      format = desc.Format;
-   // A depth format can't be a shader resource: its family's typeless one, which copies the same
-   if (Utils::Format::DXGI::IsDepthStencil(format) && !Utils::Format::DXGI::IsTypeless(format))
-      format = Utils::Format::DXGI::GetTypeless(format);
-   const UINT bind_flags = D3D11_BIND_SHADER_RESOURCE | extra_bind_flags;
-   ComPtr<ID3D11Device> device;
-   context->GetDevice(device.GetAddressOf());
-   ComPtr<ID3D11Texture2D> managed;
-   if (snapshot)
-   {
-      DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device.Get());
-      const auto index = Find(name_hash);
-      if (!device_resources || !index)
-         return nullptr;
-      std::scoped_lock lock(device_resources->mutex);
-      if (device_resources->released)
-         return nullptr;
-      const Entry& entry = Get(*index);
-      const auto copy = Allocator::D3D11::Acquire(device.Get(), CopyKey(name_hash),
-         {.name = entry.name, .width = desc.Width, .height = desc.Height, .format = format, .usage = Allocator::Usage::ShaderRead, .invalidation = entry.invalidation});
-      managed = copy ? copy->resource : nullptr;
-   }
-   else if (const std::optional<D3D11::Texture> texture = GetTexture(device.Get(), name_hash, desc.Width, desc.Height, format, bind_flags))
-      managed = texture->resource;
-   if (!managed)
-      return nullptr;
-   Hooks::Scope::Guard scope;
-   // The top mip of the first slice: Luma's texture has one
-   if (desc.MipLevels == 1 && desc.ArraySize == 1)
-      context->CopyResource(managed.Get(), source);
-   else
-      context->CopySubresourceRegion(managed.Get(), 0, 0, 0, 0, source, 0, nullptr);
-   return managed;
-}
-} // namespace
 
 static void TagActiveResource(ID3D11DeviceContext* context, uint64_t name_hash, ID3D11Resource* resource, Tag tag, ID3D11ShaderResourceView* srv)
 {
@@ -505,14 +560,6 @@ ComPtr<ID3D11Texture2D> D3D11::CopyBoundRTV(ID3D11DeviceContext* context, UINT s
    return CopyResourceIntoSlot(context, ResolveActiveResource(resource.Get()), name_hash, format_override, extra_bind_flags);
 }
 
-namespace {
-// With the device resources locked: the references are taken before another thread can drop the texture
-D3D11::Texture ToTexture(const Allocator::D3D11::Texture& texture)
-{
-   return {.resource = texture.resource, .srv = texture.srv, .rtv = texture.rtv, .uav = texture.uav, .dsv = texture.dsv, .created = texture.created};
-}
-} // namespace
-
 std::optional<D3D11::Texture> GetTexture(ID3D11Device* device, uint64_t name_hash, UINT width, UINT height, DXGI_FORMAT format, UINT bind_flags)
 {
    DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device);
@@ -631,57 +678,6 @@ void Invalidate(ID3D11Device* device, Invalidation reason)
          device_resources->objects[index].runtime = {};
    }
 }
-
-namespace {
-bool BindAvailableRequests(ID3D11DeviceContext* context, ContextUploadState& upload_state, const DeviceResources& device_resources, ShaderStage stage,
-   std::span<const Shaders::Request> requests, const CustomData& custom)
-{
-   upload_state.uploads.resize(device_resources.count);
-   bool bound = false;
-   for (const Shaders::Request& request : requests)
-   {
-      if (request.entry >= device_resources.count)
-         continue;
-      const Entry& entry = Get(request.entry);
-      if (IsTexture(entry.kind))
-      {
-         ComPtr<ID3D11ShaderResourceView> view;
-         if (entry.kind == Kind::RuntimeTexture)
-         {
-            std::scoped_lock lock(device_resources.mutex);
-            const RuntimeSlot& runtime = device_resources.objects[request.entry].runtime;
-            if (runtime.HasOwn())
-            {
-               if (const auto texture = Allocator::D3D11::Find(std::get<ID3D11Device*>(upload_state.target.device), runtime.GetOwnKey(entry.name_hash)))
-                  view = texture->srv;
-            }
-            // A reference-only entry can have an eligible key but no allocated texture.
-            if (!view)
-               view = runtime.tagged_srv;
-         }
-         else
-            view = device_resources.objects[request.entry].view;
-         ID3D11ShaderResourceView* const raw = view.Get();
-         Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() { (context->*Hooks::D3D11::StageTraits<Stage>::SetShaderResources)(request.slot, 1, &raw); });
-         bound = bound || raw != nullptr;
-         continue;
-      }
-      ID3D11Buffer* buffer = device_resources.objects[request.entry].buffer.Get();
-      if (entry.kind != Kind::ConstantBuffer || !buffer)
-         continue;
-      UploadIfDirty(entry, upload_state.uploads[request.entry], upload_state.written, custom, upload_state.target,
-         [&](auto&& write) { return WriteBuffer(context, buffer, entry.size, write); });
-#if DEVELOPMENT && defined(_DEBUG)
-      // With the game's buffers restored after the draw, Luma's in a slot of the game's is expected
-      if (!LumaCBuffers::GetOptions().restore_after_draw)
-         CheckSlot(context, stage, request.slot, buffer);
-#endif
-      Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() { (context->*Hooks::D3D11::StageTraits<Stage>::SetConstantBuffers)(request.slot, 1, &buffer); });
-      bound = true;
-   }
-   return bound;
-}
-} // namespace
 
 std::expected<bool, D3D11::BindError> D3D11::BindPatchRequests(ID3D11DeviceContext* context, ShaderStage stage, const Shaders::CompiledShader& compiled)
 {

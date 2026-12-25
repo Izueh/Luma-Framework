@@ -15,6 +15,7 @@
 namespace Luma {
 namespace Validation {
 namespace {
+
 #if DEVELOPMENT
 const std::array SETTINGS = {
    Settings::Setting{
@@ -52,6 +53,36 @@ const std::array SETTINGS = {
 #endif
 std::atomic<bool> active_debug_layer = DEBUG_LAYER;
 std::atomic<bool> active_gpu_validation = GPU_VALIDATION;
+
+constexpr uint64_t LOGGED_PER_ID = 5;
+
+// Never held with another lock
+std::mutex mutex;
+Counts counts;
+std::unordered_map<int64_t, uint64_t> seen; // (api, id) -> reports
+
+constexpr std::string_view GetName(Severity severity)
+{
+   switch (severity)
+   {
+   case Severity::Corruption: return "CORRUPTION";
+   case Severity::Error: return "ERROR";
+   case Severity::Warning: return "WARNING";
+   default: return "INFO";
+   }
+}
+
+constexpr Log::Level GetLogLevel(Severity severity)
+{
+   switch (severity)
+   {
+   case Severity::Corruption:
+   case Severity::Error: return Log::Level::Error;
+   case Severity::Warning: return Log::Level::Warning;
+   default: return Log::Level::Info;
+   }
+}
+
 } // namespace
 
 void Register()
@@ -103,37 +134,6 @@ void SetActiveLayers(bool debug_layer, bool gpu_validation)
    active_debug_layer = debug_layer;
    active_gpu_validation = gpu_validation;
 }
-
-namespace {
-constexpr uint64_t LOGGED_PER_ID = 5;
-
-// Never held with another lock
-std::mutex mutex;
-Counts counts;
-std::unordered_map<int64_t, uint64_t> seen; // (api, id) -> reports
-
-constexpr std::string_view GetName(Severity severity)
-{
-   switch (severity)
-   {
-   case Severity::Corruption: return "CORRUPTION";
-   case Severity::Error: return "ERROR";
-   case Severity::Warning: return "WARNING";
-   default: return "INFO";
-   }
-}
-
-constexpr Log::Level GetLogLevel(Severity severity)
-{
-   switch (severity)
-   {
-   case Severity::Corruption:
-   case Severity::Error: return Log::Level::Error;
-   case Severity::Warning: return Log::Level::Warning;
-   default: return Log::Level::Info;
-   }
-}
-} // namespace
 
 void Report(Api api, Severity severity, int32_t id, std::string_view text)
 {

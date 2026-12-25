@@ -9,6 +9,7 @@
 namespace Luma {
 namespace Resources {
 namespace Bindings {
+
 // Top registers of Luma's space, matching DXP's reverse_bind
 inline constexpr uint32_t D3D12_TEXTURE_REGISTERS = 16;
 inline constexpr uint32_t D3D12_FIRST_TEXTURE_REGISTER = 128 - D3D12_TEXTURE_REGISTERS;

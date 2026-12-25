@@ -6,6 +6,7 @@
 namespace Luma {
 namespace Display {
 namespace D3D12 {
+
 // A previous timeout may leave a stale event signal. Only the fence proves completion.
 inline HRESULT WaitForFence(ID3D12Fence* fence, UINT64 value, HANDLE event = nullptr)
 {

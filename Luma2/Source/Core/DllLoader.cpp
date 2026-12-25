@@ -18,6 +18,7 @@
 namespace Luma {
 namespace Loader {
 namespace {
+
 // Documented, but not in the Windows SDK headers
 struct LdrDllNotificationData
 {

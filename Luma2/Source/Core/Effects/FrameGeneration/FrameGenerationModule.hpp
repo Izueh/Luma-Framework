@@ -12,6 +12,7 @@
 namespace Luma {
 namespace Effects {
 namespace FG {
+
 // The user's choice (Luma.FrameGeneration.Provider), in the order of its labels
 enum class Provider : uint8_t
 {

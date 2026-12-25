@@ -51,6 +51,7 @@
 namespace Luma {
 namespace Shaders {
 namespace Patching {
+
 // The patch index in the cache, by patch key. Not in an anonymous namespace: glaze can't reflect types with internal linkage.
 struct IndexBinding
 {
@@ -68,6 +69,7 @@ struct IndexEntry
 };
 
 namespace {
+
 // The env variable a recipe takes Luma's space from (DXP's docs/sm51_upgrade.md)
 constexpr std::string_view LUMA_SPACE = "LUMA_SPACE";
 Options options;

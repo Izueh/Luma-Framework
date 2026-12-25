@@ -7,6 +7,7 @@
 
 namespace Luma::Effects::Bloom {
 namespace {
+
 bool enabled = false;
 std::array<uint64_t, SOURCE> entries;
 } // namespace

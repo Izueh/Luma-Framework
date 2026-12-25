@@ -10,6 +10,7 @@ namespace Luma {
 namespace Trace {
 namespace Track {
 namespace {
+
 std::atomic<bool> active = false;
 std::atomic<uint32_t> calls = 0;
 std::atomic<uint64_t> generation = 1;

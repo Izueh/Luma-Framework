@@ -8,6 +8,7 @@ namespace Luma {
 namespace Resources {
 namespace Samplers {
 namespace D3D11 {
+
 void TrackSampler(ID3D11Device* device, const D3D11_SAMPLER_DESC& desc, ID3D11SamplerState* sampler);
 // Presenting thread
 void RefreshMirrors(ID3D11Device* device);

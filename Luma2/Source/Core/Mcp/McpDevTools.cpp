@@ -14,6 +14,7 @@
 namespace Luma {
 namespace Mcp {
 namespace Tools {
+
 struct DevValuesReply
 {
    bool ok = true;

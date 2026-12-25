@@ -9,6 +9,7 @@
 #include "System/MemoryScan.hpp"
 
 namespace Luma::Engine::UE3 {
+
 inline std::byte* FindUniquePattern(std::string_view name, std::string_view text, HMODULE module = nullptr)
 {
    using namespace System::Memory;

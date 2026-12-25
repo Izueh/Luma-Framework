@@ -25,6 +25,7 @@
 
 namespace Luma::Game::ArkhamKnight {
 namespace {
+
 using Arkham::FrameView;
 using namespace Engine::UE3;
 using namespace System::Memory;
@@ -440,6 +441,7 @@ std::optional<std::vector<uint8_t>> PatchBytecode(ShaderStage stage, uint32_t ha
 } // namespace Luma::Game::ArkhamKnight
 
 namespace Luma::Game::Arkham {
+
 using namespace ArkhamKnight;
 const Adapter knight = {
    .detect = &Detect,

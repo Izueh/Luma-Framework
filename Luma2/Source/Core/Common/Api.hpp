@@ -8,6 +8,7 @@
 #include <string_view>
 
 namespace Luma {
+
 enum class Api : uint8_t
 {
    D3D11 = 0,

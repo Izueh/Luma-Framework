@@ -11,6 +11,7 @@ namespace Luma {
 namespace Display {
 namespace D3D11 {
 namespace D3D12SwapchainProxy {
+
 // Frame generation's part (Effects stays above Display): creating the D3D12 swapchain in place of DXGI, and the work around its Present
 // An error (S_FALSE when FG isn't selected) lets DXGI create the swapchain.
 using SwapchainCreateHook = std::expected<Microsoft::WRL::ComPtr<IDXGISwapChain1>, HRESULT> (*)(ID3D11Device* device_11, IDXGIFactory4* factory,

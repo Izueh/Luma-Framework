@@ -16,6 +16,7 @@ namespace Resources {
 namespace Mirrors {
 namespace D3D11 {
 namespace Internal {
+
 using OwnedResource = Microsoft::WRL::ComPtr<ID3D11Resource>;
 using ResourceMirrorState = MirrorState<ID3D11Resource, OwnedResource>;
 

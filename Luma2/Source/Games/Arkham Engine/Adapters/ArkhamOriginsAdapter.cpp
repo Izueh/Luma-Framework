@@ -3,6 +3,7 @@
 #include "ArkhamApexCape.hpp"
 
 namespace Luma::Game::Arkham {
+
 const Overrides origins{
    .player = {"E8 ?? ?? ?? ?? 8D 8C 24 68 01 00 00 51 8D 94 24 0C 01 00 00 52 8D 4C 24 7C"},
    .fxaa = {"8B 0D ?? ?? ?? ?? 83 F9 03 77 02 89 08 C2 08 00"},

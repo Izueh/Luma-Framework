@@ -10,6 +10,7 @@ namespace Effects {
 namespace FG {
 namespace D3D12 {
 namespace Reflex {
+
 bool Load([[maybe_unused]] State& state)
 {
 #if defined(LUMA_USE_STREAMLINE) && LUMA_USE_STREAMLINE

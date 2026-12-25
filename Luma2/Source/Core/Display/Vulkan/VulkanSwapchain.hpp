@@ -17,6 +17,7 @@ namespace Luma {
 namespace Display {
 namespace Swapchain {
 namespace Vulkan {
+
 enum class PresentationPath : uint8_t
 {
    NativeVulkan,

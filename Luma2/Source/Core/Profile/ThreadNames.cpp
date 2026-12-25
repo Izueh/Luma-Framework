@@ -10,8 +10,10 @@
 namespace Luma {
 namespace Profile {
 namespace ThreadNames {
+
 #if DEVELOPMENT
 namespace {
+
 constexpr DWORD SET_THREAD_NAME_EXCEPTION = 0x406D1388;
 constexpr DWORD SET_THREAD_NAME_TYPE = 0x1000;
 constexpr size_t MAX_NAME = 128;

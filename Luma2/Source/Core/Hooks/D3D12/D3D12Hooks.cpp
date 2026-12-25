@@ -21,6 +21,7 @@ using Microsoft::WRL::ComPtr;
 namespace Luma {
 namespace Hooks {
 namespace {
+
 PFN_D3D12_CREATE_DEVICE original_create_device = nullptr;
 thread_local uint32_t create_depth = 0;
 std::atomic<bool> vtables_resolved = false;

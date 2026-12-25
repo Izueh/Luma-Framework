@@ -6,6 +6,7 @@ namespace Luma {
 namespace Effects {
 namespace SR {
 namespace Keys {
+
 inline constexpr Settings::Id<int32_t> SR_PROVIDER = {"Luma.SuperResolution.Provider"};
 
 inline constexpr Settings::Id<int32_t> SR_DLSS_PRESET = {"Luma.SuperResolution.DlssPreset"};

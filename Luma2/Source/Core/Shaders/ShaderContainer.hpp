@@ -12,6 +12,7 @@
 namespace Luma {
 namespace Shaders {
 namespace Container {
+
 struct Program
 {
    uint32_t kind = 0; // D3D12_SHADER_VERSION_TYPE: 0 pixel, 1 vertex, 2 geometry, 3 hull, 4 domain, 5 compute, 6+ libraries, mesh...

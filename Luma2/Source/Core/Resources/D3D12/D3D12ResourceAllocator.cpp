@@ -22,7 +22,14 @@ namespace Resources {
 namespace Allocator {
 namespace D3D12 {
 namespace {
+
 using Internal::counters;
+
+bool SameDesc(const D3D12_RESOURCE_DESC& a, const D3D12_RESOURCE_DESC& b)
+{
+   return a.Dimension == b.Dimension && a.Width == b.Width && a.Height == b.Height && a.DepthOrArraySize == b.DepthOrArraySize && a.MipLevels == b.MipLevels &&
+      a.Format == b.Format && a.SampleDesc.Count == b.SampleDesc.Count && a.SampleDesc.Quality == b.SampleDesc.Quality && a.Layout == b.Layout && a.Flags == b.Flags;
+}
 
 // Non-shader-visible descriptors of one type, in heaps of DESCRIPTORS_PER_HEAP added as needed. A key keeps its descriptors for the
 // device's life, so none is ever freed.
@@ -366,14 +373,6 @@ void Transient::SetState(D3D12_RESOURCE_STATES state)
    if (auto* transient = static_cast<TransientEntry*>(entry))
       transient->state = state;
 }
-
-namespace {
-bool SameDesc(const D3D12_RESOURCE_DESC& a, const D3D12_RESOURCE_DESC& b)
-{
-   return a.Dimension == b.Dimension && a.Width == b.Width && a.Height == b.Height && a.DepthOrArraySize == b.DepthOrArraySize && a.MipLevels == b.MipLevels &&
-      a.Format == b.Format && a.SampleDesc.Count == b.SampleDesc.Count && a.SampleDesc.Quality == b.SampleDesc.Quality && a.Layout == b.Layout && a.Flags == b.Flags;
-}
-} // namespace
 
 Transient AcquireTransient(ID3D12GraphicsCommandList* command_list, const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state)
 {

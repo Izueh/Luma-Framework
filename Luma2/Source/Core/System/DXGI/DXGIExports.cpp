@@ -41,6 +41,7 @@ LUMA_DXGI_FUNCTION(DXGIGetDebugInterface1, 19, 12)
 LUMA_DXGI_EXPORT(DXGIReportAdapterConfiguration, 20)
 
 namespace {
+
 // Loads the system dxgi.dll if it isn't loaded yet. Not GetProcAddress (see FindExport).
 void* FindSystemExport(const char* name)
 {

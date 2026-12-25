@@ -321,6 +321,68 @@ bool DrawControl(const Settings::Setting& setting, Settings::Value& value, float
    },
       value);
 }
+
+std::string GetRestartTooltip(const Settings::Setting& setting)
+{
+   const std::optional<Settings::Value> launch = Settings::GetLaunchValue(setting.key);
+   if (!launch)
+      return "Applies when the game restarts";
+   const std::string value = std::visit(
+      [&]<typename T>(const T& typed) -> std::string {
+         if constexpr (std::is_same_v<T, bool>)
+            return typed ? "On" : "Off";
+         else if constexpr (std::is_same_v<T, int32_t>)
+            return typed >= 0 && size_t(typed) < setting.enum_labels.size() ? std::string(setting.enum_labels[size_t(typed)]) : std::to_string(typed);
+         else if constexpr (std::is_same_v<T, float>)
+            return std::format("{}", typed);
+         else
+            return {};
+      },
+      *launch);
+   return value.empty() ? std::string("Applies when the game restarts") : std::format("Applies when the game restarts: {} until then", value);
+}
+
+Tone GetTone(Notifications::Kind kind)
+{
+   switch (kind)
+   {
+   case Notifications::Kind::Info: return Tone::Info;
+   case Notifications::Kind::Success: return Tone::Success;
+   case Notifications::Kind::Warning: return Tone::Warning;
+   case Notifications::Kind::Error: return Tone::Error;
+   }
+   return Tone::Info;
+}
+
+ImVec4 GetChipColor(Chip chip)
+{
+   switch (chip)
+   {
+   case Chip::Nvidia: return Style::Colors::Brands::NVIDIA;
+   case Chip::Amd: return Style::Colors::Brands::AMD;
+   case Chip::Intel: return Style::Colors::Brands::INTEL;
+   case Chip::None:
+   case Chip::Idle: break;
+   }
+   return Style::Colors::TEXT_DIM;
+}
+
+bool DrawStatusChip(std::string_view text, ImVec4 color)
+{
+   const ImVec2 padding(Style::Scale(Style::Sizes::UNIT * 1.5f), Style::Scale(1.f));
+   const float max_w = std::max(0.f, ImGui::GetContentRegionAvail().x - padding.x * 2.f);
+   bool truncated = false;
+   const std::string shown = FitWithEllipsis(text, max_w, truncated);
+   const ImVec2 size = ImGui::CalcTextSize(shown.c_str());
+   const ImVec2 position = ImGui::GetCursorScreenPos();
+   ImDrawList* draw_list = ImGui::GetWindowDrawList();
+   draw_list->AddRectFilled(ImVec2(position.x, position.y - padding.y), ImVec2(position.x + size.x + padding.x * 2.f, position.y + size.y + padding.y),
+      ImGui::GetColorU32(Style::WithAlpha(color, 0.2f)), Style::Scale(Style::Sizes::CONTROL_ROUNDING));
+   draw_list->AddText(ImVec2(position.x + padding.x, position.y), ImGui::GetColorU32(color), shown.c_str());
+   ImGui::Dummy(ImVec2(size.x + padding.x * 2.f, size.y));
+   return truncated;
+}
+
 } // namespace
 
 // ---- Sections and layout ----
@@ -602,28 +664,6 @@ void RowLabel(std::string_view label, std::string_view tooltip, bool emphasized)
    DrawTextEllipsis(label, max_width, emphasized ? Style::Colors::TEXT_BRIGHT : Style::Colors::TEXT_LABEL, tooltip);
    ImGui::SameLine(start + label_width);
 }
-
-namespace {
-std::string GetRestartTooltip(const Settings::Setting& setting)
-{
-   const std::optional<Settings::Value> launch = Settings::GetLaunchValue(setting.key);
-   if (!launch)
-      return "Applies when the game restarts";
-   const std::string value = std::visit(
-      [&]<typename T>(const T& typed) -> std::string {
-         if constexpr (std::is_same_v<T, bool>)
-            return typed ? "On" : "Off";
-         else if constexpr (std::is_same_v<T, int32_t>)
-            return typed >= 0 && size_t(typed) < setting.enum_labels.size() ? std::string(setting.enum_labels[size_t(typed)]) : std::to_string(typed);
-         else if constexpr (std::is_same_v<T, float>)
-            return std::format("{}", typed);
-         else
-            return {};
-      },
-      *launch);
-   return value.empty() ? std::string("Applies when the game restarts") : std::format("Applies when the game restarts: {} until then", value);
-}
-} // namespace
 
 bool SettingRow(const Settings::Setting& setting)
 {
@@ -1254,20 +1294,6 @@ void Tooltip(std::string_view text)
    ImGui::EndTooltip();
 }
 
-namespace {
-Tone GetTone(Notifications::Kind kind)
-{
-   switch (kind)
-   {
-   case Notifications::Kind::Info: return Tone::Info;
-   case Notifications::Kind::Success: return Tone::Success;
-   case Notifications::Kind::Warning: return Tone::Warning;
-   case Notifications::Kind::Error: return Tone::Error;
-   }
-   return Tone::Info;
-}
-} // namespace
-
 // ---- Overlay chrome ----
 
 void DrawToasts()
@@ -1320,37 +1346,6 @@ void DrawToasts()
       ImGui::PopStyleColor();
    }
 }
-
-namespace {
-ImVec4 GetChipColor(Chip chip)
-{
-   switch (chip)
-   {
-   case Chip::Nvidia: return Style::Colors::Brands::NVIDIA;
-   case Chip::Amd: return Style::Colors::Brands::AMD;
-   case Chip::Intel: return Style::Colors::Brands::INTEL;
-   case Chip::None:
-   case Chip::Idle: break;
-   }
-   return Style::Colors::TEXT_DIM;
-}
-
-bool DrawStatusChip(std::string_view text, ImVec4 color)
-{
-   const ImVec2 padding(Style::Scale(Style::Sizes::UNIT * 1.5f), Style::Scale(1.f));
-   const float max_w = std::max(0.f, ImGui::GetContentRegionAvail().x - padding.x * 2.f);
-   bool truncated = false;
-   const std::string shown = FitWithEllipsis(text, max_w, truncated);
-   const ImVec2 size = ImGui::CalcTextSize(shown.c_str());
-   const ImVec2 position = ImGui::GetCursorScreenPos();
-   ImDrawList* draw_list = ImGui::GetWindowDrawList();
-   draw_list->AddRectFilled(ImVec2(position.x, position.y - padding.y), ImVec2(position.x + size.x + padding.x * 2.f, position.y + size.y + padding.y),
-      ImGui::GetColorU32(Style::WithAlpha(color, 0.2f)), Style::Scale(Style::Sizes::CONTROL_ROUNDING));
-   draw_list->AddText(ImVec2(position.x + padding.x, position.y), ImGui::GetColorU32(color), shown.c_str());
-   ImGui::Dummy(ImVec2(size.x + padding.x * 2.f, size.y));
-   return truncated;
-}
-} // namespace
 
 void StatusBar(std::span<const StatusItem> items)
 {

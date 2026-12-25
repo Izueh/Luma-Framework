@@ -7,6 +7,7 @@
 namespace Luma {
 namespace Hooks {
 namespace Input {
+
 // What the game registered for raw input ("RIDEV_NOLEGACY"): the window gets no "WM_KEYDOWN", "WM_LBUTTONDOWN" and friends
 constexpr uint32_t RAW_INPUT_NO_LEGACY_KEYBOARD = 0x1;
 constexpr uint32_t RAW_INPUT_NO_LEGACY_MOUSE = 0x2;

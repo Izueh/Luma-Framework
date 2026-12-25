@@ -3,6 +3,7 @@
 #include <cstdint>
 
 namespace Luma::Effects::XeGTAO {
+
 enum class Quality : uint8_t
 {
    Low,

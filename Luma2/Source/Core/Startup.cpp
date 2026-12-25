@@ -63,6 +63,7 @@
 namespace Luma {
 namespace Startup {
 namespace {
+
 enum class Phase
 {
    Idle,

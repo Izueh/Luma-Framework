@@ -21,6 +21,7 @@
 namespace Luma {
 namespace Hooks {
 namespace {
+
 enum class Status : uint8_t
 {
    Pending,

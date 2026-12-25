@@ -27,6 +27,7 @@ namespace Luma {
 namespace System {
 namespace Display {
 namespace {
+
 constexpr auto DISPLAYCONFIG_DEVICE_INFO_SET_SDR_WHITE_LEVEL = DISPLAYCONFIG_DEVICE_INFO_TYPE(0xFFFFFFEE);
 
 struct alignas(4) DisplayConfigSetSdrWhiteLevel

@@ -13,6 +13,7 @@ namespace Luma {
 namespace Engine {
 namespace UE {
 namespace {
+
 // Types
 struct VersionPrefix
 {

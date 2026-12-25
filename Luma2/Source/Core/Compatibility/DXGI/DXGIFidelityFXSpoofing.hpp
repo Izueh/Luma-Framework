@@ -7,6 +7,7 @@ namespace Luma {
 namespace Compatibility {
 namespace FidelityFX {
 namespace Spoofing {
+
 struct Scope
 {
    // RDNA3 spoofing lets FidelityFX offer FSR 4 INT8 on non-AMD GPUs.

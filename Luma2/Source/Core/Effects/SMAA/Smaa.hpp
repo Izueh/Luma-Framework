@@ -4,6 +4,7 @@
 namespace Luma {
 namespace Effects {
 namespace SMAA {
+
 enum class AreaTexture : uint8_t
 {
    Standard,

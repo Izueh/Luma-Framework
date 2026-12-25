@@ -2,6 +2,7 @@
 #include "Luma.hpp"
 
 namespace Luma::Game {
+
 using Microsoft::WRL::ComPtr;
 enum class RainComposition
 {

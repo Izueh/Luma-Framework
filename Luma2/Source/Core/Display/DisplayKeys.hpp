@@ -5,6 +5,7 @@
 namespace Luma {
 namespace Display {
 namespace Keys {
+
 // Zero in TOML follows the current display.
 inline constexpr Settings::Id<float> PEAK_WHITE = {"Luma.Display.PeakWhite"};
 

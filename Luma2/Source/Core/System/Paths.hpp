@@ -7,6 +7,7 @@
 namespace Luma {
 namespace System {
 namespace Paths {
+
 // Creates the Luma folder. Before the log opens, under the loader lock.
 void Initialize();
 // After Game::Init, using the game's resource folder name in the repository

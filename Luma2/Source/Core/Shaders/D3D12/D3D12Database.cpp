@@ -25,6 +25,7 @@ namespace Shaders {
 namespace Database {
 namespace D3D12 {
 namespace {
+
 std::atomic<uint32_t> live_pipelines = 0;
 std::atomic<uint32_t> live_mesh_pipelines = 0;
 std::atomic<uint32_t> live_state_objects = 0;

@@ -14,6 +14,7 @@
 namespace Luma {
 namespace Resources {
 namespace Scaling {
+
 struct Viewport
 {
    float x = 0.f;

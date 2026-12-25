@@ -17,6 +17,7 @@
 namespace Luma {
 namespace Game {
 namespace D3D11 {
+
 struct Call;
 } // namespace D3D11
 } // namespace Game
@@ -25,6 +26,7 @@ struct Call;
 namespace Luma {
 namespace Game {
 namespace D3D12 {
+
 struct Call;
 } // namespace D3D12
 } // namespace Game
@@ -32,6 +34,7 @@ struct Call;
 
 namespace Luma {
 namespace Draw {
+
 struct Range
 {
    uint32_t first = 0;
@@ -140,6 +143,7 @@ void RunOriginal(const Game::D3D12::Call& call);
 
 namespace Luma {
 namespace Draw {
+
 struct FullscreenShaders
 {
    std::string_view name; // In trace
@@ -153,6 +157,7 @@ struct FullscreenShaders
 namespace Luma {
 namespace Draw {
 namespace D3D11 {
+
 struct StageState
 {
    Microsoft::WRL::ComPtr<ID3D11DeviceChild> shader;
@@ -250,6 +255,7 @@ bool DispatchCompute(ID3D11DeviceContext* context, const ComputePass& pass);
 namespace Luma {
 namespace Draw {
 namespace D3D12 {
+
 struct FullscreenTarget
 {
    uint64_t entry = 0; // A Resources::Database render target: "name"_h

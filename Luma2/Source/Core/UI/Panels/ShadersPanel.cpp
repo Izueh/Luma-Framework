@@ -26,6 +26,7 @@ namespace Luma {
 namespace UI {
 namespace Panels {
 namespace {
+
 using Widgets::Tone;
 
 struct LumaShader

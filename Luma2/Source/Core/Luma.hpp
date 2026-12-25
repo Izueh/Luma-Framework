@@ -28,6 +28,7 @@
 #include "Log/Log.hpp"
 
 namespace Luma {
+
 // The game's DllMain calls it. Only registers a loader notification: Luma initializes when a graphics dll loads, still
 // under the loader lock (no dll loads, no waiting on other threads).
 BOOL WINAPI DllMain(HMODULE module, DWORD reason, LPVOID reserved);

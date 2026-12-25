@@ -2,6 +2,7 @@
 #include "Engine/UE3/UE3RendererHooks.hpp"
 
 namespace Luma::Game::Arkham {
+
 using Engine::UE3::FrameView;
 #ifdef _WIN64
 struct Adapter

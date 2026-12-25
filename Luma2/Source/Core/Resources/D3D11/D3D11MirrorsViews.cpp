@@ -27,6 +27,7 @@ namespace Resources {
 namespace Mirrors {
 namespace D3D11 {
 namespace {
+
 using Internal::ContextChainState;
 using Internal::OwnedResource;
 using Internal::ResourceMirrorState;

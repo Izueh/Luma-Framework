@@ -18,6 +18,7 @@ namespace Luma {
 namespace Shaders {
 namespace Variants {
 namespace D3D11 {
+
 struct BoundShaders
 {
    // Null for no shader, or one created before Luma tracked it

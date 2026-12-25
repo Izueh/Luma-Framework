@@ -22,6 +22,7 @@ namespace Display {
 namespace D3D11 {
 namespace D3D12Interop {
 namespace {
+
 constexpr uint64_t COPY_DEPTH_CS_HASH = "CopyDepth_CS"_h;
 
 void LogError(Context& context, const std::string& message)
@@ -94,6 +95,58 @@ bool CreateSharedTexture(Context& context, SharedTexture& texture, UINT width, U
    texture.width = width;
    texture.height = height;
    texture.format = format;
+   return true;
+}
+
+bool CopyDepth(Context& context, SharedTexture& texture, ID3D11DeviceContext* device_context, ID3D11Resource* source)
+{
+   const Shaders::D3D11::Live* live_cs = Resources::Database::D3D11::GetShader(context.device_11.Get(), COPY_DEPTH_CS_HASH);
+   if (!live_cs || !live_cs->object)
+      return false;
+   auto* depth_copy_cs = static_cast<ID3D11ComputeShader*>(live_cs->object.Get());
+
+   Hooks::Scope::Guard scope;
+   if (!context.depth_source_srv || context.depth_source.Get() != source)
+   {
+      context.depth_source_srv.Reset();
+      context.depth_source = source;
+      D3D11_TEXTURE2D_DESC desc = {};
+      static_cast<ID3D11Texture2D*>(source)->GetDesc(&desc);
+      D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
+      srv_desc.Format = desc.Format == DXGI_FORMAT_R16_TYPELESS ? DXGI_FORMAT_R16_UNORM : Utils::Format::DXGI::GetDefaultTyped(desc.Format);
+      srv_desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+      srv_desc.Texture2D.MipLevels = 1;
+      HRESULT hr = E_INVALIDARG;
+      if (desc.SampleDesc.Count == 1)
+         hr = context.device_11->CreateShaderResourceView(source, &srv_desc, &context.depth_source_srv);
+      if (FAILED(hr))
+      {
+         LogError(context, std::format("Failed to create depth SRV (format {}, samples {}), hr = {:#010x}", int(desc.Format), desc.SampleDesc.Count, uint32_t(hr)));
+         context.depth_source.Reset();
+         return false;
+      }
+   }
+
+   // This copy also runs before SR saves its state, or with SR disabled for FG.
+   Luma::Draw::D3D11::StateStack saved{.mask = {.shaders = Shaders::COMPUTE_STAGES,
+                                          .shader_resources = Shaders::COMPUTE_STAGES,
+                                          .shader_resource_slots = {0, 1},
+                                          .unordered_access = {ShaderStage::Pixel, ShaderStage::Compute},
+                                          .targets = true}};
+   Luma::Draw::D3D11::Save(device_context, saved);
+   device_context->OMSetRenderTargets(0, nullptr, nullptr);
+   ID3D11ShaderResourceView* const depth_srv = context.depth_source_srv.Get();
+   ID3D11UnorderedAccessView* const depth_uav = texture.uav_11.Get();
+   device_context->CSSetShader(depth_copy_cs, nullptr, 0);
+   device_context->CSSetShaderResources(0, 1, &depth_srv);
+   device_context->CSSetUnorderedAccessViews(0, 1, &depth_uav, nullptr);
+   device_context->Dispatch((texture.width + 7) / 8, (texture.height + 7) / 8, 1);
+   // Release our views before restoring outputs that may alias the depth input.
+   ID3D11ShaderResourceView* const no_srv = nullptr;
+   ID3D11UnorderedAccessView* const no_uav = nullptr;
+   device_context->CSSetShaderResources(0, 1, &no_srv);
+   device_context->CSSetUnorderedAccessViews(0, 1, &no_uav, nullptr);
+   Luma::Draw::D3D11::Restore(device_context, saved);
    return true;
 }
 
@@ -286,60 +339,6 @@ bool UpdateSharedTextureFrom(Context& context, SharedTexture& texture, ID3D11Res
    const DXGI_FORMAT format = is_depth ? DXGI_FORMAT_R32_FLOAT : Utils::Format::DXGI::GetDefaultTyped(source_desc.Format);
    return UpdateSharedTexture(context, texture, source_desc.Width, source_desc.Height, format, unordered_access);
 }
-
-namespace {
-bool CopyDepth(Context& context, SharedTexture& texture, ID3D11DeviceContext* device_context, ID3D11Resource* source)
-{
-   const Shaders::D3D11::Live* live_cs = Resources::Database::D3D11::GetShader(context.device_11.Get(), COPY_DEPTH_CS_HASH);
-   if (!live_cs || !live_cs->object)
-      return false;
-   auto* depth_copy_cs = static_cast<ID3D11ComputeShader*>(live_cs->object.Get());
-
-   Hooks::Scope::Guard scope;
-   if (!context.depth_source_srv || context.depth_source.Get() != source)
-   {
-      context.depth_source_srv.Reset();
-      context.depth_source = source;
-      D3D11_TEXTURE2D_DESC desc = {};
-      static_cast<ID3D11Texture2D*>(source)->GetDesc(&desc);
-      D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
-      srv_desc.Format = desc.Format == DXGI_FORMAT_R16_TYPELESS ? DXGI_FORMAT_R16_UNORM : Utils::Format::DXGI::GetDefaultTyped(desc.Format);
-      srv_desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-      srv_desc.Texture2D.MipLevels = 1;
-      HRESULT hr = E_INVALIDARG;
-      if (desc.SampleDesc.Count == 1)
-         hr = context.device_11->CreateShaderResourceView(source, &srv_desc, &context.depth_source_srv);
-      if (FAILED(hr))
-      {
-         LogError(context, std::format("Failed to create depth SRV (format {}, samples {}), hr = {:#010x}", int(desc.Format), desc.SampleDesc.Count, uint32_t(hr)));
-         context.depth_source.Reset();
-         return false;
-      }
-   }
-
-   // This copy also runs before SR saves its state, or with SR disabled for FG.
-   Luma::Draw::D3D11::StateStack saved{.mask = {.shaders = Shaders::COMPUTE_STAGES,
-                                          .shader_resources = Shaders::COMPUTE_STAGES,
-                                          .shader_resource_slots = {0, 1},
-                                          .unordered_access = {ShaderStage::Pixel, ShaderStage::Compute},
-                                          .targets = true}};
-   Luma::Draw::D3D11::Save(device_context, saved);
-   device_context->OMSetRenderTargets(0, nullptr, nullptr);
-   ID3D11ShaderResourceView* const depth_srv = context.depth_source_srv.Get();
-   ID3D11UnorderedAccessView* const depth_uav = texture.uav_11.Get();
-   device_context->CSSetShader(depth_copy_cs, nullptr, 0);
-   device_context->CSSetShaderResources(0, 1, &depth_srv);
-   device_context->CSSetUnorderedAccessViews(0, 1, &depth_uav, nullptr);
-   device_context->Dispatch((texture.width + 7) / 8, (texture.height + 7) / 8, 1);
-   // Release our views before restoring outputs that may alias the depth input.
-   ID3D11ShaderResourceView* const no_srv = nullptr;
-   ID3D11UnorderedAccessView* const no_uav = nullptr;
-   device_context->CSSetShaderResources(0, 1, &no_srv);
-   device_context->CSSetUnorderedAccessViews(0, 1, &no_uav, nullptr);
-   Luma::Draw::D3D11::Restore(device_context, saved);
-   return true;
-}
-} // namespace
 
 bool CopyInput(Context& context, TextureSlot slot, ID3D11DeviceContext* device_context, ID3D11Resource* source)
 {

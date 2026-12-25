@@ -12,6 +12,7 @@ namespace Luma {
 namespace Hooks {
 namespace Scope {
 namespace {
+
 constexpr size_t MAX_IGNORED_MODULES = 16;
 
 struct ModuleRange

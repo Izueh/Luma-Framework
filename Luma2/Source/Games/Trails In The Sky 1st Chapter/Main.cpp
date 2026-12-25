@@ -6,6 +6,7 @@
 using namespace Luma;
 
 namespace {
+
 using Resources::LumaCBuffers::cb_luma_global_settings;
 using Settings::Range;
 using Settings::Setting;

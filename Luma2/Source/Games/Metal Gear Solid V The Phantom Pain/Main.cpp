@@ -33,7 +33,28 @@ using Microsoft::WRL::ComPtr;
 namespace Db = Resources::Database;
 namespace SR = Effects::SR;
 
+struct Luma::Game::GameDeviceData
+{
+   // Held while asking Core for the motion vectors and depth: another thread's decode replaces them at a new render size, and the two have to
+   // match
+   std::mutex textures_mutex;
+
+   // SR leaves its target's alpha as it is: before bloom, it holds data that depth of field and motion blur read
+   ComPtr<ID3D11BlendState> color_only_blend_state;
+
+   // Why a jittered frame went without SR (a literal), from any thread
+   std::atomic<const char*> sr_failure = nullptr;
+   // The rest is only used along with the immediate context: at SR's draw and at present
+   bool sr_drawn = false; // Since the last present
+   bool reset_sr_history = false;
+   SR::Type sr_type = SR::Type::None;
+   uint32_t sr_failures_in_a_row = 0;
+   uint32_t sr_pauses_in_a_row = 0;
+   uint32_t sr_pause_presents_left = 0;
+};
+
 namespace {
+
 // Full screen velocity: camera motion from depth, and the objects' velocity
 constexpr std::array<uint32_t, 1> SHADER_HASHES_VELOCITY = {0xA13321B6};
 // The first bloom reduction (it draws twice), early in the post processing list. SR goes before it, so bloom, lens flare, depth of field,
@@ -376,29 +397,7 @@ std::unordered_map<ID3D11CommandList*, SRJob> g_sr_jobs_by_command_list; // Unti
 constexpr uint32_t FAILURES_TO_PAUSE_SR = 10;
 constexpr uint32_t PRESENTS_PER_SR_PAUSE = 300; // About 5 seconds at 60 fps, doubled by each pause until SR draws again
 constexpr uint32_t MAX_SR_PAUSE_DOUBLINGS = 6; // About 5 minutes
-} // namespace
 
-struct Luma::Game::GameDeviceData
-{
-   // Held while asking Core for the motion vectors and depth: another thread's decode replaces them at a new render size, and the two have to
-   // match
-   std::mutex textures_mutex;
-
-   // SR leaves its target's alpha as it is: before bloom, it holds data that depth of field and motion blur read
-   ComPtr<ID3D11BlendState> color_only_blend_state;
-
-   // Why a jittered frame went without SR (a literal), from any thread
-   std::atomic<const char*> sr_failure = nullptr;
-   // The rest is only used along with the immediate context: at SR's draw and at present
-   bool sr_drawn = false; // Since the last present
-   bool reset_sr_history = false;
-   SR::Type sr_type = SR::Type::None;
-   uint32_t sr_failures_in_a_row = 0;
-   uint32_t sr_pauses_in_a_row = 0;
-   uint32_t sr_pause_presents_left = 0;
-};
-
-namespace {
 // Recorded in the game's own deferred command list, right before its velocity pass draws: its depth and object velocity are bound there
 bool DecodeMotionVectors(const Game::D3D11::Call& call)
 {

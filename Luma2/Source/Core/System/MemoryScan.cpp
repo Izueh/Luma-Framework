@@ -7,6 +7,7 @@
 namespace Luma {
 namespace System {
 namespace Memory {
+
 std::vector<const std::byte*> ScanForPattern(std::span<const std::byte> memory, std::span<const BytePattern> pattern, bool first_only, size_t step_size)
 {
    std::vector<const std::byte*> matches;

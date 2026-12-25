@@ -23,6 +23,7 @@ namespace Luma {
 namespace Resources {
 namespace Scaling {
 namespace {
+
 Options options;
 std::atomic<bool> enabled = true;
 std::atomic<uint32_t> scaled_mirrors = 0;

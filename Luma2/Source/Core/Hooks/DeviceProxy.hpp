@@ -9,6 +9,7 @@
 namespace Luma {
 namespace Hooks {
 namespace DeviceProxy {
+
 // With the device's base interface, inside a Luma scope
 using ReleasedCallback = void (*)(IUnknown* device);
 

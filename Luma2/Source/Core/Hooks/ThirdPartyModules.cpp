@@ -18,6 +18,7 @@ namespace Luma {
 namespace Hooks {
 namespace ThirdPartyModules {
 namespace {
+
 enum class Kind : uint8_t
 {
    Overlay,

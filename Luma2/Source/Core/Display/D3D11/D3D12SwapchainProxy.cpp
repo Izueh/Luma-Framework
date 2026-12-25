@@ -21,6 +21,7 @@ namespace Display {
 namespace D3D11 {
 namespace D3D12SwapchainProxy {
 namespace {
+
 constexpr wchar_t HIDDEN_WINDOW_CLASS[] = L"LumaD3D12ProxyHiddenWindow";
 std::atomic<SuspendHook> suspend_hook = nullptr;
 std::atomic<ReleaseHook> release_hook = nullptr;

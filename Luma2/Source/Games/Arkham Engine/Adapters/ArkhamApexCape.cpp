@@ -7,6 +7,7 @@
 
 namespace Luma::Game::Arkham::ApexCape {
 namespace {
+
 namespace Db = Resources::Database;
 uintptr_t clothing_vtable;
 SafetyHookInline mesh_hook;

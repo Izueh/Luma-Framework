@@ -8,6 +8,7 @@
 
 namespace Luma {
 namespace Shaders {
+
 inline constexpr size_t STAGE_COUNT = 8;
 inline constexpr size_t D3D11_STAGE_COUNT = 6;
 

@@ -6,6 +6,7 @@
 
 namespace Luma {
 namespace Settings {
+
 // Also removes change listeners.
 void Clear();
 

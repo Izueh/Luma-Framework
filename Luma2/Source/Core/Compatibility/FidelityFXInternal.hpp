@@ -7,6 +7,7 @@ struct ffxApiHeader;
 namespace Luma {
 namespace Compatibility {
 namespace FidelityFX {
+
 // The two bundled FidelityFX kits ship different versions of the same API header. Keep their descriptors in separate translation units.
 using DescriptorCall = uint32_t (*)(void**, const ffxApiHeader*);
 bool IsFrameGenerationCreate(const ffxApiHeader& header);

@@ -9,6 +9,7 @@
 namespace Luma {
 namespace Engine {
 namespace UE {
+
 struct ResolutionConfig
 {
    // Default mode: 0 = Game Default, 1 = Force Off, 2 = Force On

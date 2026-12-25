@@ -17,6 +17,7 @@
 namespace FF7R {
 namespace SeData {
 namespace {
+
 // Verified FF7R Steam (ff7remake_.exe) RVAs
 constexpr uintptr_t RVA_FNAME_GET_ENTRY = 0x1CE88E0; // FName::GetDisplayNameEntry(const uint32_t*)
 constexpr uintptr_t RVA_FNAME_PARSE_NUMBER = 0x1CEFDB0; // strips a trailing "_N" from an ANSI name view, returns N+1 (0 = none)

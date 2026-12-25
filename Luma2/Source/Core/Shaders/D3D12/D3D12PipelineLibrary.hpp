@@ -13,6 +13,7 @@ namespace Luma {
 namespace Shaders {
 namespace PipelineLibrary {
 namespace D3D12 {
+
 struct Stats
 {
    uint32_t hits = 0;

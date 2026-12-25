@@ -11,6 +11,7 @@ struct ID3D12GraphicsCommandList;
 namespace Luma {
 namespace Effects {
 namespace SR {
+
 // Matches CB::LumaGlobalSettings::SRType in shaders (do not reorder)
 enum class Type : int32_t
 {

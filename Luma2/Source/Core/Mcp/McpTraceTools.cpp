@@ -24,8 +24,10 @@
 
 namespace Luma {
 namespace Mcp {
+
 // In a named namespace: glaze can't reflect types with internal linkage
 namespace Replies {
+
 struct HashCount
 {
    std::string hash;
@@ -329,6 +331,7 @@ struct TraceGet
 } // namespace Replies
 
 namespace {
+
 using Trace::Capture::Event;
 using Trace::Capture::EventType;
 
@@ -521,6 +524,7 @@ Replies::TraceView ToReply(const Trace::Capture::View& view)
 } // namespace
 
 namespace Tools {
+
 std::string TraceCapture(const Request& request)
 {
    std::optional<uint32_t> trigger;

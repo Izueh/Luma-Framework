@@ -19,6 +19,7 @@ namespace Luma {
 namespace System {
 namespace Jobs {
 namespace {
+
 struct Job
 {
    std::string name;
@@ -116,22 +117,7 @@ void CALLBACK Run(PTP_CALLBACK_INSTANCE, void* context)
    state.finished.enqueue(std::move(job));
    state.active.fetch_sub(1, std::memory_order_release);
 }
-} // namespace
 
-void Queue(std::string name, std::function<void()> work, std::function<Outcome()> done, Priority priority)
-{
-   State& state = GetState();
-   // The pool's threads start on the first job, which may be under the loader lock: they only run once it's released.
-   std::call_once(state.pool_created, &CreatePool, std::ref(state));
-   auto* job = new Job{std::move(name), std::move(work), std::move(done)};
-   state.queued.fetch_add(1, std::memory_order_acq_rel);
-   if (state.pool.load(std::memory_order_acquire) && TrySubmitThreadpoolCallback(&Run, job, &state.environments[size_t(priority)]))
-      return;
-   // No pool: never joined, like the MCP server's
-   std::thread([job] { Run(nullptr, job); }).detach();
-}
-
-namespace {
 struct ParallelContext
 {
    const std::function<void(size_t)>* body = nullptr;
@@ -184,7 +170,21 @@ struct BurstGuard
    BurstGuard(const BurstGuard&) = delete;
    BurstGuard& operator=(const BurstGuard&) = delete;
 };
+
 } // namespace
+
+void Queue(std::string name, std::function<void()> work, std::function<Outcome()> done, Priority priority)
+{
+   State& state = GetState();
+   // The pool's threads start on the first job, which may be under the loader lock: they only run once it's released.
+   std::call_once(state.pool_created, &CreatePool, std::ref(state));
+   auto* job = new Job{std::move(name), std::move(work), std::move(done)};
+   state.queued.fetch_add(1, std::memory_order_acq_rel);
+   if (state.pool.load(std::memory_order_acquire) && TrySubmitThreadpoolCallback(&Run, job, &state.environments[size_t(priority)]))
+      return;
+   // No pool: never joined, like the MCP server's
+   std::thread([job] { Run(nullptr, job); }).detach();
+}
 
 void ParallelFor(size_t count, const std::function<void(size_t)>& body, Concurrency concurrency)
 {

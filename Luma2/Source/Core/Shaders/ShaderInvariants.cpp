@@ -18,6 +18,7 @@ namespace Luma {
 namespace Shaders {
 namespace Invariants {
 namespace {
+
 // An unbounded range is never Luma's, and comparing one register at a time stops here
 constexpr uint32_t MAX_COMPARED = 256;
 

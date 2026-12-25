@@ -8,6 +8,7 @@
 namespace Luma {
 namespace Utils {
 namespace Hash {
+
 // Pass the previous result to hash data in parts.
 uint32_t CRC32(std::span<const uint8_t> data, uint32_t previous = 0);
 

@@ -6,6 +6,7 @@
 #include "Effects/SuperResolution/SuperResolutionModule.hpp"
 
 namespace Luma::Effects::SR::Bridge {
+
 struct Session;
 
 struct State

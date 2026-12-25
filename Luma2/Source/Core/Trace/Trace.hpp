@@ -11,6 +11,7 @@ struct ID3D12GraphicsCommandList;
 namespace Luma {
 namespace Trace {
 namespace Capture {
+
 #if DEVELOPMENT
 // Right after the fullscreen draw, with its state still bound; no-op outside a Development capture.
 // `pixel_shader` is the pass's Luma shader ("name"_h): its reflection names the bindings read back

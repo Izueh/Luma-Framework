@@ -25,6 +25,7 @@ namespace Luma {
 namespace Effects {
 namespace FG {
 namespace {
+
 constexpr uint32_t VENDOR_NVIDIA = 0x10DE;
 constexpr uint32_t VENDOR_AMD = 0x1002;
 constexpr uint32_t VENDOR_INTEL = 0x8086;

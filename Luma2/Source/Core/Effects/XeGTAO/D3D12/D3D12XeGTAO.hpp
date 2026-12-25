@@ -3,6 +3,7 @@
 #include "Effects/XeGTAO/XeGTAO.hpp"
 
 namespace Luma::Effects::XeGTAO::D3D12 {
+
 // Enable Game::Options::xegtao. Use a tracked direct or compute list on one ordered queue.
 // Caller keeps full-size textures alive and in NON_PIXEL_SHADER_RESOURCE (depth, optional signed
 // view-space unit normals) and UNORDERED_ACCESS (distinct scalar float/UNORM output) through Draw.

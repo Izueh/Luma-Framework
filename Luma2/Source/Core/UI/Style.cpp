@@ -13,6 +13,7 @@ namespace Luma {
 namespace UI {
 namespace Style {
 namespace {
+
 float current_scale = 1.f;
 std::vector<std::pair<std::string, const char*>> custom_category_icons;
 

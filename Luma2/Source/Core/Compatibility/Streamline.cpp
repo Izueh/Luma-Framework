@@ -22,6 +22,7 @@ namespace Luma {
 namespace Compatibility {
 namespace Streamline {
 namespace {
+
 using Result = sl::Result;
 using Viewport = sl::ViewportHandle;
 using SetTag = Result(const Viewport&, const sl::ResourceTag*, uint32_t, sl::CommandBuffer*);

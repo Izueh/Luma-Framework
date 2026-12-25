@@ -10,6 +10,7 @@ namespace Luma {
 namespace Resources {
 namespace HeapTail {
 namespace D3D12 {
+
 inline constexpr uint32_t FIXED_SIZE = 256;
 inline constexpr uint32_t RING_BLOCK_SIZE = 64;
 inline constexpr uint32_t RING_BLOCKS = 16;

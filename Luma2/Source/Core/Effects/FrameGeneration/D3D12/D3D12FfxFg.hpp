@@ -9,6 +9,7 @@ namespace Effects {
 namespace FG {
 namespace D3D12 {
 namespace FfxFg {
+
 struct State
 {
    struct PrepareFrame

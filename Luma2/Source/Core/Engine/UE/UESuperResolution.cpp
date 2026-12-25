@@ -20,11 +20,13 @@ namespace Luma {
 namespace Engine {
 namespace UE {
 namespace SuperResolution {
+
 using Call = Game::D3D11::Call;
 using Microsoft::WRL::ComPtr;
 namespace DB = Resources::Database;
 
 namespace {
+
 // Constants
 constexpr std::string_view MOTION = "UE/Luma_MotionVec_UE4_Decode.hlsl";
 constexpr auto PS = Utils::Hash::Name("UE_MotionPS");

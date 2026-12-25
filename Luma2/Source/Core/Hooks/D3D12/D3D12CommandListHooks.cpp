@@ -19,6 +19,7 @@
 namespace Luma {
 namespace Hooks {
 namespace {
+
 using Detours::original;
 using Game::D3D12::DrawFunction;
 

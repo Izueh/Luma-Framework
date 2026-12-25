@@ -33,6 +33,7 @@ namespace Resources {
 namespace Mirrors {
 namespace D3D12 {
 namespace Internal {
+
 // Luma's CPU heaps grow by this many descriptors
 constexpr uint32_t POOL_CHUNK = 4096;
 
@@ -64,6 +65,7 @@ Slot::~Slot()
 } // namespace Internal
 
 namespace {
+
 using Internal::InPlaceTarget;
 using Internal::OwnedResource;
 using Internal::Pool;
@@ -447,6 +449,7 @@ void CopyInPlaceTargets(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destin
 } // namespace
 
 namespace Internal {
+
 uint32_t GetIncrement(ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE type)
 {
    if (uint32_t cached = increments[type].load(std::memory_order_relaxed))

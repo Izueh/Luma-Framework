@@ -6,6 +6,7 @@
 namespace Luma {
 namespace Compatibility {
 namespace ReShade {
+
 enum class LoadState : uint8_t
 {
    NotLoaded, // Not next to Luma, turned off, or declined (the reason is in DescribeLoadState)

@@ -17,6 +17,7 @@ namespace Luma {
 namespace Resources {
 namespace Chains {
 namespace {
+
 Options options;
 std::shared_mutex seeds_mutex;
 std::unordered_map<uint32_t, std::vector<Seed>> seeds_by_hash;

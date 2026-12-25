@@ -16,6 +16,7 @@ namespace Luma {
 namespace Resources {
 namespace Database {
 namespace {
+
 // Late shader registration only appends. References into the deque remain valid.
 std::shared_mutex entries_mutex;
 std::deque<Entry> entries;
