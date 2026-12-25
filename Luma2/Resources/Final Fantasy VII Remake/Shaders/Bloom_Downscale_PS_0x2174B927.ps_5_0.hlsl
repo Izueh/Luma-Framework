@@ -4,29 +4,6 @@ Texture2D<float4> t0 : register(t0);
 
 SamplerState s0_s : register(s0);
 
-// Light energy above SR's input cap (Luma_FF7R_SR_HDR.hlsl), accumulated over frames (Luma_FF7R_LightExcess.hlsl), render
-// resolution: LumaData.GameData.LightExcessDrawn is 1 for "_a", 2 for "_b", 0 when there is none this frame
-#ifdef LUMA_TEXTURE_SPACE
-Texture2D<float4> ff7r_light_excess_a : register(t114, LUMA_TEXTURE_SPACE);
-Texture2D<float4> ff7r_light_excess_b : register(t115, LUMA_TEXTURE_SPACE);
-#else
-Texture2D<float4> ff7r_light_excess_a : register(t13);
-Texture2D<float4> ff7r_light_excess_b : register(t14);
-#endif
-
-float3 LightExcessAt(float2 uv, float2 scene_size)
-{
-  float2 tex_size;
-  t0.GetDimensions(tex_size.x, tex_size.y);
-  float2 excess_size;
-  ff7r_light_excess_a.GetDimensions(excess_size.x, excess_size.y);
-  const float2 render = LumaData.GameData.RenderResolution.xy;
-  const float2 pos = clamp(uv * tex_size / scene_size * render, 0.5f, render - 0.5f);
-  if (LumaData.GameData.LightExcessDrawn == 2)
-    return ff7r_light_excess_b.SampleLevel(s0_s, pos / excess_size, 0).rgb;
-  return ff7r_light_excess_a.SampleLevel(s0_s, pos / excess_size, 0).rgb;
-}
-
 cbuffer cb0 : register(b0)
 {
   float4 cb0[22];
@@ -85,7 +62,6 @@ void main(
   r1.yw = float2(1,1) + -abs(r1.yw);
   r1.yw = r1.yw * r5.xy + float2(0.5,0.5);
   r1.yw = cb0[0].zw * r1.yw;
-  const float2 uv0 = r1.yw;
   r6.xyz = t0.SampleLevel(s0_s, r1.yw, 0).xyz;
   r6.xyz = min(float3(65504,65504,65504), r6.xyz);
   float3 tap0 = r6.xyz;
@@ -109,7 +85,6 @@ void main(
   r1.yw = float2(1,1) + -abs(r1.yw);
   r1.yw = r1.yw * r5.xy + float2(0.5,0.5);
   r1.yw = cb0[0].zw * r1.yw;
-  const float2 uv1 = r1.yw;
   r9.xyz = t0.SampleLevel(s0_s, r1.yw, 0).xyz;
   r9.xyz = min(float3(65504,65504,65504), r9.xyz);
   float3 tap1 = r9.xyz;
@@ -129,7 +104,6 @@ void main(
   r1.xz = float2(1,1) + -abs(r1.xz);
   r1.xz = r1.xz * r5.xy + float2(0.5,0.5);
   r1.xz = cb0[0].zw * r1.xz;
-  const float2 uv2 = r1.xz;
   r2.xyz = t0.SampleLevel(s0_s, r1.xz, 0).xyz;
   r2.xyz = min(float3(65504,65504,65504), r2.xyz);
   float3 tap2 = r2.xyz;
@@ -147,7 +121,6 @@ void main(
   r0.yz = float2(1,1) + -abs(r0.yz);
   r0.yz = r0.yz * r5.xy + float2(0.5,0.5);
   r0.yz = cb0[0].zw * r0.yz;
-  const float2 uv3 = r0.yz;
   r0.yzw = t0.SampleLevel(s0_s, r0.yz, 0).xyz;
   r0.yzw = min(float3(65504,65504,65504), r0.yzw);
   float3 tap3 = r0.yzw;
@@ -156,13 +129,6 @@ void main(
   r0.yzw = r0.yzw * r7.yyy;
   r0.xyz = r0.yzw * r0.xxx + r2.xyz;
   if (LumaData.DrewSR) {
-    // The excess joins each tap before the weights, so bloom sees the lights as in the uncapped image
-    if (LumaData.GameData.LightExcessDrawn != 0) {
-      tap0 += LightExcessAt(uv0, resolution);
-      tap1 += LightExcessAt(uv1, resolution);
-      tap2 += LightExcessAt(uv2, resolution);
-      tap3 += LightExcessAt(uv3, resolution);
-    }
     const float k = 0.25f;
     float kw0 = bw0 * rcp(1.0f + max(tap0.r, max(tap0.g, tap0.b)) * k);
     float kw1 = bw1 * rcp(1.0f + max(tap1.r, max(tap1.g, tap1.b)) * k);
