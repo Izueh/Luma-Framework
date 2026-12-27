@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 
@@ -78,10 +79,16 @@ std::optional<BoundSRV> FindBoundSRV(ID3D12GraphicsCommandList* command_list, Sh
 Microsoft::WRL::ComPtr<ID3D12Resource> FindBoundRTV(ID3D12GraphicsCommandList* command_list, UINT slot);
 Microsoft::WRL::ComPtr<ID3D12Resource> FindBoundUAV(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot);
 std::optional<BoundCBuffer> FindBoundCBuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot);
+// The 2D textures in the descriptor tables of `stage`'s declared SRVs or UAVs, as the game bound them (not their mirrors)
+void ForEachBoundTexture(ID3D12GraphicsCommandList* command_list, ShaderStage stage, D3D12_DESCRIPTOR_RANGE_TYPE type,
+   const std::function<void(UINT slot, ID3D12Resource* resource)>& visit);
 // Copies up to destination.size() bytes from the mapped upload heap CBV bound at (stage, slot, space 0). Returns bytes copied (0 on failure).
 size_t ReadBoundCBuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot, std::span<std::byte> destination, bool allow_partial);
 // Clones the descriptor table covering (stage, SRV, space 0, slot) into the bound heap's Luma ring, replaces `slot`, and rebinds that root parameter.
 bool OverrideBoundSRV(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot, D3D12_CPU_DESCRIPTOR_HANDLE replacement_srv);
+// The compute tables with a UAV of the `written` textures, bound before their scaled mirrors were live, cloned with those for the scaling
+// `window`, and the game's back in any other. False: a table couldn't be cloned, the bound ones stay.
+bool SwapUnorderedAccessTables(ID3D12GraphicsCommandList* command_list, uint64_t window, std::span<ID3D12Resource* const> written);
 
 // ---- Managed texture lifetime and state ----
 

@@ -23,6 +23,7 @@ namespace Internal {
 
 using OwnedResource = Microsoft::WRL::ComPtr<ID3D12Resource>;
 using ResourceMirrorState = MirrorState<ID3D12Resource, OwnedResource>;
+using ResourceScaledMirrorState = ScaledMirrorState<ID3D12Resource, OwnedResource>;
 
 inline constexpr Math::float2 NO_SCALE = {1.f, 1.f};
 
@@ -62,7 +63,12 @@ struct Slot
    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
    bool sampler = false;
    bool counted = false;
-   ID3D12Resource* original_resource = nullptr; // Non-owning: used to check scaling ratio on clears/RTVs
+   // Non-owning
+   ID3D12Resource* original_resource = nullptr;
+   ID3D12Resource* mirror_resource = nullptr;
+   Math::uint2 size = {};
+   Math::float2 scale = NO_SCALE;
+   std::shared_ptr<const ScaledContent> content; // Of a scaled mirror's view: only used while live
    D3D12_SAMPLER_DESC game_sampler = {};
    uint32_t generation = 0;
    ID3D12Device* device = nullptr;
@@ -87,8 +93,11 @@ struct ListState
 {
    std::array<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT> game_render_targets = {};
    UINT game_render_target_count = 0;
+   D3D12_CPU_DESCRIPTOR_HANDLE game_depth_stencil = {};
    Math::float2 target_scale = {1.f, 1.f};
-   bool target_is_scaled = false;
+   // The scaling window the targets were swapped in, and whether they're scaled mirrors
+   uint64_t target_window = 0;
+   bool target_windowed = false;
    Math::uint2 rtv0_size = {};
    ListScalingSnapshot scaling = {};
    // Barrier transitions recorded on this list, committed in PostExecuteCommandLists order
@@ -102,21 +111,27 @@ struct ListState
 };
 
 Upgrade::TextureInfo Describe(const D3D12_RESOURCE_DESC& desc, bool gpu_only);
+Upgrade::TextureInfo Describe(ID3D12Resource* resource);
 Upgrade::FrameState GetFrameState(ID3D12Device* device);
 void QueueChainMirror(ID3D12Device* device, ID3D12Resource* resource, const Upgrade::TextureInfo& original_info, const Upgrade::TextureInfo& mirror_info,
    Chains::Origin origin);
 
 uint32_t GetIncrement(ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE type);
 uint32_t GetCachedIncrement(D3D12_DESCRIPTOR_HEAP_TYPE type);
+// The view of the mirror to use now
 std::shared_ptr<Slot> FindSlot(uint64_t handle);
+// The view of the mirror bound at any time
+std::shared_ptr<Slot> FindUnscaledSlot(uint64_t handle);
 void ReleaseDescriptorPools(ID3D12Device* device);
-void EraseDescriptorHandlesForOriginal(ID3D12Resource* original);
-void BackfillMirrorViews(ID3D12Device* device, ID3D12Resource* resource, const ResourceMirrorState& state);
+void EraseScaledViews(ID3D12Device* device);
+// `content`: of a scaled mirror
+void BackfillMirrorViews(ID3D12Device* device, ID3D12Resource* resource, const ResourceMirrorState& state, std::shared_ptr<const ScaledContent> content);
 ID3D12Resource* FindUnmirroredViewResource(uint64_t handle);
 std::optional<InPlaceTarget> FindInPlaceTarget(SIZE_T handle);
 bool HasInPlaceTargets();
 
-void TryQueueDirectChain(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source);
+// A mirror that doesn't exist yet is made at the next present
+void TryPropagateDirectChain(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination, ID3D12Resource* source);
 } // namespace Internal
 } // namespace D3D12
 } // namespace Mirrors

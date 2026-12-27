@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "Common/Device.hpp"
+#include "Common/Math.hpp"
 #include "Common/ShaderStage.hpp"
 #include "Resources/Resources.hpp"
 #include "Shaders/ShaderTypes.hpp"
@@ -54,6 +55,7 @@ struct WriteTarget
 {
    Device device;
    const DeviceData* device_data = nullptr;
+   Math::float2 position_scale = {1.f, 1.f}; // Per draw
 };
 
 struct Entry

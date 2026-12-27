@@ -11,6 +11,7 @@
 #include "Resources/D3D11/D3D11ResourceAllocator.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
 #include "Resources/ResourceMirrors.hpp"
+#include "Resources/ResourceScaling.hpp"
 #include "Utils/DXGI/DXGIFormat.hpp"
 #include "Utils/Hash.hpp"
 #include "Log/Log.hpp"

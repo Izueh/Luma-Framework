@@ -10,6 +10,7 @@
 
 #include "Game/GameRegistry.hpp"
 #include "Resources/LumaCBuffers.hpp"
+#include "Resources/ResourceScaling.hpp"
 #include "Resources/SamplerMirrors.hpp"
 #include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
@@ -438,6 +439,13 @@ void FinishDraw(Record& record, Device device, const Prepared& prepared, bool su
    record.last_draw = prepared.params;
    if (DeviceData* data = Devices::Find(device))
       data->MarkPass(PassMarker::Sr);
+   const Math::uint2 render_size = {prepared.params.render_width, prepared.params.render_height};
+   const Math::uint2 output_size = {prepared.settings.output_width, prepared.settings.output_height};
+   if (Resources::Scaling::GetOptions().mode == Resources::Scaling::Mode::ViewportsOnly && Resources::Scaling::IsEnabled() && render_size != output_size)
+   {
+      Resources::Scaling::SetTargetResolution(device, output_size);
+      Resources::Scaling::Begin(device);
+   }
    PublishRecord(record);
 }
 

@@ -101,13 +101,13 @@ namespace CB
     // This can be used instead of "CV_ScreenSize" in passes where "CV_ScreenSize" would have been
     // replaced with 1 because DLSS SR upscaled the image earlier in the rendering.
     float2 PreviousRenderResolutionScale;
-    // 1 when the current pass is in the scaling zone (SR upscaled early, pass still at render-res).
+    // 1 when the draw's viewport was scaled (SR upscaled early, the game's constants are still at render-res).
     uint RenderScaleActive;
      // 1 after a successful SR draw in the device's current frame.
      uint DrewSR;
 
-    // Make sure the game data below is aligned to 4x 32bit variables (where hlsl puts it anyway)
-     float2 Padding1;
+    // SV_Position.xy * PositionScale is in the game's own pixels: original / scaled target size, 1 when the viewport wasn't scaled.
+    float2 PositionScale;
 
     CB::LumaGameData GameData;
   };

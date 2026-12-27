@@ -19,6 +19,7 @@
 
 #include "Display/Swapchain.hpp"
 #include "Handlers/DXGI/DXGIHandlers.hpp"
+#include "Resources/ResourceScaling.hpp"
 #include "Hooks/DeviceProxy.hpp"
 #include "System/Modules.hpp"
 #include "Hooks/DXGI/DXGIHooks.hpp"

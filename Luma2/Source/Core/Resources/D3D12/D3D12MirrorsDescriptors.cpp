@@ -72,6 +72,7 @@ using Internal::Pool;
 using Internal::POOL_CHUNK;
 using Internal::Pools;
 using Internal::ResourceMirrorState;
+using Internal::ResourceScaledMirrorState;
 using Internal::Slot;
 
 struct DescriptorPoolState
@@ -88,9 +89,18 @@ DescriptorPoolState* GetOrCreatePoolState(ID3D12Device* device)
 
 std::array<std::atomic<uint32_t>, D3D12_DESCRIPTOR_HEAP_TYPE_NUM_TYPES> increments = {};
 
-// Game CPU handles (not shader-visible) to the mirror's descriptor they stand for
+// A game's view: the mirror's descriptors it stands for
+struct HandleSlots
+{
+   std::shared_ptr<Slot> base;
+   std::shared_ptr<Slot> scaled;
+
+   const std::shared_ptr<Slot>& GetActive() const { return scaled && scaled->content->IsLive() ? scaled : base; }
+};
+
+// Game CPU handles (not shader-visible)
 std::shared_mutex handles_mutex; // Before pools->mutex
-std::map<uint64_t, std::shared_ptr<Slot>> handles;
+std::map<uint64_t, HandleSlots> handles;
 std::unordered_map<uint64_t, uint64_t> mirror_to_original_handle;
 
 // Tracked CPU views of unmirrored 2D textures (only populated when Chains::IsNeeded()), for backfill on lazy mirror creation
@@ -312,6 +322,16 @@ void RefreshSampler(Slot& slot)
    slot.device->CreateSampler(&mirror, {SIZE_T(slot.handle)});
 }
 
+// Under handles_mutex
+void EraseMirrorHandles(const HandleSlots& slots)
+{
+   for (const std::shared_ptr<Slot>* slot : {&slots.base, &slots.scaled})
+   {
+      if (*slot)
+         mirror_to_original_handle.erase((*slot)->handle);
+   }
+}
+
 void Forget(uint64_t handle)
 {
    if (Internal::entry_count.load(std::memory_order_relaxed) == 0)
@@ -319,23 +339,43 @@ void Forget(uint64_t handle)
    std::unique_lock lock(handles_mutex);
    if (const auto it = handles.find(handle); it != handles.end())
    {
-      if (it->second)
-         mirror_to_original_handle.erase(it->second->handle);
+      EraseMirrorHandles(it->second);
       handles.erase(it);
       Internal::entry_count--;
    }
 }
 
-void Remember(uint64_t handle, std::shared_ptr<Slot> slot)
+void Remember(uint64_t handle, HandleSlots slots)
 {
+   if (!slots.base && !slots.scaled)
+      return Forget(handle);
    std::unique_lock lock(handles_mutex);
-   const uint64_t mirror_handle = slot ? slot->handle : 0;
-   if (const auto it = handles.find(handle); it != handles.end() && it->second)
-      mirror_to_original_handle.erase(it->second->handle);
-   auto [it, added] = handles.insert_or_assign(handle, std::move(slot));
-   if (mirror_handle)
-      mirror_to_original_handle[mirror_handle] = handle;
+   const auto [it, added] = handles.try_emplace(handle);
+   EraseMirrorHandles(it->second);
+   it->second = std::move(slots);
+   for (const std::shared_ptr<Slot>* slot : {&it->second.base, &it->second.scaled})
+   {
+      if (*slot)
+         mirror_to_original_handle[(*slot)->handle] = handle;
+   }
    Internal::entry_count += added;
+}
+
+std::shared_ptr<Slot> CreateMirrorView(ID3D12Device* device, ID3D12Resource* resource, ViewKind kind, const void* desc, const ResourceMirrorState& state,
+   std::shared_ptr<const ScaledContent> content)
+{
+   std::shared_ptr<Slot> slot = Allocate(device, GetHeapType(kind));
+   if (!slot)
+      return nullptr;
+   slot->format = WriteMirrorView(device, state.mirror.Get(), kind, desc, state, slot->handle);
+   slot->counted = true;
+   slot->original_resource = resource;
+   slot->mirror_resource = state.mirror.Get();
+   slot->size = {state.info.width, state.info.height};
+   slot->scale = GetMirrorScale(&state);
+   slot->content = std::move(content);
+   CountView(1);
+   return slot;
 }
 
 void RememberUnmirroredView(uint64_t handle, ViewKind kind, ID3D12Resource* resource, const void* desc)
@@ -391,7 +431,7 @@ void SwapCopiedDescriptors(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE des
    const uint64_t source_end = source.ptr + count * increment;
    const uint64_t destination_end = destination.ptr + count * increment;
    const bool shader_visible = IsShaderVisible(destination.ptr);
-   thread_local std::vector<std::pair<uint64_t, std::shared_ptr<Slot>>> copied;
+   thread_local std::vector<std::pair<uint64_t, HandleSlots>> copied;
    copied.clear();
    {
       std::shared_lock lock(handles_mutex);
@@ -407,9 +447,10 @@ void SwapCopiedDescriptors(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE des
    if (shader_visible)
    {
       Hooks::Scope::Guard scope;
-      for (auto& [handle, slot] : copied)
+      for (const auto& [handle, slots] : copied)
       {
-         if (!(slot->sampler ? swap_samplers : swap_views))
+         const std::shared_ptr<Slot>& slot = slots.GetActive();
+         if (!slot || !(slot->sampler ? swap_samplers : swap_views))
             continue;
          if (slot->sampler)
             RefreshSampler(*slot);
@@ -424,8 +465,8 @@ void SwapCopiedDescriptors(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE des
    const auto last = handles.lower_bound(destination_end);
    Internal::entry_count -= uint32_t(std::distance(first, last));
    handles.erase(first, last);
-   for (auto& [handle, slot] : copied)
-      handles.emplace(handle, std::move(slot));
+   for (auto& [handle, slots] : copied)
+      handles.emplace(handle, std::move(slots));
    Internal::entry_count += uint32_t(copied.size());
    copied.clear();
 }
@@ -470,7 +511,16 @@ std::shared_ptr<Slot> FindSlot(uint64_t handle)
       return nullptr;
    std::shared_lock lock(handles_mutex);
    const auto it = handles.find(handle);
-   return it != handles.end() ? it->second : nullptr;
+   return it != handles.end() ? it->second.GetActive() : nullptr;
+}
+
+std::shared_ptr<Slot> FindUnscaledSlot(uint64_t handle)
+{
+   if (entry_count.load(std::memory_order_relaxed) == 0)
+      return nullptr;
+   std::shared_lock lock(handles_mutex);
+   const auto it = handles.find(handle);
+   return it != handles.end() ? it->second.base : nullptr;
 }
 
 void ReleaseDescriptorPools(ID3D12Device* device)
@@ -487,25 +537,28 @@ void ReleaseDescriptorPools(ID3D12Device* device)
    }
 }
 
-void EraseDescriptorHandlesForOriginal(ID3D12Resource* original)
+void EraseScaledViews(ID3D12Device* device)
 {
    std::unique_lock lock(handles_mutex);
    for (auto it = handles.begin(); it != handles.end();)
    {
-      if (it->second && it->second->original_resource == original)
+      std::shared_ptr<Slot>& scaled = it->second.scaled;
+      if (scaled && scaled->device == device)
       {
-         mirror_to_original_handle.erase(it->second->handle);
-         it = handles.erase(it);
-         entry_count--;
+         mirror_to_original_handle.erase(scaled->handle);
+         scaled.reset();
       }
-      else
+      if (it->second.base || scaled)
       {
          ++it;
+         continue;
       }
+      it = handles.erase(it);
+      entry_count--;
    }
 }
 
-void BackfillMirrorViews(ID3D12Device* device, ID3D12Resource* resource, const ResourceMirrorState& state)
+void BackfillMirrorViews(ID3D12Device* device, ID3D12Resource* resource, const ResourceMirrorState& state, std::shared_ptr<const ScaledContent> content)
 {
    std::vector<TrackedUnmirroredView> views;
    {
@@ -521,15 +574,17 @@ void BackfillMirrorViews(ID3D12Device* device, ID3D12Resource* resource, const R
    }
    for (const TrackedUnmirroredView& view : views)
    {
-      std::shared_ptr<Slot> slot = Allocate(device, GetHeapType(view.kind));
+      std::shared_ptr<Slot> slot = CreateMirrorView(device, resource, view.kind, view.has_desc ? static_cast<const void*>(&view.desc) : nullptr, state, content);
       if (!slot)
          continue;
-      const void* desc = view.has_desc ? static_cast<const void*>(&view.desc) : nullptr;
-      slot->format = WriteMirrorView(device, state.mirror.Get(), view.kind, desc, state, slot->handle);
-      slot->counted = true;
-      slot->original_resource = resource;
-      CountView(1);
-      Remember(view.handle, std::move(slot));
+      HandleSlots slots;
+      {
+         std::shared_lock lock(handles_mutex);
+         if (const auto it = handles.find(view.handle); it != handles.end())
+            slots = it->second;
+      }
+      (content ? slots.scaled : slots.base) = std::move(slot);
+      Remember(view.handle, std::move(slots));
    }
 }
 
@@ -581,12 +636,19 @@ ID3D12Resource* GetDescriptorResource(D3D12_CPU_DESCRIPTOR_HANDLE handle)
    if (Internal::entry_count.load(std::memory_order_relaxed) != 0)
    {
       std::shared_lock lock(handles_mutex);
-      if (const auto it = handles.find(handle.ptr); it != handles.end() && it->second && !it->second->sampler)
-         return it->second->original_resource;
+      const auto it = handles.find(handle.ptr);
+      if (const Slot* slot = it != handles.end() ? (it->second.base ? it->second.base : it->second.scaled).get() : nullptr; slot && !slot->sampler)
+         return slot->original_resource;
       if (const auto rev = mirror_to_original_handle.find(handle.ptr); rev != mirror_to_original_handle.end())
       {
-         if (const auto it = handles.find(rev->second); it != handles.end() && it->second && !it->second->sampler)
-            return FindMirror(it->second->original_resource);
+         if (const auto original = handles.find(rev->second); original != handles.end())
+         {
+            for (const std::shared_ptr<Slot>* slot : {&original->second.base, &original->second.scaled})
+            {
+               if (*slot && (*slot)->handle == handle.ptr && !(*slot)->sampler)
+                  return (*slot)->mirror_resource;
+            }
+         }
       }
    }
    if (ID3D12Resource* resource = Internal::FindUnmirroredViewResource(handle.ptr))
@@ -601,17 +663,19 @@ std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> GetResourceDescriptors(ID3D12Resource* 
    std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> result;
    if (!resource)
       return result;
-   ID3D12Resource* original = FindOriginal(resource);
-   const bool query_mirror = original != nullptr;
-   ID3D12Resource* match_original = query_mirror ? original : resource;
+   const bool query_mirror = FindOriginal(resource) != nullptr;
    if (Internal::entry_count.load(std::memory_order_relaxed) != 0)
    {
       std::shared_lock lock(handles_mutex);
-      for (const auto& [game_handle, slot] : handles)
+      for (const auto& [game_handle, slots] : handles)
       {
-         if (!slot || slot->sampler || slot->original_resource != match_original)
-            continue;
-         result.push_back({SIZE_T(query_mirror ? slot->handle : game_handle)});
+         for (const std::shared_ptr<Slot>* slot : {&slots.base, &slots.scaled})
+         {
+            if (!*slot || (query_mirror ? (*slot)->mirror_resource : (*slot)->original_resource) != resource)
+               continue;
+            result.push_back({SIZE_T(query_mirror ? (*slot)->handle : game_handle)});
+            break;
+         }
       }
    }
    if (!query_mirror)
@@ -644,7 +708,8 @@ void TrackHeap(ID3D12Device* device, ID3D12DescriptorHeap* heap, const D3D12_DES
 void TrackView(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination, ViewKind kind, ID3D12Resource* resource, const void* desc, bool swapping)
 {
    const ResourceMirrorState* state = kind != ViewKind::ConstantBuffer ? FindMirrorState<OwnedResource>(resource) : nullptr;
-   if (!state)
+   const ResourceScaledMirrorState* scaled = kind != ViewKind::ConstantBuffer ? FindScaledMirrorState<OwnedResource>(resource) : nullptr;
+   if (!state && !scaled)
    {
       Forget(destination.ptr);
       if (resource && kind != ViewKind::ConstantBuffer)
@@ -659,7 +724,7 @@ void TrackView(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination, Vi
       ForgetUnmirroredView(destination.ptr);
    if (IsShaderVisible(destination.ptr))
    {
-      if (swapping)
+      if (swapping && state)
       {
          WriteMirrorView(device, state->mirror.Get(), kind, desc, *state, destination.ptr);
          if (Internal::direct_writes++ == 0)
@@ -667,14 +732,21 @@ void TrackView(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination, Vi
       }
       return;
    }
-   std::shared_ptr<Slot> slot = Allocate(device, GetHeapType(kind));
-   if (!slot)
-      return Forget(destination.ptr);
-   slot->format = WriteMirrorView(device, state->mirror.Get(), kind, desc, *state, slot->handle);
-   slot->counted = true;
-   slot->original_resource = resource;
-   CountView(1);
-   Remember(destination.ptr, std::move(slot));
+   Remember(destination.ptr, {state ? CreateMirrorView(device, resource, kind, desc, *state, nullptr) : nullptr, scaled ? CreateMirrorView(device, resource, kind, desc, *scaled, scaled->content) : nullptr});
+}
+
+void WriteActiveView(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination, ViewKind kind, ID3D12Resource* resource, const void* desc)
+{
+   if (const ResourceMirrorState* state = IsSwapping() ? FindActiveMirrorState<OwnedResource>(resource) : nullptr)
+   {
+      WriteMirrorView(device, state->mirror.Get(), kind, desc, *state, destination.ptr);
+      return;
+   }
+   Hooks::Scope::Guard scope;
+   if (kind == ViewKind::UnorderedAccess)
+      device->CreateUnorderedAccessView(resource, nullptr, static_cast<const D3D12_UNORDERED_ACCESS_VIEW_DESC*>(desc), destination);
+   else
+      device->CreateShaderResourceView(resource, static_cast<const D3D12_SHADER_RESOURCE_VIEW_DESC*>(desc), destination);
 }
 
 void TrackSampler(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination, const D3D12_SAMPLER_DESC& desc, bool swapping)
@@ -703,7 +775,7 @@ void TrackSampler(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination,
       Hooks::Scope::Guard scope;
       device->CreateSampler(&*mirror, {SIZE_T(slot->handle)});
    }
-   Remember(destination.ptr, std::move(slot));
+   Remember(destination.ptr, {std::move(slot), nullptr});
 }
 
 DXGI_FORMAT PrepareView(ID3D12Device*, D3D12_CPU_DESCRIPTOR_HANDLE destination, ViewKind kind, ID3D12Resource* resource, DXGI_FORMAT game_format, bool has_desc)

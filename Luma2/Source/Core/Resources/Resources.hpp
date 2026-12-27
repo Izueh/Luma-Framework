@@ -313,18 +313,14 @@ enum class Mode : uint8_t
 struct Options
 {
    Mode mode = Mode::None;
-   // Optional declarative activation window by shader hash; games may also call Begin/End from draw callbacks
+   // Optional declarative activation window by shader hash; Core automatically drives scaling windows
    std::vector<uint32_t> activate_after_hashes;
    std::vector<uint32_t> deactivate_at_hashes;
    bool scale_viewports = true;
    bool scale_scissors = true;
 };
 
-// Per-device activation window (thread-affine: scoped to the thread that called Begin)
-void Begin(Device device);
-void End(Device device);
 bool IsActive(Device device);
-void SetTargetResolution(Device device, Math::uint2 size);
 // The viewport the game last bound at `index` on the list, before scaling. None while the viewports aren't tracked (Mode::None).
 std::optional<D3D12_VIEWPORT> GetViewport(ID3D12GraphicsCommandList* command_list, UINT index = 0);
 } // namespace Scaling

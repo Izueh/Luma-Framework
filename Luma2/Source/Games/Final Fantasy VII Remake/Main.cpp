@@ -3,6 +3,7 @@
 #include "Display/DisplayKeys.hpp"
 #include "Engine/UE/ConsoleManager.hpp"
 #include "Engine/UE/Resolution.hpp"
+#include "Resources/ResourceScaling.hpp"
 #include "EngineStalls.hpp"
 #include "LevelStreaming.hpp"
 

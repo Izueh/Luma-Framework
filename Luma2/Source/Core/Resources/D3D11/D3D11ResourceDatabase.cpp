@@ -246,7 +246,7 @@ ComPtr<ID3D11Texture2D> CopyResourceIntoSlot(ID3D11DeviceContext* context, ID3D1
          return nullptr;
       const Entry& entry = Get(*index);
       const auto copy = Allocator::D3D11::Acquire(device.Get(), CopyKey(name_hash),
-         {.name = entry.name, .width = desc.Width, .height = desc.Height, .format = format, .usage = Allocator::Usage::ShaderRead, .invalidation = entry.invalidation});
+         {.name = entry.name, .width = desc.Width, .height = desc.Height, .format = format, .usage = Allocator::Usage::ShaderRead, .invalidation = entry.invalidation & Invalidation::SwapchainResize});
       managed = copy ? copy->resource : nullptr;
    }
    else if (const std::optional<D3D11::Texture> texture = GetTexture(device.Get(), name_hash, desc.Width, desc.Height, format, bind_flags))
@@ -304,6 +304,7 @@ bool BindAvailableRequests(ID3D11DeviceContext* context, ContextUploadState& upl
       ID3D11Buffer* buffer = device_resources.objects[request.entry].buffer.Get();
       if (entry.kind != Kind::ConstantBuffer || !buffer)
          continue;
+      upload_state.target.position_scale = Mirrors::D3D11::GetPositionScale(context);
       UploadIfDirty(entry, upload_state.uploads[request.entry], upload_state.written, custom, upload_state.target,
          [&](auto&& write) { return WriteBuffer(context, buffer, entry.size, write); });
 #if DEVELOPMENT && defined(_DEBUG)

@@ -9,6 +9,7 @@
 #include "Hooks/DeviceProxy.hpp"
 #include "Resources/LumaCBuffers.hpp"
 #include "Resources/ResourceDatabase.hpp"
+#include "Resources/ResourceScaling.hpp"
 
 namespace Luma {
 namespace {
@@ -76,8 +77,12 @@ void DeviceData::SetCamera(const Camera& camera)
 
 void DeviceData::MarkPass(PassMarker marker)
 {
-   const std::unique_lock lock(frame_mutex);
-   passes[static_cast<uint32_t>(marker)] = true;
+   {
+      const std::unique_lock lock(frame_mutex);
+      passes[static_cast<uint32_t>(marker)] = true;
+   }
+   if (marker == PassMarker::MainPostProcessing && Resources::Scaling::GetOptions().mode == Resources::Scaling::Mode::ViewportsOnly)
+      Resources::Scaling::End(device);
 }
 
 void DeviceData::MarkPass(uint64_t hash)

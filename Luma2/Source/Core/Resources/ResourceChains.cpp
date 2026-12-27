@@ -217,9 +217,10 @@ bool CanPropagate(const Upgrade::TextureInfo& source, const Upgrade::TextureInfo
       return true;
    if (source.dimension != Upgrade::Dimension::Texture2D || target.depth_or_layers != 1 || target.cube || (target.width == 1 && target.height == 1))
       return false;
-   const float threshold = float(aspect_ratio_pixel_threshold);
    const float width = float(target.width);
    const float height = float(target.height);
+   const float base_threshold = float(aspect_ratio_pixel_threshold);
+   const float threshold = aspect_ratio_pixel_threshold > 0 ? std::max(base_threshold, std::min(16.f, std::min(width, height) * 0.02f)) : 0.f;
    const float min_ratio = target.width <= target.height ? (width - threshold) / height : width / (height + threshold);
    const float max_ratio = target.width <= target.height ? (width + threshold) / height : width / (height - threshold);
    const float source_ratio = float(source.width) / float(source.height);

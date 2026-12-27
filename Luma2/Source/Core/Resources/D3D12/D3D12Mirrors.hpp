@@ -8,6 +8,7 @@
 
 #include <d3d12.h>
 
+#include "Common/Math.hpp"
 #include "Resources/ResourceChains.hpp"
 #include "Resources/ResourceMirrors.hpp"
 #include "Resources/ResourceUpgrades.hpp"
@@ -22,13 +23,18 @@ void SpoofDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC& desc);
 void SpoofDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC1& desc);
 // What the game asked for and what the texture became, none if it isn't upgraded
 std::optional<Upgrade::UpgradeInfo> FindUpgrade(ID3D12Resource* resource);
+// The scaled mirror while its content is live (in the scaling window that wrote it, on its thread), else the one bound at any time
 ID3D12Resource* FindMirror(ID3D12Resource* resource);
 ID3D12Resource* FindOriginal(ID3D12Resource* mirror);
 ID3D12Resource* GetEffectiveResource(ID3D12Resource* resource);
+// Of a mirror, or of the one in use for an original
 std::optional<MirrorSummary> FindMirrorSummary(ID3D12Resource* resource);
 // Presenting thread: resolution invalidation, materializes queued chain mirrors with committed states, recycles pool
 void FlushFrame(ID3D12Device* device);
-void InvalidateScaledMirrors(ID3D12Device* device, bool restore_rules = true);
+void InvalidateScaledMirrors(ID3D12Device* device);
+// For a replacement that only knows it can seed scaling after running. Opens the scaling window and returns the borrowed scaled mirror to
+// write, in the state of `target`. Null, the target staying native, also until the next present when the mirror doesn't exist yet.
+ID3D12Resource* SeedScaledTarget(ID3D12Device* device, ID3D12Resource* target, uint32_t shader_hash);
 // The game released the device: Luma's descriptor heaps and pools on it go
 void ReleaseDeviceObjects(ID3D12Device* device);
 
@@ -42,7 +48,9 @@ namespace D3D12 {
 struct ListScalingSnapshot
 {
    bool viewports_scaled = false;
+   Math::float2 viewport_scale = {1.f, 1.f}; // While viewports_scaled
    bool scissors_scaled = false;
+   Math::float2 scissor_scale = {1.f, 1.f}; // While scissors_scaled
    UINT game_viewport_count = 0;
    std::array<D3D12_VIEWPORT, D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE> game_viewports = {};
    UINT game_scissor_count = 0;
@@ -131,6 +139,8 @@ DXGI_FORMAT PrepareView(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destin
 // The game wrote a view at `destination`: one of a mirrored texture gets the mirror's, any other forgets what the handle had. `swapping`
 // (Mirrors::IsSwapping) is for a view written straight into a shader-visible heap.
 void TrackView(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination, ViewKind kind, ID3D12Resource* resource, const void* desc, bool swapping);
+// A shader resource or unordered access view of the game's texture as it's read now: its mirror's in use, else the game's
+void WriteActiveView(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination, ViewKind kind, ID3D12Resource* resource, const void* desc);
 // The same for samplers, `swapping` being Samplers::IsSwapping
 void TrackSampler(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination, const D3D12_SAMPLER_DESC& desc, bool swapping);
 // After the game's copy of `count` descriptors (one run of CopyDescriptors): the destination handles hold what the sources did, and a
@@ -164,6 +174,8 @@ Shaders::Database::D3D12::TargetFormats BindRenderTargets(ID3D12GraphicsCommandL
    const D3D12_CPU_DESCRIPTOR_HANDLE*& depth_stencil, bool swapping);
 void ForgetListState(ID3D12GraphicsCommandList* command_list);
 std::optional<ListScalingSnapshot> GetListScalingSnapshot(ID3D12GraphicsCommandList* command_list);
+// The game's pixels per bound viewport pixel, 1 when the viewports aren't scaled
+Math::float2 GetPositionScale(ID3D12GraphicsCommandList* command_list);
 } // namespace D3D12
 } // namespace Mirrors
 } // namespace Resources

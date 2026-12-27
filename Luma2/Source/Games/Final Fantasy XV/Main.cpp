@@ -197,10 +197,7 @@ DrawResult CaptureRain(const Call& call)
 
 void EndScaling(DeviceData& data)
 {
-   auto device = std::get<ID3D11Device*>(data.device);
-   if (Scaling::IsActive(device)) Scaling::End(device);
-   // The engine recycles the same scene textures before AA on the next frame.
-   Mirrors::InvalidateScaledMirrors(device, false);
+   Scaling::End(data.device);
    data.game->temporal.scaling = false;
 }
 
@@ -245,8 +242,6 @@ bool Resolve(const Call& call, ID3D11RenderTargetView* target, bool sr)
    t.jitter_uv = {rain.jitter_x, rain.jitter_y};
    if (upscale)
    {
-      Scaling::SetTargetResolution(call.device, output);
-      Scaling::Begin(call.device);
       auto* scaled = Mirrors::SeedScaledTarget(call.device, target, TAA[0]);
       if (scaled && Draw::D3D11::Copy(call.context, color->srv.Get(), scaled))
       {

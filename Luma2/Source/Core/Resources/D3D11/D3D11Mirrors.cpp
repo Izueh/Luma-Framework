@@ -37,6 +37,7 @@ using namespace D3D11;
 using namespace Utils::Format::DXGI;
 using Internal::OwnedResource;
 using Internal::ResourceMirrorState;
+using Internal::ResourceScaledMirrorState;
 
 constexpr uint64_t RETIRE_PRESENTS = 2;
 constexpr uint64_t POOL_TTL_FRAMES = 120;
@@ -68,38 +69,13 @@ struct PendingChainMirror
 struct DeviceMirrorRegistry
 {
    std::mutex mutex;
-   uint64_t scale_generation = 0;
    std::unordered_set<ID3D11Resource*> scaled_originals;
-   std::unordered_set<ID3D11Resource*> suspended_rule_originals;
    std::unordered_set<const ID3D11Resource*> pending_set;
    std::vector<PendingChainMirror> pending_queue;
    std::vector<RetiredMirror> retired;
    std::vector<PooledTexture> pool;
    bool released = false;
 };
-
-std::atomic<uint32_t> suspended_rule_count = 0;
-
-bool EraseSuspendedRuleLocked(DeviceMirrorRegistry& registry, ID3D11Resource* original)
-{
-   if (registry.suspended_rule_originals.erase(original) > 0)
-   {
-      suspended_rule_count.fetch_sub(1, std::memory_order_relaxed);
-      return true;
-   }
-   return false;
-}
-
-std::vector<ID3D11Resource*> DrainSuspendedRulesLocked(DeviceMirrorRegistry& registry)
-{
-   std::vector<ID3D11Resource*> drained(registry.suspended_rule_originals.begin(), registry.suspended_rule_originals.end());
-   if (!drained.empty())
-   {
-      registry.suspended_rule_originals.clear();
-      suspended_rule_count.fetch_sub(uint32_t(drained.size()), std::memory_order_relaxed);
-   }
-   return drained;
-}
 
 struct DeviceMirrorState
 {
@@ -126,37 +102,6 @@ struct ScaledTracker
       registry->scaled_originals.erase(original);
    }
 };
-
-struct SuspendedRuleTracker
-{
-   std::shared_ptr<DeviceMirrorRegistry> registry;
-   ID3D11Resource* original = nullptr;
-
-   ~SuspendedRuleTracker()
-   {
-      if (!registry || !original)
-         return;
-      std::scoped_lock lock(registry->mutex);
-      EraseSuspendedRuleLocked(*registry, original);
-   }
-};
-
-void AddSuspendedRule(DeviceMirrorState* dev, ID3D11Resource* original)
-{
-   if (!dev || !original)
-      return;
-   bool inserted = false;
-   {
-      std::scoped_lock lock(dev->registry->mutex);
-      if (!dev->registry->released && dev->registry->suspended_rule_originals.insert(original).second)
-      {
-         suspended_rule_count.fetch_add(1, std::memory_order_relaxed);
-         inserted = true;
-      }
-   }
-   if (inserted)
-      Hooks::Lifetime::SetState<SuspendedRuleTracker>(original, dev->registry, original);
-}
 
 bool DescMatches(const D3D11_TEXTURE2D_DESC& a, const D3D11_TEXTURE2D_DESC& b)
 {
@@ -274,37 +219,46 @@ Desc MakeMirrorDesc(Desc desc, const Upgrade::TextureInfo& mirror_info)
    return desc;
 }
 
-void RegisterScaledOriginal(ID3D11Device* device, ID3D11Resource* original)
+void RetireMirror(DeviceMirrorState& dev, ComPtr<ID3D11Resource> mirror)
+{
+   RetiredMirror entry = {.mirror = std::move(mirror), .retire_frame = Shaders::GetFrame()};
+   ComPtr<ID3D11Texture2D> texture;
+   if (SUCCEEDED(entry.mirror.As(&texture)))
+   {
+      texture->GetDesc(&entry.desc);
+      entry.poolable = true;
+   }
+   std::scoped_lock lock(dev.registry->mutex);
+   if (!dev.registry->released)
+      dev.registry->retired.push_back(std::move(entry));
+}
+
+bool AttachScaledMirror(ID3D11Device* device, ID3D11Resource* original, ComPtr<ID3D11Resource> mirror, const Upgrade::TextureInfo& original_info,
+   const Upgrade::TextureInfo& mirror_info, Chains::Origin origin)
 {
    DeviceMirrorState* dev = GetOrCreateDeviceState(device);
    if (!dev)
-      return;
+      return false;
+   if (const ResourceScaledMirrorState* existing = FindScaledMirrorState<OwnedResource>(original))
+      RetireMirror(*dev, existing->mirror);
+   if (!Hooks::Lifetime::SetState<ResourceScaledMirrorState>(original, device, original, std::move(mirror), original_info, mirror_info, origin))
+      return false;
    {
       std::scoped_lock lock(dev->registry->mutex);
       dev->registry->scaled_originals.insert(original);
    }
-   Hooks::Lifetime::SetState<ScaledTracker>(original, dev->registry, original);
-}
-
-uint64_t GetDeviceScaleGeneration(ID3D11Device* device)
-{
-   if (DeviceMirrorState* dev = GetOrCreateDeviceState(device))
-   {
-      std::scoped_lock lock(dev->registry->mutex);
-      return dev->registry->scale_generation;
-   }
-   return 0;
+   Hooks::Lifetime::GetOrCreateState<ScaledTracker>(original, [&] { return new ScaledTracker{dev->registry, original}; });
+   return true;
 }
 
 bool CreateMirror2D(ID3D11Device* device, ID3D11Texture2D* texture, const D3D11_TEXTURE2D_DESC& desc, const Upgrade::TextureInfo& described,
-   const Upgrade::TextureInfo& mirrored, const D3D11_SUBRESOURCE_DATA* initial_data, Chains::Origin origin, bool was_rule_mirror = false)
+   const Upgrade::TextureInfo& mirrored, const D3D11_SUBRESOURCE_DATA* initial_data, Chains::Origin origin, bool scaled = false)
 {
    const std::optional<ConvertedData> data = ConvertInitialData(described, mirrored.format, initial_data);
    ASSERT_ONCE_MSG(!initial_data || data, "A texture matching the upgrade rules has initial data that can't be converted to its mirror's format");
    const D3D11_TEXTURE2D_DESC mirror_desc = MakeMirrorDesc(desc, mirrored);
-   const bool scaled = mirrored.width != described.width || mirrored.height != described.height;
    ComPtr<ID3D11Texture2D> mirror;
-   if (!initial_data && (scaled || Scaling::IsNeeded()))
+   if (!initial_data && Scaling::IsNeeded())
       mirror = AcquireFromPool(device, mirror_desc);
    if (!mirror)
    {
@@ -315,12 +269,9 @@ bool CreateMirror2D(ID3D11Device* device, ID3D11Texture2D* texture, const D3D11_
          return false;
       }
    }
-   ComPtr<ID3D11Resource> mirror_res = mirror;
-   const uint64_t generation = scaled ? GetDeviceScaleGeneration(device) : 0;
-   AttachMirror<ID3D11Resource>(texture, std::move(mirror_res), described, mirrored, origin, generation, was_rule_mirror);
    if (scaled)
-      RegisterScaledOriginal(device, texture);
-   return true;
+      return AttachScaledMirror(device, texture, mirror, described, mirrored, origin);
+   return Hooks::Lifetime::SetState<ResourceMirrorState>(texture, texture, OwnedResource(mirror), described, mirrored, origin) != nullptr;
 }
 
 template <typename Desc, typename Texture>
@@ -359,7 +310,7 @@ void Create(ID3D11Device* device, const Desc& desc, const D3D11_SUBRESOURCE_DATA
       }
       if (FAILED(result) || !mirror)
          return LogCreationFailure(std::format("a {} mirror of a {} texture", Utils::Format::GetName(mirrored->format), Utils::Format::GetName(desc.Format)), result);
-      AttachMirror<ID3D11Resource>(texture, std::move(mirror), described, *mirrored, origin);
+      Hooks::Lifetime::SetState<ResourceMirrorState>(texture, texture, std::move(mirror), described, *mirrored, origin);
    }
 }
 
@@ -435,6 +386,11 @@ void UpgradeCreatedTexture(ID3D11Device* device, const Desc& desc, const D3D11_S
    Create(device, desc, initial_data, texture);
 }
 
+bool HasChainMirror(ID3D11Resource* resource, const Upgrade::TextureInfo& mirror_info, bool scaled)
+{
+   return scaled ? HasScaledMirror<OwnedResource>(resource, mirror_info) : FindMirrorState<OwnedResource>(resource) != nullptr;
+}
+
 template <typename Desc>
 void SpoofInPlaceDesc(ID3D11Resource* texture, Desc& desc)
 {
@@ -486,142 +442,43 @@ Upgrade::FrameState GetFrameState(ID3D11Device* device)
 bool MaterializeChainMirror(ID3D11Device* device, ID3D11Resource* resource, const Upgrade::TextureInfo& original_info, const Upgrade::TextureInfo& mirror_info,
    Chains::Origin origin)
 {
-   if (FindInPlace(resource))
+   if (!device || !resource || FindInPlace(resource))
       return false;
-   if (!device || !resource)
+   const bool scaled = mirror_info.width != original_info.width || mirror_info.height != original_info.height;
+   if (scaled && original_info.depth_stencil)
       return false;
-   ComPtr<ID3D11Resource> old_mirror;
-   bool was_rule = false;
-   bool popped_suspended = false;
-   if (const ResourceMirrorState* existing = FindMirrorState<OwnedResource>(resource))
-   {
-      if (existing->is_scaled)
-         return true;
-      const bool target_scaled = mirror_info.width != original_info.width || mirror_info.height != original_info.height;
-      if (!target_scaled)
-         return true;
-      // Copy out before replacing because GetState returns a raw pointer without holding a ref.
-      old_mirror = existing->mirror;
-      was_rule = existing->origin.kind == Chains::OriginKind::Rule || existing->was_rule_mirror;
-   }
-   else if (suspended_rule_count.load(std::memory_order_relaxed) != 0)
-   {
-      if (DeviceMirrorState* dev = Hooks::Lifetime::GetState<DeviceMirrorState>(device))
-      {
-         {
-            std::scoped_lock lock(dev->registry->mutex);
-            popped_suspended = EraseSuspendedRuleLocked(*dev->registry, resource);
-         }
-         if (popped_suspended)
-         {
-            Hooks::Lifetime::RemoveState<SuspendedRuleTracker>(resource);
-            was_rule = true;
-         }
-      }
-   }
-   ComPtr<ID3D11Texture2D> texture;
-   if (FAILED(resource->QueryInterface(IID_PPV_ARGS(&texture))))
-   {
-      if (popped_suspended)
-         AddSuspendedRule(GetOrCreateDeviceState(device), resource);
-      return false;
-   }
-   D3D11_TEXTURE2D_DESC desc;
-   texture->GetDesc(&desc);
-   if (!CreateMirror2D(device, texture.Get(), desc, original_info, mirror_info, nullptr, origin, was_rule))
-   {
-      if (popped_suspended)
-         AddSuspendedRule(GetOrCreateDeviceState(device), resource);
-      return false;
-   }
-   if (old_mirror)
-   {
-      if (DeviceMirrorState* dev = GetOrCreateDeviceState(device))
-      {
-         RetiredMirror entry = {.mirror = std::move(old_mirror), .retire_frame = Shaders::GetFrame()};
-         ComPtr<ID3D11Texture2D> tex;
-         if (SUCCEEDED(entry.mirror->QueryInterface(IID_PPV_ARGS(&tex))))
-         {
-            tex->GetDesc(&entry.desc);
-            entry.poolable = true;
-         }
-         std::scoped_lock lock(dev->registry->mutex);
-         dev->registry->retired.push_back(std::move(entry));
-      }
-   }
-   return true;
-}
-
-bool HasSuspendedRuleMirrors()
-{
-   return suspended_rule_count.load(std::memory_order_relaxed) != 0;
-}
-
-bool TryRestoreSuspendedRuleMirror(ID3D11Device* device, ID3D11Resource* resource)
-{
-   if (!device || !resource || suspended_rule_count.load(std::memory_order_relaxed) == 0)
-      return false;
-   DeviceMirrorState* dev = Hooks::Lifetime::GetState<DeviceMirrorState>(device);
-   if (!dev)
-      return false;
-   bool popped = false;
-   {
-      std::scoped_lock lock(dev->registry->mutex);
-      popped = EraseSuspendedRuleLocked(*dev->registry, resource);
-   }
-   if (!popped)
-      return false;
-   Hooks::Lifetime::RemoveState<SuspendedRuleTracker>(resource);
-   if (FindMirrorState<OwnedResource>(resource))
+   if (HasChainMirror(resource, mirror_info, scaled))
       return true;
-   if (FindInPlace(resource))
-      return false;
    ComPtr<ID3D11Texture2D> texture;
    if (FAILED(resource->QueryInterface(IID_PPV_ARGS(&texture))))
       return false;
    D3D11_TEXTURE2D_DESC desc;
    texture->GetDesc(&desc);
-   const Upgrade::TextureInfo described = Describe(desc);
-   const std::optional<Upgrade::UpgradeInfo> upgrade =
-      Upgrade::GetUpgradeInfo(described, GetFrameState(device), {.allow_writable_sr = Chains::GetMode() >= Chains::Mode::Direct, .mirror = true});
-   if (!upgrade)
+   if (!CreateMirror2D(device, texture.Get(), desc, original_info, mirror_info, nullptr, origin, scaled))
       return false;
-   const D3D11_TEXTURE2D_DESC mirror_desc = MakeMirrorDesc(desc, upgrade->upgraded);
-   ComPtr<ID3D11Texture2D> mirror;
-   if (Scaling::IsNeeded())
-      mirror = AcquireFromPool(device, mirror_desc);
-   if (!mirror)
-   {
-      const HRESULT result = device->CreateTexture2D(&mirror_desc, nullptr, &mirror);
-      if (FAILED(result) || !mirror)
-      {
-         LogCreationFailure(std::format("a {} mirror of a {} texture", Utils::Format::GetName(upgrade->upgraded.format), Utils::Format::GetName(desc.Format)), result);
-         return false;
-      }
-   }
-   // If another thread raced and attached a mirror while we were creating this one, don't overwrite or leak it.
-   if (FindMirrorState<OwnedResource>(resource))
-      return true;
-   const Chains::Origin origin = upgrade->resized ? Chains::Origin{Chains::OriginKind::CustomDimensions} : Chains::Origin{Chains::OriginKind::Rule};
-   const bool scaled = upgrade->upgraded.width != described.width || upgrade->upgraded.height != described.height;
-   const uint64_t generation = scaled ? GetDeviceScaleGeneration(device) : 0;
-   AttachMirror<ID3D11Resource>(texture.Get(), ComPtr<ID3D11Resource>(mirror), described, upgrade->upgraded, origin, generation, true);
-   if (scaled)
-      RegisterScaledOriginal(device, texture.Get());
+   if (origin.kind == Chains::OriginKind::DirectChain)
+      Chains::CountDirectPropagation();
+   else if (origin.kind == Chains::OriginKind::IndirectChain)
+      Chains::CountIndirectPropagation();
    return true;
 }
 
-void QueueDeferredChainMirror(ID3D11Device* device, ID3D11Resource* resource, const Upgrade::TextureInfo& original_info, const Upgrade::TextureInfo& mirror_info,
-   Chains::Origin origin)
+bool RequestChainMirror(ID3D11DeviceContext* context, ID3D11Device* device, ID3D11Resource* resource, const Upgrade::TextureInfo& original_info,
+   const Upgrade::TextureInfo& mirror_info, Chains::Origin origin)
 {
+   if (context->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE)
+      return MaterializeChainMirror(device, resource, original_info, mirror_info, origin);
+   if (HasChainMirror(resource, mirror_info, mirror_info.width != original_info.width || mirror_info.height != original_info.height))
+      return true;
    DeviceMirrorState* dev = GetOrCreateDeviceState(device);
    if (!dev || !resource || FindInPlace(resource))
-      return;
+      return false;
    std::scoped_lock lock(dev->registry->mutex);
    if (dev->registry->released || !dev->registry->pending_set.insert(resource).second)
-      return;
+      return false;
    dev->registry->pending_queue.push_back({resource, original_info, mirror_info, origin});
    Chains::CountDeferredQueued(1);
+   return false;
 }
 } // namespace Internal
 
@@ -656,81 +513,27 @@ void UpgradeTexture(ID3D11Device* device, const D3D11_TEXTURE3D_DESC1& desc, con
 }
 } // namespace D3D11
 
-void InvalidateScaledMirrors(ID3D11Device* device, bool restore_rules)
+void InvalidateScaledMirrors(ID3D11Device* device)
 {
+   Scaling::End(device);
    DeviceMirrorState* dev = Hooks::Lifetime::GetState<DeviceMirrorState>(device);
    if (!dev)
       return;
    std::vector<ID3D11Resource*> originals;
-   std::vector<ID3D11Resource*> drained_suspended;
-   const uint64_t frame = Shaders::GetFrame();
    {
       std::scoped_lock lock(dev->registry->mutex);
-      dev->registry->scale_generation++;
       originals.assign(dev->registry->scaled_originals.begin(), dev->registry->scaled_originals.end());
       dev->registry->scaled_originals.clear();
-      if (restore_rules && !dev->registry->suspended_rule_originals.empty())
-         drained_suspended = DrainSuspendedRulesLocked(*dev->registry);
    }
-   if (originals.empty() && drained_suspended.empty())
+   if (originals.empty())
       return;
-   if (!originals.empty())
-      Scaling::CountInvalidation();
-   std::vector<RetiredMirror> newly_retired;
-   std::vector<ID3D11Resource*> rules_to_restore;
+   Scaling::CountInvalidation();
    for (ID3D11Resource* original : originals)
    {
-      const ResourceMirrorState* state = Hooks::Lifetime::GetState<ResourceMirrorState>(original);
-      if (!state || !state->is_scaled)
-         continue;
-      const bool was_rule = state->origin.kind == Chains::OriginKind::Rule || state->was_rule_mirror;
-      RetiredMirror entry = {.mirror = state->mirror, .retire_frame = frame};
-      ComPtr<ID3D11Texture2D> tex;
-      if (SUCCEEDED(state->mirror->QueryInterface(IID_PPV_ARGS(&tex))))
-      {
-         tex->GetDesc(&entry.desc);
-         entry.poolable = true;
-      }
-      newly_retired.push_back(std::move(entry));
-      Hooks::Lifetime::RemoveState<ResourceMirrorState>(original);
+      if (const ResourceScaledMirrorState* state = FindScaledMirrorState<OwnedResource>(original))
+         RetireMirror(*dev, state->mirror);
+      Hooks::Lifetime::RemoveState<ResourceScaledMirrorState>(original);
       Hooks::Lifetime::RemoveState<ScaledTracker>(original);
-      if (was_rule)
-         rules_to_restore.push_back(original);
-   }
-   if (!newly_retired.empty())
-   {
-      std::scoped_lock lock(dev->registry->mutex);
-      for (RetiredMirror& entry : newly_retired)
-         dev->registry->retired.push_back(std::move(entry));
-   }
-   if (!restore_rules)
-   {
-      for (ID3D11Resource* original : rules_to_restore)
-         AddSuspendedRule(dev, original);
-      return;
-   }
-   for (ID3D11Resource* original : drained_suspended)
-   {
-      Hooks::Lifetime::RemoveState<SuspendedRuleTracker>(original);
-      rules_to_restore.push_back(original);
-   }
-   const Upgrade::FrameState frame_state = Internal::GetFrameState(device);
-   for (ID3D11Resource* original : rules_to_restore)
-   {
-      if (FindMirrorState<OwnedResource>(original) || FindInPlace(original))
-         continue;
-      ComPtr<ID3D11Texture2D> texture;
-      if (FAILED(original->QueryInterface(IID_PPV_ARGS(&texture))))
-         continue;
-      D3D11_TEXTURE2D_DESC desc;
-      texture->GetDesc(&desc);
-      const Upgrade::TextureInfo described = Describe(desc);
-      const std::optional<Upgrade::UpgradeInfo> upgrade =
-         Upgrade::GetUpgradeInfo(described, frame_state, {.allow_writable_sr = Chains::GetMode() >= Chains::Mode::Direct, .mirror = true});
-      if (!upgrade)
-         continue;
-      const Chains::Origin origin = upgrade->resized ? Chains::Origin{Chains::OriginKind::CustomDimensions} : Chains::Origin{Chains::OriginKind::Rule};
-      CreateMirror2D(device, texture.Get(), desc, described, upgrade->upgraded, nullptr, origin, true);
    }
 }
 
@@ -746,7 +549,7 @@ void FlushFrame(ID3D11Device* device)
       const bool res_changed = Scaling::ConsumeResolutionChange(device, res.render, res.output);
       const bool deactivated = Scaling::ConsumeScalingDeactivated(device);
       if (res_changed || deactivated)
-         InvalidateScaledMirrors(device, true);
+         InvalidateScaledMirrors(device);
    }
    Scaling::ResetFrame(device);
 
@@ -765,15 +568,7 @@ void FlushFrame(ID3D11Device* device)
    {
       Chains::CountDeferredQueued(-int32_t(pending.size()));
       for (const PendingChainMirror& req : pending)
-      {
-         if (Internal::MaterializeChainMirror(device, req.original.Get(), req.original_info, req.mirror_info, req.origin))
-         {
-            if (req.origin.kind == Chains::OriginKind::DirectChain)
-               Chains::CountDirectPropagation();
-            else if (req.origin.kind == Chains::OriginKind::IndirectChain)
-               Chains::CountIndirectPropagation();
-         }
-      }
+         Internal::MaterializeChainMirror(device, req.original.Get(), req.original_info, req.mirror_info, req.origin);
    }
 
    const uint64_t frame = Shaders::GetFrame();
@@ -832,7 +627,6 @@ void ReleaseDeviceObjects(ID3D11Device* device)
       std::scoped_lock lock(dev->registry->mutex);
       dev->registry->released = true;
       dev->registry->scaled_originals.clear();
-      DrainSuspendedRulesLocked(*dev->registry);
       dev->registry->pending_set.clear();
       pending.swap(dev->registry->pending_queue);
       retired.swap(dev->registry->retired);
@@ -873,7 +667,10 @@ std::optional<MirrorSummary> FindMirrorSummary(ID3D11Resource* resource)
 {
    if (!resource)
       return std::nullopt;
-   if (const ResourceMirrorState* state = FindMirrorState<OwnedResource>(resource))
+   const ResourceMirrorState* state = FindStateOfMirror<OwnedResource>(resource);
+   if (!state)
+      state = FindActiveMirrorState<OwnedResource>(resource);
+   if (state)
    {
       return MirrorSummary{
          .original_info = state->original_info,

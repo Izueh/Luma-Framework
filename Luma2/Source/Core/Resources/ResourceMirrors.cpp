@@ -195,6 +195,52 @@ uint64_t EstimateBytes(const Upgrade::TextureInfo& info)
    return total * std::max(info.samples, 1u);
 }
 
+bool ShouldScaleToOutput(const Upgrade::TextureInfo& info, const Upgrade::FrameState& frame_state)
+{
+   return Scaling::ShouldScaleTexture(info, frame_state,
+      {.active = true, .from_output_sized_source = true, .aspect_ratio_pixel_threshold = Upgrade::GetRules().aspect_ratio_pixel_threshold});
+}
+
+Upgrade::TextureInfo ScaleToOutput(Upgrade::TextureInfo info, const Upgrade::FrameState& frame_state)
+{
+   const Math::uint2 size = Scaling::ComputeScaledSize({info.width, info.height}, frame_state.render, frame_state.output);
+   info.width = size.x;
+   info.height = size.y;
+   return info;
+}
+
+std::optional<Upgrade::TextureInfo> PlanMirror(const Upgrade::TextureInfo& info, const Upgrade::TextureInfo* existing, const Upgrade::TextureInfo* source, bool can_scale,
+   const Upgrade::FrameState& frame_state)
+{
+   // Resized at any time
+   if (existing && (existing->width != info.width || existing->height != info.height))
+      return std::nullopt;
+   Upgrade::TextureInfo planned = existing ? *existing : info;
+   const bool scalable = can_scale && info.gpu_only && info.depth_or_layers == 1 && !info.cube && info.samples == 1 && ShouldScaleToOutput(info, frame_state);
+   if (source)
+   {
+      // A target of the same format is only chained to be scaled
+      if (!(scalable && info.format == source->format) && !Chains::CanPropagate(*source, info, Upgrade::GetRules().aspect_ratio_pixel_threshold))
+         return std::nullopt;
+      if (!existing)
+         planned.format = Chains::GetPropagatedFormat(source->format, info.format);
+   }
+   else if (!existing)
+   {
+      const std::optional<Upgrade::UpgradeInfo> upgrade =
+         Upgrade::GetUpgradeInfo(info, frame_state, {.allow_writable_sr = true, .force_format = true, .mirror = true});
+      if (!upgrade && !scalable)
+         return std::nullopt;
+      if (upgrade)
+         planned = upgrade->upgraded;
+   }
+   if (can_scale && ShouldScaleToOutput(planned, frame_state))
+      planned = ScaleToOutput(planned, frame_state);
+   if (existing && planned.width == info.width && planned.height == info.height)
+      return std::nullopt;
+   return planned;
+}
+
 DXGI_FORMAT GetResolveFormat(DXGI_FORMAT game_format, DXGI_FORMAT original_format, DXGI_FORMAT mirror_format)
 {
    using namespace Utils::Format::DXGI;
@@ -207,16 +253,16 @@ DXGI_FORMAT GetResolveFormat(DXGI_FORMAT game_format, DXGI_FORMAT original_forma
 }
 
 #if DEVELOPMENT
-void AddInfo(const void* original, Info info)
+void AddInfo(const void* mirror, Info info)
 {
    std::scoped_lock lock(infos_mutex);
-   infos[original] = std::move(info);
+   infos[mirror] = std::move(info);
 }
 
-void RemoveInfo(const void* original)
+void RemoveInfo(const void* mirror)
 {
    std::scoped_lock lock(infos_mutex);
-   infos.erase(original);
+   infos.erase(mirror);
 }
 
 std::vector<Info> GetInfos()
@@ -224,7 +270,7 @@ std::vector<Info> GetInfos()
    std::scoped_lock lock(infos_mutex);
    std::vector<Info> list;
    list.reserve(infos.size());
-   for (const auto& [original, info] : infos)
+   for (const auto& [mirror, info] : infos)
       list.push_back(info);
    return list;
 }

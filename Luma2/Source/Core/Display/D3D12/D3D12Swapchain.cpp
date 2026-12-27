@@ -9,6 +9,7 @@
 #include "Resources/D3D12/D3D12ResourceAllocator.hpp"
 #include "Resources/D3D12/D3D12ResourceDatabase.hpp"
 #include "Resources/ResourceMirrors.hpp"
+#include "Resources/ResourceScaling.hpp"
 #if DEVELOPMENT
 #include "Resources/D3D12/D3D12Descriptors.hpp"
 #endif

@@ -139,7 +139,7 @@ Resource DescribeResource(ID3D11Resource* resource)
       if (upgrade->resized)
          described.in_place_game_size = std::array<uint32_t, 4>{game.width, game.height, game.depth_or_layers, game.levels};
    }
-   if (const std::optional<Resources::Mirrors::MirrorSummary> summary = Resources::Mirrors::FindMirrorSummary(target))
+   if (const std::optional<Resources::Mirrors::MirrorSummary> summary = Resources::Mirrors::FindMirrorSummary(resource))
    {
       const auto& mi = summary->mirror_info;
       const auto& oi = summary->original_info;

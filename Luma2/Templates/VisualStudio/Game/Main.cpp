@@ -260,15 +260,8 @@ Game::DrawResult OnExampleDrawD3D11(const Game::D3D11::Call& call)
             [[maybe_unused]] ID3D11ShaderResourceView* noise_srv = noise->srv.Get(); // Held by "noise".
          }
       }
-      if (call.device && call.device_data && !Resources::Scaling::IsActive(call.device))
-      {
-         Resources::Scaling::SetTargetResolution(call.device, call.device_data->GetResolutions().output);
-         Resources::Scaling::Begin(call.device);
-      }
       Resources::Database::BindShader(call.context, "Example_PS"_h, {.custom_data_3 = 1.f});
       Draw::RunOriginal(call);
-      if (call.device)
-         Resources::Scaling::End(call.device);
       return Game::DrawResult::Replaced;
    }
    Shaders::Variants::UseOriginal(call.context, ShaderStage::Pixel);

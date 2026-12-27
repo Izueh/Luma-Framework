@@ -249,7 +249,7 @@ void WriteData(std::span<std::byte> destination, const Database::CustomData& cus
    const Math::float2 output = ToFloat(resolutions.output);
    const Math::float2 render = ToFloat(resolutions.render);
    const Math::float2 previous_render = ToFloat(resolutions.previous_render);
-   // render_scale_active stays 0 until SR derives it from the render target bound. The game's part starts zeroed.
+   // The game's part starts zeroed.
    CB::LumaInstanceData data = {
       .CustomData1 = custom.custom_data_1,
       .CustomData2 = custom.custom_data_2,
@@ -257,7 +257,9 @@ void WriteData(std::span<std::byte> destination, const Database::CustomData& cus
       .CustomData4 = custom.custom_data_4,
       .RenderResolutionScale = {render.x / output.x, render.y / output.y},
       .PreviousRenderResolutionScale = {previous_render.x / output.x, previous_render.y / output.y},
+      .RenderScaleActive = target.position_scale != Math::float2{1.f, 1.f} ? 1u : 0u,
       .DrewSR = frame.drew_sr ? 1u : 0u,
+      .PositionScale = target.position_scale,
    };
    if (options.update_luma_instance_data && target.device_data)
       options.update_luma_instance_data(data, target.device_data->game, resolutions);

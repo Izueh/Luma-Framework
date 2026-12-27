@@ -9,11 +9,14 @@
 #include <mutex>
 
 #include <Windows.h>
+#include <d3d11.h>
+#include <d3d12.h>
 
 #include "Common/DeviceTable.hpp"
 #include "DeviceData/DeviceData.hpp"
 #include "Game/GameRegistry.hpp"
 #include "Hooks/DeviceProxy.hpp"
+#include "Hooks/ObjectLifetime.hpp"
 #include "Resources/ResourceChains.hpp"
 #include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
@@ -36,6 +39,8 @@ std::atomic<uint32_t> clear_rect_rescales = 0;
 std::atomic<uint32_t> scaled_blits = 0;
 std::atomic<uint32_t> cross_thread_overlaps = 0;
 std::atomic<uint32_t> last_active_thread = 0;
+std::atomic<int32_t> active_device_count = 0;
+std::atomic<uint64_t> window_count = 0;
 
 const std::array SETTINGS = {
    Settings::Setting{
@@ -53,6 +58,7 @@ const std::array SETTINGS = {
 struct DeviceState
 {
    std::atomic<uint32_t> active_thread_id = 0;
+   std::atomic<uint64_t> window = 0;
    std::mutex mutex;
    Math::uint2 target_resolution = {};
    Math::uint2 last_render = {};
@@ -142,7 +148,10 @@ void Begin(Device device)
    if (DeviceState* state = GetOrCreateDeviceState(device))
    {
       const uint32_t thread_id = GetCurrentThreadId();
-      state->active_thread_id.store(thread_id, std::memory_order_release);
+      if (state->active_thread_id.load(std::memory_order_acquire) != thread_id)
+         state->window.store(window_count.fetch_add(1, std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+      if (state->active_thread_id.exchange(thread_id, std::memory_order_release) == 0)
+         active_device_count.fetch_add(1, std::memory_order_relaxed);
       last_active_thread.store(thread_id, std::memory_order_relaxed);
       std::scoped_lock lock(state->mutex);
       state->used_this_frame = true;
@@ -153,7 +162,8 @@ void End(Device device)
 {
    if (DeviceState* state = FindDeviceState(device))
    {
-      state->active_thread_id.store(0, std::memory_order_release);
+      if (state->active_thread_id.exchange(0, std::memory_order_release) != 0)
+         active_device_count.fetch_sub(1, std::memory_order_relaxed);
       last_active_thread.store(0, std::memory_order_relaxed);
    }
 }
@@ -165,7 +175,17 @@ void ResetFrame(Device device)
 
 void DestroyDeviceState(Device device)
 {
+   if (DeviceState* state = FindDeviceState(device))
+   {
+      if (state->active_thread_id.exchange(0, std::memory_order_release) != 0)
+         active_device_count.fetch_sub(1, std::memory_order_relaxed);
+   }
    device_states.Erase(Hooks::DeviceProxy::GetDeviceKey(device));
+}
+
+bool IsAnyActive()
+{
+   return active_device_count.load(std::memory_order_relaxed) > 0;
 }
 
 bool IsActive(Device device)
@@ -181,6 +201,14 @@ bool IsActiveOnCurrentThread(Device device)
       return false;
    const uint32_t active = state->active_thread_id.load(std::memory_order_acquire);
    return active != 0 && active == GetCurrentThreadId();
+}
+
+uint64_t GetActiveWindow(Device device)
+{
+   if (!IsAnyActive())
+      return 0;
+   const DeviceState* state = FindDeviceState(device);
+   return state && state->active_thread_id.load(std::memory_order_acquire) == GetCurrentThreadId() ? state->window.load(std::memory_order_relaxed) : 0;
 }
 
 bool CheckCrossThreadOverlap(Device device)
@@ -236,6 +264,8 @@ bool ConsumeResolutionChange(Device device, Math::uint2 render, Math::uint2 outp
    std::scoped_lock lock(state->mutex);
    const bool had_previous = state->last_output.x > 0 && state->last_output.y > 0 && state->last_render.x > 0 && state->last_render.y > 0;
    const bool changed = had_previous && (state->last_render != render || state->last_output != output);
+   if (changed)
+      state->target_resolution = {};
    state->last_render = render;
    state->last_output = output;
    return changed;
@@ -256,7 +286,7 @@ bool ConsumeScalingDeactivated(Device device)
 
 bool ShouldScaleTexture(const Upgrade::TextureInfo& desc, const Upgrade::FrameState& state, ScaleContext context)
 {
-   if (!context.active || desc.dimension != Upgrade::Dimension::Texture2D)
+   if (!context.active || desc.dimension != Upgrade::Dimension::Texture2D || desc.depth_stencil)
       return false;
    if (state.render.x == 0 || state.render.y == 0 || state.output.x == 0 || state.output.y == 0)
       return false;
@@ -268,13 +298,17 @@ bool ShouldScaleTexture(const Upgrade::TextureInfo& desc, const Upgrade::FrameSt
       return false;
    if (!context.from_output_sized_source)
       return false;
-   const float threshold = float(context.aspect_ratio_pixel_threshold);
    const float width = float(desc.width);
    const float height = float(desc.height);
+   const float min_threshold = float(std::max(context.aspect_ratio_pixel_threshold, 2u));
+   // Allow up to 16 px padding on quantized render targets (e.g. UE QuantizeSceneBufferSize) without loosening tiny textures
+   const float threshold = std::max(min_threshold, std::min(16.f, std::min(width, height) * 0.02f));
    const float min_ratio = desc.width <= desc.height ? (width - threshold) / height : width / (height + threshold);
    const float max_ratio = desc.width <= desc.height ? (width + threshold) / height : width / (height - threshold);
+   const auto matches = [&](float ratio) { return ratio >= min_ratio - FLT_EPSILON && ratio <= max_ratio + FLT_EPSILON; };
    const float render_ratio = float(state.render.x) / float(state.render.y);
-   return render_ratio >= min_ratio - FLT_EPSILON && render_ratio <= max_ratio + FLT_EPSILON;
+   const float output_ratio = float(state.output.x) / float(state.output.y);
+   return matches(render_ratio) || matches(output_ratio);
 }
 
 Math::uint2 ComputeScaledSize(Math::uint2 original, Math::uint2 render, Math::uint2 output)
@@ -322,6 +356,11 @@ Box RescaleBox(const Box& box, Math::float2 scale)
 void CountScaledMirror(int32_t delta)
 {
    scaled_mirrors.fetch_add(uint32_t(delta), std::memory_order_relaxed);
+}
+
+bool HasScaledMirrors()
+{
+   return scaled_mirrors.load(std::memory_order_relaxed) != 0;
 }
 
 void CountPoolSize(int32_t delta)

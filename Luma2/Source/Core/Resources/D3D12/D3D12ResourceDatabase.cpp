@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <wrl/client.h>
@@ -117,6 +118,14 @@ struct RootArg
    uint64_t value = 0; // GPU descriptor handle ptr or GPU VA
 };
 
+// Luma's clone of a table the game bound, for a scaling window
+struct TableClone
+{
+   uint64_t game = 0;
+   uint64_t window = 0;
+   D3D12_GPU_DESCRIPTOR_HANDLE table = {};
+};
+
 struct CommandListBindingState
 {
    DeviceResources* device_resources = nullptr;
@@ -141,6 +150,7 @@ struct CommandListBindingState
    std::array<const Shaders::Database::D3D12::RootLayout*, 2> root_layouts = {};
    std::array<std::vector<RootArg>, 2> root_args;
    std::vector<std::vector<UINT>> compute_constants;
+   std::vector<TableClone> compute_clones; // Per root parameter
    ID3D12PipelineState* pipeline = nullptr;
    std::array<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT> rtvs = {};
    uint32_t rtv_count = 0;
@@ -217,6 +227,7 @@ D3D12_GPU_VIRTUAL_ADDRESS UploadBytes(ID3D12GraphicsCommandList* command_list, c
 
 void UploadEntry(ID3D12GraphicsCommandList* command_list, CommandListBindingState& bindings, uint32_t index, const Entry& entry, const CustomData& custom)
 {
+   bindings.target.position_scale = Mirrors::D3D12::GetPositionScale(command_list);
    UploadIfDirty(entry, bindings.uploads[index], bindings.written, custom, bindings.target, [&](auto&& write) {
       bindings.addresses[index] = UploadBytes(command_list, bindings, entry.size, write);
       return bindings.addresses[index] != 0;
@@ -556,6 +567,104 @@ ComPtr<ID3D12Resource> ResolveLiveResource(const Descriptors::D3D12::Descriptor&
    return ResolveActiveResource(live->resource);
 }
 
+// The descriptors of `type` in a bound table that the shader declares
+template <typename Visit>
+void VisitTable(const Shaders::Database::D3D12::RootParameter& parameter, const RootArg& arg, const Shaders::Database::Shader* shader, D3D12_DESCRIPTOR_RANGE_TYPE type,
+   Visit&& visit)
+{
+   using Slots = Shaders::Database::DeclaredSlots;
+   if (parameter.type != D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE || arg.kind != RootArg::Kind::Table || arg.value == 0)
+      return;
+   const bool srv = type == D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+   const uint32_t slot_count = srv ? Slots::SRV_COUNT : Slots::UAV_COUNT;
+   const Descriptors::D3D12::Kind kind = srv ? Descriptors::D3D12::Kind::ShaderResource : Descriptors::D3D12::Kind::UnorderedAccess;
+   for (const D3D12_DESCRIPTOR_RANGE& range : parameter.ranges)
+   {
+      if (range.RangeType != type || range.RegisterSpace != 0)
+         continue;
+      for (uint32_t slot = range.BaseShaderRegister; slot < slot_count && slot - range.BaseShaderRegister < range.NumDescriptors; slot++)
+      {
+         if (!IsSlotDeclared(shader, type, 0, slot))
+            continue;
+         const std::optional<Descriptors::D3D12::Descriptor> desc =
+            Descriptors::D3D12::Read({arg.value}, range.OffsetInDescriptorsFromTableStart + (slot - range.BaseShaderRegister));
+         if (desc && desc->kind == kind && desc->resource)
+            visit(slot, *desc);
+      }
+   }
+}
+
+// The table bound at `parameter` in the bound heap's Luma ring, with the views in use now, and `replacement` at `replaced`. Null when it
+// can't be cloned.
+D3D12_GPU_DESCRIPTOR_HANDLE CloneTable(ID3D12GraphicsCommandList* command_list, const CommandListBindingState& bindings, ShaderStage stage, size_t parameter,
+   uint32_t replaced = UINT32_MAX, D3D12_CPU_DESCRIPTOR_HANDLE replacement = {})
+{
+   auto* const* device_ptr = std::get_if<ID3D12Device*>(&bindings.target.device);
+   if (!device_ptr || !*device_ptr || !bindings.heap)
+      return {};
+   ID3D12Device* const device = *device_ptr;
+   const bool compute = stage == ShaderStage::Compute;
+   const Shaders::Database::Shader* shader = GetStageShader(command_list, stage);
+   const auto& ranges = bindings.root_layouts[compute]->parameters[parameter].ranges;
+   const D3D12_GPU_DESCRIPTOR_HANDLE table = {bindings.root_args[compute][parameter].value};
+   uint32_t total_count = 0;
+   for (const D3D12_DESCRIPTOR_RANGE& range : ranges)
+   {
+      if (range.NumDescriptors == UINT_MAX)
+         return {};
+      total_count = std::max(total_count, range.OffsetInDescriptorsFromTableStart + range.NumDescriptors);
+   }
+   if (total_count == 0 || total_count > HeapTail::D3D12::RING_BLOCK_SIZE)
+      return {};
+   const std::optional<HeapTail::D3D12::RingRange> ring = HeapTail::D3D12::AllocateRing(command_list, bindings.heap, total_count);
+   if (!ring)
+      return {};
+   D3D12_SHADER_RESOURCE_VIEW_DESC null_srv = {DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
+   null_srv.Texture2D.MipLevels = 1;
+   const D3D12_UNORDERED_ACCESS_VIEW_DESC null_uav = {.Format = DXGI_FORMAT_R8G8B8A8_UNORM, .ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D};
+   Hooks::Scope::Guard scope;
+   for (uint32_t i = 0; i < total_count; i++)
+   {
+      const D3D12_CPU_DESCRIPTOR_HANDLE dst = {ring->cpu.ptr + SIZE_T(i) * ring->increment};
+      if (i == replaced)
+      {
+         device->CopyDescriptorsSimple(1, dst, replacement, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+         continue;
+      }
+      D3D12_DESCRIPTOR_RANGE_TYPE range_type = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+      uint32_t range_space = 0;
+      uint32_t range_reg = i;
+      for (const D3D12_DESCRIPTOR_RANGE& range : ranges)
+      {
+         if (i >= range.OffsetInDescriptorsFromTableStart && i < range.OffsetInDescriptorsFromTableStart + range.NumDescriptors)
+         {
+            range_type = range.RangeType;
+            range_space = range.RegisterSpace;
+            range_reg = range.BaseShaderRegister + (i - range.OffsetInDescriptorsFromTableStart);
+            break;
+         }
+      }
+      using Kind = Descriptors::D3D12::Kind;
+      const std::optional<Descriptors::D3D12::Descriptor> desc =
+         IsSlotDeclared(shader, range_type, range_space, range_reg) ? Descriptors::D3D12::Read(table, i) : std::nullopt;
+      const std::optional<Descriptors::D3D12::LiveResource> live =
+         desc && desc->resource ? Descriptors::D3D12::AcquireResource(desc->resource, desc->resource_id) : std::nullopt;
+      if (desc && desc->kind == Kind::ConstantBuffer)
+         device->CreateConstantBufferView(desc->has_desc ? &desc->desc.constant_buffer : nullptr, dst);
+      else if (live && live->resource && (desc->kind == Kind::ShaderResource || desc->kind == Kind::UnorderedAccess))
+         Mirrors::D3D12::WriteActiveView(device, dst,
+            desc->kind == Kind::ShaderResource ? Mirrors::D3D12::ViewKind::ShaderResource : Mirrors::D3D12::ViewKind::UnorderedAccess, live->resource.Get(),
+            desc->has_desc ? &desc->desc : nullptr);
+      else if (range_type == D3D12_DESCRIPTOR_RANGE_TYPE_CBV)
+         device->CreateConstantBufferView(nullptr, dst);
+      else if (range_type == D3D12_DESCRIPTOR_RANGE_TYPE_UAV)
+         device->CreateUnorderedAccessView(nullptr, nullptr, &null_uav, dst);
+      else
+         device->CreateShaderResourceView(nullptr, &null_srv, dst);
+   }
+   return ring->gpu;
+}
+
 ComPtr<ID3D12Resource> FindBoundDSV(ID3D12GraphicsCommandList* command_list)
 {
    const CommandListBindingState* bindings = GetCommandListBindings(command_list);
@@ -594,7 +703,7 @@ bool CopyTag(ID3D12GraphicsCommandList* command_list, ID3D12Device* device, Devi
          .height = source_desc.Height,
          .format = format,
          .usage = Allocator::Usage::ShaderRead,
-         .invalidation = entry.invalidation},
+         .invalidation = entry.invalidation & Invalidation::SwapchainResize},
       D3D12_RESOURCE_STATE_COMMON);
    if (!copy)
       return false;
@@ -737,7 +846,10 @@ void D3D12::SetRootSignature(ID3D12GraphicsCommandList* command_list, bool compu
    {
       bindings->root_args[compute].clear();
       if (compute)
+      {
          bindings->compute_constants.clear();
+         bindings->compute_clones.clear();
+      }
    }
    bindings->root_signatures[compute] = root_signature;
    bindings->root_layouts[compute] = layout;
@@ -837,6 +949,7 @@ void D3D12::ForgetList(ID3D12GraphicsCommandList* command_list)
       bindings->root_args[0].clear();
       bindings->root_args[1].clear();
       bindings->compute_constants.clear();
+      bindings->compute_clones.clear();
       bindings->pipeline = nullptr;
       bindings->rtvs = {};
       bindings->rtv_count = 0;
@@ -874,10 +987,13 @@ void D3D12::SetDescriptorHeaps(ID3D12GraphicsCommandList* command_list, UINT cou
       }
    }
    if (previous_heaps != bindings->bound_heaps)
+   {
       for (auto& args : bindings->root_args)
          for (RootArg& arg : args)
             if (arg.kind == RootArg::Kind::Table)
                arg = {};
+      bindings->compute_clones.clear();
+   }
 }
 
 void D3D12::NamePipeline(ID3D12PipelineState* pipeline, uint64_t name_hash)
@@ -1062,6 +1178,28 @@ ComPtr<ID3D12Resource> D3D12::FindBoundUAV(ID3D12GraphicsCommandList* command_li
    return nullptr;
 }
 
+void D3D12::ForEachBoundTexture(ID3D12GraphicsCommandList* command_list, ShaderStage stage, D3D12_DESCRIPTOR_RANGE_TYPE type,
+   const std::function<void(UINT slot, ID3D12Resource* resource)>& visit)
+{
+   const CommandListBindingState* bindings = GetCommandListBindings(command_list);
+   const bool compute = stage == ShaderStage::Compute;
+   if (!bindings || !bindings->root_layouts[compute])
+      return;
+   const Shaders::Database::Shader* shader = GetStageShader(command_list, stage);
+   const auto& params = bindings->root_layouts[compute]->parameters;
+   const auto& args = bindings->root_args[compute];
+   for (size_t p = 0; p < params.size() && p < args.size(); p++)
+   {
+      if (!VisibilityMatches(params[p].visibility, stage))
+         continue;
+      VisitTable(params[p], args[p], shader, type, [&](UINT slot, const Descriptors::D3D12::Descriptor& desc) {
+         const std::optional<Descriptors::D3D12::LiveResource> live = Descriptors::D3D12::AcquireResource(desc.resource, desc.resource_id);
+         if (live && live->resource && live->info.desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D)
+            visit(slot, live->resource.Get());
+      });
+   }
+}
+
 std::optional<D3D12::BoundCBuffer> D3D12::FindBoundCBuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot)
 {
    const CommandListBindingState* bindings = GetCommandListBindings(command_list);
@@ -1146,10 +1284,6 @@ bool D3D12::OverrideBoundSRV(ID3D12GraphicsCommandList* command_list, ShaderStag
    const Shaders::Database::Shader* shader = GetStageShader(command_list, stage);
    if (shader && !shader->declared.HasSRV(slot))
       return false;
-   auto* const* device_ptr = std::get_if<ID3D12Device*>(&bindings->target.device);
-   if (!device_ptr || !*device_ptr)
-      return false;
-   ID3D12Device* const device = *device_ptr;
    const auto& params = bindings->root_layouts[compute]->parameters;
    const auto& args = bindings->root_args[compute];
    for (size_t p = 0; p < params.size() && p < args.size(); p++)
@@ -1171,81 +1305,62 @@ bool D3D12::OverrideBoundSRV(ID3D12GraphicsCommandList* command_list, ShaderStag
       }
       if (!target_index)
          continue;
-      uint32_t total_count = 0;
-      for (const auto& range : param.ranges)
-      {
-         if (range.NumDescriptors == UINT_MAX)
-            return false;
-         total_count = std::max(total_count, range.OffsetInDescriptorsFromTableStart + range.NumDescriptors);
-      }
-      if (total_count == 0 || total_count > HeapTail::D3D12::RING_BLOCK_SIZE || *target_index >= total_count)
+      const D3D12_GPU_DESCRIPTOR_HANDLE clone = CloneTable(command_list, *bindings, stage, p, *target_index, replacement_srv);
+      if (!clone.ptr)
          return false;
-      const std::optional<HeapTail::D3D12::RingRange> ring = HeapTail::D3D12::AllocateRing(command_list, bindings->heap, total_count);
-      if (!ring)
-         return false;
-      D3D12_SHADER_RESOURCE_VIEW_DESC null_srv = {DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
-      null_srv.Texture2D.MipLevels = 1;
-      D3D12_UNORDERED_ACCESS_VIEW_DESC null_uav = {.Format = DXGI_FORMAT_R8G8B8A8_UNORM, .ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D};
       Hooks::Scope::Guard scope;
-      for (uint32_t i = 0; i < total_count; i++)
-      {
-         const D3D12_CPU_DESCRIPTOR_HANDLE dst = {ring->cpu.ptr + SIZE_T(i) * ring->increment};
-         if (i == *target_index)
-         {
-            device->CopyDescriptorsSimple(1, dst, replacement_srv, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-            continue;
-         }
-         D3D12_DESCRIPTOR_RANGE_TYPE range_type = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-         uint32_t range_space = 0;
-         uint32_t range_reg = i;
-         for (const auto& range : param.ranges)
-         {
-            if (i >= range.OffsetInDescriptorsFromTableStart && i < range.OffsetInDescriptorsFromTableStart + range.NumDescriptors)
-            {
-               range_type = range.RangeType;
-               range_space = range.RegisterSpace;
-               range_reg = range.BaseShaderRegister + (i - range.OffsetInDescriptorsFromTableStart);
-               break;
-            }
-         }
-         const auto write_null = [&] {
-            if (range_type == D3D12_DESCRIPTOR_RANGE_TYPE_CBV)
-               device->CreateConstantBufferView(nullptr, dst);
-            else if (range_type == D3D12_DESCRIPTOR_RANGE_TYPE_UAV)
-               device->CreateUnorderedAccessView(nullptr, nullptr, &null_uav, dst);
-            else
-               device->CreateShaderResourceView(nullptr, &null_srv, dst);
-         };
-         if (!IsSlotDeclared(shader, range_type, range_space, range_reg))
-         {
-            write_null();
-            continue;
-         }
-         const std::optional<Descriptors::D3D12::Descriptor> desc = Descriptors::D3D12::Read({args[p].value}, i);
-         if (desc && desc->kind == Descriptors::D3D12::Kind::ShaderResource)
-         {
-            const ComPtr<ID3D12Resource> active = ResolveLiveResource(*desc);
-            const D3D12_SHADER_RESOURCE_VIEW_DESC* view = active && active.Get() == desc->resource && desc->has_desc ? &desc->desc.shader_resource : nullptr;
-            device->CreateShaderResourceView(active.Get(), view ? view : (active ? nullptr : &null_srv), dst);
-         }
-         else if (desc && desc->kind == Descriptors::D3D12::Kind::ConstantBuffer)
-            device->CreateConstantBufferView(desc->has_desc ? &desc->desc.constant_buffer : nullptr, dst);
-         else if (desc && desc->kind == Descriptors::D3D12::Kind::UnorderedAccess)
-         {
-            const ComPtr<ID3D12Resource> active = ResolveLiveResource(*desc);
-            const D3D12_UNORDERED_ACCESS_VIEW_DESC* view = active && active.Get() == desc->resource && desc->has_desc ? &desc->desc.unordered_access : nullptr;
-            device->CreateUnorderedAccessView(active.Get(), nullptr, view ? view : (active ? nullptr : &null_uav), dst);
-         }
-         else
-            write_null();
-      }
       if (compute)
-         command_list->SetComputeRootDescriptorTable(UINT(p), ring->gpu);
+         command_list->SetComputeRootDescriptorTable(UINT(p), clone);
       else
-         command_list->SetGraphicsRootDescriptorTable(UINT(p), ring->gpu);
+         command_list->SetGraphicsRootDescriptorTable(UINT(p), clone);
       return true;
    }
    return false;
+}
+
+bool D3D12::SwapUnorderedAccessTables(ID3D12GraphicsCommandList* command_list, uint64_t window, std::span<ID3D12Resource* const> written)
+{
+   CommandListBindingState* bindings = GetCommandListBindings(command_list);
+   if (!bindings || !bindings->root_layouts[1])
+      return written.empty();
+   if (written.empty() && bindings->compute_clones.empty())
+      return true;
+   const Shaders::Database::Shader* shader = GetStageShader(command_list, ShaderStage::Compute);
+   const auto& params = bindings->root_layouts[1]->parameters;
+   const auto& args = bindings->root_args[1];
+   std::vector<TableClone> clones = bindings->compute_clones;
+   clones.resize(std::min(params.size(), args.size()));
+   for (size_t p = 0; p < clones.size(); p++)
+   {
+      bool writes = false;
+      if (!written.empty())
+         VisitTable(params[p], args[p], shader, D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
+            [&](UINT, const Descriptors::D3D12::Descriptor& desc) { writes |= std::ranges::find(written, desc.resource) != written.end(); });
+      if (writes)
+      {
+         clones[p] = {args[p].value, window, CloneTable(command_list, *bindings, ShaderStage::Compute, p)};
+         if (!clones[p].table.ptr)
+            return false;
+      }
+   }
+   Hooks::Scope::Guard scope;
+   bool any = false;
+   for (size_t p = 0; p < clones.size(); p++)
+   {
+      if (!clones[p].game)
+         continue;
+      const bool bound = args[p].kind == RootArg::Kind::Table && args[p].value == clones[p].game;
+      const bool usable = clones[p].window == window;
+      if (bound)
+         command_list->SetComputeRootDescriptorTable(UINT(p), usable ? clones[p].table : D3D12_GPU_DESCRIPTOR_HANDLE{args[p].value});
+      if (!usable)
+         clones[p] = {};
+      any |= usable;
+   }
+   if (!any)
+      clones.clear();
+   bindings->compute_clones = std::move(clones);
+   return true;
 }
 
 bool ReadBoundCBuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot, std::span<std::byte> destination)
