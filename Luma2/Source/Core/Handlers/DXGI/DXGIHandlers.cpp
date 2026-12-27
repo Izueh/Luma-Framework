@@ -61,6 +61,7 @@
 #include "Resources/D3D12/D3D12Descriptors.hpp"
 #include "Trace/D3D12/D3D12Stats.hpp"
 #endif
+#include "Profile/D3D11GpuTime.hpp"
 #include "Profile/HitchRecorder.hpp"
 #include "Trace/Performance.hpp"
 #include "Trace/RuntimeStatus.hpp"
@@ -760,9 +761,13 @@ std::optional<HRESULT> TestVisiblePresent(IDXGISwapChain* swapchain, UINT sync_i
 
 HRESULT StageInteropPresent(IDXGISwapChain* swapchain)
 {
-   if (const HRESULT status = Display::Swapchain::DXGI::OutputStatus(swapchain); FAILED(status))
-      return status;
-   return Display::D3D11::D3D12SwapchainProxy::StagePresent(swapchain);
+   HRESULT result = Display::Swapchain::DXGI::OutputStatus(swapchain);
+   if (SUCCEEDED(result))
+      result = Display::D3D11::D3D12SwapchainProxy::StagePresent(swapchain);
+   const Device device = FindDevice(swapchain);
+   if (ID3D11Device* const* const d3d11_device = std::get_if<ID3D11Device*>(&device))
+      Profile::GpuTime::D3D11::EndFrame(*d3d11_device);
+   return result;
 }
 
 HRESULT PresentStaged(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags, bool submitted)

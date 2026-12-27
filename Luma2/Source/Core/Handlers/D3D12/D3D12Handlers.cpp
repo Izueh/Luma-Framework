@@ -18,6 +18,7 @@
 #include "Game/GameRegistry.hpp"
 #include "Handlers/Handlers.hpp"
 #include "Hooks/D3D12/D3D12Lifetime.hpp"
+#include "Profile/D3D12GpuTime.hpp"
 #include "Resources/D3D12/D3D12HeapTail.hpp"
 #include "Resources/ResourceBindings.hpp"
 #include "Resources/D3D12/D3D12Mirrors.hpp"
@@ -181,6 +182,7 @@ void OnDeviceDestroyed(ID3D12Device* device)
          Trace::DebugDraw::ReleaseD3D12(device);
 #endif
          Draw::D3D12::ReleaseDeviceObjects(device);
+         Profile::GpuTime::D3D12::ReleaseDeviceObjects(device);
          Effects::Bloom::D3D12::ReleaseDeviceObjects(device);
          Effects::XeGTAO::D3D12::ReleaseDeviceObjects(device);
          Effects::SR::ReleaseDeviceObjects(device);

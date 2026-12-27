@@ -21,6 +21,7 @@
 #include "Handlers/Handlers.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Hooks/ObjectLifetime.hpp"
+#include "Profile/D3D11GpuTime.hpp"
 #include "Resources/D3D11/D3D11CBufferReadback.hpp"
 #include "Resources/D3D11/D3D11LumaCBuffers.hpp"
 #include "Resources/D3D11/D3D11Mirrors.hpp"
@@ -252,6 +253,7 @@ void OnDeviceDestroyed(ID3D11Device* device)
 #if DEVELOPMENT
          Trace::DebugDraw::ReleaseD3D11(device);
 #endif
+         Profile::GpuTime::D3D11::ReleaseDeviceObjects(device);
          Effects::SMAA::D3D11::ReleaseDeviceObjects(device);
          Effects::Bloom::D3D11::ReleaseDeviceObjects(device);
          Effects::XeGTAO::D3D11::ReleaseDeviceObjects(device);
@@ -799,6 +801,7 @@ bool PreUpdateSubresource(ID3D11DeviceContext* context, ID3D11Resource* resource
 
 bool PreCopyResource(ID3D11DeviceContext* context, ID3D11Resource* destination, ID3D11Resource* source)
 {
+   Profile::GpuTime::D3D11::BeginFrame(context);
    ID3D11Resource* effective_dst = destination;
    ID3D11Resource* effective_src = source;
    if (Resources::Mirrors::IsNeeded())
@@ -817,6 +820,7 @@ bool PreCopyResource(ID3D11DeviceContext* context, ID3D11Resource* destination, 
 bool PreCopySubresourceRegion(ID3D11DeviceContext* context, ID3D11Resource* destination, UINT destination_subresource, UINT x, UINT y, UINT z,
    ID3D11Resource* source, UINT source_subresource, const D3D11_BOX* box, UINT copy_flags)
 {
+   Profile::GpuTime::D3D11::BeginFrame(context);
    ID3D11Resource* effective_dst = destination;
    ID3D11Resource* effective_src = source;
    if (Resources::Mirrors::IsNeeded())
@@ -852,6 +856,7 @@ bool PreCopyStructureCount(ID3D11DeviceContext* context, ID3D11Buffer* destinati
 bool PreResolveSubresource(ID3D11DeviceContext* context, ID3D11Resource* destination, UINT destination_subresource, ID3D11Resource* source,
    UINT source_subresource, DXGI_FORMAT format)
 {
+   Profile::GpuTime::D3D11::BeginFrame(context);
    ID3D11Resource* effective_dst = destination;
    ID3D11Resource* effective_src = source;
    if (Resources::Mirrors::IsNeeded())
@@ -872,6 +877,7 @@ bool PreResolveSubresource(ID3D11DeviceContext* context, ID3D11Resource* destina
 
 bool PreClearRenderTargetView(ID3D11DeviceContext* context, ID3D11RenderTargetView* view, const FLOAT color[4])
 {
+   Profile::GpuTime::D3D11::BeginFrame(context);
    ID3D11RenderTargetView* effective_view = Resources::Mirrors::IsNeeded() ? Resources::Mirrors::D3D11::GetEffectiveView(view) : view;
    if (Game::Registry::Call(GameEvents().on_clear_render_target_view, context, effective_view, color))
       return true;
@@ -882,9 +888,10 @@ bool PreClearRenderTargetView(ID3D11DeviceContext* context, ID3D11RenderTargetVi
    return Resources::Mirrors::IsNeeded() && Resources::Mirrors::D3D11::RedirectClear(context, view, color);
 }
 
-bool PreClearDepthStencilView([[maybe_unused]] ID3D11DeviceContext* context, [[maybe_unused]] ID3D11DepthStencilView* view, [[maybe_unused]] UINT flags,
+bool PreClearDepthStencilView(ID3D11DeviceContext* context, [[maybe_unused]] ID3D11DepthStencilView* view, [[maybe_unused]] UINT flags,
    [[maybe_unused]] FLOAT depth, [[maybe_unused]] UINT8 stencil)
 {
+   Profile::GpuTime::D3D11::BeginFrame(context);
    ID3D11DepthStencilView* effective_view = Resources::Mirrors::IsNeeded() ? Resources::Mirrors::D3D11::GetEffectiveView(view) : view;
    if (Game::Registry::Call(GameEvents().on_clear_depth_stencil_view, context, effective_view, flags, depth, stencil))
       return true;
@@ -896,9 +903,10 @@ bool PreClearDepthStencilView([[maybe_unused]] ID3D11DeviceContext* context, [[m
    return Resources::Mirrors::IsNeeded() && Resources::Mirrors::D3D11::RedirectClear(context, view, flags, depth, stencil);
 }
 
-bool PreClearUnorderedAccessViewUint([[maybe_unused]] ID3D11DeviceContext* context, [[maybe_unused]] ID3D11UnorderedAccessView* view,
+bool PreClearUnorderedAccessViewUint(ID3D11DeviceContext* context, [[maybe_unused]] ID3D11UnorderedAccessView* view,
    [[maybe_unused]] const UINT values[4])
 {
+   Profile::GpuTime::D3D11::BeginFrame(context);
 #if DEVELOPMENT
    if (Trace::Capture::IsCapturing())
       Trace::Capture::D3D11::AddClear(context, "ClearUnorderedAccessViewUint", view, {float(values[0]), float(values[1]), float(values[2]), float(values[3])});
@@ -906,9 +914,10 @@ bool PreClearUnorderedAccessViewUint([[maybe_unused]] ID3D11DeviceContext* conte
    return Resources::Mirrors::IsNeeded() && Resources::Mirrors::D3D11::RedirectClear(context, view, values);
 }
 
-bool PreClearUnorderedAccessViewFloat([[maybe_unused]] ID3D11DeviceContext* context, [[maybe_unused]] ID3D11UnorderedAccessView* view,
+bool PreClearUnorderedAccessViewFloat(ID3D11DeviceContext* context, [[maybe_unused]] ID3D11UnorderedAccessView* view,
    [[maybe_unused]] const FLOAT values[4])
 {
+   Profile::GpuTime::D3D11::BeginFrame(context);
 #if DEVELOPMENT
    if (Trace::Capture::IsCapturing())
       Trace::Capture::D3D11::AddClear(context, "ClearUnorderedAccessViewFloat", view, {values[0], values[1], values[2], values[3]});
@@ -918,6 +927,7 @@ bool PreClearUnorderedAccessViewFloat([[maybe_unused]] ID3D11DeviceContext* cont
 
 bool PreClearView(ID3D11DeviceContext* context, ID3D11View* view, const FLOAT color[4], const D3D11_RECT* rects, UINT rect_count)
 {
+   Profile::GpuTime::D3D11::BeginFrame(context);
    ID3D11View* effective_view = Resources::Mirrors::IsNeeded() ? Resources::Mirrors::D3D11::GetEffectiveView(view) : view;
    if (Game::Registry::Call(GameEvents().on_clear_view, context, effective_view, color, rects, rect_count))
       return true;
@@ -931,6 +941,7 @@ bool PreClearView(ID3D11DeviceContext* context, ID3D11View* view, const FLOAT co
 template <typename Call>
 bool RunCall(ID3D11DeviceContext* context, const Call& call)
 {
+   Profile::GpuTime::D3D11::BeginFrame(context);
    constexpr bool DISPATCH = std::is_same_v<Call, DispatchCall>;
    Game::D3D11::Call original = {.context = context};
    if constexpr (DISPATCH)
@@ -1046,6 +1057,7 @@ void OnCommandListDestroyed(ID3D11Device*, const ID3D11CommandList*) {}
 
 bool PreExecuteCommandList(ID3D11DeviceContext* context, ID3D11CommandList* command_list, BOOL restore)
 {
+   Profile::GpuTime::D3D11::BeginFrame(context);
    // Before Core's handling: the game may execute its own lists or passes first, or skip this one
    if (Game::Registry::Call(GameEvents().on_execute_command_list, context, command_list, restore))
       return true;

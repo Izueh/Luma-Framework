@@ -14,11 +14,19 @@
     <ClCompile>
       <AdditionalIncludeDirectories>..\Core;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
+    <Link>
+      <AdditionalDependencies>d3d11.lib;d3d12.lib;dxgi.lib;dxguid.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="EngineVersionTests.cpp" />
     <ResourceCompile Include="EngineVersionFixture.rc" />
     <ClCompile Include="..\Core\Engine\UE\UEEngineVersion.cpp" />
+    <ClCompile Include="GpuTimeTests.cpp" />
+    <ClCompile Include="..\Core\Hooks\ObjectLifetime.cpp" />
+    <ClCompile Include="..\Core\Hooks\HookScope.cpp" />
+    <ClCompile Include="..\Core\Profile\D3D11GpuTime.cpp" />
+    <ClCompile Include="..\Core\Profile\D3D12GpuTime.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
