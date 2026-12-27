@@ -191,14 +191,17 @@ bool RemoveExports(HMODULE module, std::span<const char* const> names)
 void* LoadSystemExport(std::wstring_view dll, const char* name)
 {
    // Even if loaded: waits for a thread still loading it
-   const HMODULE module = LoadLibraryW(GetSystemPath(dll).c_str());
+   HMODULE module = LoadLibraryW(GetSystemPath(dll).c_str());
    if (!module)
    {
       const DWORD error = GetLastError();
       Log::Error("Core: the system's {} didn't load, error {}", Utils::Strings::ToUtf8(dll), error);
       return nullptr;
    }
+   // OptiScaler's hook loads the system's vulkan-1.dll, but returns the first loaded dll of that name
    if (module == GetSelf())
+      module = FindSystemModule(dll);
+   if (!module || module == GetSelf())
    {
       Log::Error("Core: the system's {} is Luma itself", Utils::Strings::ToUtf8(dll));
       return nullptr;
