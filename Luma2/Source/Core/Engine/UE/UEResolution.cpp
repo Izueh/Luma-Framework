@@ -3,18 +3,31 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include <Windows.h>
+
+#include <Zydis/Zydis.h>
 
 #include "Engine/UE/ConsoleManager.hpp"
+#include "Engine/UE/DiaphragmDof.hpp"
 #include "Log/Log.hpp"
-#include "System/MonitorDisplay.hpp"
+#include "Profile/D3D11GpuTime.hpp"
+#include "Profile/D3D12GpuTime.hpp"
 #include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
+#include "System/MemoryScan.hpp"
+#include "System/MonitorDisplay.hpp"
 #include "Utils/Strings.hpp"
 
 namespace Luma {
@@ -27,212 +40,920 @@ constexpr std::string_view RESOLUTION_TABLE[] = {"Luma", "Engine", "Unreal", "Re
 constexpr std::string_view ADVANCED_TABLE[] = {"Luma", "Engine", "Unreal", "Advanced"};
 constexpr Settings::Id<bool> FORCE_TAA{"Luma.Engine.Unreal.Advanced.ForceTAA"};
 constexpr Settings::Id<bool> SCALE_SHADOWS{"Luma.Engine.Unreal.Advanced.ScaleShadowsWithAspectRatio"};
-constexpr std::array<std::string_view, 3> DYNAMIC_RES_MODE_LABELS = {"Game Default", "Force Off", "Force On"};
+constexpr std::array<std::string_view, 3> DYNAMIC_RES_MODE_LABELS = {"Game Default", "Off", "On"};
+enum class DynamicResMode : int32_t
+{
+   GameDefault = 0,
+   Off = 1,
+   On = 2,
+};
+// r.DynamicRes.OperationMode
+enum class OperationMode : int32_t
+{
+   Off = 0,
+   UserSetting = 1,
+   On = 2,
+};
+constexpr const wchar_t* OPERATION_MODE_NAME = L"r.DynamicRes.OperationMode";
+constexpr const wchar_t* FRAME_TIME_BUDGET_NAME = L"r.DynamicRes.FrameTimeBudget";
+constexpr const wchar_t* TAA_UPSAMPLING_NAME = L"r.TemporalAA.Upsampling";
+constexpr float BASE_TAA_SAMPLES = 8.f;
+constexpr float MAX_TAA_SAMPLES = 255.f; // The engine's own limit
+constexpr const wchar_t* RT_RESIZE_METHOD_NAME = L"r.SceneRenderTargetResizeMethod";
+constexpr const wchar_t* MAX_FPS_NAME = L"t.MaxFPS";
+constexpr const wchar_t* GPU_TIMING_METHOD_NAME = L"r.DynamicRes.GPUTimingMeasureMethod";
+constexpr const wchar_t* AA_METHOD_NAME = L"r.AntiAliasingMethod"; // UE 5
 // Widest range the FPS limit can be saved with; narrowed to the display's refresh rate once known
 constexpr float MAX_FPS_LIMIT = 1000.f;
+constexpr uint32_t DRS_VERIFY_FRAME_THRESHOLD = 15;
+// Above this the render size is too close to the output's to tell whether dynamic resolution runs
+constexpr float DRS_VERIFY_MAX_SCALE_PERCENT = 98.f;
+constexpr float DEFAULT_FRAME_TIME_BUDGET_MS = 33.3f;
+constexpr float MIN_TARGET_FPS = 20.f;
+constexpr float MAX_TARGET_FPS = 360.f;
+// DRS unlock scanner constants
+constexpr uint32_t MIN_DRS_FUNC_SIZE = 0x30;
+constexpr uint32_t MAX_DRS_FUNC_SIZE = 0x800;
+constexpr int32_t MIN_ENGINE_MEMBER_OFFSET = 0x100;
+constexpr int32_t MAX_ENGINE_MEMBER_OFFSET = 0x2000;
+// UEngine in 4.19-5.8: DynamicResolutionState, NextDynamicResolutionState, bIsDynamicResolutionPaused, bDynamicResolutionEnableUserSetting
+constexpr int32_t DRS_PAUSED_DELTA = 0x20;
+constexpr int32_t DRS_USER_SETTING_DELTA = 0x21;
+constexpr size_t DRS_IS_SUPPORTED_SLOT = 2;
+// SetEnabled is at 6 (4.19-5.0), 7 (5.1-5.3) or 8 (5.4+), IsEnabled follows it
+constexpr size_t DRS_FIRST_SET_ENABLED_SLOT = 6;
+constexpr size_t DRS_LAST_SET_ENABLED_SLOT = 8;
+
+// Types
+enum class DrsSupport : uint8_t
+{
+   Unknown,
+   Checking,
+   Supported,
+   UnsupportedNoCVar,
+   UnsupportedByEngine,
+};
+
+struct DynamicResTuning
+{
+   float effective_fps = 60.f;
+   float gpu_headroom_percent = 5.f;
+   float change_percentage_threshold = 3.f;
+   float frame_weight_exponent = 0.9f;
+   float increase_amortization_blend_factor = 0.9f;
+   int32_t history_size = 32;
+   int32_t min_resolution_change_period = 16;
+   int32_t max_consecutive_overbudget_frames = 4;
+};
+
+struct DrsSection
+{
+   const uint8_t* begin = nullptr;
+   size_t size = 0;
+   bool executable = false;
+   bool writable = false;
+};
+
+struct DrsPeLayout
+{
+   const uint8_t* base = nullptr;
+   size_t size = 0;
+   std::vector<DrsSection> code;
+   std::vector<DrsSection> readable_data;
+   std::vector<DrsSection> writable_data;
+};
+
+struct DrsTarget
+{
+   uintptr_t engine_slot = 0;
+   int32_t state_offset = -1;
+   int32_t smoothing_offset = -1; // UEngine::bSmoothFrameRate's bit field, -1 when not found
+};
+
+enum class DrsSearchState : uint8_t
+{
+   NotSearched,
+   WaitingForEngine,
+   Found,
+   Unavailable,
+};
+
+// In FDefaultDynamicResolutionStateProxy::BeginFrame
+struct GpuTimeTarget
+{
+   uintptr_t rhi_slot = 0; // GDynamicRHI
+   uint32_t vtable_offset = 0; // RHIGetGPUFrameCycles
+   uintptr_t idle_removed_flag = 0; // GRHISupportsFrameCyclesBubblesRemoval, 0 for an engine that trusts the time without reading it (5.1+)
+
+   bool operator==(const GpuTimeTarget&) const = default;
+};
+
+using GetGpuFrameCyclesFn = uint32_t (*)(void* rhi, uint32_t gpu_index); // No index before 4.23
+
+struct FloatRangeBound
+{
+   uint8_t type = 0; // ERangeBoundTypes: Exclusive, Inclusive, Open
+   float value = 0.f;
+};
+
+// -1 when unknown
+struct DrsGates
+{
+   int32_t paused = -1;
+   int32_t operation_mode = -1;
+   int32_t rhi_flag = -1;
+   int32_t enabled = -1;
+   int32_t taau = -1;
+};
+
+enum class ActiveScalingMode : uint8_t
+{
+   None,
+   DynamicRes,
+   ScreenPctTaau,
+   ScreenPctEarlyScaling, // Engine renders up to TAA at the scaled size; Luma SR upscales there
+};
+
+struct ScalingInputs
+{
+   bool luma_enabled = true;
+   DynamicResMode setting_mode = DynamicResMode::GameDefault;
+   std::optional<OperationMode> game_operation_mode;
+   float resolution_scale = MAX_SCALE_PERCENT;
+   bool drs_unsupported = false;
+   bool has_taau = false;
+
+   bool operator==(const ScalingInputs&) const = default;
+};
+
+// A console variable Luma overrides, holding the game's value from the first Set() to Restore()
+template <typename T>
+class CvarOverride
+{
+public:
+   constexpr explicit CvarOverride(const wchar_t* cvar_name) : name(cvar_name) {}
+
+   bool Set(T value)
+   {
+      const std::optional<T> live = Console::Get<T>(name);
+      if (!live || !Console::Set(name, value))
+         return false;
+      if (!original)
+         original = live;
+      target = value;
+      return true;
+   }
+
+   void Restore()
+   {
+      if (!original)
+         return;
+      Console::Restore(name);
+      original.reset();
+      target.reset();
+   }
+
+   bool IsOwned() const { return original.has_value(); }
+
+   // The game wrote it after Luma
+   bool IsOverwritten() const { return target && Console::Get<T>(name) != target; }
+
+   std::optional<T> Original() const { return original; }
+
+   std::optional<T> Target() const { return target; }
+
+private:
+   const wchar_t* name;
+   std::optional<T> original;
+   std::optional<T> target;
+};
+
+struct ResolutionCvars
+{
+   CvarOverride<int32_t> operation_mode{OPERATION_MODE_NAME};
+   CvarOverride<float> drs_min_scale{L"r.DynamicRes.MinScreenPercentage"};
+   CvarOverride<float> drs_max_scale{L"r.DynamicRes.MaxScreenPercentage"};
+   CvarOverride<float> frame_time_budget{FRAME_TIME_BUDGET_NAME};
+   CvarOverride<float> gpu_headroom{L"r.DynamicRes.TargetedGPUHeadRoomPercentage"};
+   CvarOverride<int32_t> history_size{L"r.DynamicRes.HistorySize"};
+   CvarOverride<int32_t> min_change_period{L"r.DynamicRes.MinResolutionChangePeriod"};
+   CvarOverride<int32_t> max_overbudget_frames{L"r.DynamicRes.MaxConsecutiveOverbudgetGPUFrameCount"};
+   CvarOverride<float> change_threshold{L"r.DynamicRes.ChangePercentageThreshold"};
+   CvarOverride<float> frame_weight_exponent{L"r.DynamicRes.FrameWeightExponent"};
+   CvarOverride<float> increase_blend_factor{L"r.DynamicRes.IncreaseAmortizationBlendFactor"};
+   CvarOverride<float> screen_percentage{L"r.ScreenPercentage"};
+   CvarOverride<float> secondary_screen_percentage{L"r.SecondaryScreenPercentage.GameViewport"};
+   CvarOverride<int32_t> taa_upsampling{TAA_UPSAMPLING_NAME};
+   CvarOverride<int32_t> rt_resize_method{RT_RESIZE_METHOD_NAME};
+   CvarOverride<int32_t> taa_samples{L"r.TemporalAASamples"};
+   CvarOverride<float> max_fps{MAX_FPS_NAME};
+   CvarOverride<int32_t> gpu_timing_method{GPU_TIMING_METHOD_NAME};
+};
+
+struct DrsCheck
+{
+   float max_scale = MAX_SCALE_PERCENT;
+   uint32_t frames = 0;
+};
 
 // State
 std::mutex status_mutex;
 std::string g_resolution_status = "Not run";
 std::string g_tweaks_status = "Idle";
-bool g_warned_no_console = false;
-bool g_warned_no_drs_cvar = false;
+std::atomic<DrsSupport> g_drs_support = DrsSupport::Unknown;
+std::atomic<ActiveScalingMode> g_scaling_mode = ActiveScalingMode::None;
+std::atomic<bool> g_early_scaling_active = false;
+std::atomic<bool> g_drs_cpu_bound_risk = false;
 
-// Lock order: state_mutex before Console's mutex / tracked_mutex.
+// Lock order: state_mutex before status_mutex and Console's mutex / tracked_mutex. Also guards DRS unlock state.
 std::mutex state_mutex;
-std::optional<int32_t> original_operation_mode;
-bool overrode_operation_mode = false;
-// The game's dynamic resolution bounds and frame time budget, restored in Game Default and once Max FPS is back to 0
-std::optional<float> original_drs_min;
-std::optional<float> original_drs_max;
-bool overrode_drs_bounds = false;
-std::optional<int32_t> original_taa_samples;
-std::optional<int32_t> drs_samples, sr_samples, applied_samples;
-std::optional<float> original_frame_time_budget;
-bool overrode_frame_time_budget = false;
-// t.MaxFPS before Luma first wrote it, restored when the setting goes back to 0
-std::optional<float> original_max_fps;
+ResolutionCvars cvars;
+std::optional<ScalingInputs> applied_inputs; // Empty until the console manager is ready
+std::optional<DrsCheck> drs_check;
+std::string last_drs_gates;
+std::optional<int32_t> scale_samples, sr_samples;
+// t.MaxFPS the frame time budget was last derived from
+std::optional<float> budget_max_fps;
+bool scale_ranges_set = false;
 bool max_fps_range_set = false;
+bool warned_no_console = false;
 std::string last_summary;
+DrsPeLayout drs_pe;
+DrsTarget drs_target;
+DrsSearchState drs_search_state = DrsSearchState::NotSearched;
+uint8_t* drs_rhi_flag = nullptr; // GRHISupportsDynamicResolution
+bool overrode_rhi_flag = false;
+bool searched_gpu_time = false;
+bool trusts_gpu_time = false; // The engine doesn't keep its scale when CPU limited
+uint8_t* idle_removed_flag = nullptr; // Null when it stays as is
+GetGpuFrameCyclesFn original_get_gpu_frame_cycles = nullptr; // Null until RHIGetGPUFrameCycles is replaced
+std::atomic<uint32_t> busy_gpu_cycles = 0; // 0 for the engine's own
 
 // Helpers
-bool IsDynamicResBoundsVisible()
+// DRS unlock (caller holds state_mutex)
+bool ReadDrsPeLayout(HMODULE module, DrsPeLayout& out)
 {
-   // Force On (2) only: Game Default keeps the game's own scales, Force Off has none
-   return Settings::Get(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION) == 2;
-}
-
-bool IsResolutionSetting(std::string_view key)
-{
-   return key == Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION.key || key == Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE.key ||
-      key == Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE.key || key == Engine::UE::Resolution::Keys::UE_MAX_FPS.key;
-}
-
-// Under state_mutex. Only capture the baseline when the first override begins.
-bool UpdateSamples()
-{
-   const auto desired = sr_samples ? sr_samples : drs_samples;
-   if (desired == applied_samples)
+#ifndef _M_X64
+   (void)module;
+   (void)out;
+   return false;
+#else
+   if (!module)
       return false;
-   if (!original_taa_samples)
-      original_taa_samples = Console::Get<int32_t>(L"r.TemporalAASamples");
-   if (!original_taa_samples)
+   const auto* base = reinterpret_cast<const uint8_t*>(module);
+   const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+   if (!System::Memory::IsReadable(dos, sizeof(IMAGE_DOS_HEADER)) || dos->e_magic != IMAGE_DOS_SIGNATURE)
       return false;
-   // Restore the individual GT/RT values, including when the two originally differed.
-   if (desired)
+   const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+   if (!System::Memory::IsReadable(nt, sizeof(IMAGE_NT_HEADERS)) || nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR_MAGIC)
+      return false;
+   out.base = base;
+   out.size = nt->OptionalHeader.SizeOfImage;
+   out.code.clear();
+   out.readable_data.clear();
+   out.writable_data.clear();
+   const IMAGE_SECTION_HEADER* sections = IMAGE_FIRST_SECTION(nt);
+   for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i)
    {
-      if (!Console::Set(L"r.TemporalAASamples", *desired))
-         return false;
+      const IMAGE_SECTION_HEADER& header = sections[i];
+      const size_t section_size = header.Misc.VirtualSize ? header.Misc.VirtualSize : header.SizeOfRawData;
+      if (section_size == 0 || size_t(header.VirtualAddress) + section_size > out.size || !System::Memory::IsReadable(base + header.VirtualAddress, section_size))
+         continue;
+      const DrsSection section = {
+         .begin = base + header.VirtualAddress,
+         .size = section_size,
+         .executable = (header.Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0,
+         .writable = (header.Characteristics & IMAGE_SCN_MEM_WRITE) != 0,
+      };
+      if (section.executable)
+         out.code.push_back(section);
+      else if ((header.Characteristics & IMAGE_SCN_MEM_READ) != 0)
+      {
+         out.readable_data.push_back(section);
+         if (section.writable)
+            out.writable_data.push_back(section);
+      }
    }
-   else if (!Console::Restore(L"r.TemporalAASamples") && !Console::Set(L"r.TemporalAASamples", *original_taa_samples))
-      return false;
-   applied_samples = desired;
-   if (!desired)
-      original_taa_samples.reset();
-   return true;
+   return !out.code.empty() && !out.readable_data.empty() && !out.writable_data.empty();
+#endif
 }
 
-const std::array SETTINGS = {
-   Settings::WithSchema(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION, {RESOLUTION_TABLE, "DynamicResolution"}, 0, Settings::Setting{
-                                                                                                                            .label = "Dynamic Resolution",
-                                                                                                                            .tooltip = "Controls Unreal Engine dynamic resolution scaling (r.DynamicRes.OperationMode).\n"
-                                                                                                                                       "Game Default: keeps the game's own setting and resolution scales, with improved DRS heuristics when active.\n"
-                                                                                                                                       "Force Off: disables dynamic resolution (the game keeps control of its own resolution).\n"
-                                                                                                                                       "Force On: enables dynamic resolution with improved heuristics.",
-                                                                                                                            .section = Settings::Section::UnrealEngine,
-                                                                                                                            .category = "Unreal Engine - Resolution",
-                                                                                                                            .enum_labels = DYNAMIC_RES_MODE_LABELS,
-                                                                                                                         }),
-   Settings::WithSchema(Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE, {RESOLUTION_TABLE, "MinScale"}, 50.f, Settings::Setting{
-                                                                                                                 .label = "Minimum Resolution Scale",
-                                                                                                                 .tooltip = "Lowest internal resolution percentage dynamic resolution is allowed to drop to (r.DynamicRes.MinScreenPercentage).",
-                                                                                                                 .section = Settings::Section::UnrealEngine,
-                                                                                                                 .category = "Unreal Engine - Resolution",
-                                                                                                                 .range = Settings::Range{50.f, 100.f},
-                                                                                                                 .format = "%.0f%%",
-                                                                                                                 .live = true,
-                                                                                                                 .is_visible = &IsDynamicResBoundsVisible,
-                                                                                                              }),
-   Settings::WithSchema(Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE, {RESOLUTION_TABLE, "MaxScale"}, 100.f, Settings::Setting{
-                                                                                                                  .label = "Maximum Resolution Scale",
-                                                                                                                  .tooltip = "Highest internal resolution percentage dynamic resolution is allowed to reach (r.DynamicRes.MaxScreenPercentage).",
-                                                                                                                  .section = Settings::Section::UnrealEngine,
-                                                                                                                  .category = "Unreal Engine - Resolution",
-                                                                                                                  .range = Settings::Range{50.f, 100.f},
-                                                                                                                  .format = "%.0f%%",
-                                                                                                                  .live = true,
-                                                                                                                  .is_visible = &IsDynamicResBoundsVisible,
-                                                                                                               }),
-   Settings::WithSchema(Engine::UE::Resolution::Keys::UE_MAX_FPS, {RESOLUTION_TABLE, "MaxFps"}, 0.f, Settings::Setting{
-                                                                                                        .label = "Frame Rate Limit",
-                                                                                                        .tooltip = "Frame rate limit (t.MaxFPS), up to the display's refresh rate. 0 leaves it to the game's own frame rate option.",
-                                                                                                        .section = Settings::Section::UnrealEngine,
-                                                                                                        .category = "Unreal Engine - Resolution",
-                                                                                                        .range = Settings::Range{0.f, MAX_FPS_LIMIT},
-                                                                                                        .format = "%.0f fps",
-                                                                                                        .live = true,
-                                                                                                     }),
-   Settings::WithSchema(Engine::UE::Resolution::Keys::UE_FORCE_SCREEN_PERCENTAGE_100, {RESOLUTION_TABLE, "ForceScreenPercentage100"}, false, Settings::Setting{
-                                                                                                                                                .label = "Force 100% Screen Percentage",
-                                                                                                                                                .tooltip = "Forces r.ScreenPercentage and r.SecondaryScreenPercentage.GameViewport to 100%.",
-                                                                                                                                                .section = Settings::Section::UnrealEngine,
-                                                                                                                                                .category = "Unreal Engine - Resolution",
-                                                                                                                                             }),
-};
-
-void OnSettingChanged(const Settings::Setting& setting, const Settings::Value&)
+bool IsInDrsSections(const std::vector<DrsSection>& sections, uintptr_t address, size_t size)
 {
-   if (!IsResolutionSetting(setting.key))
-      return;
-   // Min above max moves max up, max below min moves min down: the nested change applies them both
-   const float min_scale = Settings::Get(Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE);
-   const float max_scale = Settings::Get(Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE);
-   if (min_scale > max_scale)
+   for (const DrsSection& section : sections)
    {
-      if (setting.key == Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE.key)
-         Settings::Set(Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE, min_scale);
+      const uintptr_t begin = reinterpret_cast<uintptr_t>(section.begin);
+      if (address >= begin && address - begin <= section.size && size <= section.size - (address - begin))
+         return true;
+   }
+   return false;
+}
+
+template <typename T>
+std::optional<T> SafeRead(uintptr_t address)
+{
+   T value{};
+   SIZE_T read = 0;
+   if (!address || !ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(address), &value, sizeof(value), &read) || read != sizeof(value))
+      return std::nullopt;
+   return value;
+}
+
+// The target of a relative operand that ends its instruction
+uintptr_t GetRelativeTarget(const uint8_t* next_instruction)
+{
+   int32_t disp = 0;
+   std::memcpy(&disp, next_instruction - sizeof(disp), sizeof(disp));
+   return reinterpret_cast<uintptr_t>(next_instruction) + intptr_t(disp);
+}
+
+std::vector<uintptr_t> FindDrsPointers(const std::vector<DrsSection>& sections, uintptr_t value)
+{
+   std::vector<uintptr_t> results;
+   for (const DrsSection& section : sections)
+   {
+      for (size_t i = 0; i + sizeof(uintptr_t) <= section.size; i += sizeof(uintptr_t))
+      {
+         uintptr_t pointer = 0;
+         std::memcpy(&pointer, section.begin + i, sizeof(pointer));
+         if (pointer == value)
+            results.push_back(reinterpret_cast<uintptr_t>(section.begin + i));
+      }
+   }
+   return results;
+}
+
+std::vector<const uint8_t*> FindDrsRipMovLoads(const DrsPeLayout& layout, uintptr_t target)
+{
+   std::vector<const uint8_t*> loads;
+   for (const DrsSection& section : layout.code)
+   {
+      if (section.size < 7)
+         continue;
+      const uint8_t* const begin = section.begin;
+      const size_t limit = section.size - 7;
+      for (size_t i = 0; i <= limit; ++i)
+      {
+         if ((begin[i] == 0x48 || begin[i] == 0x4C) && begin[i + 1] == 0x8B && (begin[i + 2] & 0xC7) == 0x05 && GetRelativeTarget(begin + i + 7) == target)
+            loads.push_back(begin + i);
+      }
+   }
+   return loads;
+}
+
+bool GetDrsFunctionBounds(const uint8_t* addr, const uint8_t*& out_begin, const uint8_t*& out_end)
+{
+#ifndef _M_X64
+   (void)addr;
+   (void)out_begin;
+   (void)out_end;
+   return false;
+#else
+   DWORD64 image_base = 0;
+   PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(reinterpret_cast<DWORD64>(addr), &image_base, nullptr);
+   if (!fn || !image_base)
+      return false;
+   // Walk UNW_FLAG_CHAININFO to the root RUNTIME_FUNCTION (MSVC shrink-wraps prologues on x64).
+   RUNTIME_FUNCTION cur = *fn;
+   uint32_t min_begin = cur.BeginAddress;
+   uint32_t max_end = cur.EndAddress;
+   for (int depth = 0; depth < 32; ++depth)
+   {
+      const auto* unwind = reinterpret_cast<const uint8_t*>(image_base + cur.UnwindData);
+      if (!System::Memory::IsReadable(unwind, 4))
+         break;
+      if (((unwind[0] >> 3) & UNW_FLAG_CHAININFO) == 0)
+         break;
+      const uint8_t* parent = unwind + 4 + ((size_t(unwind[2]) + 1) & ~size_t(1)) * 2;
+      if (!System::Memory::IsReadable(parent, sizeof(RUNTIME_FUNCTION)))
+         break;
+      std::memcpy(&cur, parent, sizeof(cur));
+      min_begin = std::min(min_begin, uint32_t(cur.BeginAddress));
+      max_end = std::max(max_end, uint32_t(cur.EndAddress));
+   }
+   out_begin = reinterpret_cast<const uint8_t*>(image_base + min_begin);
+   out_end = reinterpret_cast<const uint8_t*>(image_base + max_end);
+   if (out_begin > addr || out_end <= addr)
+      return false;
+   const size_t size = size_t(out_end - out_begin);
+   return size >= MIN_DRS_FUNC_SIZE && size <= MAX_DRS_FUNC_SIZE;
+#endif
+}
+
+// Offsets of the byte members that compares and loads access
+void CollectByteMembers(const uint8_t* begin, const uint8_t* end, std::vector<int32_t>& out)
+{
+   for (const uint8_t* p = begin; p + 7 <= end; ++p)
+   {
+      const bool movzx = p[0] == 0x0F && p[1] == 0xB6;
+      const uint8_t modrm = movzx ? p[2] : p[1];
+      const bool cmp_imm = p[0] == 0x80 && (modrm & 0x38) == 0x38;
+      if (!movzx && !cmp_imm && p[0] != 0x38 && p[0] != 0x3A && p[0] != 0x8A)
+         continue;
+      if ((modrm & 0xC0) != 0x80 || (modrm & 0x07) == 4)
+         continue;
+      int32_t offset = 0;
+      std::memcpy(&offset, p + (movzx ? 3 : 2), sizeof(offset));
+      if (offset >= MIN_ENGINE_MEMBER_OFFSET && offset <= MAX_ENGINE_MEMBER_OFFSET)
+         out.push_back(offset);
+   }
+}
+
+// UpdateDynamicResolutionStatus or a function it's inlined in: compares r.DynamicRes.OperationMode with 2 and reads the state, paused and user
+// setting members. Returns UEngine::DynamicResolutionState's offset.
+std::optional<int32_t> FindDrsStateOffset(const DrsPeLayout& layout, const uint8_t* begin, const uint8_t* end)
+{
+   constexpr size_t COLD_BLOCK_SIZE = 48;
+   std::vector<int32_t> states, bytes;
+   bool compares_with_force_on = false;
+   CollectByteMembers(begin, end, bytes);
+   for (const uint8_t* p = begin; p + 7 <= end; ++p)
+   {
+      if (p[0] == 0x83 && (p[1] & 0x38) == 0x38 && p[2] == 2)
+         compares_with_force_on = true;
+
+      // Profile guided builds move the user setting check out of the function
+      const bool jcc = p[0] == 0x0F && (p[1] & 0xF0) == 0x80;
+      if (jcc || p[0] == 0xE9)
+      {
+         const uintptr_t target = GetRelativeTarget(p + (jcc ? 6 : 5));
+         const auto* block = reinterpret_cast<const uint8_t*>(target);
+         if ((block < begin || block >= end) && IsInDrsSections(layout.code, target, COLD_BLOCK_SIZE))
+            CollectByteMembers(block, block + COLD_BLOCK_SIZE, bytes);
+      }
+
+      const bool compare = p[1] == 0x83 && (p[2] & 0x38) == 0x38;
+      if ((p[0] & 0xFA) != 0x48 || (p[1] != 0x8B && p[1] != 0x8D && !compare) || (p[2] & 0xC0) != 0x80 || (p[2] & 0x07) == 4)
+         continue;
+      int32_t offset = 0;
+      std::memcpy(&offset, p + 3, sizeof(offset));
+      if (offset >= MIN_ENGINE_MEMBER_OFFSET && offset <= MAX_ENGINE_MEMBER_OFFSET && offset % 8 == 0)
+         states.push_back(offset);
+   }
+   if (!compares_with_force_on)
+      return std::nullopt;
+
+   std::optional<int32_t> found;
+   for (const int32_t state : states)
+   {
+      if (std::ranges::find(bytes, state + DRS_PAUSED_DELTA) == bytes.end() || std::ranges::find(bytes, state + DRS_USER_SETTING_DELTA) == bytes.end())
+         continue;
+      if (found && *found != state)
+         return std::nullopt;
+      found = state;
+   }
+   return found;
+}
+
+// GEngine, from the `mov rcx, [rip + GEngine]` before the calls to its functions
+uintptr_t FindDrsEngineSlot(const DrsPeLayout& layout, const std::vector<uintptr_t>& functions)
+{
+   constexpr size_t MAX_DISTANCE = 32;
+   std::unordered_map<uintptr_t, uint32_t> votes;
+   for (const DrsSection& section : layout.code)
+   {
+      const uint8_t* const begin = section.begin;
+      for (size_t i = 7; i + 5 <= section.size; ++i)
+      {
+         // Calls and tail calls
+         if ((begin[i] & 0xFE) != 0xE8 || std::ranges::find(functions, GetRelativeTarget(begin + i + 5)) == functions.end())
+            continue;
+         for (size_t distance = 0; distance <= MAX_DISTANCE && i >= distance + 7; ++distance)
+         {
+            const uint8_t* const load = begin + i - distance - 7;
+            if (load[0] != 0x48 || load[1] != 0x8B || load[2] != 0x0D)
+               continue;
+            if (const uintptr_t slot = GetRelativeTarget(load + 7); IsInDrsSections(layout.writable_data, slot, sizeof(void*)))
+            {
+               ++votes[slot];
+               break;
+            }
+         }
+      }
+   }
+   const auto best = std::ranges::max_element(votes, {}, [](const auto& vote) { return vote.second; });
+   return best != votes.end() ? best->first : 0;
+}
+
+// From its reflection data: bSmoothFrameRate's name next to its setter, `or dword ptr [rcx + offset], 0x20; ret`
+int32_t FindSmoothFrameRateOffset(const DrsPeLayout& layout)
+{
+   constexpr std::string_view NAME("\0bSmoothFrameRate\0", 18);
+   constexpr size_t MAX_FIELDS = 16;
+   for (const DrsSection& section : layout.readable_data)
+   {
+      const std::string_view text(reinterpret_cast<const char*>(section.begin), section.size);
+      for (size_t i = text.find(NAME); i != std::string_view::npos; i = text.find(NAME, i + 1))
+      {
+         for (const uintptr_t params : FindDrsPointers(layout.readable_data, reinterpret_cast<uintptr_t>(section.begin + i + 1)))
+         {
+            for (size_t field = 1; field <= MAX_FIELDS; ++field)
+            {
+               const uintptr_t setter = SafeRead<uintptr_t>(params + field * sizeof(uintptr_t)).value_or(0);
+               if (!IsInDrsSections(layout.code, setter, 8))
+                  continue;
+               const auto* code = reinterpret_cast<const uint8_t*>(setter);
+               int32_t offset = 0;
+               std::memcpy(&offset, code + 2, sizeof(offset));
+               if (code[0] == 0x83 && code[1] == 0x89 && code[6] == 0x20 && code[7] == 0xC3 && offset >= MIN_ENGINE_MEMBER_OFFSET && offset <= MAX_ENGINE_MEMBER_OFFSET)
+                  return offset;
+            }
+         }
+      }
+   }
+   return -1;
+}
+
+// The bool that the default IDynamicResolutionState::IsSupported() returns once GEngine has no stereo device
+uint8_t* FindDrsRhiFlag(const DrsPeLayout& layout, uintptr_t engine_slot, const uint8_t* code)
+{
+   constexpr size_t SCAN_BYTES = 64, MAX_TAIL = 12;
+   if (!IsInDrsSections(layout.code, reinterpret_cast<uintptr_t>(code), SCAN_BYTES + MAX_TAIL))
+      return nullptr;
+   bool loads_engine = false;
+   for (const uint8_t* p = code; p < code + SCAN_BYTES; ++p)
+   {
+      if (p[0] == 0x48 && p[1] == 0x8B && (p[2] & 0xC7) == 0x05 && GetRelativeTarget(p + 7) == engine_slot)
+         loads_engine = true;
+      const bool movzx = p[0] == 0x0F && p[1] == 0xB6 && p[2] == 0x05;
+      if (!loads_engine || (!movzx && (p[0] != 0x8A || p[1] != 0x05)))
+         continue;
+      const uint8_t* const next = p + (movzx ? 7 : 6);
+      const bool frees_stack = next[0] == 0x48 && next[1] == 0x83 && next[2] == 0xC4;
+      auto* flag = reinterpret_cast<uint8_t*>(GetRelativeTarget(next));
+      if (next[frees_stack ? 4 : 0] == 0xC3 && System::Memory::IsModuleData(flag) && *flag <= 1)
+         return flag;
+   }
+   return nullptr;
+}
+
+// Null until the engine has made them.
+uintptr_t GetDrsEngine()
+{
+   return SafeRead<uintptr_t>(drs_target.engine_slot).value_or(0);
+}
+
+uintptr_t GetDrsState()
+{
+   const uintptr_t engine = GetDrsEngine();
+   return engine ? SafeRead<uintptr_t>(engine + drs_target.state_offset).value_or(0) : 0;
+}
+
+const uint8_t* GetDrsStateFunction(uintptr_t state, size_t slot)
+{
+   const uintptr_t vtable = SafeRead<uintptr_t>(state).value_or(0);
+   const uintptr_t function = vtable ? SafeRead<uintptr_t>(vtable + slot * sizeof(void*)).value_or(0) : 0;
+   return System::Memory::ResolveJumpThunk(reinterpret_cast<const void*>(function));
+}
+
+// The globals that point at a variable's values (TAutoConsoleVariable::Ref)
+std::vector<uintptr_t> FindCvarRefs(const wchar_t* name)
+{
+   const Console::Variable cvar = Console::FindVariable(name);
+   if (cvar.data_slot)
+      return {reinterpret_cast<uintptr_t>(cvar.data_slot)};
+   return cvar.game_value ? FindDrsPointers(drs_pe.writable_data, reinterpret_cast<uintptr_t>(cvar.game_value)) : std::vector<uintptr_t>{};
+}
+
+void FindDrsUnlockTarget()
+{
+   if (drs_search_state != DrsSearchState::NotSearched)
+      return;
+   drs_search_state = DrsSearchState::Unavailable;
+   if (!ReadDrsPeLayout(GetModuleHandleW(nullptr), drs_pe))
+      return;
+
+   const std::vector<uintptr_t> refs = FindCvarRefs(OPERATION_MODE_NAME);
+   std::vector<uintptr_t> functions;
+   for (const uintptr_t ref : refs)
+   {
+      for (const uint8_t* load : FindDrsRipMovLoads(drs_pe, ref))
+      {
+         const uint8_t* begin = nullptr;
+         const uint8_t* end = nullptr;
+         if (!GetDrsFunctionBounds(load, begin, end) || std::ranges::find(functions, reinterpret_cast<uintptr_t>(begin)) != functions.end())
+            continue;
+         const std::optional<int32_t> offset = FindDrsStateOffset(drs_pe, begin, end);
+         if (!offset)
+            continue;
+         if (!functions.empty() && *offset != drs_target.state_offset)
+         {
+            Log::Warning("UE::Resolution: UEngine::DynamicResolutionState is ambiguous (+0x{:X}, +0x{:X}); DRS unlock skipped", drs_target.state_offset, *offset);
+            return;
+         }
+         drs_target.state_offset = *offset;
+         functions.push_back(reinterpret_cast<uintptr_t>(begin));
+      }
+   }
+   if (!functions.empty())
+      drs_target.engine_slot = FindDrsEngineSlot(drs_pe, functions);
+   if (!drs_target.engine_slot)
+   {
+      Log::Warning("UE::Resolution: {} not found ({} OperationMode reference(s)); DRS unlock skipped", functions.empty() ? "UEngine::UpdateDynamicResolutionStatus" : "GEngine", refs.size());
+      return;
+   }
+   drs_target.smoothing_offset = FindSmoothFrameRateOffset(drs_pe);
+   drs_search_state = DrsSearchState::WaitingForEngine;
+   Log::Info("UE::Resolution: GEngine +0x{:X}, DynamicResolutionState +0x{:X}, bSmoothFrameRate {}", drs_target.engine_slot - reinterpret_cast<uintptr_t>(drs_pe.base),
+      drs_target.state_offset, drs_target.smoothing_offset >= 0 ? std::format("+0x{:X}", drs_target.smoothing_offset) : "not found");
+}
+
+bool IsWaitingForDrsEngine()
+{
+   return drs_search_state == DrsSearchState::WaitingForEngine;
+}
+
+bool UnlockDrs()
+{
+   bool found = false;
+   if (const uintptr_t state = drs_search_state == DrsSearchState::WaitingForEngine ? GetDrsState() : 0)
+   {
+      drs_rhi_flag = FindDrsRhiFlag(drs_pe, drs_target.engine_slot, GetDrsStateFunction(state, DRS_IS_SUPPORTED_SLOT));
+      found = drs_rhi_flag != nullptr;
+      drs_search_state = found ? DrsSearchState::Found : DrsSearchState::Unavailable;
+      if (found)
+         Log::Info("UE::Resolution: GRHISupportsDynamicResolution +0x{:X}, {}", uintptr_t(drs_rhi_flag - drs_pe.base), *drs_rhi_flag ? "already set by the game" : "setting it");
       else
-         Settings::Set(Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE, max_scale);
+         Log::Info("UE::Resolution: the game has its own dynamic resolution state; left as is");
+   }
+   if (drs_rhi_flag && std::atomic_ref(*drs_rhi_flag).load(std::memory_order_relaxed) == 0)
+   {
+      std::atomic_ref(*drs_rhi_flag).store(1, std::memory_order_relaxed);
+      overrode_rhi_flag = true;
+   }
+   return found;
+}
+
+void RelockDrs()
+{
+   if (!overrode_rhi_flag)
+      return;
+   std::atomic_ref(*drs_rhi_flag).store(0, std::memory_order_relaxed);
+   overrode_rhi_flag = false;
+   Log::Info("UE::Resolution: restored GRHISupportsDynamicResolution");
+}
+
+DrsGates ReadDrsGates()
+{
+   DrsGates gates;
+   gates.operation_mode = Console::Get<int32_t>(L"r.DynamicRes.OperationMode").value_or(-1);
+   gates.taau = Console::Get<int32_t>(L"r.TemporalAA.Upsampling").value_or(-1);
+   if (drs_rhi_flag)
+      gates.rhi_flag = *drs_rhi_flag;
+   const uintptr_t state = GetDrsState();
+   if (!state)
+      return gates;
+   if (const auto paused = SafeRead<uint8_t>(GetDrsEngine() + drs_target.state_offset + DRS_PAUSED_DELTA))
+      gates.paused = *paused;
+   for (size_t slot = DRS_FIRST_SET_ENABLED_SLOT; slot <= DRS_LAST_SET_ENABLED_SLOT; ++slot)
+   {
+      // `mov [rcx + offset], dl; ret` then `movzx eax, byte ptr [rcx + offset]; ret`
+      const uint8_t* const setter = GetDrsStateFunction(state, slot);
+      const uint8_t* const getter = GetDrsStateFunction(state, slot + 1);
+      if (!setter || !getter || setter[0] != 0x88 || setter[1] != 0x51 || setter[3] != 0xC3 ||
+         getter[0] != 0x0F || getter[1] != 0xB6 || getter[2] != 0x41 || getter[3] != setter[2] || getter[4] != 0xC3)
+         continue;
+      if (const auto enabled = SafeRead<uint8_t>(state + setter[2]))
+         gates.enabled = *enabled;
+      break;
+   }
+   return gates;
+}
+
+std::string FormatDrsGates(const DrsGates& gates)
+{
+   const auto text = [](int32_t value) { return value >= 0 ? std::to_string(value) : std::string("?"); };
+   return std::format("paused={}, OperationMode={}, RHI flag={}, IsEnabled={}, TAAU={}", text(gates.paused), text(gates.operation_mode), text(gates.rhi_flag), text(gates.enabled), text(gates.taau));
+}
+
+// The engine's own limit without t.MaxFPS: UEngine::SmoothedFrameRateRange's upper bound, when smoothing is on (the default in 4.19-4.23).
+std::optional<float> GetSmoothedMaxFps()
+{
+   constexpr uint32_t SMOOTH_FRAME_RATE = 0x20;
+   constexpr uint8_t OPEN_BOUND = 2;
+   const uintptr_t engine = drs_target.smoothing_offset >= 0 ? GetDrsEngine() : 0;
+   if (!engine || !(SafeRead<uint32_t>(engine + drs_target.smoothing_offset).value_or(0) & SMOOTH_FRAME_RATE))
+      return std::nullopt;
+   // The bit field, FixedFrameRate, then the range's two bounds
+   const auto upper = SafeRead<FloatRangeBound>(engine + drs_target.smoothing_offset + 8 + sizeof(FloatRangeBound));
+   return upper && upper->type < OPEN_BOUND ? std::optional(upper->value) : std::nullopt;
+}
+
+#if defined(_M_X64)
+// Follows the code from a load of r.DynamicRes.GPUTimingMeasureMethod to `GDynamicRHI->RHIGetGPUFrameCycles()`, whose result is converted to a
+// double, then to the check of the flag passed with it
+std::optional<GpuTimeTarget> FindGpuTimeTarget(const DrsPeLayout& layout, const uint8_t* load)
+{
+   constexpr size_t MAX_INSTRUCTIONS = 1500, MAX_INSTRUCTIONS_AFTER_CALL = 60;
+
+   struct Instruction
+   {
+      ZydisDecodedInstruction info;
+      std::array<ZydisDecodedOperand, ZYDIS_MAX_OPERAND_COUNT> operands;
+   };
+
+   ZydisDecoder decoder;
+   ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
+   const auto decode = [&](uintptr_t address, Instruction& out) {
+      return IsInDrsSections(layout.code, address, ZYDIS_MAX_INSTRUCTION_LENGTH) &&
+         ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, reinterpret_cast<const void*>(address), ZYDIS_MAX_INSTRUCTION_LENGTH, &out.info, out.operands.data()));
+   };
+   // Of `[rip + x]`, 0 for other operands
+   const auto get_global = [](uintptr_t address, const Instruction& instruction, size_t operand) -> uintptr_t {
+      const auto& memory = instruction.operands[operand];
+      return memory.type == ZYDIS_OPERAND_TYPE_MEMORY && memory.mem.base == ZYDIS_REGISTER_RIP ? address + instruction.info.length + intptr_t(memory.mem.disp.value) : 0;
+   };
+   const auto get_branch = [](uintptr_t address, const Instruction& instruction) -> uintptr_t {
+      const auto& target = instruction.operands[0];
+      return target.type == ZYDIS_OPERAND_TYPE_IMMEDIATE ? address + instruction.info.length + intptr_t(target.imm.value.s) : 0;
+   };
+   const auto is_end = [](const Instruction& instruction) { return instruction.info.mnemonic == ZYDIS_MNEMONIC_RET || instruction.info.mnemonic == ZYDIS_MNEMONIC_INT3; };
+
+   // Empty when the call's result isn't converted. 0 without a flag: `cmp byte ptr [flag], 0`, then `setz` for the parameter.
+   const auto find_flag = [&](uintptr_t address) -> std::optional<uintptr_t> {
+      bool converted = false;
+      uintptr_t compared = 0;
+      Instruction instruction;
+      for (size_t i = 0; i < MAX_INSTRUCTIONS_AFTER_CALL && decode(address, instruction) && !is_end(instruction); ++i)
+      {
+         const ZydisMnemonic mnemonic = instruction.info.mnemonic;
+         if (mnemonic == ZYDIS_MNEMONIC_CVTSI2SD || mnemonic == ZYDIS_MNEMONIC_VCVTSI2SD)
+            converted = true;
+         else if (!converted && mnemonic == ZYDIS_MNEMONIC_CALL)
+            return std::nullopt;
+         else if (converted && (mnemonic == ZYDIS_MNEMONIC_CMP || mnemonic == ZYDIS_MNEMONIC_CALL))
+         {
+            const uintptr_t global = get_global(address, instruction, 0);
+            const auto& value = instruction.operands[1];
+            compared = mnemonic == ZYDIS_MNEMONIC_CMP && instruction.operands[0].size == 8 && value.type == ZYDIS_OPERAND_TYPE_IMMEDIATE && value.imm.value.s == 0 && IsInDrsSections(layout.writable_data, global, 1) ? global : 0;
+         }
+         else if (compared && mnemonic == ZYDIS_MNEMONIC_SETZ)
+            return compared;
+         const uintptr_t branch = mnemonic == ZYDIS_MNEMONIC_JMP ? get_branch(address, instruction) : 0;
+         address = branch ? branch : address + instruction.info.length;
+      }
+      return converted ? std::optional<uintptr_t>(0) : std::nullopt;
+   };
+
+   std::optional<GpuTimeTarget> found;
+   std::unordered_set<uintptr_t> visited;
+   std::vector<uintptr_t> blocks = {reinterpret_cast<uintptr_t>(load)};
+   while (!blocks.empty())
+   {
+      uintptr_t address = blocks.back();
+      blocks.pop_back();
+      uintptr_t rhi_slot = 0; // The last global loaded in rcx, `this` for a call
+      Instruction instruction;
+      while (visited.size() < MAX_INSTRUCTIONS && visited.insert(address).second && decode(address, instruction) && !is_end(instruction))
+      {
+         const uintptr_t next = address + instruction.info.length;
+         const auto& operand = instruction.operands[0];
+         if (instruction.info.mnemonic == ZYDIS_MNEMONIC_MOV && operand.type == ZYDIS_OPERAND_TYPE_REGISTER && operand.reg.value == ZYDIS_REGISTER_RCX)
+            rhi_slot = get_global(address, instruction, 1);
+         else if (instruction.info.mnemonic == ZYDIS_MNEMONIC_CALL)
+         {
+            if (rhi_slot && operand.type == ZYDIS_OPERAND_TYPE_MEMORY && operand.mem.base != ZYDIS_REGISTER_RIP && operand.mem.disp.value > 0 && operand.mem.disp.value % sizeof(void*) == 0)
+               if (const std::optional<uintptr_t> flag = find_flag(next))
+               {
+                  const GpuTimeTarget target = {.rhi_slot = rhi_slot, .vtable_offset = uint32_t(operand.mem.disp.value), .idle_removed_flag = *flag};
+                  if (found && *found != target)
+                     return std::nullopt;
+                  found = target;
+               }
+            rhi_slot = 0;
+         }
+         else if (instruction.info.meta.category == ZYDIS_CATEGORY_COND_BR)
+            blocks.push_back(get_branch(address, instruction));
+         else if (instruction.info.mnemonic == ZYDIS_MNEMONIC_JMP)
+         {
+            blocks.push_back(get_branch(address, instruction));
+            break;
+         }
+         address = next;
+      }
+   }
+   return found;
+}
+
+uint32_t GetGpuFrameCycles(void* rhi, uint32_t gpu_index)
+{
+   const uint32_t cycles = busy_gpu_cycles.load(std::memory_order_relaxed);
+   return cycles ? cycles : original_get_gpu_frame_cycles(rhi, gpu_index);
+}
+
+// `mov eax, [rip + GGPUFrameTime]; ret`. D3D11's can check for Intel's metrics before it: `cmp byte ptr [rip + x], 0; je`.
+bool ReadsGpuFrameTime(const uint8_t* code)
+{
+   if (code && System::Memory::IsReadable(code, 9) && code[0] == 0x80 && code[1] == 0x3D && code[6] == 0 && code[7] == 0x74)
+      code += 9 + int8_t(code[8]);
+   return code && System::Memory::IsReadable(code, 7) && code[0] == 0x8B && code[1] == 0x05 && code[6] == 0xC3 && System::Memory::IsModuleData(reinterpret_cast<const void*>(GetRelativeTarget(code + 6)));
+}
+
+void ReplaceGpuFrameCycles(bool is_d3d11)
+{
+   if (searched_gpu_time || !Console::GetManager())
+      return;
+   searched_gpu_time = true;
+   if (!Console::FindVariable(GPU_TIMING_METHOD_NAME))
+   {
+      // Removed along with RHIGetGPUFrameCycles in 5.6
+      trusts_gpu_time = bool(Console::FindVariable(OPERATION_MODE_NAME));
       return;
    }
-   ApplyResolutionControls();
-}
+   if (!drs_pe.base && !ReadDrsPeLayout(GetModuleHandleW(nullptr), drs_pe))
+      return;
 
-// The game's window when it's in front (MonitorFromWindow picks the primary display otherwise)
-HWND FindGameWindow()
-{
-   HWND window = GetForegroundWindow();
-   DWORD process_id = 0;
-   return window && GetWindowThreadProcessId(window, &process_id) && process_id == GetCurrentProcessId() ? window : nullptr;
-}
-
-// t.MaxFPS: 0 leaves it to the game (its own frame rate option writes it), above that Luma's limit. The display's refresh rate
-// bounds the slider once known.
-uint32_t ApplyMaxFps()
-{
-   if (!max_fps_range_set)
+   std::optional<GpuTimeTarget> target;
+   for (const uintptr_t ref : FindCvarRefs(GPU_TIMING_METHOD_NAME))
+      for (const uint8_t* load : FindDrsRipMovLoads(drs_pe, ref))
+         if (const auto found = FindGpuTimeTarget(drs_pe, load))
+            target = found;
+   trusts_gpu_time = target && !target->idle_removed_flag;
+   const uintptr_t rhi = target ? SafeRead<uintptr_t>(target->rhi_slot).value_or(0) : 0;
+   const uintptr_t vtable = SafeRead<uintptr_t>(rhi).value_or(0);
+   const uintptr_t entry = vtable ? vtable + target->vtable_offset : 0;
+   const uintptr_t function = SafeRead<uintptr_t>(entry).value_or(0);
+   if (!ReadsGpuFrameTime(System::Memory::ResolveJumpThunk(reinterpret_cast<const void*>(function))))
    {
-      max_fps_range_set = true;
-      const uint32_t refresh_hz = System::Display::GetMaxRefreshRate(FindGameWindow());
-      if (refresh_hz > 0)
-         Settings::SetRange(Engine::UE::Resolution::Keys::UE_MAX_FPS.key, Settings::Range{0.f, float(refresh_hz)});
+      Log::Warning("UE::Resolution: RHIGetGPUFrameCycles {}; dynamic resolution keeps the engine's GPU time, idle included", target ? "isn't the engine's" : "not found");
+      return;
    }
-   const float wanted = std::max(Settings::Get(Engine::UE::Resolution::Keys::UE_MAX_FPS), 0.f);
-   std::scoped_lock lock(state_mutex);
-   if (wanted <= 0.f)
+   auto* const flag = reinterpret_cast<uint8_t*>(target->idle_removed_flag);
+   if (flag ? *flag != 0 : !is_d3d11)
    {
-      if (!original_max_fps)
-         return 0;
-      const float original = *original_max_fps;
-      original_max_fps.reset();
-      return Console::Set(L"t.MaxFPS", original) ? 1u : 0u;
+      Log::Info("UE::Resolution: the engine's GPU time has no idle time already; left as is");
+      return;
    }
-   const std::optional<float> live = Console::Get<float>(L"t.MaxFPS");
-   if (!live)
-      return 0;
-   if (!original_max_fps)
-      original_max_fps = *live;
-   if (*live == wanted)
-      return 0;
-   return Console::Set(L"t.MaxFPS", wanted) ? 1u : 0u;
-}
-
-// Luma's Max FPS, else the game's frame time budget (as it was before Luma wrote it), else its t.MaxFPS
-float DetectTargetFps()
-{
-   if (const float max_fps = Settings::Get(Engine::UE::Resolution::Keys::UE_MAX_FPS); max_fps > 0.f)
-      return max_fps;
-   std::optional<float> budget_ms;
+   original_get_gpu_frame_cycles = reinterpret_cast<GetGpuFrameCyclesFn>(function);
+   const auto replacement = &GetGpuFrameCycles;
+   if (!System::Memory::PatchMemory(reinterpret_cast<void*>(entry), &replacement, sizeof(replacement)))
    {
-      std::scoped_lock lock(state_mutex);
-      budget_ms = original_frame_time_budget ? original_frame_time_budget : Console::Get<float>(L"r.DynamicRes.FrameTimeBudget");
+      original_get_gpu_frame_cycles = nullptr;
+      return;
    }
-   if (budget_ms && *budget_ms > 1.f && *budget_ms < 200.f)
-      return 1000.f / *budget_ms;
-   if (const auto max_fps = Console::Get<float>(L"t.MaxFPS"); max_fps && *max_fps >= 20.f && *max_fps <= 360.f)
-      return *max_fps;
-   return 60.f;
+   // D3D11's time still has the GPU's waits for the CPU within the frame: the engine has to keep its CPU limited checks
+   idle_removed_flag = is_d3d11 ? nullptr : flag;
+   const auto base = reinterpret_cast<uintptr_t>(drs_pe.base);
+   Log::Info("UE::Resolution: dynamic resolution uses the GPU's busy time (GDynamicRHI +0x{:X}, RHIGetGPUFrameCycles +0x{:X} at 0x{:X}, GRHISupportsFrameCyclesBubblesRemoval {})", target->rhi_slot - base,
+      function - base, target->vtable_offset, flag ? std::format("+0x{:X}", target->idle_removed_flag - base) : "not read");
 }
-} // namespace
+#endif
 
-void SyncTemporalAASamples(uint2 render_size, uint2 output_size, bool sr_active)
+// Once per frame. Gives the engine the GPU's busy time while active, its own otherwise.
+void UpdateGpuTime(const Device& device, bool active)
 {
-   std::scoped_lock lock(state_mutex);
-   if (sr_active)
+#if defined(_M_X64)
+   ID3D11Device* const* const d3d11_device = std::get_if<ID3D11Device*>(&device);
+   ID3D12Device* const* const d3d12_device = std::get_if<ID3D12Device*>(&device);
+   if (!d3d11_device && !d3d12_device)
+      return;
+   if (active)
+      ReplaceGpuFrameCycles(d3d11_device != nullptr);
+   if (!original_get_gpu_frame_cycles)
+      return;
+   std::optional<double> seconds;
+   if (d3d11_device)
    {
-      if (!render_size.y || !output_size.y)
-         return;
-      const float ratio = float(output_size.y) / float(render_size.y);
-      sr_samples = int32_t(std::ceil(8.f * ratio * ratio));
+      Profile::GpuTime::D3D11::SetDevice(active ? *d3d11_device : nullptr);
+      seconds = Profile::GpuTime::D3D11::GetBusySeconds();
    }
    else
-      sr_samples.reset();
-   UpdateSamples();
+   {
+      Profile::GpuTime::D3D12::SetDevice(active ? *d3d12_device : nullptr);
+      Profile::GpuTime::D3D12::EndFrame();
+      seconds = Profile::GpuTime::D3D12::GetBusySeconds();
+   }
+   LARGE_INTEGER frequency;
+   QueryPerformanceFrequency(&frequency);
+   busy_gpu_cycles.store(seconds ? std::max(uint32_t(*seconds * double(frequency.QuadPart)), 1u) : 0, std::memory_order_relaxed);
+   if (idle_removed_flag)
+      std::atomic_ref(*idle_removed_flag).store(seconds ? 1 : 0, std::memory_order_relaxed);
+   // 1 has the engine time the frame with its own queries, idle included
+   if (!seconds)
+      cvars.gpu_timing_method.Restore();
+   else if (Console::Get<int32_t>(GPU_TIMING_METHOD_NAME).value_or(0) != 0)
+      cvars.gpu_timing_method.Set(0);
+#else
+   (void)device;
+   (void)active;
+#endif
 }
 
+bool IsScreenPercentageScalingActive()
+{
+   const ActiveScalingMode mode = g_scaling_mode.load(std::memory_order_relaxed);
+   return mode == ActiveScalingMode::ScreenPctTaau || mode == ActiveScalingMode::ScreenPctEarlyScaling;
+}
+
+bool IsEarlyScalingFallbackActive()
+{
+   return g_early_scaling_active.load(std::memory_order_relaxed);
+}
+
+// Scale the heuristics to keep wall-clock hysteresis consistent across frame rates.
 DynamicResTuning ComputeDynamicResTuning(float target_fps)
 {
-   const float clamped_fps = std::clamp(target_fps, 20.f, 360.f);
+   const float clamped_fps = std::clamp(target_fps, MIN_TARGET_FPS, MAX_TARGET_FPS);
    // Default frame-count thresholds (HistorySize=16, MinResolutionChangePeriod=8, MaxConsecutiveOverbudget=2)
    // were authored for 30 FPS (33.3 ms). Scale them with FPS/30 so wall-clock hysteresis stays stable at 60/90/120+ FPS,
    // paired with 5% headroom, 3% change threshold, and smooth scale-up amortization.
@@ -248,6 +969,421 @@ DynamicResTuning ComputeDynamicResTuning(float target_fps)
    tuning.min_resolution_change_period = std::clamp(int32_t(std::lround(8.f * fps_scale)), 8, 32);
    tuning.max_consecutive_overbudget_frames = std::clamp(int32_t(std::lround(2.f * fps_scale)), 2, 8);
    return tuning;
+}
+
+bool IsDrsUnsupported()
+{
+   const DrsSupport support = g_drs_support.load(std::memory_order_relaxed);
+   return support == DrsSupport::UnsupportedNoCVar || support == DrsSupport::UnsupportedByEngine;
+}
+
+bool IsDrsForcedOn()
+{
+   return !IsDrsUnsupported() && static_cast<DynamicResMode>(Settings::Get(Resolution::Keys::UE_DYNAMIC_RESOLUTION)) == DynamicResMode::On;
+}
+
+bool IsDrsActive()
+{
+   return IsDrsForcedOn() || (!IsDrsUnsupported() && g_scaling_mode.load(std::memory_order_relaxed) == ActiveScalingMode::DynamicRes);
+}
+
+bool IsResolutionSetting(std::string_view key)
+{
+   return key == "Luma.Enabled" || key == Resolution::Keys::UE_DYNAMIC_RESOLUTION.key || key == Resolution::Keys::UE_DRS_MIN_SCALE.key ||
+      key == Resolution::Keys::UE_DRS_MAX_SCALE.key || key == Resolution::Keys::UE_SCREEN_PERCENTAGE.key || key == Resolution::Keys::UE_MAX_FPS.key;
+}
+
+ActiveScalingMode ResolveScalingMode(const ScalingInputs& inputs)
+{
+   const bool is_scaled = inputs.resolution_scale < MAX_SCALE_PERCENT - 0.1f;
+   if (!inputs.drs_unsupported)
+   {
+      if (inputs.setting_mode == DynamicResMode::On)
+         return ActiveScalingMode::DynamicRes;
+      // In user-setting mode the game's DRS may be off, so a manual scale wins.
+      const OperationMode game_mode = inputs.game_operation_mode.value_or(OperationMode::Off);
+      if (inputs.setting_mode == DynamicResMode::GameDefault && game_mode != OperationMode::Off && (game_mode != OperationMode::UserSetting || !is_scaled))
+         return ActiveScalingMode::DynamicRes;
+   }
+   if (!is_scaled)
+      return ActiveScalingMode::None;
+   return (inputs.has_taau && inputs.resolution_scale >= TAAU_MIN_SCALE_PERCENT) ? ActiveScalingMode::ScreenPctTaau : ActiveScalingMode::ScreenPctEarlyScaling;
+}
+
+int32_t ComputeTaaSamples(float upscale_ratio)
+{
+   return int32_t(std::clamp(std::ceil(BASE_TAA_SAMPLES * upscale_ratio * upscale_ratio), BASE_TAA_SAMPLES, MAX_TAA_SAMPLES));
+}
+
+// Under state_mutex, as are the helpers below
+ScalingInputs ReadScalingInputs()
+{
+   const std::optional<int32_t> game_op = cvars.operation_mode.IsOwned() ? cvars.operation_mode.Original() : Console::Get<int32_t>(OPERATION_MODE_NAME);
+   return {
+      .luma_enabled = Settings::IsEnabled(),
+      .setting_mode = static_cast<DynamicResMode>(Settings::Get(Resolution::Keys::UE_DYNAMIC_RESOLUTION)),
+      .game_operation_mode = game_op ? std::optional<OperationMode>(static_cast<OperationMode>(*game_op)) : std::nullopt,
+      .resolution_scale = Settings::Get(Resolution::Keys::UE_SCREEN_PERCENTAGE),
+      .drs_unsupported = IsDrsUnsupported(),
+      .has_taau = Console::Get<int32_t>(TAA_UPSAMPLING_NAME).has_value(),
+   };
+}
+
+void UpdateSamples()
+{
+   std::optional<int32_t> desired = sr_samples ? sr_samples : scale_samples;
+   // TAAU multiplies r.TemporalAASamples by the squared upscale ratio itself
+   if (desired && Console::Get<int32_t>(TAA_UPSAMPLING_NAME).value_or(0) != 0)
+      desired = int32_t(BASE_TAA_SAMPLES);
+   if (desired == cvars.taa_samples.Target())
+      return;
+   if (desired)
+      cvars.taa_samples.Set(*desired);
+   else
+      cvars.taa_samples.Restore();
+}
+
+// The game's window when it's in front (MonitorFromWindow picks the primary display otherwise)
+HWND FindGameWindow()
+{
+   HWND window = GetForegroundWindow();
+   DWORD process_id = 0;
+   return window && GetWindowThreadProcessId(window, &process_id) && process_id == GetCurrentProcessId() ? window : nullptr;
+}
+
+// Below 50% needs early scaling (render target resizing), only allowed for fixed Resolution Scale.
+void UpdateScaleRanges()
+{
+   if (scale_ranges_set)
+      return;
+   scale_ranges_set = true;
+   const Settings::Range drs_range = {TAAU_MIN_SCALE_PERCENT, MAX_SCALE_PERCENT};
+   Settings::SetRange(Resolution::Keys::UE_DRS_MIN_SCALE.key, drs_range);
+   Settings::SetRange(Resolution::Keys::UE_DRS_MAX_SCALE.key, drs_range);
+   const bool below_taau = Console::Get<int32_t>(RT_RESIZE_METHOD_NAME).has_value();
+   Settings::SetRange(Resolution::Keys::UE_SCREEN_PERCENTAGE.key, {below_taau ? MIN_SCALE_PERCENT : TAAU_MIN_SCALE_PERCENT, MAX_SCALE_PERCENT});
+}
+
+// True once, when the refresh rate of the game's display bounds the setting. Waits for its window: another display's could clamp the saved value.
+bool UpdateMaxFpsRange()
+{
+   const HWND window = max_fps_range_set ? nullptr : FindGameWindow();
+   if (!window)
+      return false;
+   max_fps_range_set = true;
+   const uint32_t refresh_hz = System::Display::GetMaxRefreshRate(window);
+   return refresh_hz > 0 && Settings::SetRange(Resolution::Keys::UE_MAX_FPS.key, Settings::Range{0.f, float(refresh_hz)});
+}
+
+void UpdateDrsSupport()
+{
+   if (!Console::Get<int32_t>(OPERATION_MODE_NAME))
+   {
+      if (g_drs_support.exchange(DrsSupport::UnsupportedNoCVar, std::memory_order_relaxed) != DrsSupport::UnsupportedNoCVar)
+         Log::Info("UE::Resolution: r.DynamicRes.OperationMode not found, using the resolution scale instead of DRS");
+      return;
+   }
+   if (g_drs_support.load(std::memory_order_relaxed) == DrsSupport::UnsupportedNoCVar)
+      g_drs_support.store(DrsSupport::Unknown, std::memory_order_relaxed);
+   if (IsDrsForcedOn())
+   {
+      FindDrsUnlockTarget();
+      UnlockDrs();
+   }
+   else
+      RelockDrs();
+}
+
+void UpdateDrsCheck(bool forced_drs, float max_scale)
+{
+   const DrsSupport support = g_drs_support.load(std::memory_order_relaxed);
+   if (!forced_drs || max_scale >= DRS_VERIFY_MAX_SCALE_PERCENT)
+   {
+      drs_check.reset();
+      if (support == DrsSupport::Checking)
+         g_drs_support.store(DrsSupport::Unknown, std::memory_order_relaxed);
+   }
+   else if (support != DrsSupport::Supported && (!drs_check || std::abs(drs_check->max_scale - max_scale) > 0.5f))
+   {
+      drs_check = DrsCheck{.max_scale = max_scale};
+      g_drs_support.store(DrsSupport::Checking, std::memory_order_relaxed);
+   }
+}
+
+// Priority: Luma's Max FPS, t.MaxFPS, smoothed max FPS, non-default game frame time budget, display refresh rate, 60 fps.
+float DetectTargetFps()
+{
+   budget_max_fps = Console::Get<float>(MAX_FPS_NAME);
+   if (const float max_fps = Settings::Get(Resolution::Keys::UE_MAX_FPS); max_fps > 0.f)
+      return max_fps;
+   const auto is_valid = [](std::optional<float> fps) { return fps && *fps >= MIN_TARGET_FPS && *fps <= MAX_TARGET_FPS; };
+   if (is_valid(budget_max_fps))
+      return *budget_max_fps;
+   if (const std::optional<float> smoothed_fps = GetSmoothedMaxFps(); is_valid(smoothed_fps))
+      return *smoothed_fps;
+   const std::optional<float> budget_ms = cvars.frame_time_budget.IsOwned() ? cvars.frame_time_budget.Original() : Console::Get<float>(FRAME_TIME_BUDGET_NAME);
+   if (budget_ms && *budget_ms > 1.f && *budget_ms < 200.f && std::abs(*budget_ms - DEFAULT_FRAME_TIME_BUDGET_MS) > 0.1f)
+      return 1000.f / *budget_ms;
+   if (const float refresh_hz = float(System::Display::GetRefreshRate(FindGameWindow())); is_valid(refresh_hz))
+      return refresh_hz;
+   return 60.f;
+}
+
+// 0 leaves it to the game (its own frame rate option writes it)
+void ApplyMaxFps()
+{
+   if (const float wanted = Settings::Get(Resolution::Keys::UE_MAX_FPS); wanted > 0.f)
+      cvars.max_fps.Set(wanted);
+   else
+      cvars.max_fps.Restore();
+}
+
+float ApplyDynamicRes(float min_scale, float max_scale)
+{
+   const DynamicResTuning tuning = ComputeDynamicResTuning(DetectTargetFps());
+   cvars.drs_min_scale.Set(min_scale);
+   cvars.drs_max_scale.Set(max_scale);
+   cvars.frame_time_budget.Set(1000.f / tuning.effective_fps);
+   cvars.gpu_headroom.Set(tuning.gpu_headroom_percent);
+   cvars.history_size.Set(tuning.history_size);
+   cvars.min_change_period.Set(tuning.min_resolution_change_period);
+   cvars.max_overbudget_frames.Set(tuning.max_consecutive_overbudget_frames);
+   cvars.change_threshold.Set(tuning.change_percentage_threshold);
+   cvars.frame_weight_exponent.Set(tuning.frame_weight_exponent);
+   cvars.increase_blend_factor.Set(tuning.increase_amortization_blend_factor); // Ignored if absent
+   return tuning.effective_fps;
+}
+
+void RestoreDynamicRes()
+{
+   cvars.drs_min_scale.Restore();
+   cvars.drs_max_scale.Restore();
+   cvars.frame_time_budget.Restore();
+   cvars.gpu_headroom.Restore();
+   cvars.history_size.Restore();
+   cvars.min_change_period.Restore();
+   cvars.max_overbudget_frames.Restore();
+   cvars.change_threshold.Restore();
+   cvars.frame_weight_exponent.Restore();
+   cvars.increase_blend_factor.Restore();
+}
+
+// Early scaling needs BufferSize == ViewRect, so that InUV stays in [0, 1]
+void ApplyUpsampling(bool taau, bool early_scaling)
+{
+   cvars.taa_upsampling.Set(taau ? 1 : 0);
+   cvars.secondary_screen_percentage.Set(100.f);
+   if (early_scaling)
+      cvars.rt_resize_method.Set(0);
+   else
+      cvars.rt_resize_method.Restore();
+}
+
+void RestoreUpsampling()
+{
+   cvars.taa_upsampling.Restore();
+   cvars.secondary_screen_percentage.Restore();
+   cvars.rt_resize_method.Restore();
+}
+
+void ApplyControls()
+{
+   if (!Console::GetManager())
+   {
+      if (!warned_no_console)
+      {
+         warned_no_console = true;
+         Log::Warning("UE::Resolution: FConsoleManager unavailable, resolution controls wait for it");
+         std::scoped_lock lock(status_mutex);
+         g_resolution_status = "No console manager";
+      }
+      return;
+   }
+   UpdateScaleRanges();
+
+   if (!Settings::IsEnabled())
+   {
+      applied_inputs = ReadScalingInputs();
+      RelockDrs();
+      drs_check.reset();
+      cvars.max_fps.Restore();
+      cvars.operation_mode.Restore();
+      RestoreDynamicRes();
+      cvars.screen_percentage.Restore();
+      RestoreUpsampling();
+      scale_samples.reset();
+      sr_samples.reset();
+      UpdateSamples();
+      g_scaling_mode.store(ActiveScalingMode::None, std::memory_order_relaxed);
+      g_early_scaling_active.store(false, std::memory_order_relaxed);
+      g_drs_cpu_bound_risk.store(false, std::memory_order_relaxed);
+      if (last_summary != "Disabled")
+      {
+         last_summary = "Disabled";
+         Log::Info("UE::Resolution: restored game CVars (Luma disabled)");
+         std::scoped_lock lock(status_mutex);
+         g_resolution_status = "Disabled";
+      }
+      return;
+   }
+
+   UpdateDrsSupport();
+
+   const ScalingInputs inputs = ReadScalingInputs();
+   applied_inputs = inputs;
+   const ActiveScalingMode mode = ResolveScalingMode(inputs);
+   const bool forced_drs = mode == ActiveScalingMode::DynamicRes && inputs.setting_mode == DynamicResMode::On;
+   const auto [min_scale, max_scale] = std::minmax({Settings::Get(Resolution::Keys::UE_DRS_MIN_SCALE), Settings::Get(Resolution::Keys::UE_DRS_MAX_SCALE)});
+
+   ApplyMaxFps();
+   if (inputs.drs_unsupported || inputs.setting_mode == DynamicResMode::GameDefault)
+      cvars.operation_mode.Restore();
+   else
+      cvars.operation_mode.Set(static_cast<int32_t>(inputs.setting_mode == DynamicResMode::On ? OperationMode::On : OperationMode::Off));
+   UpdateDrsCheck(forced_drs, max_scale);
+
+   std::string summary;
+   switch (mode)
+   {
+   case ActiveScalingMode::DynamicRes:
+   {
+      const float target_fps = ApplyDynamicRes(min_scale, max_scale);
+      cvars.screen_percentage.Restore();
+      ApplyUpsampling(inputs.has_taau, false);
+      scale_samples = ComputeTaaSamples(MAX_SCALE_PERCENT / min_scale);
+      summary = std::format("DRS {:.0f}-{:.0f}%, ~{:.0f} fps", min_scale, max_scale, target_fps);
+      break;
+   }
+   case ActiveScalingMode::ScreenPctTaau:
+   case ActiveScalingMode::ScreenPctEarlyScaling:
+   {
+      RestoreDynamicRes();
+      const bool taau = mode == ActiveScalingMode::ScreenPctTaau;
+      cvars.screen_percentage.Set(inputs.resolution_scale);
+      ApplyUpsampling(taau, !taau);
+      scale_samples = ComputeTaaSamples(MAX_SCALE_PERCENT / inputs.resolution_scale);
+      summary = std::format("resolution scale {:.0f}% ({})", inputs.resolution_scale, taau ? "TAAU" : "early scaling");
+      break;
+   }
+   case ActiveScalingMode::None:
+      RestoreDynamicRes();
+      cvars.screen_percentage.Restore();
+      RestoreUpsampling();
+      scale_samples.reset();
+      summary = "game resolution";
+      break;
+   }
+   UpdateSamples();
+   g_scaling_mode.store(mode, std::memory_order_relaxed);
+
+   summary = std::format("mode={}, {}{}", static_cast<int32_t>(inputs.setting_mode), summary, inputs.drs_unsupported ? " (DRS unsupported)" : "");
+   if (summary == last_summary)
+      return;
+   last_summary = summary;
+   Log::Info("UE::Resolution: {}", summary);
+   std::scoped_lock lock(status_mutex);
+   g_resolution_status = std::move(summary);
+}
+
+const std::array SETTINGS = {
+   Settings::WithSchema(Resolution::Keys::UE_DYNAMIC_RESOLUTION, {RESOLUTION_TABLE, "DynamicResolution"}, static_cast<int32_t>(DynamicResMode::GameDefault), Settings::Setting{
+                                                                                                                                                                .label = "Dynamic Resolution",
+                                                                                                                                                                .tooltip = "Adjusts the render resolution to hold the frame rate.\n"
+                                                                                                                                                                           "Game Default: the game's own setting.\n"
+                                                                                                                                                                           "Off: always disabled.\n"
+                                                                                                                                                                           "On: always enabled, between the minimum and maximum resolution scale.",
+                                                                                                                                                                .section = Settings::Section::UnrealEngine,
+                                                                                                                                                                .category = "Unreal Engine - Resolution",
+                                                                                                                                                                .enum_labels = DYNAMIC_RES_MODE_LABELS,
+                                                                                                                                                                .is_visible = [] { return !IsDrsUnsupported(); },
+                                                                                                                                                             }),
+   Settings::WithSchema(Resolution::Keys::UE_DRS_MIN_SCALE, {RESOLUTION_TABLE, "MinScale"}, TAAU_MIN_SCALE_PERCENT, Settings::Setting{
+                                                                                                                       .label = "Minimum Resolution Scale",
+                                                                                                                       .tooltip = "The lowest render resolution that dynamic resolution can drop to, as a percentage of the output resolution.",
+                                                                                                                       .section = Settings::Section::UnrealEngine,
+                                                                                                                       .category = "Unreal Engine - Resolution",
+                                                                                                                       .range = Settings::Range{TAAU_MIN_SCALE_PERCENT, MAX_SCALE_PERCENT},
+                                                                                                                       .format = "%.0f%%",
+                                                                                                                       .live = true,
+                                                                                                                       .is_visible = &IsDrsActive,
+                                                                                                                    }),
+   Settings::WithSchema(Resolution::Keys::UE_DRS_MAX_SCALE, {RESOLUTION_TABLE, "MaxScale"}, MAX_SCALE_PERCENT, Settings::Setting{
+                                                                                                                  .label = "Maximum Resolution Scale",
+                                                                                                                  .tooltip = "The highest render resolution that dynamic resolution can reach, as a percentage of the output resolution.",
+                                                                                                                  .section = Settings::Section::UnrealEngine,
+                                                                                                                  .category = "Unreal Engine - Resolution",
+                                                                                                                  .range = Settings::Range{TAAU_MIN_SCALE_PERCENT, MAX_SCALE_PERCENT},
+                                                                                                                  .format = "%.0f%%",
+                                                                                                                  .live = true,
+                                                                                                                  .is_visible = &IsDrsActive,
+                                                                                                               }),
+   Settings::WithSchema(Resolution::Keys::UE_SCREEN_PERCENTAGE, {RESOLUTION_TABLE, "ScreenPercentage"}, MAX_SCALE_PERCENT, Settings::Setting{
+                                                                                                                              .label = "Resolution Scale",
+                                                                                                                              .tooltip = "The render resolution, as a percentage of the output resolution. Lower is faster, and Super Resolution upscales it. 100% leaves it to the game.",
+                                                                                                                              .section = Settings::Section::UnrealEngine,
+                                                                                                                              .category = "Unreal Engine - Resolution",
+                                                                                                                              .range = Settings::Range{MIN_SCALE_PERCENT, MAX_SCALE_PERCENT},
+                                                                                                                              .format = "%.0f%%",
+                                                                                                                              .live = true,
+                                                                                                                              .is_visible = [] { return !IsDrsActive(); },
+                                                                                                                           }),
+   Settings::WithSchema(Resolution::Keys::UE_DISABLE_MOTION_BLUR_EARLY_SCALING, {RESOLUTION_TABLE, "DisableMotionBlurEarlyScaling"}, false, Settings::Setting{
+                                                                                                                                               .label = "Disable Motion Blur During Early Scaling",
+                                                                                                                                               .tooltip = "Sets r.MotionBlurQuality = 0 while the early post-process scaling fallback is active. Only needed if motion blur still shows artifacts there.",
+                                                                                                                                               .section = Settings::Section::UnrealEngine,
+                                                                                                                                               .category = "Unreal Engine - Resolution",
+                                                                                                                                               .visibility = Settings::Visibility::Development,
+                                                                                                                                               .live = true,
+                                                                                                                                            }),
+   Settings::WithSchema(Resolution::Keys::UE_MAX_FPS, {RESOLUTION_TABLE, "MaxFps"}, 0.f, Settings::Setting{
+                                                                                            .label = "Frame Rate Limit",
+                                                                                            .tooltip = "Up to the display's refresh rate. 0 leaves it to the game's own frame rate option.",
+                                                                                            .section = Settings::Section::UnrealEngine,
+                                                                                            .category = "Unreal Engine - Resolution",
+                                                                                            .range = Settings::Range{0.f, MAX_FPS_LIMIT},
+                                                                                            .format = "%.0f fps",
+                                                                                            .live = true,
+                                                                                         }),
+   Settings::WithSchema(Resolution::Keys::UE_FORCE_SCREEN_PERCENTAGE_100, {RESOLUTION_TABLE, "ForceScreenPercentage100"}, false, Settings::Setting{
+                                                                                                                                    .label = "Force 100% Screen Percentage",
+                                                                                                                                    .tooltip = "Forces r.ScreenPercentage and r.SecondaryScreenPercentage.GameViewport to 100%.",
+                                                                                                                                    .section = Settings::Section::UnrealEngine,
+                                                                                                                                    .category = "Unreal Engine - Resolution",
+                                                                                                                                    .visibility = Settings::Visibility::Development,
+                                                                                                                                 }),
+};
+
+void OnSettingChanged(const Settings::Setting& setting, const Settings::Value&)
+{
+   if (!IsResolutionSetting(setting.key))
+      return;
+   // Min above max moves max up, max below min moves min down: the nested change applies them both
+   const float min_scale = Settings::Get(Resolution::Keys::UE_DRS_MIN_SCALE);
+   const float max_scale = Settings::Get(Resolution::Keys::UE_DRS_MAX_SCALE);
+   if (min_scale > max_scale)
+   {
+      if (setting.key == Resolution::Keys::UE_DRS_MIN_SCALE.key)
+         Settings::Set(Resolution::Keys::UE_DRS_MAX_SCALE, min_scale);
+      else
+         Settings::Set(Resolution::Keys::UE_DRS_MIN_SCALE, max_scale);
+      return;
+   }
+   ApplyResolutionControls();
+}
+} // namespace
+
+void SyncTemporalAASamples(uint2 render_size, uint2 output_size, bool sr_active)
+{
+   std::scoped_lock lock(state_mutex);
+   if (sr_active)
+   {
+      if (!render_size.y || !output_size.y)
+         return;
+      sr_samples = ComputeTaaSamples(float(output_size.y) / float(render_size.y));
+   }
+   else
+      sr_samples.reset();
+   UpdateSamples();
 }
 
 void RegisterConsoleTweaks()
@@ -267,14 +1403,13 @@ void RegisterConsoleTweaks()
    Settings::Register(tweaks, Settings::Kind::Luma);
 }
 
-void UpdateConsoleTweaks(ConsoleTweaks& state, uint32_t version, uint2 output, bool sr_active, bool enabled)
+void UpdateConsoleTweaks(ConsoleTweaks& state, uint2 output, bool sr_active, bool enabled)
 {
-   if (version < 400) return;
+   const bool screen_pct_scaling = IsScreenPercentageScalingActive();
    const bool force = enabled && (sr_active || Settings::Get(FORCE_TAA));
-   // Automatically force 100% screen percentage for UE 4.3-4.27 when neither AA nor SR is active.
-   const bool check_scale = enabled && !force && version >= 403 && version <= 427;
+   // Automatically force 100% screen percentage for UE 4 when neither AA, SR nor our upscaling scale is active.
+   const bool check_scale = enabled && !force && !screen_pct_scaling;
    constexpr auto DEFAULT_AA_NAME = L"r.DefaultFeature.AntiAliasing";
-   constexpr auto AA_METHOD_NAME = L"r.AntiAliasingMethod";
    constexpr auto QUALITY_NAME = L"r.PostProcessAAQuality";
    constexpr int32_t TAA_METHOD_VALUE = 2;
    constexpr int32_t TAA_QUALITY_VALUE = 6;
@@ -304,13 +1439,35 @@ void UpdateConsoleTweaks(ConsoleTweaks& state, uint32_t version, uint2 output, b
       apply(state.aa_method, AA_METHOD_NAME, force && aa_method >= 0 && (aa_method != TAA_METHOD_VALUE || state.aa_method), TAA_METHOD_VALUE);
       apply(state.quality, QUALITY_NAME, force && quality >= 0 && (quality != TAA_QUALITY_VALUE || state.quality), TAA_QUALITY_VALUE);
    }
-   const int32_t active_aa = version >= 500 ? aa_method : default_aa;
-   const bool force_screen_100 = enabled && Settings::Find(Engine::UE::Resolution::Keys::UE_FORCE_SCREEN_PERCENTAGE_100.key) &&
-      Settings::Get(Engine::UE::Resolution::Keys::UE_FORCE_SCREEN_PERCENTAGE_100) &&
-      Settings::Get(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION) != 2;
-   const bool native = force_screen_100 || (check_scale && (active_aa == 0 || (version < 500 && quality == 0)));
-   apply(state.primary, L"r.ScreenPercentage", native, 100.f);
-   apply(state.secondary, L"r.SecondaryScreenPercentage.GameViewport", enabled && version >= 419 && version <= 427, 100.f);
+   const bool force_screen_100 = enabled && !screen_pct_scaling &&
+      Settings::Find(Resolution::Keys::UE_FORCE_SCREEN_PERCENTAGE_100.key) &&
+      Settings::Get(Resolution::Keys::UE_FORCE_SCREEN_PERCENTAGE_100) &&
+      !IsDrsForcedOn();
+   const bool native = !screen_pct_scaling && (force_screen_100 || (check_scale && aa_method < 0 && (default_aa == 0 || quality == 0)));
+   if (screen_pct_scaling)
+   {
+      // Release ownership without overwriting r.ScreenPercentage / SecondaryScreenPercentage while Resolution owns them.
+      state.primary = false;
+      state.secondary = false;
+   }
+   else
+   {
+      apply(state.primary, L"r.ScreenPercentage", native, 100.f);
+      apply(state.secondary, L"r.SecondaryScreenPercentage.GameViewport", enabled, 100.f);
+   }
+
+   const bool early_scaling = enabled && IsEarlyScalingFallbackActive();
+   // Compute variants dispatch render-size thread groups, which can't fill a scaled target.
+   const auto prefer_pixel = [&](bool& owned, const wchar_t* name) {
+      apply(owned, name, early_scaling && (owned || Console::Get<int32_t>(name).value_or(0) != 0), int32_t(0));
+   };
+   prefer_pixel(state.post_process_compute, L"r.PostProcessing.PreferCompute");
+   prefer_pixel(state.motion_blur_compute, L"r.MotionBlur.PreferCompute");
+
+   const bool disable_mb = early_scaling &&
+      Settings::Find(Resolution::Keys::UE_DISABLE_MOTION_BLUR_EARLY_SCALING.key) &&
+      Settings::Get(Resolution::Keys::UE_DISABLE_MOTION_BLUR_EARLY_SCALING);
+   apply(state.motion_blur, L"r.MotionBlurQuality", disable_mb && Console::Get<int32_t>(L"r.MotionBlurQuality").has_value(), int32_t(0));
 
    constexpr auto shadow = L"r.Shadow.MaxCSMResolution";
    constexpr double reference = 16.0 / 9.0;
@@ -337,9 +1494,11 @@ void UpdateConsoleTweaks(ConsoleTweaks& state, uint32_t version, uint2 output, b
       state.shadow_target = 0;
    }
 
-   const std::string summary = std::format("taa={}, screen100={}, shadow={}",
+   const std::string summary = std::format("taa={}, screen100={}, mb={}, compute={}, shadow={}",
       state.default_aa || state.aa_method || state.quality ? "forced" : "auto",
-      state.primary || state.secondary ? "100%" : "auto",
+      screen_pct_scaling ? "upscaling" : (state.primary || state.secondary ? "100%" : "auto"),
+      state.motion_blur ? "off(early)" : "auto",
+      state.post_process_compute || state.motion_blur_compute ? "off(early)" : "auto",
       state.shadow_target ? std::to_string(state.shadow_target) : "auto");
    std::scoped_lock lock(status_mutex);
    g_tweaks_status = summary;
@@ -347,203 +1506,142 @@ void UpdateConsoleTweaks(ConsoleTweaks& state, uint32_t version, uint2 output, b
 
 void EnableResolutionControls(const ResolutionConfig& config)
 {
-   if (!Settings::Find(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION.key))
+   if (!Settings::Find(Resolution::Keys::UE_DYNAMIC_RESOLUTION.key))
    {
       Settings::Register(SETTINGS, Settings::Kind::Luma);
-      static const Settings::Compatibility::Rule rules[] = {{
-         .id = "ue.ForceScreenPercentage100",
-         .setting = Engine::UE::Resolution::Keys::UE_FORCE_SCREEN_PERCENTAGE_100.key,
-         .check = []() -> std::optional<std::string> {
-            return Settings::Get(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION) == 2 ? std::optional<std::string>("Dynamic Resolution is active") : std::nullopt;
+      auto drs_unavailable_reason = []() -> std::optional<std::string> {
+         if (IsDrsUnsupported())
+            return "Not supported by this game or graphics API, Resolution Scale is used instead";
+         return std::nullopt;
+      };
+      static const Settings::Compatibility::Rule rules[] = {
+         {
+            .id = "ue.DynamicResolution",
+            .setting = Resolution::Keys::UE_DYNAMIC_RESOLUTION.key,
+            .check = drs_unavailable_reason,
          },
-      }};
+         {
+            .id = "ue.DrsMinScale",
+            .setting = Resolution::Keys::UE_DRS_MIN_SCALE.key,
+            .check = drs_unavailable_reason,
+         },
+         {
+            .id = "ue.DrsMaxScale",
+            .setting = Resolution::Keys::UE_DRS_MAX_SCALE.key,
+            .check = drs_unavailable_reason,
+         },
+         {
+            .id = "ue.ForceScreenPercentage100",
+            .setting = Resolution::Keys::UE_FORCE_SCREEN_PERCENTAGE_100.key,
+            .check = []() -> std::optional<std::string> {
+               if (IsDrsForcedOn())
+                  return "Dynamic Resolution is active";
+               if (IsScreenPercentageScalingActive())
+                  return "Resolution Scale is active";
+               return std::nullopt;
+            },
+         },
+      };
       Settings::Compatibility::Register(rules);
       Settings::AddChangeListener(&OnSettingChanged);
    }
-   Settings::SetDefault(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION, std::clamp(config.default_dynamic_resolution_mode, 0, 2));
-   Settings::SetDefault(Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE, std::clamp(config.default_min_screen_percentage, 50.f, 100.f));
-   Settings::SetDefault(Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE, std::clamp(config.default_max_screen_percentage, 50.f, 100.f));
+   Settings::SetDefault(Resolution::Keys::UE_DYNAMIC_RESOLUTION, std::clamp(config.default_dynamic_resolution_mode, static_cast<int32_t>(DynamicResMode::GameDefault), static_cast<int32_t>(DynamicResMode::On)));
+   Settings::SetDefault(Resolution::Keys::UE_DRS_MIN_SCALE, config.default_min_screen_percentage);
+   Settings::SetDefault(Resolution::Keys::UE_DRS_MAX_SCALE, config.default_max_screen_percentage);
 }
 
-ResolutionResult ApplyResolutionControls()
+void ApplyResolutionControls()
 {
-   ResolutionResult result;
-   if (!Settings::Find(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION.key))
-      return result;
+   if (!Settings::Find(Resolution::Keys::UE_DYNAMIC_RESOLUTION.key))
+      return;
+   std::scoped_lock lock(state_mutex);
+   ApplyControls();
+}
 
-   const int32_t setting_mode = std::clamp(Settings::Get(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION), 0, 2);
-   const float raw_min = std::clamp(Settings::Get(Engine::UE::Resolution::Keys::UE_DRS_MIN_SCALE), 50.f, 100.f);
-   const float raw_max = std::clamp(Settings::Get(Engine::UE::Resolution::Keys::UE_DRS_MAX_SCALE), 50.f, 100.f);
-   const float min_scale = std::min(raw_min, raw_max);
-   const float max_scale = std::max(raw_min, raw_max);
-   // Game Default leaves the scales to the game
-   const bool own_scales = setting_mode == 2;
-
-   if (!Console::GetManager())
+void UpdateDynamicResolution(const DeviceData& device_data)
+{
+   DiaphragmDof::Install();
+   if (!Settings::Find(Resolution::Keys::UE_DYNAMIC_RESOLUTION.key))
+      return;
+   std::scoped_lock lock(state_mutex);
+   bool apply = UpdateMaxFpsRange();
+   if (applied_inputs)
    {
-      std::scoped_lock lock(status_mutex);
-      g_resolution_status = "No console manager";
-      if (!g_warned_no_console)
+      const bool enabled = Settings::IsEnabled();
+      // The engine can finish starting after the runtime check gave up
+      if (enabled && static_cast<DynamicResMode>(Settings::Get(Resolution::Keys::UE_DYNAMIC_RESOLUTION)) == DynamicResMode::On && (IsWaitingForDrsEngine() || !IsDrsUnsupported()) && UnlockDrs())
       {
-         g_warned_no_console = true;
-         Log::Warning("UE::Resolution: FConsoleManager unavailable, skipping resolution controls");
+         g_drs_support.store(DrsSupport::Unknown, std::memory_order_relaxed);
+         drs_check.reset();
+         apply = true;
       }
-      return result;
+      // The game's scalability settings can write r.ScreenPercentage after Luma, on startup or from its menu
+      apply |= ReadScalingInputs() != *applied_inputs || (enabled && cvars.screen_percentage.IsOverwritten());
+      if (enabled && IsDrsActive() && Settings::Get(Resolution::Keys::UE_MAX_FPS) <= 0.f)
+         apply |= Console::Get<float>(MAX_FPS_NAME) != budget_max_fps;
    }
+   if (apply || !applied_inputs)
+      ApplyControls();
 
-   auto set = [&](const wchar_t* name, Console::Value value) {
-      if (Console::Set(name, value))
-         result.cvars_updated++;
-   };
+   UpdateGpuTime(device_data.device, Settings::IsEnabled() && IsDrsActive());
 
-   int32_t effective_op_mode = 0;
+   const bool cpu_bound_risk = Settings::IsEnabled() && std::holds_alternative<ID3D11Device*>(device_data.device) && IsDrsForcedOn() && trusts_gpu_time &&
+      Settings::Get(Resolution::Keys::UE_DRS_MIN_SCALE) < Settings::Get(Resolution::Keys::UE_DRS_MAX_SCALE);
+   if (cpu_bound_risk && !g_drs_cpu_bound_risk.load(std::memory_order_relaxed))
+      Log::Warning("UE::Resolution: on DX11 this engine version can drop to the minimum scale when CPU limited (its GPU times include the waits for the CPU); raise the minimum scale if it does");
+   g_drs_cpu_bound_risk.store(cpu_bound_risk, std::memory_order_relaxed);
+}
+
+void ObserveDrsRuntime(uint2 render_size, uint2 output_size)
+{
+   if (!render_size.x || !render_size.y || !output_size.x || !output_size.y || g_drs_support.load(std::memory_order_relaxed) != DrsSupport::Checking)
+      return;
+
+   std::scoped_lock lock(state_mutex);
+   if (!drs_check)
+      return;
+   const float render_ratio = float(render_size.y) / float(output_size.y);
+   if ((render_size.x + 4 < output_size.x && render_size.y + 4 < output_size.y) || render_ratio < 0.985f)
    {
-      std::scoped_lock lock(state_mutex);
-      const std::optional<int32_t> live_op_mode = Console::Get<int32_t>(L"r.DynamicRes.OperationMode");
-      if (!live_op_mode)
-      {
-         std::scoped_lock status_lock(status_mutex);
-         if (!g_warned_no_drs_cvar)
-         {
-            g_warned_no_drs_cvar = true;
-            Log::Warning("UE::Resolution: r.DynamicRes.OperationMode not found");
-         }
-      }
-      if (!original_operation_mode && live_op_mode)
-         original_operation_mode = *live_op_mode;
-
-      if (setting_mode == 0) // Game Default
-      {
-         if (overrode_operation_mode && original_operation_mode)
-         {
-            set(L"r.DynamicRes.OperationMode", *original_operation_mode);
-            overrode_operation_mode = false;
-            effective_op_mode = *original_operation_mode;
-         }
-         else
-         {
-            effective_op_mode = live_op_mode.value_or(0);
-         }
-      }
-      else if (setting_mode == 1) // Force Off
-      {
-         set(L"r.DynamicRes.OperationMode", 0);
-         overrode_operation_mode = true;
-         effective_op_mode = 0;
-      }
-      else // Force On
-      {
-         set(L"r.DynamicRes.OperationMode", 2);
-         overrode_operation_mode = true;
-         effective_op_mode = 2;
-      }
+      drs_check.reset();
+      g_drs_support.store(DrsSupport::Supported, std::memory_order_relaxed);
+      Log::Info("UE::Resolution: DRS verified active ({}x{} / {}x{}; {})", render_size.x, render_size.y, output_size.x, output_size.y, FormatDrsGates(ReadDrsGates()));
+      return;
    }
-
-   result.operation_mode = effective_op_mode;
-   result.drs_active = effective_op_mode != 0;
-
+   if (++drs_check->frames < DRS_VERIFY_FRAME_THRESHOLD)
+      return;
+   const DrsGates gates = ReadDrsGates();
+   const std::string gates_text = FormatDrsGates(gates);
+   // The game's own choice (menus, loading screens): check again once it lets dynamic resolution run
+   if (gates.paused == 1 || (gates.operation_mode >= 0 && static_cast<OperationMode>(gates.operation_mode) != OperationMode::On))
    {
-      std::scoped_lock lock(state_mutex);
-      if (!original_drs_min)
-         original_drs_min = Console::Get<float>(L"r.DynamicRes.MinScreenPercentage");
-      if (!original_drs_max)
-         original_drs_max = Console::Get<float>(L"r.DynamicRes.MaxScreenPercentage");
-      if (!original_frame_time_budget)
-         original_frame_time_budget = Console::Get<float>(L"r.DynamicRes.FrameTimeBudget");
-      if (!own_scales && overrode_drs_bounds)
-      {
-         if (original_drs_min)
-            set(L"r.DynamicRes.MinScreenPercentage", *original_drs_min);
-         if (original_drs_max)
-            set(L"r.DynamicRes.MaxScreenPercentage", *original_drs_max);
-         overrode_drs_bounds = false;
-      }
-      if (result.drs_active && own_scales)
-      {
-         const float ratio = 100.f / min_scale;
-         drs_samples = int32_t(std::ceil(8.f * ratio * ratio));
-      }
-      else
-         drs_samples.reset();
-      if (UpdateSamples())
-         result.cvars_updated++;
+      drs_check->frames = 0;
+      if (gates_text != last_drs_gates)
+         Log::Info("UE::Resolution: DRS held by the game ({})", gates_text);
+      last_drs_gates = gates_text;
+      return;
    }
+   // UpdateDynamicResolution restores the game's values and switches to the resolution scale
+   g_drs_support.store(DrsSupport::UnsupportedByEngine, std::memory_order_relaxed);
+   Log::Warning("UE::Resolution: DRS unsupported by game/API (render stayed at {}x{} for {} frames with max_scale={:.0f}%; {}), using the resolution scale instead",
+      render_size.x, render_size.y, drs_check->frames, drs_check->max_scale, gates_text);
+   drs_check.reset();
+}
 
-   if (result.drs_active)
-   {
-      result.tuning = ComputeDynamicResTuning(DetectTargetFps());
-      if (own_scales)
-      {
-         set(L"r.DynamicRes.MinScreenPercentage", min_scale);
-         set(L"r.DynamicRes.MaxScreenPercentage", max_scale);
-         std::scoped_lock lock(state_mutex);
-         overrode_drs_bounds = true;
-      }
-      // The heuristic aims at Luma's frame rate limit when there's one, the game's budget otherwise
-      {
-         std::scoped_lock lock(state_mutex);
-         if (Settings::Get(Engine::UE::Resolution::Keys::UE_MAX_FPS) > 0.f)
-         {
-            set(L"r.DynamicRes.FrameTimeBudget", 1000.f / result.tuning.effective_fps);
-            overrode_frame_time_budget = true;
-         }
-         else if (overrode_frame_time_budget && original_frame_time_budget)
-         {
-            set(L"r.DynamicRes.FrameTimeBudget", *original_frame_time_budget);
-            overrode_frame_time_budget = false;
-         }
-      }
-      set(L"r.DynamicRes.TargetedGPUHeadRoomPercentage", result.tuning.gpu_headroom_percent);
-      set(L"r.DynamicRes.HistorySize", result.tuning.history_size);
-      set(L"r.DynamicRes.MinResolutionChangePeriod", result.tuning.min_resolution_change_period);
-      set(L"r.DynamicRes.MaxConsecutiveOverbudgetGPUFrameCount", result.tuning.max_consecutive_overbudget_frames);
-      set(L"r.DynamicRes.ChangePercentageThreshold", result.tuning.change_percentage_threshold);
-      set(L"r.DynamicRes.FrameWeightExponent", result.tuning.frame_weight_exponent);
-      // Engine versions without this cvar ignore it.
-      set(L"r.DynamicRes.IncreaseAmortizationBlendFactor", result.tuning.increase_amortization_blend_factor);
-   }
-
-   result.cvars_updated += ApplyMaxFps();
-   result.applied = result.cvars_updated > 0;
-   const std::string status_summary = !result.drs_active
-      ? std::format("mode={}, drs=off (game default untouched={})", setting_mode, setting_mode == 0 && !result.applied)
-      : !own_scales
-      ? std::format("mode={}, drs=on (game scales, ~{:.0f} fps)", setting_mode, result.tuning.effective_fps)
-      : std::format("mode={}, drs=on ({:.0f}-{:.0f}%, ~{:.0f} fps)", setting_mode, min_scale, max_scale, result.tuning.effective_fps);
-   {
-      std::scoped_lock lock(status_mutex);
-      g_resolution_status = status_summary;
-   }
-   if (result.applied)
-   {
-      // A slider being dragged applies every frame: log what changed only
-      const std::string summary = !result.drs_active
-         ? std::string("dynamic resolution off (r.DynamicRes.OperationMode=0)")
-         : !own_scales
-         ? std::format("dynamic resolution active (OperationMode={}, game's scales, ~{:.0f} fps, headroom={:.0f}%, history={}, period={}, overbudget={})",
-              effective_op_mode, result.tuning.effective_fps, result.tuning.gpu_headroom_percent, result.tuning.history_size,
-              result.tuning.min_resolution_change_period, result.tuning.max_consecutive_overbudget_frames)
-         : std::format("dynamic resolution active (OperationMode={}, scale={:.0f}-{:.0f}%, ~{:.0f} fps, headroom={:.0f}%, history={}, period={}, overbudget={})",
-              effective_op_mode, min_scale, max_scale, result.tuning.effective_fps,
-              result.tuning.gpu_headroom_percent, result.tuning.history_size, result.tuning.min_resolution_change_period,
-              result.tuning.max_consecutive_overbudget_frames);
-      std::scoped_lock lock(state_mutex);
-      if (summary != last_summary)
-      {
-         last_summary = summary;
-         Log::Info("UE::Resolution: {}", summary);
-      }
-   }
-   return result;
+void SetEarlyScalingFallbackActive(bool active)
+{
+   g_early_scaling_active.store(active, std::memory_order_relaxed);
 }
 
 std::optional<RenderSizeRange> GetRenderSizeRange(uint2 render_size, uint2 output_size)
 {
-   const int32_t mode = Console::Get<int32_t>(L"r.DynamicRes.OperationMode").value_or(2);
-   const float min_scale = std::clamp(Console::Get<float>(L"r.DynamicRes.MinScreenPercentage").value_or(50.f) / 100.f, 0.5f, 1.f);
-   const float max_scale = std::clamp(Console::Get<float>(L"r.DynamicRes.MaxScreenPercentage").value_or(100.f) / 100.f, min_scale, 1.f);
+   if (IsDrsUnsupported())
+      return std::nullopt;
+   const OperationMode mode = static_cast<OperationMode>(Console::Get<int32_t>(OPERATION_MODE_NAME).value_or(static_cast<int32_t>(OperationMode::On)));
+   const float min_scale = std::clamp(Console::Get<float>(L"r.DynamicRes.MinScreenPercentage").value_or(TAAU_MIN_SCALE_PERCENT), MIN_SCALE_PERCENT, MAX_SCALE_PERCENT) / 100.f;
+   const float max_scale = std::clamp(Console::Get<float>(L"r.DynamicRes.MaxScreenPercentage").value_or(MAX_SCALE_PERCENT) / 100.f, min_scale, 1.f);
    const float scale = float(render_size.x) / float(std::max(output_size.x, 1u));
-   if (mode == 0 || min_scale >= max_scale || scale <= min_scale - 0.01f)
+   if (mode == OperationMode::Off || min_scale >= max_scale || scale <= min_scale - 0.01f)
       return std::nullopt;
    const auto scale_size = [&](float s) { return uint2{uint32_t(std::ceil(float(output_size.x) * s)), uint32_t(std::ceil(float(output_size.y) * s))}; };
    return RenderSizeRange{scale_size(min_scale), scale_size(max_scale)};
@@ -551,10 +1649,21 @@ std::optional<RenderSizeRange> GetRenderSizeRange(uint2 render_size, uint2 outpu
 
 std::string GetResolutionStatus()
 {
-   if (!Settings::Find(Engine::UE::Resolution::Keys::UE_DYNAMIC_RESOLUTION.key))
+   if (!Settings::Find(Resolution::Keys::UE_DYNAMIC_RESOLUTION.key))
       return "Skipped";
-   std::scoped_lock lock(status_mutex);
-   return g_resolution_status;
+   std::string status;
+   {
+      std::scoped_lock lock(status_mutex);
+      status = g_resolution_status;
+   }
+   if (g_drs_support.load(std::memory_order_relaxed) == DrsSupport::Checking)
+      status += " [verifying]";
+   if (g_drs_cpu_bound_risk.load(std::memory_order_relaxed))
+      status += " (DX11: may drop to the minimum when CPU limited)";
+   const std::optional<double> d3d11_seconds = Profile::GpuTime::D3D11::GetBusySeconds();
+   if (const std::optional<double> seconds = d3d11_seconds ? d3d11_seconds : Profile::GpuTime::D3D12::GetBusySeconds())
+      status += std::format(", GPU busy {:.2f} ms", *seconds * 1000.);
+   return status;
 }
 
 std::string GetConsoleTweaksStatus()

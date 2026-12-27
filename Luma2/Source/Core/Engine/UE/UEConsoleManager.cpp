@@ -17,6 +17,7 @@
 #include <string>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Luma {
@@ -108,7 +109,10 @@ bool scanned_manager = false;
 ExecutableLayout executable;
 void** manager_slot = nullptr;
 std::unordered_map<std::wstring, Variable> variable_cache;
+std::unordered_set<std::wstring> failed_scans;
 std::vector<Entry> objects;
+size_t map_offset = 0;
+int32_t map_count = 0;
 
 std::mutex tracked_mutex;
 std::vector<TrackedRecord> tracked_variables;
@@ -392,6 +396,11 @@ ptrdiff_t GetReturnedMemberOffset(const uint8_t* code)
    return -1;
 }
 
+bool ReturnsThis(const uint8_t* code)
+{
+   return code && code[0] == 0x48 && ((code[1] == 0x8B && code[2] == 0xC1) || (code[1] == 0x89 && code[2] == 0xC8)) && code[3] == 0xC3;
+}
+
 size_t GetValueSize(ValueKind type)
 {
    switch (type)
@@ -417,7 +426,7 @@ Location GetLocation(const uint8_t* object)
    const void* const* vtable = nullptr;
    std::memcpy(&vtable, object, sizeof(vtable));
 
-   constexpr size_t max_slots = 64;
+   constexpr size_t max_slots = 20;
    int constants[max_slots];
    const uint8_t* functions[max_slots] = {};
    size_t slots = 0;
@@ -431,32 +440,45 @@ Location GetLocation(const uint8_t* object)
       constants[slots] = GetConstantBool(functions[slots]);
    }
 
-   constexpr size_t types_count = 4;
-   size_t first = slots;
-   int true_index = -1;
-   for (size_t i = 0; i + types_count <= slots && first == slots; ++i)
+   // AsVariable(), the IsVariable<Type>() constants, the AsVariable<Type>() getters, AsCommand().
+   // The constants are Bool, Int, Float and String since UE 4.24, Int, Float and String in 4.23, only Int in 4.17 to 4.22.
+   ptrdiff_t data_offset = -1;
+   for (const size_t types_count : {size_t(4), size_t(3), size_t(1)})
    {
-      int trues = 0;
-      bool constant = true;
-      for (size_t j = 0; j < types_count; ++j)
+      const size_t getters_count = (std::max)(types_count, size_t(3));
+      for (size_t i = 0; i + 1 + types_count + getters_count < slots && location.type == ValueKind::Unknown; ++i)
       {
-         constant &= constants[i + j] >= 0;
-         if (constants[i + j] == 1)
+         const std::span types(constants + i + 1, types_count);
+         const std::span getters(constants + i + 1 + types_count, getters_count);
+         if (!ReturnsThis(functions[i]) || constants[i + 1 + types_count + getters_count] != 0 || std::ranges::min(types) < 0)
+            continue;
+         size_t index = 0;
+         if (types_count > 1)
          {
-            ++trues;
-            true_index = int(j);
+            if (std::ranges::count(types, 1) != 1)
+               continue;
+            index = size_t(std::ranges::find(types, 1) - types.begin());
          }
+         else
+         {
+            if (size_t(std::ranges::count(getters, 0)) != getters_count - 1)
+               continue;
+            index = size_t(std::ranges::find_if(getters, [](int constant) { return constant != 0; }) - getters.begin());
+         }
+         const ptrdiff_t offset = GetReturnedMemberOffset(functions[i + 1 + types_count + index]);
+         const auto type = static_cast<ValueKind>(size_t(ValueKind::String) + 1 - getters_count + index);
+         if (types_count == 1 && (offset <= 0 || (types[0] == 1) != (type == ValueKind::Int)))
+            continue;
+         if (types_count == 3 && offset <= 0 && type == ValueKind::Int)
+            return location; // 4.23 references to a bool are Int too
+         location.type = type;
+         data_offset = offset;
       }
-      if (constant && trues == 1)
-         first = i;
    }
-   if (first == slots)
+   if (location.type == ValueKind::Unknown)
       return location; // A command, or a variable of another kind
-   location.type = static_cast<ValueKind>(int(ValueKind::Bool) + true_index);
    const size_t value_size = GetValueSize(location.type);
 
-   const size_t as_variable_slot = first + types_count + size_t(true_index);
-   const ptrdiff_t data_offset = as_variable_slot < slots ? GetReturnedMemberOffset(functions[as_variable_slot]) : -1;
    if (data_offset > 0 && data_offset <= 0x200)
    {
       auto* data = const_cast<uint8_t*>(object) + data_offset;
@@ -510,34 +532,44 @@ bool ReadElement(const uint8_t* element, ReadableCache& cache, std::wstring_view
    return true;
 }
 
-// Reads the elements of the map at the given offset of the manager. Sparse arrays have holes, which don't read as valid elements.
-bool ReadMap(const uint8_t* manager, size_t offset, size_t stride, std::vector<Entry>* entries)
+// Reads the elements of the map at the given offset of the manager, and returns their count, or 0 if it isn't the map.
+// Sparse arrays have holes, which don't read as valid elements.
+int32_t ReadMap(const uint8_t* manager, size_t offset, size_t stride, std::vector<Entry>* entries)
 {
-   const uint8_t* elements = nullptr;
-   int32_t count = 0, max = 0;
-   if (!System::Memory::IsReadable(manager + offset, sizeof(elements) + sizeof(count) * 2))
-      return false;
-   std::memcpy(&elements, manager + offset, sizeof(elements));
-   std::memcpy(&count, manager + offset + sizeof(elements), sizeof(count));
-   std::memcpy(&max, manager + offset + sizeof(elements) + sizeof(count), sizeof(max));
+   struct
+   {
+      const uint8_t* elements;
+      int32_t count, max;
+   } header{};
+
    constexpr int32_t max_elements = 1 << 20;
-   if (count <= 0 || max < count || max > max_elements || !System::Memory::IsReadable(elements, size_t(count) * stride))
-      return false;
+   if (!ReadProcessMemory(GetCurrentProcess(), manager + offset, &header, sizeof(header), nullptr) || header.count <= 0 || header.max < header.count ||
+      header.max > max_elements)
+      return 0;
+   const size_t checked = entries ? size_t(header.count) : (std::min)(size_t(header.count), size_t(64));
+   // The game can register variables, and move the elements, during the read
+   std::vector<uint8_t> elements(checked * stride);
+   if (!ReadProcessMemory(GetCurrentProcess(), header.elements, elements.data(), elements.size(), nullptr))
+      return 0;
 
    ReadableCache cache;
    size_t valid = 0;
-   const size_t checked = entries ? size_t(count) : (std::min)(size_t(count), size_t(64));
    for (size_t i = 0; i < checked; ++i)
    {
       std::wstring_view name;
       const uint8_t* object = nullptr;
-      if (!ReadElement(elements + i * stride, cache, name, object))
+      if (!ReadElement(elements.data() + i * stride, cache, name, object))
          continue;
       ++valid;
       if (entries)
          entries->push_back({std::wstring(name), object});
    }
-   return valid * 2 >= checked;
+   return valid * 2 >= checked ? header.count : 0;
+}
+
+bool IsResolved(const Variable& var)
+{
+   return var.game_value || var.data_slot;
 }
 
 bool LoadObjects(void** slot, std::wstring_view anchor = {})
@@ -553,12 +585,18 @@ bool LoadObjects(void** slot, std::wstring_view anchor = {})
          if (!ReadMap(manager, offset, stride, nullptr))
             continue;
          std::vector<Entry> entries;
-         if (!ReadMap(manager, offset, stride, &entries))
+         const int32_t count = ReadMap(manager, offset, stride, &entries);
+         if (!count)
             continue;
          if (!anchor.empty() && std::ranges::find(entries, anchor, &Entry::name) == entries.end())
             continue;
+         if (objects.empty())
+            variable_cache.clear();
+         else
+            std::erase_if(variable_cache, [](const auto& cached) { return !IsResolved(cached.second); });
          objects = std::move(entries);
-         variable_cache.clear();
+         map_offset = offset;
+         map_count = count;
          return true;
       }
 #else
@@ -566,6 +604,15 @@ bool LoadObjects(void** slot, std::wstring_view anchor = {})
    (void)anchor;
 #endif
    return false;
+}
+
+bool HasMapChanged()
+{
+   void* manager = nullptr;
+   int32_t count = 0;
+   return SafeReadPtr(manager_slot, manager) &&
+      ReadProcessMemory(GetCurrentProcess(), static_cast<const uint8_t*>(manager) + map_offset + sizeof(void*), &count, sizeof(count), nullptr) &&
+      count != map_count;
 }
 
 // A non-inlined TAutoConsoleVariable constructor loads the singleton in the callee.
@@ -853,23 +900,31 @@ Variable FindVariable(std::wstring_view name)
       return {};
 
    const std::wstring key(name);
+   if (const auto it = variable_cache.find(key); it != variable_cache.end() && IsResolved(it->second))
+      return it->second;
+
+   if (objects.empty())
+      LoadObjects(manager_slot);
+   else if (HasMapChanged())
+      LoadObjects(manager_slot, objects.front().name);
    if (const auto it = variable_cache.find(key); it != variable_cache.end())
       return it->second;
 
-   if (!objects.empty() || LoadObjects(manager_slot))
+   if (!objects.empty())
    {
       auto it = std::ranges::find(objects, name, &Entry::name);
-      if (it != objects.end())
+      if (it == objects.end())
+         return variable_cache.emplace(key, Variable{}).first->second;
+      const Location location = GetLocation(it->object);
+      if (location.game_value)
       {
-         const Location location = GetLocation(it->object);
-         if (location.game_value)
-         {
-            Variable var{.kind = location.type, .object = const_cast<uint8_t*>(it->object), .game_value = location.game_value, .render_value = location.other_value};
-            variable_cache.emplace(key, var);
-            return var;
-         }
+         Variable var{.kind = location.type, .object = const_cast<uint8_t*>(it->object), .game_value = location.game_value, .render_value = location.other_value};
+         variable_cache.emplace(key, var);
+         return var;
       }
    }
+   if (failed_scans.contains(key))
+      return variable_cache.emplace(key, Variable{}).first->second;
    const uintptr_t manager_addr = reinterpret_cast<uintptr_t>(manager_slot);
    Variable found;
    for (uintptr_t str_addr : FindWideStrings(executable, name))
@@ -914,8 +969,9 @@ Variable FindVariable(std::wstring_view name)
          break;
    }
 
-   if (found.data_slot)
-      variable_cache.emplace(key, found);
+   if (!IsResolved(found))
+      failed_scans.insert(key);
+   variable_cache.emplace(key, found);
    return found;
 }
 

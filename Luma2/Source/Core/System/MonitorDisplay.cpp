@@ -414,6 +414,17 @@ uint32_t GetMaxRefreshRate(HWND window)
    return max_hz > 1 ? max_hz : 0;
 }
 
+uint32_t GetRefreshRate(HWND window)
+{
+   MONITORINFOEXW monitor_info = {};
+   monitor_info.cbSize = sizeof(monitor_info);
+   DEVMODEW current = {};
+   current.dmSize = sizeof(current);
+   if (!GetMonitorInfoW(GetMonitor(window), &monitor_info) || !EnumDisplaySettingsW(monitor_info.szDevice, ENUM_CURRENT_SETTINGS, &current))
+      return 0;
+   return current.dmDisplayFrequency > 1 ? current.dmDisplayFrequency : 0;
+}
+
 std::string GetAdapterName(LUID luid)
 {
    // A factory of its own: callers aren't on the presenting thread, which owns the shared one
