@@ -283,7 +283,8 @@ Hooks::D3D12::Functions GetD3D12Functions()
       return functions;
    if (options.mode >= Mode::DirectAndIndirect || options.dynamic_seeds || !options.seeds.empty())
    {
-      for (const Hooks::D3D12::Function function : {CreatePipelineState, SetPipelineState, Draw, Dispatch, ExecuteIndirect, Reset, ClearState, ResourceBarrier})
+      for (const Hooks::D3D12::Function function : {CreatePipelineState, SetPipelineState, SetRootSignature, SetRootArguments, ReleaseResource, Draw, Dispatch,
+              ExecuteIndirect, Reset, ClearState, ResourceBarrier})
          functions.set(size_t(function));
    }
    return functions;

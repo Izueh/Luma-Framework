@@ -403,7 +403,7 @@ HRESULT CreateDescriptorHeap(ID3D12Device* device, const D3D12_DESCRIPTOR_HEAP_D
       Resources::Descriptors::D3D12::TrackHeap(device, created.Get(), game_desc);
       Trace::Stats::D3D12::RecordHeap(game_desc, created.Get());
 #else
-      if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers)
+      if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers || Resources::Chains::TracksIndirect())
          Resources::Descriptors::D3D12::TrackHeap(device, created.Get(), game_desc);
 #endif
    }
@@ -462,7 +462,7 @@ void PostCreateView(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destinatio
    Resources::Descriptors::D3D12::Write(destination, descriptor);
    Trace::Stats::D3D12::RecordViewWrite(destination);
 #else
-   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers)
+   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers || Resources::Chains::TracksIndirect())
       Resources::Descriptors::D3D12::Write(destination, descriptor);
 #endif
 }
@@ -476,7 +476,7 @@ void PostCopyDescriptors(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE desti
    Resources::Descriptors::D3D12::Copy(destination, source, count);
    Trace::Stats::D3D12::RecordCopy(destination, count);
 #else
-   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers)
+   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers || Resources::Chains::TracksIndirect())
       Resources::Descriptors::D3D12::Copy(destination, source, count);
 #endif
 }
@@ -510,7 +510,7 @@ void PostCreateResource(ID3D12Device* device, ID3D12Resource* resource, std::opt
 #if DEVELOPMENT
    Resources::Descriptors::D3D12::TrackResource(resource);
 #else
-   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers)
+   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers || Resources::Chains::TracksIndirect())
       Resources::Descriptors::D3D12::TrackResource(resource);
 #endif
 }
@@ -574,7 +574,7 @@ void PreClearState(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState*
 void PreSetPipelineState(ID3D12GraphicsCommandList* command_list, ID3D12PipelineState*& pipeline)
 {
    Shaders::Variants::D3D12::SwapInVariant(command_list, pipeline);
-   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers || Resources::Bindings::GetOptions().track_compute)
+   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers || Resources::Bindings::GetOptions().track_compute || Resources::Chains::TracksIndirect())
       Resources::Database::D3D12::SetPipelineState(command_list, pipeline);
 #if DEVELOPMENT
    Trace::Stats::D3D12::RecordBind(command_list, Trace::Stats::D3D12::Bind::PipelineState);
@@ -606,7 +606,7 @@ void PreSetDescriptorHeaps(ID3D12GraphicsCommandList* command_list, UINT count, 
 void PreSetRootTable(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_DESCRIPTOR_HANDLE table)
 {
    Game::Registry::Call(Game::Registry::GetD3D12Events().on_set_root_descriptor_table, command_list, compute, index, table);
-   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers || Resources::Bindings::GetOptions().track_compute)
+   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers || Resources::Bindings::GetOptions().track_compute || Resources::Chains::TracksIndirect())
       Resources::Database::D3D12::SetRootTable(command_list, compute, index, table);
 #if DEVELOPMENT
    Trace::Capture::D3D12::RecordRootTable(command_list, compute, index, table);
@@ -628,7 +628,7 @@ void PreSetRootDescriptor(ID3D12GraphicsCommandList* command_list, bool compute,
       Game::Registry::Call(events.on_set_root_uav, command_list, compute, index, address);
       break;
    }
-   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers || Resources::Bindings::GetOptions().track_compute)
+   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers || Resources::Bindings::GetOptions().track_compute || Resources::Chains::TracksIndirect())
       Resources::Database::D3D12::SetRootDescriptor(command_list, compute, index, address);
 #if DEVELOPMENT
    Trace::Capture::D3D12::RecordRootDescriptor(command_list, compute, index, address);
@@ -661,7 +661,7 @@ void PreOMSetRenderTargets(ID3D12GraphicsCommandList* command_list, UINT count, 
       Shaders::Variants::D3D12::SetTargetFormats(command_list, formats);
    }
    Draw::D3D12::RecordRenderTargets(command_list, count, render_targets, single_range, depth_stencil);
-   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers)
+   if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers || Resources::Chains::TracksIndirect())
       Resources::Database::D3D12::SetRenderTargets(command_list, count, render_targets, single_range, depth_stencil);
 }
 
