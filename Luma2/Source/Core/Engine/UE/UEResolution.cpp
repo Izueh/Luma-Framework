@@ -264,6 +264,7 @@ std::atomic<DrsSupport> g_drs_support = DrsSupport::Unknown;
 std::atomic<ActiveScalingMode> g_scaling_mode = ActiveScalingMode::None;
 std::atomic<bool> g_early_scaling_active = false;
 std::atomic<bool> g_drs_cpu_bound_risk = false;
+std::atomic<bool> g_allow_screen_percentage = true;
 
 // Lock order: state_mutex before status_mutex and Console's mutex / tracked_mutex. Also guards DRS unlock state.
 std::mutex state_mutex;
@@ -1023,7 +1024,7 @@ ScalingInputs ReadScalingInputs()
       .luma_enabled = Settings::IsEnabled(),
       .setting_mode = static_cast<DynamicResMode>(Settings::Get(Resolution::Keys::UE_DYNAMIC_RESOLUTION)),
       .game_operation_mode = game_op ? std::optional<OperationMode>(static_cast<OperationMode>(*game_op)) : std::nullopt,
-      .resolution_scale = Settings::Get(Resolution::Keys::UE_SCREEN_PERCENTAGE),
+      .resolution_scale = g_allow_screen_percentage.load(std::memory_order_relaxed) ? Settings::Get(Resolution::Keys::UE_SCREEN_PERCENTAGE) : MAX_SCALE_PERCENT,
       .drs_unsupported = IsDrsUnsupported(),
       .has_taau = Console::Get<int32_t>(TAA_UPSAMPLING_NAME).has_value(),
    };
@@ -1325,7 +1326,7 @@ const std::array SETTINGS = {
                                                                                                                               .range = Settings::Range{MIN_SCALE_PERCENT, MAX_SCALE_PERCENT},
                                                                                                                               .format = "%.0f%%",
                                                                                                                               .live = true,
-                                                                                                                              .is_visible = [] { return !IsDrsActive(); },
+                                                                                                                              .is_visible = [] { return g_allow_screen_percentage.load(std::memory_order_relaxed) && !IsDrsActive(); },
                                                                                                                            }),
    Settings::WithSchema(Resolution::Keys::UE_DISABLE_MOTION_BLUR_EARLY_SCALING, {RESOLUTION_TABLE, "DisableMotionBlurEarlyScaling"}, false, Settings::Setting{
                                                                                                                                                .label = "Disable Motion Blur During Early Scaling",
@@ -1506,6 +1507,7 @@ void UpdateConsoleTweaks(ConsoleTweaks& state, uint2 output, bool sr_active, boo
 
 void EnableResolutionControls(const ResolutionConfig& config)
 {
+   g_allow_screen_percentage.store(config.allow_screen_percentage, std::memory_order_relaxed);
    if (!Settings::Find(Resolution::Keys::UE_DYNAMIC_RESOLUTION.key))
    {
       Settings::Register(SETTINGS, Settings::Kind::Luma);

@@ -21,6 +21,7 @@ struct ResolutionConfig
    int32_t default_dynamic_resolution_mode = 0;
    float default_min_screen_percentage = TAAU_MIN_SCALE_PERCENT;
    float default_max_screen_percentage = MAX_SCALE_PERCENT;
+   bool allow_screen_percentage = true;
 };
 
 struct ConsoleTweaks

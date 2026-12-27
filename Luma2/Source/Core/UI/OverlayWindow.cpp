@@ -435,11 +435,7 @@ void DrawSettingsTab(SettingsTab tab, Api api, DeviceData* device_data)
    {
       if (force_open)
          Widgets::SetNextSectionOpen(*force_open);
-      if (Widgets::Section("Game Development", true))
-      {
-         CallDrawEvent(Game::Registry::GetEvents().on_draw_development, device_data);
-         Widgets::EndSection();
-      }
+      CallDrawEvent(Game::Registry::GetEvents().on_draw_development, device_data);
    }
 #endif
 }

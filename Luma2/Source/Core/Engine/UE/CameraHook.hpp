@@ -2,7 +2,10 @@
 #include "Engine/UE/EngineVersion.hpp"
 #include <string_view>
 
-namespace Luma::Engine::UE::CameraHook {
+namespace Luma {
+namespace Engine {
+namespace UE {
+namespace CameraHook {
 
 enum class Profile
 {
@@ -12,7 +15,11 @@ enum class Profile
    GetEven,
    Bulletstorm
 };
+
 void Register();
 void Update(const Version& version, Profile profile = Profile::Generic);
 std::string_view GetStatus();
-} // namespace Luma::Engine::UE::CameraHook
+} // namespace CameraHook
+} // namespace UE
+} // namespace Engine
+} // namespace Luma

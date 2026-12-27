@@ -1,16 +1,7 @@
 #include "Luma.hpp"
 #include "Shaders/ShaderDefines.hpp"
 #include "Display/DisplayKeys.hpp"
-#include "Engine/UE/CameraHook.hpp"
-#include "Engine/UE/ConsoleEditor.hpp"
-#include "Engine/UE/ConsoleManager.hpp"
-#include "Engine/UE/EngineVersion.hpp"
-#include "Engine/UE/GameSpeedHook.hpp"
-#include "Engine/UE/HighDPI.hpp"
-#include "Engine/UE/Resolution.hpp"
-#include "Engine/UE/SuperResolution.hpp"
-#include "Engine/UE/ViewBuffer.hpp"
-#include "Trace/RuntimeStatus.hpp"
+#include "Engine/UE/UnrealEngine.hpp"
 #include "EngineStalls.hpp"
 #include "LevelStreaming.hpp"
 
@@ -42,10 +33,8 @@ struct Luma::Game::GameDeviceData
       float resolution_scale = 1.f;
    };
 
-   UE::SuperResolution::State sr;
-   UE::ViewBuffer::State views;
-   UE::ConsoleTweaks tweaks;
-   // Shader generation of the pre-SR pass that compressed the scene, for its inverse. Guarded by sr.mutex.
+   UE::State ue;
+   // Shader generation of the pre-SR pass that compressed the scene, for its inverse. Guarded by ue.sr.mutex.
    std::optional<uint64_t> sr_compressed;
    // The output pass's scene was drawn into "fg_hudless" (LumaData.GameData.HudlessDrawn): its draw adds only the UI
    std::atomic<bool> hudless_drawn = false;
@@ -232,8 +221,8 @@ void UpdateLumaInstanceDataCB(CB::LumaInstanceData& data, const GameDeviceData* 
       1.0f / upscaling.output_resolution.x, 1.0f / upscaling.output_resolution.y};
    data.GameData.ResolutionScale = {upscaling.resolution_scale, 1.0f / upscaling.resolution_scale};
    data.GameData.HudlessDrawn = game_data->hudless_drawn.load(std::memory_order_relaxed) ? 1u : 0u;
-   const std::scoped_lock lock(game_data->views.mutex);
-   const UE::ViewBuffer::View& view = game_data->views.current;
+   const std::scoped_lock lock(game_data->ue.views.mutex);
+   const UE::ViewBuffer::View& view = game_data->ue.views.current;
    data.GameData.ViewportRect = {view.view_rect_min.x, view.view_rect_min.y, float(view.size.x), float(view.size.y)};
    data.GameData.BufferSizeAndInvSize = view.buffer_size_and_inv_size;
    data.GameData.JitterOffset = view.jitter;
@@ -261,68 +250,6 @@ void ApplyLiveSettings()
 #else
    ApplyPreloadArea(Settings::Get<bool>("PreloadArea"));
 #endif
-}
-
-bool PrepareSlate()
-{
-   static const bool changed = UE::HighDPI::Prepare(UE::GetStaticVersion().Value());
-   return changed;
-}
-
-std::vector<Trace::PropertyEntry> CollectUnrealStatus()
-{
-   const auto version = UE::GetVersion();
-   return {
-      {"EngineVersion", "", version.ToString(), version.IsValid() ? "ok" : "warning"},
-      {"ConsoleManager", "", UE::Console::GetManager() ? "Found" : "NotFound", UE::Console::GetManager() ? "ok" : "warning"},
-      {"HighDPI", "", std::string(UE::HighDPI::GetStatus()), ""},
-      {"ViewBuffer", "", UE::ViewBuffer::GetStatus(), ""},
-      {"SuperResolution", "", UE::SuperResolution::GetStatus(), ""},
-      {"GameSpeedHook", "", std::string(UE::GameSpeedHook::GetStatus()), ""},
-      {"Resolution", "", UE::GetResolutionStatus(), ""},
-      {"ConsoleTweaks", "", UE::GetConsoleTweaksStatus(), ""},
-      {"CameraHook", "", std::string(UE::CameraHook::GetStatus()), ""},
-   };
-}
-
-void OnInitSwapchain(DeviceData& device_data, IDXGISwapChain* chain, bool)
-{
-   static std::once_flag ue_init_once;
-   std::call_once(ue_init_once, [chain] {
-      UE::ApplyResolutionControls();
-      ApplyLiveSettings();
-      FF7R::LevelStreaming::Install();
-      FF7R::EngineStalls::Install();
-      DXGI_SWAP_CHAIN_DESC desc{};
-      if (chain && PrepareSlate() && SUCCEEDED(chain->GetDesc(&desc)))
-         UE::HighDPI::Refresh(desc.OutputWindow);
-   });
-
-   if (!device_data.game)
-      return;
-   const Math::float2 output_resolution = ToFloat(device_data.GetResolutions().output);
-   device_data.game->SetUpscaling(output_resolution, 1.f);
-   can_sharpen_atomic.store(true, std::memory_order_relaxed);
-   cb_luma_global_settings.GameSettings.can_sharpen = 1.f;
-   Resources::LumaCBuffers::MarkSettingsDirty();
-}
-
-void OnPresent(DeviceData& device_data, IDXGISwapChain*)
-{
-   const auto version = UE::GetVersion();
-   UE::UpdateDynamicResolution(device_data);
-   if (GameDeviceData* data = device_data.game)
-   {
-      data->hudless_drawn = false;
-      UE::SuperResolution::Present(data->sr, device_data);
-      UE::ViewBuffer::Present(data->views);
-      UE::UpdateConsoleTweaks(data->tweaks, device_data.GetResolutions().output, Effects::SR::IsActive(), Settings::IsEnabled());
-   }
-   UE::GameSpeedHook::Update();
-   UE::CameraHook::Update(version);
-   static std::mt19937 random_generator(uint32_t(std::chrono::system_clock::now().time_since_epoch().count()));
-   static auto random_range = static_cast<float>((std::mt19937::max)() - (std::mt19937::min)());
-   cb_luma_global_settings.GameSettings.custom_random = static_cast<float>(random_generator() + (std::mt19937::min)()) / random_range;
 }
 
 // Whether this is the frame's output pass. Every output draw starts without the hudless split (its callback may add it).
@@ -435,7 +362,7 @@ Game::DrawResult OnDrawTaa(const Call& call)
    if (!call.device || !call.device_data || !call.device_data->game || call.device_data->HasPass(PassMarker::MainPostProcessing))
       return Game::DrawResult::None;
    call.device_data->MarkPass(PassMarker::Taa);
-   return UE::SuperResolution::DrawPass(call.device_data->game->sr, call.device_data->game->views, call);
+   return UE::SuperResolution::DrawPass(call.device_data->game->ue.sr, call.device_data->game->ue.views, call);
 }
 
 namespace D3D11Events {
@@ -898,27 +825,66 @@ Game::DrawResult OnDrawOutputSdr(const Game::D3D12::Call& call)
 }
 } // namespace D3D12Events
 
+const UE::Options& GetUnrealOptions()
+{
+   static const UE::Options options = {
+      .tonemap = false,
+      .resolution_config = {.allow_screen_percentage = false},
+      .sr_hooks = {
+         .pre_sr = &D3D11Events::PreSr,
+         .pre_sr_d3d12 = &D3D12Events::PreSr,
+         .post_sr = &D3D11Events::PostSr,
+         .post_sr_d3d12 = &D3D12Events::PostSr,
+      },
+   };
+   return options;
+}
+
 void OnInitDevice(DeviceData& device_data)
 {
-   PrepareSlate();
-   UE::ViewBuffer::Install();
    GameDeviceData* const data = device_data.game;
    if (!data)
       return;
-   data->sr.hooks = {
-      .pre_sr = &D3D11Events::PreSr,
-      .pre_sr_d3d12 = &D3D12Events::PreSr,
-      .post_sr = &D3D11Events::PostSr,
-      .post_sr_d3d12 = &D3D12Events::PostSr,
-   };
+   UE::OnInitDevice(data->ue, GetUnrealOptions());
    for (const uint32_t hash : SHADER_HASHES_TAA)
-      UE::SuperResolution::TrackKnown(data->sr, hash, TAA_INFO);
+      UE::SuperResolution::TrackKnown(data->ue.sr, hash, TAA_INFO);
 }
 
 void OnDestroyDevice(DeviceData& device_data)
 {
    if (device_data.game)
-      UE::UpdateConsoleTweaks(device_data.game->tweaks, {}, false, false);
+      UE::OnDestroy(device_data.game->ue, device_data, GetUnrealOptions());
+}
+
+void OnInitSwapchain(DeviceData& device_data, IDXGISwapChain* chain, bool)
+{
+   static std::once_flag ue_init_once;
+   std::call_once(ue_init_once, [chain] {
+      UE::OnInitSwapchain(chain, GetUnrealOptions());
+      ApplyLiveSettings();
+      FF7R::LevelStreaming::Install();
+      FF7R::EngineStalls::Install();
+   });
+
+   if (!device_data.game)
+      return;
+   const Math::float2 output_resolution = ToFloat(device_data.GetResolutions().output);
+   device_data.game->SetUpscaling(output_resolution, 1.f);
+   can_sharpen_atomic.store(true, std::memory_order_relaxed);
+   cb_luma_global_settings.GameSettings.can_sharpen = 1.f;
+   Resources::LumaCBuffers::MarkSettingsDirty();
+}
+
+void OnPresent(DeviceData& device_data, IDXGISwapChain*)
+{
+   if (GameDeviceData* data = device_data.game)
+   {
+      data->hudless_drawn = false;
+      UE::OnPresent(data->ue, device_data, GetUnrealOptions());
+   }
+   static std::mt19937 random_generator(uint32_t(std::chrono::system_clock::now().time_since_epoch().count()));
+   static auto random_range = static_cast<float>((std::mt19937::max)() - (std::mt19937::min)());
+   cb_luma_global_settings.GameSettings.custom_random = static_cast<float>(random_generator() + (std::mt19937::min)()) / random_range;
 }
 
 using Settings::Range;
@@ -1235,13 +1201,7 @@ void Luma::Game::Init()
       .default_value = 1,
       .range = Range{0, 1},
    });
-   UE::EnableResolutionControls();
-   UE::SuperResolution::Register();
-   UE::CameraHook::Register();
-   UE::HighDPI::Register();
-   UE::GameSpeedHook::Register();
-   UE::RegisterConsoleTweaks();
-   Trace::RegisterPropertyProvider("Unreal Engine", &CollectUnrealStatus);
+   UE::Register(GetUnrealOptions());
    Settings::Register(SETTINGS);
    Settings::AddChangeListener(&OnGameSettingChanged);
    Settings::SetDefault(Display::Keys::PAPER_WHITE, 250.f);
@@ -1293,12 +1253,9 @@ void Luma::Game::Init()
       .on_destroy_device = &OnDestroyDevice,
       .on_init_swapchain = &OnInitSwapchain,
       .on_present = &OnPresent,
-      .on_draw_development = [](DeviceData&) { UE::Console::DrawEditor(); },
+      .on_draw_development = [](DeviceData&) { UE::OnDrawDevelopment(); },
    });
-   SetEvents(D3D11::Events{
-      .on_init_buffer = &UE::ViewBuffer::OnInitBuffer,
-      .on_map = &UE::ViewBuffer::OnMap,
-      .on_unmap = &UE::ViewBuffer::OnUnmap,
+   D3D11::Events d3d11_events{
       .on_shader_draw = {
          {SHADER_HASHES_SSR, &D3D11Events::OnDrawSsr},
          {SHADER_HASHES_REFLECTION_ENV, &D3D11Events::OnDrawReflectionEnv},
@@ -1308,7 +1265,9 @@ void Luma::Game::Init()
          {SHADER_HASHES_OUTPUT_HDR, &D3D11Events::OnDrawOutputHdr},
          {SHADER_HASHES_OUTPUT_SDR, &D3D11Events::OnDrawOutputSdr},
       },
-   });
+   };
+   UE::AttachD3D11Events(d3d11_events, GetUnrealOptions());
+   SetEvents(d3d11_events);
    SetEvents(D3D12::Events{
       .on_shader_draw = {
          {SHADER_HASHES_SSR, &D3D12Events::OnDrawSsr},
