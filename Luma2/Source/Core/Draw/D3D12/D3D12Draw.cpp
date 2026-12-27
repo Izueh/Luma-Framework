@@ -274,8 +274,12 @@ bool DrawTextureCopy(ID3D12GraphicsCommandList* command_list, ID3D12Resource* de
       device->CreateRenderTargetView(destination, &view, handle);
       command_list->OMSetRenderTargets(1, &handle, FALSE, nullptr);
    }
-   const D3D12_VIEWPORT viewport = {0.f, 0.f, float(dst_width), float(dst_height), 0.f, 1.f};
-   const D3D12_RECT scissor = {0, 0, LONG(dst_width), LONG(dst_height)};
+   const UINT vp_x = options.viewport_origin.x;
+   const UINT vp_y = options.viewport_origin.y;
+   const UINT vp_w = options.viewport_size.x ? options.viewport_size.x : dst_width;
+   const UINT vp_h = options.viewport_size.y ? options.viewport_size.y : dst_height;
+   const D3D12_VIEWPORT viewport = {float(vp_x), float(vp_y), float(vp_w), float(vp_h), 0.f, 1.f};
+   const D3D12_RECT scissor = {LONG(vp_x), LONG(vp_y), LONG(vp_x + vp_w), LONG(vp_y + vp_h)};
    command_list->RSSetViewports(1, &viewport);
    command_list->RSSetScissorRects(1, &scissor);
    command_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);

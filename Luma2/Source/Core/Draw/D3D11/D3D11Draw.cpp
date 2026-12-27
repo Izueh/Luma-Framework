@@ -352,7 +352,8 @@ bool DrawFullscreen(Context* context, const FullscreenPass& pass)
    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
    context->IASetInputLayout(nullptr);
    context->RSSetScissorRects(0, nullptr);
-   const D3D11_VIEWPORT viewport = {0.f, 0.f, float(pass.viewport_size.x ? pass.viewport_size.x : width), float(pass.viewport_size.y ? pass.viewport_size.y : height), 0.f, 1.f};
+   const D3D11_VIEWPORT viewport = {float(pass.viewport_origin.x), float(pass.viewport_origin.y),
+      float(pass.viewport_size.x ? pass.viewport_size.x : width), float(pass.viewport_size.y ? pass.viewport_size.y : height), 0.f, 1.f};
    context->RSSetViewports(1, &viewport);
    context->RSSetState(nullptr);
    // Clear active tessellation/geometry shaders when the mask saves them so they can't intercept the fullscreen strip
@@ -412,7 +413,7 @@ bool DispatchCompute(Context* context, const ComputePass& pass)
 
 bool Copy(Context* context, ID3D11ShaderResourceView* source, ID3D11RenderTargetView* target, CopyOptions options)
 {
-   return DrawFullscreen(context, {.shaders = {.name = "Luma Copy", .vertex_shader = "Copy_VS"_h, .pixel_shader = "Copy_PS"_h}, .source = source, .target = target, .while_off = options.while_off, .state_mask = options.state_mask});
+   return DrawFullscreen(context, {.shaders = {.name = "Luma Copy", .vertex_shader = "Copy_VS"_h, .pixel_shader = "Copy_PS"_h}, .source = source, .target = target, .viewport_origin = options.viewport_origin, .viewport_size = options.viewport_size, .while_off = options.while_off, .state_mask = options.state_mask});
 }
 
 bool Scale(Context* context, ID3D11ShaderResourceView* source, ID3D11RenderTargetView* target, CopyOptions options)
@@ -423,7 +424,7 @@ bool Scale(Context* context, ID3D11ShaderResourceView* source, ID3D11RenderTarge
    if (!linear_sampler)
       return false;
    return DrawFullscreen(
-      context, {.shaders = {.name = "Luma Scale", .vertex_shader = "Scale_VS"_h, .pixel_shader = "Scale_PS"_h}, .source = source, .target = target, .sampler = linear_sampler, .while_off = options.while_off, .state_mask = options.state_mask});
+      context, {.shaders = {.name = "Luma Scale", .vertex_shader = "Scale_VS"_h, .pixel_shader = "Scale_PS"_h}, .source = source, .target = target, .viewport_origin = options.viewport_origin, .viewport_size = options.viewport_size, .sampler = linear_sampler, .while_off = options.while_off, .state_mask = options.state_mask});
 }
 } // namespace D3D11
 
