@@ -30,37 +30,6 @@ namespace Luma {
 namespace Engine {
 namespace UE {
 
-uint64_t RegisterShader(uint32_t key, std::string_view file, std::string_view entry, bool compute, ShaderDefines defines, std::string_view game_define)
-{
-   auto name = std::format("Unreal_{:08X}", key);
-   if (!game_define.empty())
-      defines.emplace_back(game_define, "1");
-   std::vector<std::pair<std::string_view, std::string_view>> views(defines.begin(), defines.end());
-   Shaders::Files::AddCustom({.name = name, .file = file, .target = compute ? "cs_5_0" : "ps_5_0", .entry = entry, .defines = views});
-   return Utils::Hash::Name(name);
-}
-
-bool BindShader(const Game::D3D11::Call& call, uint64_t hash, ShaderStage stage)
-{
-   const auto* live = Resources::Database::D3D11::GetShader(call.device, hash);
-   if (!live || !live->compiled)
-      return false;
-   Shaders::D3D11::Bind(call.context, stage, live->object.Get());
-   Resources::Database::D3D11::BindRequested(call.context, stage, *live->compiled, {});
-   return true;
-}
-
-Game::DrawResult ReplacePixelShader(const Game::D3D11::Call& call, uint64_t hash)
-{
-   Draw::D3D11::StateStack saved;
-   Draw::D3D11::Save(call.context, saved);
-   if (!BindShader(call, hash, ShaderStage::Pixel))
-      return Game::DrawResult::None;
-   Draw::RunOriginal(call);
-   Draw::D3D11::Restore(call.context, saved);
-   return Game::DrawResult::Replaced;
-}
-
 namespace CombineLUT {
 
 struct Capture
@@ -1310,20 +1279,25 @@ void OnPresent(const Options& options, bool enabled)
       if (current && *current != target)
          Console::Set(L"r.LUT.Size", target);
    }
-   if (enabled && options.version >= 503)
+   if (options.version >= 503)
    {
-      if (Console::FindVariable(L"r.LUT.UpdateEveryFrame").kind == Console::ValueKind::Bool)
+      if (enabled)
       {
-         const auto current = Console::Get<bool>(L"r.LUT.UpdateEveryFrame");
-         if (current && !*current)
-            Console::Set(L"r.LUT.UpdateEveryFrame", true);
+         if (Console::FindVariable(L"r.LUT.UpdateEveryFrame").kind == Console::ValueKind::Bool)
+         {
+            const auto current = Console::Get<bool>(L"r.LUT.UpdateEveryFrame");
+            if (current && !*current)
+               Console::Set(L"r.LUT.UpdateEveryFrame", true);
+         }
+         else
+         {
+            const auto current = Console::Get<int32_t>(L"r.LUT.UpdateEveryFrame");
+            if (current && *current == 0)
+               Console::Set(L"r.LUT.UpdateEveryFrame", int32_t(1));
+         }
       }
       else
-      {
-         const auto current = Console::Get<int32_t>(L"r.LUT.UpdateEveryFrame");
-         if (current && *current == 0)
-            Console::Set(L"r.LUT.UpdateEveryFrame", int32_t(1));
-      }
+         Console::Restore(L"r.LUT.UpdateEveryFrame");
    }
 }
 

@@ -61,21 +61,22 @@ void main(float4 pos: SV_Position0, out float2 OutMotionVectorTex: SV_Target0)
 #endif
 {
 
-    uint4 viewportRect = uint4((uint2)LumaData.GameData.ViewportRect.xy, (uint2)(LumaData.GameData.ViewportRect.xy +
-                                                                                 LumaData.GameData.RenderResolution.xy));
     float4 renderRes = LumaData.GameData.RenderResolution;
-    uint width, height;
-    SceneDepthTex.GetDimensions(width, height);
-    float4 viewExtent = float4(width, height, 1.0 / width, 1.0 / height);
+    uint4 viewportRect = uint4((uint2)LumaData.GameData.ViewportRect.xy, (uint2)(LumaData.GameData.ViewportRect.xy +
+                                                                                 renderRes.xy));
+    uint depthWidth, depthHeight;
+    SceneDepthTex.GetDimensions(depthWidth, depthHeight);
+    float4 bufferRes = (depthWidth > 0 && depthHeight > 0)
+       ? float4(depthWidth, depthHeight, 1.0 / depthWidth, 1.0 / depthHeight)
+       : LumaData.GameData.BufferSizeAndInvSize;
 
     float2 jitter =
-      LumaData.GameData.JitterOffset.xy * LumaData.GameData.RenderResolution.xy * float2(0.5, -0.5);
+      LumaData.GameData.JitterOffset.xy * renderRes.xy * float2(0.5, -0.5);
 
 #if !CS
    uint2 globalThreadId = (uint2)pos.xy;
 #endif
 
-   uint2 coords = min(globalThreadId + viewportRect.xy, viewportRect.zw - 1);
    uint2 outCoords = (uint2)viewportRect.xy + globalThreadId;
    const bool inViewport = all(outCoords < viewportRect.zw);
    if (!inViewport)
@@ -87,14 +88,14 @@ void main(float4 pos: SV_Position0, out float2 OutMotionVectorTex: SV_Target0)
 
    float2 offset = float2(0.0, 0.0);
 
-   float2 nearestSampleUV = (coords + 0.5f) * renderRes.zw; //extent
    float2 uv = (float2(globalThreadId) + 0.5f) * renderRes.zw;
 
    float2 centerPixel = uv * renderRes.xy + jitter;
 
    float2 nearestPixel = floor(centerPixel) + 0.5;
-
-   nearestSampleUV = viewExtent.zw * (viewportRect.xy + nearestPixel);
+   float2 minUV = (float2(viewportRect.xy) + 0.5f) * bufferRes.zw;
+   float2 maxUV = (float2(viewportRect.zw) - 0.5f) * bufferRes.zw;
+   float2 nearestSampleUV = clamp(bufferRes.zw * (viewportRect.xy + nearestPixel), minUV, maxUV);
 
    float3 nearestPos; 
    nearestPos.xy = ViewUVToNDC(uv);
@@ -127,7 +128,7 @@ void main(float4 pos: SV_Position0, out float2 OutMotionVectorTex: SV_Target0)
       float maxCrossDepth = max(maxCrossXY, maxCrossZW);
       if (maxCrossDepth > nearestPos.z)
       {
-         offset = depthoffset * viewExtent.zw; //extent
+         offset = depthoffset * bufferRes.zw;
          nearestPos.z = maxCrossDepth;
       }
    }
@@ -135,22 +136,21 @@ void main(float4 pos: SV_Position0, out float2 OutMotionVectorTex: SV_Target0)
    float4 currentClipPos = float4(nearestPos.xy, nearestPos.z, 1);
 
    float4 prevClipPos = mul(currentClipPos, LumaData.GameData.ClipToPrevClip);
-   float2 prevScreenPos = prevClipPos.xy / prevClipPos.w;
+   float2 prevScreenPos = abs(prevClipPos.w) > 1e-6 ? (prevClipPos.xy / prevClipPos.w) : nearestPos.xy;
    float2 motionDelta = nearestPos.xy - prevScreenPos;
 
-   float2 screenSpaceDelta = motionDelta * renderRes.xy;
-
-   float4 motionSample = MotionVectorTex.SampleLevel(s0_s, nearestSampleUV + offset, 0);
+   float2 velocitySampleUV = clamp(nearestSampleUV + offset, minUV, maxUV);
+   float4 motionSample = MotionVectorTex.SampleLevel(s0_s, velocitySampleUV, 0);
    bool hasDynamicMotion = motionSample.x > 0.0;
    if (hasDynamicMotion)
    {
       motionDelta = DecodeMotionVector(motionSample.xy).xy;
    }
-   screenSpaceDelta = motionDelta * renderRes.xy;
+   float2 screenSpaceDelta = motionDelta * renderRes.xy;
 
    // Both paths write to R32G32_FLOAT, so we don't need ApplyFP16StoreRoundingCorrection here.
 #if CS
-   OutMotionVectorTex[outCoords].xy = -screenSpaceDelta * float2(0.5, -0.5);
+   OutMotionVectorTex[globalThreadId].xy = -screenSpaceDelta * float2(0.5, -0.5);
 #else
    OutMotionVectorTex.xy = -screenSpaceDelta * float2(0.5, -0.5);
 #endif

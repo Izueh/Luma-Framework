@@ -7,6 +7,7 @@ namespace Luma::Log {
 void Write(Level, std::string_view) {}
 } // namespace Luma::Log
 
+int TestViewBuffer();
 int TestGpuTime();
 
 int main()
@@ -24,5 +25,7 @@ int main()
    if (resource.source != Source::ProductVersionResource || resource.Value() != 504 || resource.patch != 3 || resource != GetVersion())
       return 3;
    std::puts("EngineVersion PE product fallback, helpers, 3 valid branches and 7 rejected inputs passed");
+   if (const int result = TestViewBuffer())
+      return result;
    return TestGpuTime();
 }

@@ -1,7 +1,11 @@
 #include "Engine/UE/Tonemap.hpp"
 
 #include "Display/DisplayMode.hpp"
+#include "Engine/UE/Patching.hpp"
+#include "Engine/UE/SuperResolution.hpp"
 #include "Log/Log.hpp"
+#include "Resources/D3D11/D3D11Mirrors.hpp"
+#include "Resources/D3D12/D3D12Mirrors.hpp"
 #include "Resources/D3D12/D3D12ResourceDatabase.hpp"
 #include "Resources/ResourceBindings.hpp"
 #include "Resources/ResourceChains.hpp"
@@ -19,7 +23,6 @@
 #include <cmath>
 #include <cstring>
 #include <format>
-#include <fstream>
 #if LUMA_USE_DXP
 #include <dxp/sm5/Recipe.hpp>
 #endif
@@ -369,27 +372,6 @@ void PatchRaster(std::byte* source_code, size_t size, uint32_t upgraded_combined
    }
 }
 
-#if LUMA_USE_DXP
-std::shared_ptr<const dxp::sm5::Recipe> LoadRecipe(const char* name)
-{
-   const auto path = System::Paths::GetGlobalRecipes() / "UE" / "SM5" / "PS" / name;
-   std::ifstream file(path, std::ios::binary);
-   if (!file)
-   {
-      Log::Warning("UE: missing {}", name);
-      return {};
-   }
-   std::string text((std::istreambuf_iterator<char>(file)), {});
-   auto recipe = dxp::sm5::Recipe::ParseFromText(text, name);
-   if (!recipe)
-   {
-      Log::Warning("UE: {} failed to parse: {}", name, recipe.error());
-      return {};
-   }
-   return std::make_shared<dxp::sm5::Recipe>(std::move(*recipe));
-}
-#endif
-
 std::optional<LutBinding> FindCombinedLUTBinding(std::span<const uint8_t> code)
 {
    if (code.size() % 4 != 0)
@@ -687,12 +669,12 @@ std::vector<uint8_t> ApplyRecipes(const Options& options, bool tone, std::span<c
    };
    if (HasUpgrade(options.lut.upgrades, Upgrades::FixEarlyLog))
    {
-      static const auto early = LoadRecipe("UE4_EarlyLogFix.recipe.yml");
+      static const auto early = Patching::LoadRecipe(System::Paths::GetGlobalRecipes() / "UE/SM5/PS/UE4_EarlyLogFix.recipe.yml");
       execute(early);
    }
    if (tone && options.soften)
    {
-      static const auto soft = LoadRecipe("UE_HighlightsSoftening.recipe.yml");
+      static const auto soft = Patching::LoadRecipe(System::Paths::GetGlobalRecipes() / "UE/SM5/PS/UE_HighlightsSoftening.recipe.yml");
       execute(soft);
    }
    if (!patched.empty())
@@ -775,6 +757,19 @@ void TrackOutputD3D12(State& state, const Game::D3D12::Call& call)
                                                          : Resources::Database::D3D12::FindBoundRTV(call.command_list, 0);
    if (resource)
       state.outputs.insert(resource.Get());
+}
+
+// The clamp only comes off after the tonemapper. A scaled draw keeps its position fix over the clamp.
+bool GatesClamp(Device device, uint32_t hash, Math::float2 position_scale)
+{
+   const auto store = Shaders::GetStore(device);
+   if (!store)
+      return false;
+   std::scoped_lock lock(store->patching.patches_mutex);
+   const auto it = store->patching.patches.find(hash);
+   if (it == store->patching.patches.end() || !std::ranges::contains(it->second.recipes, CLAMP))
+      return false;
+   return position_scale == Math::float2{1.f, 1.f} || !std::ranges::contains(it->second.recipes, SuperResolution::POSITION_SCALE_RECIPE);
 }
 
 std::optional<std::string> RequiresHDR()
@@ -875,6 +870,11 @@ bool IsModernTonemapShader(const void* code, size_t size)
 
    constexpr uint32_t scale_and_offset = D3D10_SB_OPERAND_4_COMPONENT_MASK_Y | D3D10_SB_OPERAND_4_COMPONENT_MASK_Z;
    return has_volume && reads_shaper && reads_max && (lut_mapping_mask & scale_and_offset) == scale_and_offset;
+}
+
+bool IsTonemapperShader(uint16_t version, std::span<const uint8_t> code)
+{
+   return IsTone(version, code);
 }
 
 std::optional<Permutation> DeterminePermutationFromBytecode(uint16_t version, const void* code, size_t size, Layout layout)
@@ -1070,27 +1070,12 @@ std::optional<std::vector<uint8_t>> Patch(const Options& options, ShaderStage st
    return result;
 }
 
-std::optional<Shaders::Patching::PatchOutput> PatchForApi(const Options& options, Api api, ShaderStage stage, uint32_t hash, std::span<const uint8_t> code, std::span<const uint8_t> container)
-{
-   std::optional<std::vector<uint8_t>> patched = Patch(options, stage, hash, code, container);
 #if LUMA_USE_DXP
-   if (api == Api::D3D12 && options.enabled && options.lut.enabled && options.lut.version >= 408 &&
-      (stage == ShaderStage::Pixel || stage == ShaderStage::Compute) && IsTone(options.lut.version, code))
-   {
-      if (const auto program = Shaders::Container::GetProgram(container); program && !program->dxil && program->major == 5 && program->minor == 0)
-      {
-         const std::span<const uint8_t> effective = patched ? std::span<const uint8_t>(*patched) : code;
-         if (std::optional<Shaders::Patching::PatchOutput> upgraded = UpgradeTonemapperToSM51(container, effective, hash))
-            return upgraded;
-      }
-   }
-#else
-   (void)api;
-#endif
-   if (!patched)
-      return std::nullopt;
-   return Shaders::Patching::PatchOutput{.bytecode = std::move(*patched), .full_container = false};
+std::optional<Shaders::Patching::PatchOutput> UpgradeToSM51(std::span<const uint8_t> container, std::span<const uint8_t> code, uint32_t hash)
+{
+   return UpgradeTonemapperToSM51(container, code, hash);
 }
+#endif
 
 void Track(State& state, const Options& options, ShaderStage stage, uint32_t hash, std::span<const uint8_t> code)
 {
@@ -1123,6 +1108,12 @@ void Track(State& state, const Options& options, ShaderStage stage, uint32_t has
    }
 }
 
+bool IsTonemapper(State& state, uint32_t hash)
+{
+   std::scoped_lock lock(state.mutex);
+   return state.tonemappers.contains(hash);
+}
+
 Game::DrawResult DrawPass(State& state, CombineLUT::State* lut, const Options& options, const Call& call)
 {
    std::scoped_lock lock(state.mutex);
@@ -1148,9 +1139,10 @@ Game::DrawResult DrawPass(State& state, CombineLUT::State* lut, const Options& o
       }
    }
    const bool upgraded = result == Game::DrawResult::Replaced;
-   if (options.after_tonemap && Effects::FG::ShouldGenerate())
+   if (options.after_tonemap)
    {
-      if (result == Game::DrawResult::None)
+      // Frame generation tags the pass's output
+      if (result == Game::DrawResult::None && Effects::FG::ShouldGenerate())
       {
          Draw::RunOriginal(call);
          result = Game::DrawResult::Replaced;
@@ -1203,9 +1195,9 @@ Game::DrawResult DrawPass(State& state, CombineLUT::State* lut, const Options& o
          upgraded = true;
       }
    }
-   if (options.after_tonemap_d3d12 && Effects::FG::ShouldGenerate())
+   if (options.after_tonemap_d3d12)
    {
-      if (result == Game::DrawResult::None)
+      if (result == Game::DrawResult::None && Effects::FG::ShouldGenerate())
       {
          if (upgraded && sm51_lut && bp.built &&
             !Resources::Database::D3D12::BindRequested(call.command_list, bp.built->compute, bp.built->entries, {}, bp.built->table))
@@ -1235,15 +1227,8 @@ void Gate(State& state, const Call& call)
    const auto* bound = Shaders::Variants::D3D11::GetBoundShaders(call.context);
    if (!bound || bound->sources[size_t(ShaderStage::Pixel)] != Shaders::Variants::Source::Patch)
       return;
-   const auto store = Shaders::GetStore(call.device);
-   if (!store)
+   if (!GatesClamp(call.device, call.hashes[size_t(ShaderStage::Pixel)], Resources::Mirrors::D3D11::GetPositionScale(call.context)))
       return;
-   {
-      std::scoped_lock lock(store->patching.patches_mutex);
-      const auto it = store->patching.patches.find(call.hashes[size_t(ShaderStage::Pixel)]);
-      if (it == store->patching.patches.end() || it->second.recipes.size() != 1 || it->second.recipes.front() != CLAMP)
-         return;
-   }
    std::scoped_lock lock(state.mutex);
    if (!Display::DisplayMode::IsHdr() || !UsesChain(state, call))
       Shaders::Variants::UseOriginal(call.context, ShaderStage::Pixel);
@@ -1256,15 +1241,8 @@ void Gate(State& state, const Game::D3D12::Call& call)
    const auto* bound = Shaders::Variants::D3D12::GetBound(call.command_list);
    if (!bound || bound->sources[size_t(ShaderStage::Pixel)] != Shaders::Variants::Source::Patch)
       return;
-   const auto store = Shaders::GetStore(call.device);
-   if (!store)
+   if (!GatesClamp(call.device, call.hashes[size_t(ShaderStage::Pixel)], Resources::Mirrors::D3D12::GetPositionScale(call.command_list)))
       return;
-   {
-      std::scoped_lock lock(store->patching.patches_mutex);
-      const auto it = store->patching.patches.find(call.hashes[size_t(ShaderStage::Pixel)]);
-      if (it == store->patching.patches.end() || it->second.recipes.size() != 1 || it->second.recipes.front() != CLAMP)
-         return;
-   }
    std::scoped_lock lock(state.mutex);
    if (!Display::DisplayMode::IsHdr() || !UsesChainD3D12(state, call))
       Shaders::Variants::UseOriginal(call.command_list);
@@ -1273,17 +1251,17 @@ void Gate(State& state, const Game::D3D12::Call& call)
 void Present(State& state)
 {
    const bool hdr = Display::DisplayMode::IsHdr();
-   bool entered_hdr;
+   bool hdr_changed;
    {
       std::scoped_lock lock(state.mutex);
       g_active.store(state.upgraded_tonemap_active, std::memory_order_relaxed);
       state.outputs.clear();
       state.upgraded_tonemap_active = false;
-      entered_hdr = hdr && !state.hdr;
+      hdr_changed = hdr != state.hdr;
       state.hdr = hdr;
    }
-   // A recipe chain created before swapchain initialization may have excluded the HDR-only clamp.
-   if (entered_hdr)
+   // The recipe chain has the clamp in HDR only.
+   if (hdr_changed)
       Shaders::Patching::Reload();
 }
 

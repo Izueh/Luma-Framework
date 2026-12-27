@@ -10,15 +10,11 @@ meta:
   description: Preserve negative scRGB values through post-tonemap materials.
   default_enabled: true
   visibility: release
-env:
-  enabled: true
 steps:
   -
     kind: "apply_rule"
     name: "remove_output_clamp"
     required: false
-    condition:
-      is: "enabled"
     match_mode: "match_all"
     rewrite_mode: "replace"
     rule:

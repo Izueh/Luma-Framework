@@ -22,6 +22,7 @@ namespace CB
 #endif
         float4 RenderResolution;
         float4 ViewportRect;
+        float4 BufferSizeAndInvSize;
         float2 JitterOffset;
         int ClipToPrevClipIndex;
         int Padding;

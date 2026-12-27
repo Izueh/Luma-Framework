@@ -171,13 +171,17 @@ void ForEachPermutation(uint16_t version, Callback&& callback)
 
 bool IsLegacyTonemapShader(const void* code, size_t size);
 bool IsModernTonemapShader(const void* code, size_t size);
+bool IsTonemapperShader(uint16_t version, std::span<const uint8_t> code);
 std::optional<Permutation> DeterminePermutationFromBytecode(uint16_t version, const void* code, size_t size, Layout layout = Layout::Stock);
 uint64_t RegisterTonemapShader(const Permutation& permutation, std::string_view game_define);
 
 void Register();
 void Track(State& state, const Options& options, ShaderStage stage, uint32_t hash, std::span<const uint8_t> code);
 std::optional<std::vector<uint8_t>> Patch(const Options& options, ShaderStage stage, uint32_t hash, std::span<const uint8_t> code, std::span<const uint8_t> container);
-std::optional<Shaders::Patching::PatchOutput> PatchForApi(const Options& options, Api api, ShaderStage stage, uint32_t hash, std::span<const uint8_t> code, std::span<const uint8_t> container);
+#if LUMA_USE_DXP
+std::optional<Shaders::Patching::PatchOutput> UpgradeToSM51(std::span<const uint8_t> container, std::span<const uint8_t> code, uint32_t hash);
+#endif
+bool IsTonemapper(State& state, uint32_t hash);
 Game::DrawResult DrawPass(State& state, CombineLUT::State* lut, const Options& options, const Game::D3D11::Call& call);
 Game::DrawResult DrawPass(State& state, CombineLUT::State* lut, const Options& options, const Game::D3D12::Call& call);
 void Gate(State& state, const Game::D3D11::Call& call);
