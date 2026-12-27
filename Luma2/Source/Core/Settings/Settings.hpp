@@ -113,7 +113,7 @@ enum class Section : uint8_t
 
 using FormatFunction = std::string (*)(const Value& value);
 
-// Declare as static arrays: the registry doesn't copy the strings. The value lives in the registry.
+// Descriptor passed to Settings::Register. The registry copies its strings and enum labels at registration.
 struct Setting
 {
    // Unique across categories. Core keys start with "Luma." or "Development.", and defines with "Defines.". In the file, the
