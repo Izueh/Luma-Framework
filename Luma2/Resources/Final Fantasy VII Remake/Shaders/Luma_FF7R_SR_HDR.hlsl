@@ -8,17 +8,22 @@ Texture2D<float4> sr_output : register(t126, LUMA_TEXTURE_SPACE);
 Texture2D<float4> sr_output : register(t15);
 #endif
 
+int2 ToScenePixel(int2 px)
+{
+   return px + int2(LumaData.GameData.ViewportRect.xy);
+}
+
 // Inf would stay in SR's history: the scene is clamped to FP16's range (max() already drops NaN)
 float3 LoadScene(int2 px, out float alpha)
 {
-   const float4 c = SceneColorTex.Load(int3(px, 0));
+   const float4 c = SceneColorTex.Load(int3(ToScenePixel(px), 0));
    alpha = c.a;
    return clamp(c.rgb, 0.0f, 65504.0f);
 }
 
 float LoadNeighborPeak(int2 px)
 {
-   const float3 rgb = clamp(SceneColorTex.Load(int3(px, 0)).rgb, 0.0f, 65504.0f);
+   const float3 rgb = clamp(SceneColorTex.Load(int3(ToScenePixel(px), 0)).rgb, 0.0f, 65504.0f);
    return max(rgb.r, max(rgb.g, rgb.b));
 }
 

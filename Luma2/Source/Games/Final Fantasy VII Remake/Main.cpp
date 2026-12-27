@@ -1,21 +1,27 @@
 #include "Luma.hpp"
 #include "Shaders/ShaderDefines.hpp"
 #include "Display/DisplayKeys.hpp"
+#include "Engine/UE/CameraHook.hpp"
+#include "Engine/UE/ConsoleEditor.hpp"
 #include "Engine/UE/ConsoleManager.hpp"
+#include "Engine/UE/EngineVersion.hpp"
+#include "Engine/UE/GameSpeedHook.hpp"
+#include "Engine/UE/HighDPI.hpp"
 #include "Engine/UE/Resolution.hpp"
-#include "Resources/ResourceScaling.hpp"
+#include "Engine/UE/SuperResolution.hpp"
+#include "Engine/UE/ViewBuffer.hpp"
+#include "Trace/RuntimeStatus.hpp"
 #include "EngineStalls.hpp"
 #include "LevelStreaming.hpp"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cfloat>
 #include <chrono>
-#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <shared_mutex>
 #include <span>
@@ -26,6 +32,7 @@
 #include <wrl/client.h>
 
 using namespace Luma;
+namespace UE = Engine::UE;
 
 struct Luma::Game::GameDeviceData
 {
@@ -35,7 +42,11 @@ struct Luma::Game::GameDeviceData
       float resolution_scale = 1.f;
    };
 
-   std::atomic<bool> found_per_view_globals = false;
+   UE::SuperResolution::State sr;
+   UE::ViewBuffer::State views;
+   UE::ConsoleTweaks tweaks;
+   // Shader generation of the pre-SR pass that compressed the scene, for its inverse. Guarded by sr.mutex.
+   std::optional<uint64_t> sr_compressed;
    // The output pass's scene was drawn into "fg_hudless" (LumaData.GameData.HudlessDrawn): its draw adds only the UI
    std::atomic<bool> hudless_drawn = false;
 
@@ -74,9 +85,13 @@ namespace {
 using Game::GameDeviceData;
 using Resources::LumaCBuffers::cb_luma_global_settings;
 
-constexpr float PI = 3.14159265358979323846f;
-constexpr uint32_t CB_PER_VIEW_GLOBAL_SIZE = 4096;
-constexpr uint64_t DECODE_MVS_HASH = "MotionVec_UE4_Decode"_h;
+constexpr UE::SuperResolution::TAAShaderInfo TAA_INFO = {
+   .declared_cbuffer_size = 140,
+   .max_texture_register = 4,
+   .global_buffer_register_index = 1,
+   .clip_to_prev_clip_start_index = 114,
+   .has_bytecode_info = true,
+};
 constexpr uint64_t SSR_FILTER_HASH = "FF7R_SSR_Filter"_h;
 // Pre-SR NaN/Inf clamp, 3x3 hue-preserving firefly clamp, and reversible log rolloff (Luma_FF7R_SR_HDR.hlsl)
 constexpr uint64_t SR_CAP_HASH = "FF7R_SR_Cap"_h;
@@ -91,7 +106,10 @@ constexpr uint64_t SSR_VELOCITY = "ff7r_ssr_velocity"_h;
 constexpr std::array SSR_HISTORY_COLOR = {"ff7r_ssr_history_a"_h, "ff7r_ssr_history_b"_h};
 constexpr std::array SSR_HISTORY_SURFACE = {"ff7r_ssr_surface_a"_h, "ff7r_ssr_surface_b"_h};
 constexpr std::array SSR_TEMPORAL_SHADERS = {"FF7R_SSR_Temporal_A"_h, "FF7R_SSR_Temporal_B"_h};
-constexpr uint64_t TAA_COLOR_TARGET = "ff7r_taa_color"_h;
+
+// SceneColor entering TAA is already EyeAdaptation-normalized (one = diffuse white); passing the View's pre-exposure
+// without a world-space exposure texture makes NGX over-expose by 1/PreExposure and clamp at FP16 max.
+constexpr Effects::SR::DrawOverrides SR_OVERRIDES = {.pre_exposure = 0.f};
 
 std::atomic<bool> can_sharpen_atomic = true;
 
@@ -203,50 +221,6 @@ Math::float2 ToFloat(uint2 size)
    return {float(size.x), float(size.y)};
 }
 
-// Parses UE4 CBPerViewGlobal (4096 bytes) on both D3D11 (via Map/Unmap) and D3D12 (via ReadBoundCBuffer)
-bool ParsePerViewGlobal(DeviceData& device_data, std::span<const std::byte> bytes)
-{
-   if (bytes.size() < CB_PER_VIEW_GLOBAL_SIZE || !device_data.game || device_data.game->found_per_view_globals)
-      return false;
-   GameDeviceData& data = *device_data.game;
-
-   const auto* f = reinterpret_cast<const Math::float4*>(bytes.data());
-   const bool valid_res = f[126].x > 0.f && f[126].y > 0.f && f[125].x > 0.f && f[125].y > 0.f &&
-      f[126].z == 1.f / f[126].x && f[126].w == 1.f / f[126].y && f[125].z == 1.f / f[125].x && f[125].w == 1.f / f[125].y;
-   const bool valid_jitter = std::fabs(f[118].x) <= 1.f && std::fabs(f[118].y) <= 1.f && (std::fabs(f[118].x) > 0.f || std::fabs(f[118].y) > 0.f);
-   if (!valid_res || !valid_jitter)
-      return false;
-
-   const uint2 render_size = f[122].x > 0.f && f[122].y > 0.f
-      ? uint2{uint32_t(f[122].x + 0.5f), uint32_t(f[122].y + 0.5f)}
-      : device_data.GetResolutions().render;
-
-   // Projection matrix rows at float4[24..27]
-   const float m11 = f[25].y;
-   const float m22 = f[26].z;
-   const float m23 = f[26].w;
-   const float m32 = f[27].z;
-   const float m33 = f[27].w;
-   float near_plane = (std::fabs(m22 - m23) > 1e-6f) ? ((m33 - m32) / (m22 - m23)) / 100.f : 0.1f;
-   float vert_fov = (std::fabs(m11) > 1e-3f) ? (std::atan(1.f / m11) * 2.f) : (60.f * (PI / 180.f));
-   if (near_plane < 0.01f || near_plane > 100.f)
-      near_plane = 0.1f;
-   if (vert_fov < (10.f * (PI / 180.f)) || vert_fov > (170.f * (PI / 180.f)))
-      vert_fov = 60.f * (PI / 180.f);
-
-   // SceneColor entering TAA is already EyeAdaptation-normalized (one = diffuse white); passing f[128].x
-   // without a world-space exposure texture makes NGX over-expose by 1/PreExposure and clamp at FP16 max.
-   const Camera camera = {.jitter_pixels = {f[118].x * float(render_size.x) * 0.5f, f[118].y * float(render_size.y) * -0.5f},
-      .vert_fov = vert_fov,
-      .near_plane = near_plane,
-      .far_plane = FLT_MAX,
-      .pre_exposure = 0.f,
-      .camera_cut = f[140].y != 0.f};
-   device_data.SetRenderResolution(render_size, &camera);
-   data.found_per_view_globals = true;
-   return true;
-}
-
 void UpdateLumaInstanceDataCB(CB::LumaInstanceData& data, const GameDeviceData* game_data, const Resolutions& resolutions)
 {
    if (!game_data)
@@ -258,6 +232,12 @@ void UpdateLumaInstanceDataCB(CB::LumaInstanceData& data, const GameDeviceData* 
       1.0f / upscaling.output_resolution.x, 1.0f / upscaling.output_resolution.y};
    data.GameData.ResolutionScale = {upscaling.resolution_scale, 1.0f / upscaling.resolution_scale};
    data.GameData.HudlessDrawn = game_data->hudless_drawn.load(std::memory_order_relaxed) ? 1u : 0u;
+   const std::scoped_lock lock(game_data->views.mutex);
+   const UE::ViewBuffer::View& view = game_data->views.current;
+   data.GameData.ViewportRect = {view.view_rect_min.x, view.view_rect_min.y, float(view.size.x), float(view.size.y)};
+   data.GameData.BufferSizeAndInvSize = view.buffer_size_and_inv_size;
+   data.GameData.JitterOffset = view.jitter;
+   std::ranges::copy(view.clip_to_prev, data.GameData.ClipToPrevClip);
 }
 
 #if !DEVELOPMENT
@@ -283,14 +263,39 @@ void ApplyLiveSettings()
 #endif
 }
 
-void OnInitSwapchain(DeviceData& device_data, IDXGISwapChain*, bool)
+bool PrepareSlate()
+{
+   static const bool changed = UE::HighDPI::Prepare(UE::GetStaticVersion().Value());
+   return changed;
+}
+
+std::vector<Trace::PropertyEntry> CollectUnrealStatus()
+{
+   const auto version = UE::GetVersion();
+   return {
+      {"EngineVersion", "", version.ToString(), version.IsValid() ? "ok" : "warning"},
+      {"ConsoleManager", "", UE::Console::GetManager() ? "Found" : "NotFound", UE::Console::GetManager() ? "ok" : "warning"},
+      {"HighDPI", "", std::string(UE::HighDPI::GetStatus()), ""},
+      {"ViewBuffer", "", UE::ViewBuffer::GetStatus(), ""},
+      {"SuperResolution", "", UE::SuperResolution::GetStatus(), ""},
+      {"GameSpeedHook", "", std::string(UE::GameSpeedHook::GetStatus()), ""},
+      {"Resolution", "", UE::GetResolutionStatus(), ""},
+      {"ConsoleTweaks", "", UE::GetConsoleTweaksStatus(), ""},
+      {"CameraHook", "", std::string(UE::CameraHook::GetStatus()), ""},
+   };
+}
+
+void OnInitSwapchain(DeviceData& device_data, IDXGISwapChain* chain, bool)
 {
    static std::once_flag ue_init_once;
-   std::call_once(ue_init_once, [] {
-      Engine::UE::ApplyResolutionControls();
+   std::call_once(ue_init_once, [chain] {
+      UE::ApplyResolutionControls();
       ApplyLiveSettings();
       FF7R::LevelStreaming::Install();
       FF7R::EngineStalls::Install();
+      DXGI_SWAP_CHAIN_DESC desc{};
+      if (chain && PrepareSlate() && SUCCEEDED(chain->GetDesc(&desc)))
+         UE::HighDPI::Refresh(desc.OutputWindow);
    });
 
    if (!device_data.game)
@@ -304,11 +309,17 @@ void OnInitSwapchain(DeviceData& device_data, IDXGISwapChain*, bool)
 
 void OnPresent(DeviceData& device_data, IDXGISwapChain*)
 {
+   const auto version = UE::GetVersion();
+   UE::UpdateDynamicResolution(device_data);
    if (GameDeviceData* data = device_data.game)
    {
-      data->found_per_view_globals = false;
       data->hudless_drawn = false;
+      UE::SuperResolution::Present(data->sr, device_data);
+      UE::ViewBuffer::Present(data->views);
+      UE::UpdateConsoleTweaks(data->tweaks, device_data.GetResolutions().output, Effects::SR::IsActive(), Settings::IsEnabled());
    }
+   UE::GameSpeedHook::Update();
+   UE::CameraHook::Update(version);
    static std::mt19937 random_generator(uint32_t(std::chrono::system_clock::now().time_since_epoch().count()));
    static auto random_range = static_cast<float>((std::mt19937::max)() - (std::mt19937::min)());
    cb_luma_global_settings.GameSettings.custom_random = static_cast<float>(random_generator() + (std::mt19937::min)()) / random_range;
@@ -323,7 +334,6 @@ bool BeginOutputPass(DeviceData* device_data, bool is_hdr)
       device_data->game->hudless_drawn = false;
    if (device_data->HasPass(PassMarker::MainPostProcessing) || !device_data->HasPass(PassMarker::Taa))
       return false;
-   Resources::Scaling::End(device_data->device);
    device_data->MarkPass(PassMarker::Upscaling);
    device_data->MarkPass(PassMarker::MainPostProcessing);
    Display::DisplayMode::SetGameHdr(is_hdr);
@@ -339,33 +349,19 @@ uint64_t GetHudlessSceneShader(const std::array<uint32_t, N>& hashes)
    return FindPostProcessSceneShader(hashes[size_t(ShaderStage::Pixel)]);
 }
 
-Effects::SR::DrawOverrides PrepareTaaSr(DeviceData& device_data, uint2 render_size, uint2 upscaled_size)
+void PrepareTaaSr(DeviceData& device_data, uint2 render_size, uint2 upscaled_size)
 {
-   Resources::Scaling::SetTargetResolution(device_data.device, upscaled_size);
-   Engine::UE::SyncTemporalAASamples(render_size, upscaled_size, Effects::SR::IsActive());
-   Effects::SR::DrawOverrides overrides;
-   overrides.output_size = upscaled_size;
-   overrides.render_size = render_size;
+   const Math::float2 upscaled_resolution = ToFloat(upscaled_size);
+   device_data.game->SetUpscaling(upscaled_resolution, float(render_size.x) / float(upscaled_size.x));
 
-   if (GameDeviceData* data = device_data.game)
+   const bool sharpen_ok = ToFloat(device_data.GetResolutions().output) == upscaled_resolution;
+   can_sharpen_atomic.store(sharpen_ok, std::memory_order_relaxed);
+   const float can_sharpen = sharpen_ok ? 1.f : 0.f;
+   if (cb_luma_global_settings.GameSettings.can_sharpen != can_sharpen)
    {
-      const Math::float2 upscaled_resolution = ToFloat(upscaled_size);
-      const float resolution_scale = float(render_size.x) / float(upscaled_size.x);
-      data->SetUpscaling(upscaled_resolution, resolution_scale);
-
-      const Math::float2 output_resolution = ToFloat(device_data.GetResolutions().output);
-      const bool sharpen_ok = output_resolution == upscaled_resolution;
-      can_sharpen_atomic.store(sharpen_ok, std::memory_order_relaxed);
-      const float can_sharpen = sharpen_ok ? 1.f : 0.f;
-      if (cb_luma_global_settings.GameSettings.can_sharpen != can_sharpen)
-      {
-         cb_luma_global_settings.GameSettings.can_sharpen = can_sharpen;
-         Resources::LumaCBuffers::MarkSettingsDirty();
-      }
+      cb_luma_global_settings.GameSettings.can_sharpen = can_sharpen;
+      Resources::LumaCBuffers::MarkSettingsDirty();
    }
-   device_data.SetRenderResolution(render_size);
-   device_data.SetRenderRange(Engine::UE::GetRenderSizeRange(render_size, upscaled_size));
-   return overrides;
 }
 
 template <typename Device>
@@ -433,65 +429,16 @@ Resources::Database::CustomData SrCapData(uint2 size, bool compress)
    return {.custom_data_1 = uint32_t(compress), .custom_data_2 = valid_size ? (size.x | (size.y << 16)) : 0u};
 }
 
+template <typename Call>
+Game::DrawResult OnDrawTaa(const Call& call)
+{
+   if (!call.device || !call.device_data || !call.device_data->game || call.device_data->HasPass(PassMarker::MainPostProcessing))
+      return Game::DrawResult::None;
+   call.device_data->MarkPass(PassMarker::Taa);
+   return UE::SuperResolution::DrawPass(call.device_data->game->sr, call.device_data->game->views, call);
+}
+
 namespace D3D11Events {
-
-struct MappedPerViewGlobal
-{
-   ID3D11Resource* resource = nullptr;
-   const std::byte* data = nullptr;
-};
-
-thread_local MappedPerViewGlobal mapped_per_view_global;
-
-bool IsPerViewGlobalBuffer(ID3D11Resource* resource)
-{
-   Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
-   if (!resource || FAILED(resource->QueryInterface(IID_PPV_ARGS(&buffer))))
-      return false;
-   D3D11_BUFFER_DESC desc = {};
-   buffer->GetDesc(&desc);
-   return (desc.BindFlags & D3D11_BIND_CONSTANT_BUFFER) != 0 && desc.ByteWidth == CB_PER_VIEW_GLOBAL_SIZE;
-}
-
-void OnMap(ID3D11DeviceContext* context, ID3D11Resource* resource, UINT, D3D11_MAP type, UINT, D3D11_MAPPED_SUBRESOURCE& mapped)
-{
-   if (!mapped.pData || (type != D3D11_MAP_WRITE && type != D3D11_MAP_WRITE_DISCARD && type != D3D11_MAP_READ_WRITE))
-      return;
-   Microsoft::WRL::ComPtr<ID3D11Device> device;
-   context->GetDevice(&device);
-   DeviceData* device_data = device ? Devices::Find(device.Get()) : nullptr;
-   if (!device_data || !device_data->game || device_data->game->found_per_view_globals)
-      return;
-   if (IsPerViewGlobalBuffer(resource))
-      mapped_per_view_global = {resource, static_cast<const std::byte*>(mapped.pData)};
-}
-
-bool OnUnmap(ID3D11DeviceContext* context, ID3D11Resource* resource, UINT)
-{
-   if (mapped_per_view_global.resource != resource || !mapped_per_view_global.data)
-      return false;
-   const std::byte* data = mapped_per_view_global.data;
-   mapped_per_view_global = {};
-   Microsoft::WRL::ComPtr<ID3D11Device> device;
-   context->GetDevice(&device);
-   if (DeviceData* device_data = device ? Devices::Find(device.Get()) : nullptr)
-      ParsePerViewGlobal(*device_data, std::span(data, CB_PER_VIEW_GLOBAL_SIZE));
-   return false;
-}
-
-bool OnUpdateSubresource(ID3D11DeviceContext* context, ID3D11Resource* resource, UINT, const D3D11_BOX*, const void* data, UINT, UINT, UINT)
-{
-   if (!data)
-      return false;
-   Microsoft::WRL::ComPtr<ID3D11Device> device;
-   context->GetDevice(&device);
-   DeviceData* device_data = device ? Devices::Find(device.Get()) : nullptr;
-   if (!device_data || !device_data->game || device_data->game->found_per_view_globals)
-      return false;
-   if (IsPerViewGlobalBuffer(resource))
-      ParsePerViewGlobal(*device_data, std::span(static_cast<const std::byte*>(data), CB_PER_VIEW_GLOBAL_SIZE));
-   return false;
-}
 
 Game::DrawResult OnDrawSsr(const Game::D3D11::Call& call)
 {
@@ -604,97 +551,51 @@ Game::DrawResult OnDrawReflectionEnv(const Game::D3D11::Call& call)
    return Game::DrawResult::None;
 }
 
-Game::DrawResult OnDrawTaa(const Game::D3D11::Call& call)
+// SR gets the NaN/Inf-clamped scene, with optional 3x3 hue-preserving firefly clamp and reversible log rolloff
+std::optional<Effects::SR::DrawOverrides> PreSr(const Game::D3D11::Call& call, const UE::SuperResolution::PassD3D11& pass)
 {
-   if (!call.device || !call.device_data || call.device_data->HasPass(PassMarker::MainPostProcessing))
-      return Game::DrawResult::None;
-   call.device_data->MarkPass(PassMarker::Taa);
+   PrepareTaaSr(*call.device_data, pass.render_size, pass.output_size);
+   std::optional<uint64_t>& compressed = call.device_data->game->sr_compressed;
+   compressed.reset();
 
-   ID3D11Resource* const output_res = Resources::Database::TagBoundRTV(call.context, 0, OUTPUT_TARGET);
-   ID3D11Resource* const depth_res = Resources::Database::TagBoundSRV(call.context, ShaderStage::Pixel, 1, Resources::Database::Scene::DEPTH);
-   ID3D11Resource* const color_res = Resources::Database::TagBoundSRV(call.context, ShaderStage::Pixel, 2, TAA_COLOR_TARGET);
-   if (!output_res || !depth_res || !color_res)
-      return Game::DrawResult::None;
-
-   Microsoft::WRL::ComPtr<ID3D11Texture2D> output_tex;
-   Microsoft::WRL::ComPtr<ID3D11Texture2D> color_tex;
-   if (FAILED(output_res->QueryInterface(IID_PPV_ARGS(&output_tex))) || FAILED(color_res->QueryInterface(IID_PPV_ARGS(&color_tex))))
-      return Game::DrawResult::None;
-   D3D11_TEXTURE2D_DESC out_desc = {};
-   output_tex->GetDesc(&out_desc);
-   D3D11_TEXTURE2D_DESC color_desc = {};
-   color_tex->GetDesc(&color_desc);
-   const uint2 upscaled_size = {out_desc.Width, out_desc.Height};
-
-   UINT viewport_count = 1;
-   D3D11_VIEWPORT viewport = {};
-   call.context->RSGetViewports(&viewport_count, &viewport);
-   const uint2 render_size = viewport_count > 0 && viewport.Width > 0.f && viewport.Height > 0.f
-      ? uint2{uint32_t(viewport.Width + 0.5f), uint32_t(viewport.Height + 0.5f)}
-      : upscaled_size;
-   const Effects::SR::DrawOverrides overrides = PrepareTaaSr(*call.device_data, render_size, upscaled_size);
-   const bool sr_active = Effects::SR::IsActive();
-   if (!sr_active && !Effects::FG::ShouldGenerate())
-      return Game::DrawResult::None;
-
-   // Decode UE4 motion vectors into the managed Scene::MOTION_VECTORS texture (SR and FG read it)
-   const std::optional<Resources::Database::D3D11::Texture> motion_vectors = Resources::Database::GetTexture(call.device, Resources::Database::Scene::MOTION_VECTORS,
-      upscaled_size.x, upscaled_size.y, DXGI_FORMAT_R16G16_FLOAT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
-   if (!motion_vectors || !Draw::D3D11::DrawFullscreen(call.context, {.shaders = {.vertex_shader = COPY_VS_HASH, .pixel_shader = DECODE_MVS_HASH}, .target = motion_vectors->rtv.Get(), .viewport_size = render_size}))
-      return Game::DrawResult::None;
-
-   // SR gets the NaN/Inf-clamped scene, with optional 3x3 hue-preserving firefly clamp and reversible log rolloff
    constexpr UINT BIND = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-   constexpr UINT SR_OUT_BIND = BIND | D3D11_BIND_UNORDERED_ACCESS;
-   const std::optional<Resources::Database::D3D11::Texture> sr_color = sr_active && color_desc.SampleDesc.Count == 1
-      ? Resources::Database::GetTexture(call.device, Resources::Database::Sr::COLOR, color_desc.Width, color_desc.Height, color_desc.Format, BIND)
-      : std::nullopt;
-   const bool want_log_rolloff = sr_color && Settings::Get<bool>("SRLogRolloff") && out_desc.SampleDesc.Count == 1 &&
-      Resources::Database::HasShader(call.device, SR_DECOMPRESS_HASH);
-   const std::optional<Resources::Database::D3D11::Texture> sr_out = want_log_rolloff
-      ? Resources::Database::GetTexture(call.device, Resources::Database::Sr::OUTPUT, upscaled_size.x, upscaled_size.y, out_desc.Format, SR_OUT_BIND)
-      : std::nullopt;
-   const bool use_log_rolloff = sr_out.has_value();
-   const bool clamped = sr_color && Draw::D3D11::DrawFullscreen(call.context, {
-                                                                                 .shaders = {.vertex_shader = COPY_VS_HASH, .pixel_shader = SR_CAP_HASH, .custom = SrCapData(render_size, use_log_rolloff)},
-                                                                                 .target = sr_color->rtv.Get(),
-                                                                                 .viewport_size = render_size,
-                                                                              });
-   const bool decompress = clamped && use_log_rolloff;
-   if (!clamped)
-      Resources::Database::TagBoundSRV(call.context, ShaderStage::Pixel, 2, Resources::Database::Sr::COLOR);
-   if (decompress)
-      Resources::Database::TagResource(call.context, Resources::Database::Sr::OUTPUT);
-   else
-      Resources::Database::TagResource(call.context, Resources::Database::Sr::OUTPUT, output_res);
-
-   // Capture the game's original TAA RTV before SR runs in case SR modifies OM state
-   Microsoft::WRL::ComPtr<ID3D11RenderTargetView> output_rtv;
-   if (decompress)
-      call.context->OMGetRenderTargets(1, &output_rtv, nullptr);
-
-   // UE keeps the depth until the next frame: D3D11 has no states, so its readers at present take it as it is
-   Resources::Database::TagResource(call.context, Resources::Database::Scene::DEPTH, depth_res);
-   Resources::Database::TagResource(call.context, Resources::Database::Scene::MOTION_VECTORS);
-   if (Effects::SR::Draw(call.context, overrides))
+   D3D11_TEXTURE2D_DESC color_desc = {};
+   pass.color->GetDesc(&color_desc);
+   const std::optional<Resources::Database::D3D11::Texture> color = Resources::Database::GetTexture(call.device, Resources::Database::Sr::COLOR,
+      color_desc.Width, color_desc.Height, color_desc.Format, BIND);
+   if (color && Settings::Get<bool>("SRLogRolloff") && Resources::Database::HasShader(call.device, SR_DECOMPRESS_HASH))
    {
-      if (decompress && output_rtv)
-      {
-         Draw::StateMask decompress_mask = Draw::FULLSCREEN_PASS;
-         decompress_mask.shader_resource_slots = {0, 16};
-         Draw::D3D11::DrawFullscreen(call.context, {
-                                                      .shaders = {.vertex_shader = COPY_VS_HASH, .pixel_shader = SR_DECOMPRESS_HASH},
-                                                      .target = output_rtv.Get(),
-                                                      .viewport_size = upscaled_size,
-                                                      .state_mask = decompress_mask,
-                                                   });
-      }
-      if (const GameDeviceData* data = call.device_data->game; data && render_size != upscaled_size && data->found_per_view_globals)
-         Resources::Scaling::Begin(call.device);
-      call.device_data->MarkPass(PassMarker::Upscaling);
-      return Game::DrawResult::Replaced;
+      D3D11_TEXTURE2D_DESC output_desc = {};
+      pass.output->GetDesc(&output_desc);
+      if (Resources::Database::GetTexture(call.device, SR_DECOMPRESSED_TARGET, output_desc.Width, output_desc.Height, output_desc.Format, BIND))
+         compressed = Resources::Database::GetGeneration(call.device);
    }
-   return Game::DrawResult::None;
+   if (!color || !Draw::D3D11::DrawFullscreen(call.context, {
+                                                               .shaders = {.vertex_shader = COPY_VS_HASH, .pixel_shader = SR_CAP_HASH, .custom = SrCapData(pass.render_size, compressed.has_value())},
+                                                               .target = color->rtv.Get(),
+                                                               .viewport_size = pass.render_size,
+                                                            }))
+   {
+      compressed.reset();
+      Resources::Database::TagResource(call.context, Resources::Database::Sr::COLOR, pass.color);
+   }
+   return SR_OVERRIDES;
+}
+
+uint64_t PostSr(const Game::D3D11::Call& call, const UE::SuperResolution::PassD3D11& pass)
+{
+   if (!call.device_data->game->sr_compressed)
+      return 0;
+   const std::optional<Resources::Database::D3D11::Texture> decompressed = Resources::Database::FindTexture(call.device, SR_DECOMPRESSED_TARGET);
+   Draw::StateMask mask = Draw::FULLSCREEN_PASS;
+   mask.shader_resource_slots = {0, 16};
+   const bool drawn = decompressed && Draw::D3D11::DrawFullscreen(call.context, {
+                                                                                   .shaders = {.vertex_shader = COPY_VS_HASH, .pixel_shader = SR_DECOMPRESS_HASH},
+                                                                                   .target = decompressed->rtv.Get(),
+                                                                                   .viewport_size = pass.output_size,
+                                                                                   .state_mask = mask,
+                                                                                });
+   return drawn ? SR_DECOMPRESSED_TARGET : 0;
 }
 
 Game::DrawResult OnDrawDofAndMotionBlur(const Game::D3D11::Call& call)
@@ -907,116 +808,47 @@ Game::DrawResult OnDrawReflectionEnv(const Game::D3D12::Call& call)
    return Game::DrawResult::None;
 }
 
-Game::DrawResult OnDrawTaa(const Game::D3D12::Call& call)
+std::optional<Effects::SR::DrawOverrides> PreSr(const Game::D3D12::Call& call, const UE::SuperResolution::PassD3D12& pass)
 {
-   if (!call.device || !call.device_data || call.device_data->HasPass(PassMarker::MainPostProcessing))
-      return Game::DrawResult::None;
-   call.device_data->MarkPass(PassMarker::Taa);
+   PrepareTaaSr(*call.device_data, pass.render_size, pass.output_size);
+   std::optional<uint64_t>& compressed = call.device_data->game->sr_compressed;
+   compressed.reset();
 
-   // Read UE4 CBPerViewGlobal (b1, 4096 bytes) synchronously from the mapped upload heap
-   std::array<std::byte, CB_PER_VIEW_GLOBAL_SIZE> cb1_bytes = {};
-   if (Resources::Database::ReadBoundCBuffer(call.command_list, ShaderStage::Pixel, 1, cb1_bytes))
-      ParsePerViewGlobal(*call.device_data, cb1_bytes);
-
-   ID3D12Resource* const output_res = Resources::Database::TagBoundRTV(call.command_list, 0, OUTPUT_TARGET);
-   ID3D12Resource* const depth_res = Resources::Database::TagBoundSRV(call.command_list, ShaderStage::Pixel, 1, Resources::Database::Scene::DEPTH);
-   ID3D12Resource* const color_res = Resources::Database::TagBoundSRV(call.command_list, ShaderStage::Pixel, 2, TAA_COLOR_TARGET);
-   if (!output_res || !depth_res || !color_res)
-      return Game::DrawResult::None;
-
-   const D3D12_RESOURCE_DESC out_desc = output_res->GetDesc();
-   const D3D12_RESOURCE_DESC color_desc = color_res->GetDesc();
-   const uint2 upscaled_size = {uint32_t(out_desc.Width), out_desc.Height};
-   const std::optional<D3D12_VIEWPORT> viewport = Resources::Scaling::GetViewport(call.command_list);
-   const uint2 render_size = viewport && viewport->Width > 0.f && viewport->Height > 0.f
-      ? uint2{uint32_t(viewport->Width + 0.5f), uint32_t(viewport->Height + 0.5f)}
-      : call.device_data->GetResolutions().render;
-   const Effects::SR::DrawOverrides overrides = PrepareTaaSr(*call.device_data, render_size, upscaled_size);
-   const bool sr_active = Effects::SR::IsActive();
-   if (!sr_active && !Effects::FG::ShouldGenerate())
-      return Game::DrawResult::None;
-
-   if (!Resources::Database::GetTexture(call.device, Resources::Database::Scene::MOTION_VECTORS, upscaled_size.x, upscaled_size.y, DXGI_FORMAT_R16G16_FLOAT,
-          D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET))
-      return Game::DrawResult::None;
-
-   if (!Draw::D3D12::DrawFullscreen(call.command_list, {
-                                                          .shaders = {.vertex_shader = COPY_VS_HASH, .pixel_shader = DECODE_MVS_HASH},
-                                                          .target = {.entry = Resources::Database::Scene::MOTION_VECTORS, .format = DXGI_FORMAT_R16G16_FLOAT},
-                                                          .viewport_size = upscaled_size,
-                                                       }))
-      return Game::DrawResult::None;
-
-   // SR gets the NaN/Inf-clamped scene, with optional 3x3 hue-preserving firefly clamp and reversible log rolloff
    constexpr D3D12_RESOURCE_STATES READ_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-   const std::optional<uint64_t> revision = Resources::Database::GetGeneration(call.device);
-   const bool can_cap = sr_active && color_desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && color_desc.SampleDesc.Count == 1 &&
-      Resources::Database::GetTexture(call.device, Resources::Database::Sr::COLOR, uint32_t(color_desc.Width), color_desc.Height, color_desc.Format,
-         D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-   const bool want_log_rolloff = can_cap && revision && Settings::Get<bool>("SRLogRolloff") && out_desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D &&
-      out_desc.SampleDesc.Count == 1;
-   const std::optional<Resources::Database::D3D12::Texture> sr_out = want_log_rolloff
-      ? Resources::Database::GetTexture(call.device, Resources::Database::Sr::OUTPUT, upscaled_size.x, upscaled_size.y, out_desc.Format,
-           D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, READ_STATES)
-      : std::nullopt;
-   const std::optional<Resources::Database::D3D12::Texture> decompressed = sr_out
-      ? Resources::Database::GetTexture(call.device, SR_DECOMPRESSED_TARGET, upscaled_size.x, upscaled_size.y, out_desc.Format,
-           D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, READ_STATES)
-      : std::nullopt;
-   const bool use_log_rolloff = sr_out.has_value() && decompressed.has_value();
-   const bool clamped = can_cap && Draw::D3D12::DrawFullscreen(call.command_list, {
-                                                                                     .shaders = {.vertex_shader = COPY_VS_HASH, .pixel_shader = SR_CAP_HASH, .custom = SrCapData(render_size, use_log_rolloff)},
-                                                                                     .target = {.entry = Resources::Database::Sr::COLOR, .format = color_desc.Format},
-                                                                                     .viewport_size = render_size,
-                                                                                     .expected_generation = use_log_rolloff ? revision : std::nullopt,
-                                                                                  });
-   const bool decompress = clamped && use_log_rolloff;
-   if (!clamped)
-      Resources::Database::TagBoundSRV(call.command_list, ShaderStage::Pixel, 2, Resources::Database::Sr::COLOR);
-   if (decompress)
-      Resources::Database::TagResource(call.command_list, Resources::Database::Sr::OUTPUT);
-   else
-      Resources::Database::TagResource(call.command_list, Resources::Database::Sr::OUTPUT, output_res, D3D12_RESOURCE_STATE_RENDER_TARGET);
-
-   // A copy: frame generation reads the depth at present, where the game's state of it is unknown (made only while SR or FG runs)
-   Resources::Database::TagResource(call.command_list, Resources::Database::Scene::DEPTH, depth_res, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-      Resources::Database::Tag::Copy);
-   Resources::Database::TagResource(call.command_list, Resources::Database::Scene::MOTION_VECTORS);
-   if (Effects::SR::Draw(call.command_list, overrides))
+   const D3D12_RESOURCE_DESC color_desc = pass.color->GetDesc();
+   const bool has_color = Resources::Database::GetTexture(call.device, Resources::Database::Sr::COLOR, uint32_t(color_desc.Width), color_desc.Height,
+      color_desc.Format, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)
+                             .has_value();
+   if (has_color && Settings::Get<bool>("SRLogRolloff"))
    {
-      if (decompress && Draw::D3D12::DrawFullscreen(call.command_list, {
-                                                                          .shaders = {.vertex_shader = COPY_VS_HASH, .pixel_shader = SR_DECOMPRESS_HASH},
-                                                                          .target = {.entry = SR_DECOMPRESSED_TARGET, .format = out_desc.Format},
-                                                                          .viewport_size = upscaled_size,
-                                                                          .expected_generation = revision,
-                                                                       }))
-      {
-         ID3D12Resource* const decompressed_res = decompressed->resource.Get();
-         D3D12_RESOURCE_BARRIER copy_barriers[] = {
-            {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
-               .Transition = {decompressed_res, 0, READ_STATES, D3D12_RESOURCE_STATE_COPY_SOURCE}},
-            {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
-               .Transition = {output_res, 0, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST}},
-         };
-         call.command_list->ResourceBarrier(UINT(std::size(copy_barriers)), copy_barriers);
-
-         D3D12_TEXTURE_COPY_LOCATION dst_loc = {output_res, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-         dst_loc.SubresourceIndex = 0;
-         D3D12_TEXTURE_COPY_LOCATION src_loc = {decompressed_res, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-         src_loc.SubresourceIndex = 0;
-         const D3D12_BOX copy_box = {0, 0, 0, upscaled_size.x, upscaled_size.y, 1};
-         call.command_list->CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, &copy_box);
-
-         for (D3D12_RESOURCE_BARRIER& barrier : copy_barriers)
-            std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-         call.command_list->ResourceBarrier(UINT(std::size(copy_barriers)), copy_barriers);
-      }
-      if (const GameDeviceData* data = call.device_data->game; data && render_size != upscaled_size && data->found_per_view_globals)
-         Resources::Scaling::Begin(call.device);
-      call.device_data->MarkPass(PassMarker::Upscaling);
-      return Game::DrawResult::Replaced;
+      const D3D12_RESOURCE_DESC output_desc = pass.output->GetDesc();
+      if (Resources::Database::GetTexture(call.device, SR_DECOMPRESSED_TARGET, uint32_t(output_desc.Width), output_desc.Height, output_desc.Format,
+             D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, READ_STATES))
+         compressed = Resources::Database::GetGeneration(call.device);
    }
-   return Game::DrawResult::None;
+   if (!has_color || !Draw::D3D12::DrawFullscreen(call.command_list, {
+                                                                        .shaders = {.vertex_shader = COPY_VS_HASH, .pixel_shader = SR_CAP_HASH, .custom = SrCapData(pass.render_size, compressed.has_value())},
+                                                                        .target = {.entry = Resources::Database::Sr::COLOR, .format = color_desc.Format},
+                                                                        .viewport_size = pass.render_size,
+                                                                        .expected_generation = compressed,
+                                                                     }))
+   {
+      compressed.reset();
+      Resources::Database::TagResource(call.command_list, Resources::Database::Sr::COLOR, pass.color, pass.color_state);
+   }
+   return SR_OVERRIDES;
+}
+
+uint64_t PostSr(const Game::D3D12::Call& call, const UE::SuperResolution::PassD3D12& pass)
+{
+   const std::optional<uint64_t> compressed = call.device_data->game->sr_compressed;
+   const bool drawn = compressed && Draw::D3D12::DrawFullscreen(call.command_list, {
+                                                                                      .shaders = {.vertex_shader = COPY_VS_HASH, .pixel_shader = SR_DECOMPRESS_HASH},
+                                                                                      .target = {.entry = SR_DECOMPRESSED_TARGET, .format = pass.output->GetDesc().Format},
+                                                                                      .viewport_size = pass.output_size,
+                                                                                      .expected_generation = compressed,
+                                                                                   });
+   return drawn ? SR_DECOMPRESSED_TARGET : 0;
 }
 
 // As D3D11's: the scene into "fg_hudless", then the game's draw, whose shader requests it (Core binds it), adds the UI
@@ -1065,6 +897,29 @@ Game::DrawResult OnDrawOutputSdr(const Game::D3D12::Call& call)
    return OnDrawOutputPass(call, false);
 }
 } // namespace D3D12Events
+
+void OnInitDevice(DeviceData& device_data)
+{
+   PrepareSlate();
+   UE::ViewBuffer::Install();
+   GameDeviceData* const data = device_data.game;
+   if (!data)
+      return;
+   data->sr.hooks = {
+      .pre_sr = &D3D11Events::PreSr,
+      .pre_sr_d3d12 = &D3D12Events::PreSr,
+      .post_sr = &D3D11Events::PostSr,
+      .post_sr_d3d12 = &D3D12Events::PostSr,
+   };
+   for (const uint32_t hash : SHADER_HASHES_TAA)
+      UE::SuperResolution::TrackKnown(data->sr, hash, TAA_INFO);
+}
+
+void OnDestroyDevice(DeviceData& device_data)
+{
+   if (device_data.game)
+      UE::UpdateConsoleTweaks(device_data.game->tweaks, {}, false, false);
+}
 
 using Settings::Range;
 using Settings::Setting;
@@ -1372,7 +1227,6 @@ void Luma::Game::Init()
    Resources::Database::RegisterRuntimeTexture("ff7r_ssr_history_b", Invalidation::SwapchainResize);
    Resources::Database::RegisterRuntimeTexture("ff7r_ssr_surface_a", Invalidation::SwapchainResize);
    Resources::Database::RegisterRuntimeTexture("ff7r_ssr_surface_b", Invalidation::SwapchainResize);
-   Resources::Database::RegisterRuntimeTexture("ff7r_taa_color");
 
    Shaders::Defines::Add({
       .name = "SSAO_ALGORITHM",
@@ -1381,7 +1235,13 @@ void Luma::Game::Init()
       .default_value = 1,
       .range = Range{0, 1},
    });
-   Engine::UE::EnableResolutionControls();
+   UE::EnableResolutionControls();
+   UE::SuperResolution::Register();
+   UE::CameraHook::Register();
+   UE::HighDPI::Register();
+   UE::GameSpeedHook::Register();
+   UE::RegisterConsoleTweaks();
+   Trace::RegisterPropertyProvider("Unreal Engine", &CollectUnrealStatus);
    Settings::Register(SETTINGS);
    Settings::AddChangeListener(&OnGameSettingChanged);
    Settings::SetDefault(Display::Keys::PAPER_WHITE, 250.f);
@@ -1394,14 +1254,15 @@ void Luma::Game::Init()
          .data_slot = 12,
          .update_luma_instance_data = &UpdateLumaInstanceDataCB,
       },
-      .bindings = {.static_samplers = true, .track_cbuffers = true},
+      .bindings = {.static_samplers = true, .track_cbuffers = true, .track_compute = true},
       .textures = {.load = true},
       .samplers = {.upgrade = true},
       .scaling = {.mode = Resources::Scaling::Mode::ViewportsOnly},
       .resource_pool = {.enabled = true, .pool_default_buffers = true, .pool_streaming_textures = true},
       .swapchain = {.mode = Display::Swapchain::Mode::Mirror, .hdr_output = Display::Swapchain::OutputMode::Hdr10,
          // The game's own HDR option picks HDR or SDR
-         .auto_source = Display::Swapchain::AutoSource::Game},
+         .auto_source = Display::Swapchain::AutoSource::Game,
+         .force_dpi_aware = true},
       .composition = {
          .post_process_space = 1,
          .early_display_encoding = true,
@@ -1428,17 +1289,20 @@ void Luma::Game::Init()
       .lut = {.size = 32, .dimensions = Resources::Upgrade::LutDimensions::_3D},
    });
    SetEvents(Events{
+      .on_init_device = &OnInitDevice,
+      .on_destroy_device = &OnDestroyDevice,
       .on_init_swapchain = &OnInitSwapchain,
       .on_present = &OnPresent,
+      .on_draw_development = [](DeviceData&) { UE::Console::DrawEditor(); },
    });
    SetEvents(D3D11::Events{
-      .on_map = &D3D11Events::OnMap,
-      .on_unmap = &D3D11Events::OnUnmap,
-      .on_update_subresource = &D3D11Events::OnUpdateSubresource,
+      .on_init_buffer = &UE::ViewBuffer::OnInitBuffer,
+      .on_map = &UE::ViewBuffer::OnMap,
+      .on_unmap = &UE::ViewBuffer::OnUnmap,
       .on_shader_draw = {
          {SHADER_HASHES_SSR, &D3D11Events::OnDrawSsr},
          {SHADER_HASHES_REFLECTION_ENV, &D3D11Events::OnDrawReflectionEnv},
-         {SHADER_HASHES_TAA, &D3D11Events::OnDrawTaa},
+         {SHADER_HASHES_TAA, &OnDrawTaa<D3D11::Call>},
          {SHADER_HASHES_DOF, &D3D11Events::OnDrawDofAndMotionBlur},
          {SHADER_HASHES_MOTION_BLUR, &D3D11Events::OnDrawDofAndMotionBlur},
          {SHADER_HASHES_OUTPUT_HDR, &D3D11Events::OnDrawOutputHdr},
@@ -1449,7 +1313,7 @@ void Luma::Game::Init()
       .on_shader_draw = {
          {SHADER_HASHES_SSR, &D3D12Events::OnDrawSsr},
          {SHADER_HASHES_REFLECTION_ENV, &D3D12Events::OnDrawReflectionEnv},
-         {SHADER_HASHES_TAA, &D3D12Events::OnDrawTaa},
+         {SHADER_HASHES_TAA, &OnDrawTaa<D3D12::Call>},
          {SHADER_HASHES_OUTPUT_HDR, &D3D12Events::OnDrawOutputHdr},
          {SHADER_HASHES_OUTPUT_SDR, &D3D12Events::OnDrawOutputSdr},
       },
