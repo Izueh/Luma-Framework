@@ -1,9 +1,11 @@
 #include "System/Modules.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 #include <winternl.h>
 
@@ -23,6 +25,56 @@ HMODULE FindSelf()
    HMODULE module = nullptr;
    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&FindSelf), &module);
    return module;
+}
+
+const IMAGE_DATA_DIRECTORY* FindExportDirectory(HMODULE module)
+{
+   const auto* base = reinterpret_cast<const uint8_t*>(module);
+   const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+   if (!module || dos->e_magic != IMAGE_DOS_SIGNATURE)
+      return nullptr;
+   const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+   if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR_MAGIC)
+      return nullptr;
+   const IMAGE_DATA_DIRECTORY& directory = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+   return directory.VirtualAddress && directory.Size ? &directory : nullptr;
+}
+
+// The function's entry in the export table, null if none
+DWORD* FindExportEntry(HMODULE module, const char* name)
+{
+   const IMAGE_DATA_DIRECTORY* directory = FindExportDirectory(module);
+   if (!directory || !name)
+      return nullptr;
+   auto* base = reinterpret_cast<uint8_t*>(module);
+   const auto* exports = reinterpret_cast<const IMAGE_EXPORT_DIRECTORY*>(base + directory->VirtualAddress);
+   auto* functions = reinterpret_cast<DWORD*>(base + exports->AddressOfFunctions);
+
+   DWORD index = DWORD(-1);
+   if (IS_INTRESOURCE(name))
+      index = DWORD(reinterpret_cast<uintptr_t>(name)) - exports->Base;
+   else
+   {
+      const auto* names = reinterpret_cast<const DWORD*>(base + exports->AddressOfNames);
+      const auto* ordinals = reinterpret_cast<const WORD*>(base + exports->AddressOfNameOrdinals);
+      DWORD low = 0;
+      DWORD high = exports->NumberOfNames;
+      while (low < high)
+      {
+         const DWORD middle = (low + high) / 2;
+         const int order = std::strcmp(name, reinterpret_cast<const char*>(base + names[middle]));
+         if (order == 0)
+         {
+            index = ordinals[middle];
+            break;
+         }
+         if (order < 0)
+            high = middle;
+         else
+            low = middle + 1;
+      }
+   }
+   return index < exports->NumberOfFunctions && functions[index] ? &functions[index] : nullptr;
 }
 } // namespace
 
@@ -72,49 +124,12 @@ HMODULE FindSystemModule(std::wstring_view name)
 
 ExportLookup LookupExport(HMODULE module, const char* name)
 {
-   if (!module || !name)
+   const DWORD* entry = FindExportEntry(module, name);
+   if (!entry)
       return {};
    const auto* base = reinterpret_cast<const uint8_t*>(module);
-   const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-   if (dos->e_magic != IMAGE_DOS_SIGNATURE)
-      return {};
-   const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
-   if (nt->Signature != IMAGE_NT_SIGNATURE)
-      return {};
-   const IMAGE_DATA_DIRECTORY& directory = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
-   if (!directory.VirtualAddress || !directory.Size)
-      return {};
-   const auto* exports = reinterpret_cast<const IMAGE_EXPORT_DIRECTORY*>(base + directory.VirtualAddress);
-   const auto* functions = reinterpret_cast<const DWORD*>(base + exports->AddressOfFunctions);
-
-   DWORD index = DWORD(-1);
-   if (IS_INTRESOURCE(name))
-      index = DWORD(reinterpret_cast<uintptr_t>(name)) - exports->Base;
-   else
-   {
-      const auto* names = reinterpret_cast<const DWORD*>(base + exports->AddressOfNames);
-      const auto* ordinals = reinterpret_cast<const WORD*>(base + exports->AddressOfNameOrdinals);
-      DWORD low = 0;
-      DWORD high = exports->NumberOfNames;
-      while (low < high)
-      {
-         const DWORD middle = (low + high) / 2;
-         const int order = std::strcmp(name, reinterpret_cast<const char*>(base + names[middle]));
-         if (order == 0)
-         {
-            index = ordinals[middle];
-            break;
-         }
-         if (order < 0)
-            high = middle;
-         else
-            low = middle + 1;
-      }
-   }
-   if (index >= exports->NumberOfFunctions || !functions[index])
-      return {};
-
-   const DWORD rva = functions[index];
+   const IMAGE_DATA_DIRECTORY& directory = *FindExportDirectory(module);
+   const DWORD rva = *entry;
    // A forwarder: the address is a "Dll.Export" (or "Dll.#Ordinal") string inside the export directory
    if (rva >= directory.VirtualAddress && rva < directory.VirtualAddress + directory.Size)
    {
@@ -145,6 +160,52 @@ ExportLookup LookupExport(HMODULE module, const char* name)
 void* FindExport(HMODULE module, const char* name)
 {
    return LookupExport(module, name).address;
+}
+
+bool HasExport(HMODULE module, const char* name)
+{
+   return FindExportEntry(module, name) != nullptr;
+}
+
+bool RemoveExports(HMODULE module, std::span<const char* const> names)
+{
+   std::vector<DWORD*> entries;
+   for (const char* name : names)
+   {
+      if (DWORD* entry = FindExportEntry(module, name))
+         entries.push_back(entry);
+   }
+   if (entries.empty())
+      return true;
+   const auto [first, last] = std::ranges::minmax(entries);
+   const size_t size = (last + 1 - first) * sizeof(DWORD);
+   DWORD protection = 0;
+   if (!VirtualProtect(first, size, PAGE_READWRITE, &protection))
+      return false;
+   for (DWORD* entry : entries)
+      *entry = 0;
+   VirtualProtect(first, size, protection, &protection);
+   return true;
+}
+
+void* LoadSystemExport(std::wstring_view dll, const char* name)
+{
+   // Even if loaded: waits for a thread still loading it
+   const HMODULE module = LoadLibraryW(GetSystemPath(dll).c_str());
+   if (!module)
+   {
+      const DWORD error = GetLastError();
+      Log::Error("Core: the system's {} didn't load, error {}", Utils::Strings::ToUtf8(dll), error);
+      return nullptr;
+   }
+   if (module == GetSelf())
+   {
+      Log::Error("Core: the system's {} is Luma itself", Utils::Strings::ToUtf8(dll));
+      return nullptr;
+   }
+   // Loads what the export forwards to (Wine's winevulkan.dll). The result isn't used, it can be a hook's.
+   GetProcAddress(module, name);
+   return FindExport(module, name);
 }
 
 std::string GetName(const void* address)

@@ -40,22 +40,9 @@ LUMA_DXGI_EXPORT(DXGIDisableVBlankVirtualization, 18)
 LUMA_DXGI_FUNCTION(DXGIGetDebugInterface1, 19, 12)
 LUMA_DXGI_EXPORT(DXGIReportAdapterConfiguration, 20)
 
-namespace {
-// Loads the system dxgi.dll if it isn't loaded yet. Not GetProcAddress (see FindExport).
-void* FindSystemExport(const char* name)
-{
-   HMODULE module = Luma::System::Modules::FindSystemModule(L"dxgi.dll");
-   if (!module)
-      module = LoadLibraryW(Luma::System::Modules::GetSystemPath(L"dxgi.dll").c_str());
-   if (!module || module == Luma::System::Modules::GetSelf())
-      return nullptr;
-   return Luma::System::Modules::FindExport(module, name);
-}
-} // namespace
-
 extern "C" HRESULT WINAPI CreateDXGIFactory(REFIID riid, void** factory)
 {
-   const auto function = reinterpret_cast<decltype(&CreateDXGIFactory)>(FindSystemExport("CreateDXGIFactory"));
+   const auto function = reinterpret_cast<decltype(&CreateDXGIFactory)>(Luma::System::Modules::LoadSystemExport(L"dxgi.dll", "CreateDXGIFactory"));
    if (!function)
       return E_FAIL;
    // Resolve before startup can take any locks. InstallDXGI patches this address in place.
@@ -67,7 +54,7 @@ extern "C" HRESULT WINAPI CreateDXGIFactory(REFIID riid, void** factory)
 
 extern "C" HRESULT WINAPI CreateDXGIFactory1(REFIID riid, void** factory)
 {
-   const auto function = reinterpret_cast<decltype(&CreateDXGIFactory1)>(FindSystemExport("CreateDXGIFactory1"));
+   const auto function = reinterpret_cast<decltype(&CreateDXGIFactory1)>(Luma::System::Modules::LoadSystemExport(L"dxgi.dll", "CreateDXGIFactory1"));
    if (!function)
       return E_FAIL;
    Luma::Startup::Initialize();
@@ -78,7 +65,7 @@ extern "C" HRESULT WINAPI CreateDXGIFactory1(REFIID riid, void** factory)
 
 extern "C" HRESULT WINAPI CreateDXGIFactory2(UINT flags, REFIID riid, void** factory)
 {
-   const auto function = reinterpret_cast<decltype(&CreateDXGIFactory2)>(FindSystemExport("CreateDXGIFactory2"));
+   const auto function = reinterpret_cast<decltype(&CreateDXGIFactory2)>(Luma::System::Modules::LoadSystemExport(L"dxgi.dll", "CreateDXGIFactory2"));
    if (!function)
       return E_FAIL;
    Luma::Startup::Initialize();
@@ -91,7 +78,7 @@ extern "C" HRESULT WINAPI CreateDXGIFactory2(UINT flags, REFIID riid, void** fac
 // ReShade's.
 extern "C" HRESULT WINAPI DXGID3D10CreateDevice(HMODULE module, IDXGIFactory* factory, IDXGIAdapter* adapter, UINT flags, const void* feature_levels, UINT feature_level_count, void** device)
 {
-   const auto function = reinterpret_cast<decltype(&DXGID3D10CreateDevice)>(FindSystemExport("DXGID3D10CreateDevice"));
+   const auto function = reinterpret_cast<decltype(&DXGID3D10CreateDevice)>(Luma::System::Modules::LoadSystemExport(L"dxgi.dll", "DXGID3D10CreateDevice"));
    if (!function)
       return E_FAIL;
    Luma::Startup::Initialize();
@@ -100,7 +87,7 @@ extern "C" HRESULT WINAPI DXGID3D10CreateDevice(HMODULE module, IDXGIFactory* fa
 
 extern "C" HRESULT WINAPI DXGID3D10RegisterLayers(const void* layers, UINT layer_count)
 {
-   const auto function = reinterpret_cast<decltype(&DXGID3D10RegisterLayers)>(FindSystemExport("DXGID3D10RegisterLayers"));
+   const auto function = reinterpret_cast<decltype(&DXGID3D10RegisterLayers)>(Luma::System::Modules::LoadSystemExport(L"dxgi.dll", "DXGID3D10RegisterLayers"));
    if (!function)
       return E_FAIL;
    return function(layers, layer_count);
@@ -108,7 +95,7 @@ extern "C" HRESULT WINAPI DXGID3D10RegisterLayers(const void* layers, UINT layer
 
 extern "C" HRESULT WINAPI DXGIDeclareAdapterRemovalSupport()
 {
-   const auto function = reinterpret_cast<decltype(&DXGIDeclareAdapterRemovalSupport)>(FindSystemExport("DXGIDeclareAdapterRemovalSupport"));
+   const auto function = reinterpret_cast<decltype(&DXGIDeclareAdapterRemovalSupport)>(Luma::System::Modules::LoadSystemExport(L"dxgi.dll", "DXGIDeclareAdapterRemovalSupport"));
    if (!function)
       return E_FAIL;
    return function();
@@ -116,7 +103,7 @@ extern "C" HRESULT WINAPI DXGIDeclareAdapterRemovalSupport()
 
 extern "C" HRESULT WINAPI DXGIGetDebugInterface1(UINT flags, REFIID riid, void** debug)
 {
-   const auto function = reinterpret_cast<decltype(&DXGIGetDebugInterface1)>(FindSystemExport("DXGIGetDebugInterface1"));
+   const auto function = reinterpret_cast<decltype(&DXGIGetDebugInterface1)>(Luma::System::Modules::LoadSystemExport(L"dxgi.dll", "DXGIGetDebugInterface1"));
    if (!function)
       return E_FAIL;
    return function(flags, riid, debug);
