@@ -18,7 +18,7 @@
   <ItemGroup>
     <ClCompile Include="EngineVersionTests.cpp" />
     <ResourceCompile Include="EngineVersionFixture.rc" />
-    <ClCompile Include="..\Core\Engine\UE\EngineVersion.cpp" />
+    <ClCompile Include="..\Core\Engine\UE\UEEngineVersion.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
