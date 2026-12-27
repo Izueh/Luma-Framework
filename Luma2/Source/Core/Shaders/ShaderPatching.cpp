@@ -70,8 +70,6 @@ struct IndexEntry
 
 namespace {
 
-// The env variable a recipe takes Luma's space from (DXP's docs/sm51_upgrade.md)
-constexpr std::string_view LUMA_SPACE = "LUMA_SPACE";
 Options options;
 // Written only by Game::Init, before Register.
 std::unordered_set<std::string> global_recipes;
@@ -80,6 +78,7 @@ struct RecipeOptions
 {
    std::optional<bool> default_enabled;
    Mode mode = Mode::Async;
+   RecipeFilter filter = nullptr;
 };
 
 std::unordered_map<std::string, RecipeOptions> recipe_options;
@@ -193,6 +192,7 @@ struct Link
    ParsedRecipe recipe;
    dxp::PatchOptions options;
    std::string key; // What the recipe and its environment are, for the cache key
+   RecipeFilter filter = nullptr;
 };
 
 using Chain = std::vector<Link>;
@@ -413,7 +413,7 @@ void RegisterSettings(Recipe& recipe, std::vector<const Settings::Setting*>& add
    std::ranges::sort(env, {}, &std::pair<std::string, dxp::PrimitiveValue>::first);
    for (auto& [name, value] : env)
    {
-      if (name == LUMA_SPACE)
+      if (name == LUMA_SPACE || std::ranges::contains(ADDED_CBUFFERS, name, &std::pair<std::string_view, std::string_view>::first))
          continue;
       Recipe::Env& variable = recipe.env.emplace_back();
       variable.name = name;
@@ -429,6 +429,10 @@ void RegisterSettings(Recipe& recipe, std::vector<const Settings::Setting*>& add
             variable.tooltip = *tooltip->AsString();
          variable.visibility = ParseVisibility(described->Find("visibility"), recipe.visibility);
       }
+      // Dev-only env knobs land in Framework -> Recipes while a release recipe's own toggle is in Settings;
+      // prefix with the recipe name so the knob isn't orphaned without context.
+      if (variable.visibility == Settings::Visibility::Development && recipe.visibility != Settings::Visibility::Development)
+         variable.label = std::format("{}: {}", recipe.name, variable.label);
    }
    for (const Recipe::Env& variable : recipe.env)
    {
@@ -494,6 +498,8 @@ std::shared_ptr<const Chain> MakeChain(Api api)
       link.stage = recipe.stage;
       link.recipe = *recipe.parsed;
       link.key = std::format("{}#{:016X}", recipe.identity, recipe.content);
+      if (const auto it = recipe_options.find(recipe.identity); it != recipe_options.end())
+         link.filter = it->second.filter;
       for (const Recipe::Env& variable : recipe.env)
       {
          const dxp::PrimitiveValue value = FromSetting(Settings::GetValue(variable.key).value_or(ToSetting(variable.default_value)), variable.default_value);
@@ -589,6 +595,8 @@ ChainResult RunChain(const Database::Shader& shader, const Chain& chain, bool dx
    {
       if (link.model != target_model || (link.stage && *link.stage != shader.stage))
          continue;
+      if (link.filter && !link.filter(shader.stage, shader.bytecode))
+         continue;
       if (sync && link.mode == Mode::Async)
       {
          result.has_async = true;
@@ -631,6 +639,8 @@ ChainResult RunChain(const Database::Shader& shader, const Chain& chain, bool dx
    for (const Link* link : links)
    {
       dxp::PatchOptions link_options = link->options;
+      for (const auto& [variable, handle] : ADDED_CBUFFERS)
+         link_options.SetEnv(std::string(variable), bindings.contains(std::string(handle)));
       link_options.logger = [identity = link->identity, hash = shader.hash](dxp::LogLevel level, const std::string& message) {
          if (level == dxp::LogLevel::Error)
             Log::Error("Shaders: recipe {} on 0x{:08X}: {}", identity, hash, message);
@@ -1023,6 +1033,11 @@ void SetRecipeDefaultEnabled(std::string_view identity, bool enabled)
 void SetRecipeMode(std::string_view identity, Mode mode)
 {
    recipe_options[std::string(identity)].mode = mode;
+}
+
+void SetRecipeFilter(std::string_view identity, RecipeFilter filter)
+{
+   recipe_options[std::string(identity)].filter = filter;
 }
 
 void Register()

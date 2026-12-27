@@ -118,6 +118,8 @@ struct PatchOutput
 using BytecodePatcher = std::optional<std::vector<uint8_t>> (*)(ShaderStage stage, uint32_t hash, std::span<const uint8_t> code, std::span<const uint8_t> container);
 using ContainerPatcher = std::optional<PatchOutput> (*)(Api api, ShaderStage stage, uint32_t hash, std::span<const uint8_t> code, std::span<const uint8_t> container);
 
+using RecipeFilter = bool (*)(ShaderStage stage, std::span<const uint8_t> container);
+
 // Game::Options::patching: fixed for the process
 struct Options
 {
@@ -141,6 +143,8 @@ void UseGlobalRecipe(std::string_view identity);
 void SetRecipeDefaultEnabled(std::string_view identity, bool enabled);
 // Async by default. Sync runs at creation. Mixed chains run again in full order on a worker, as do reloads.
 void SetRecipeMode(std::string_view identity, Mode mode);
+// The recipe only runs on the shaders the filter accepts. Any thread.
+void SetRecipeFilter(std::string_view identity, RecipeFilter filter);
 } // namespace Patching
 } // namespace Shaders
 } // namespace Luma

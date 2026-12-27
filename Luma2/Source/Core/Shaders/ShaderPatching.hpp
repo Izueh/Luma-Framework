@@ -9,9 +9,11 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "Common/ShaderStage.hpp"
@@ -28,6 +30,11 @@ struct Shader;
 }
 
 namespace Patching {
+
+// The env variable a recipe takes Luma's space from (DXP's docs/sm51_upgrade.md)
+inline constexpr std::string_view LUMA_SPACE = "LUMA_SPACE";
+// Host-set env flags: true when an earlier recipe of the chain declared the cbuffer, so the next ones don't add it again
+inline constexpr std::pair<std::string_view, std::string_view> ADDED_CBUFFERS[] = {{"LUMA_DATA_ADDED", "LumaData"}, {"LUMA_SETTINGS_ADDED", "LumaSettings"}};
 
 // For the dev tools and MCP. Any thread.
 struct EnvValue

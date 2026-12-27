@@ -69,7 +69,7 @@ steps:
   # Fixed slots past the game's: bindings aren't restored after a patched draw. Core binds cb13 per draw.
   - kind: add_resource
     name: add_noise_resources
-    condition:
+    condition: &any_dither
       or:
         - is: detect_bayer_fade_probe
         - is: detect_clamped_bayer_probe
@@ -79,6 +79,14 @@ steps:
       - handle: fast_noise
         dimension: texture2darray
         register_index: 59
+
+  # Luma sets LUMA_SETTINGS_ADDED when an earlier recipe of the chain declared LumaSettings
+  - kind: add_resource
+    name: add_luma_settings
+    condition:
+      and:
+        - *any_dither
+        - { is: LUMA_SETTINGS_ADDED, not: true }
     cbuffers:
       - handle: LumaSettings
         register_index: 13
@@ -131,7 +139,7 @@ steps:
             - type: immediate32
               immediates_u32: [63]
             - type: constant_buffer
-              handle: { name: LumaSettings, element_index: frame_index_offset }
+              immediates_u32: [13, frame_index_offset] # Not a handle: it only names what this recipe added
               components: { selection_mode: select, value: y }
         - &wrap_uv
           opcode: and
