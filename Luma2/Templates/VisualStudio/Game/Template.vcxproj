@@ -8,6 +8,8 @@
     <ProjectGuid>{$guid1$}</ProjectGuid>
     <RootNamespace>$safeprojectname$</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <!-- Enable Unreal Engine 3/4/5 support -->
+    <UseLumaUE>false</UseLumaUE>
     <!-- Enable DXP shader patching recipes (requires vcpkg restore on first build) -->
     <UseLumaDXP>false</UseLumaDXP>
     <!-- Optional Super Resolution SDKs -->
@@ -28,7 +30,6 @@
     <ConfigurationType>DynamicLibrary</ConfigurationType>
   </PropertyGroup>
   <Import Project="..\..\..\Props\Luma2.Common.props" />
-  <Import Project="..\..\..\Props\Luma2.Game.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="Shared">
     <Import Project="..\..\Core\Core.vcxitems" Label="Shared" />
@@ -47,6 +48,8 @@
     </None>
   </ItemGroup>
 
+  <!-- After the project's own properties, including the ones "Luma Properties" writes -->
+  <Import Project="..\..\..\Props\Luma2.Game.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 
   <!-- A new game has no Resources folder yet: the first build copies the template's (the game's cbuffer structs, which Core includes,

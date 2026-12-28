@@ -8,6 +8,7 @@ void Write(Level, std::string_view) {}
 } // namespace Luma::Log
 
 int TestViewBuffer();
+int TestGameRegistry();
 int TestGpuTime();
 
 int main()
@@ -26,6 +27,8 @@ int main()
       return 3;
    std::puts("EngineVersion PE product fallback, helpers, 3 valid branches and 7 rejected inputs passed");
    if (const int result = TestViewBuffer())
+      return result;
+   if (const int result = TestGameRegistry())
       return result;
    return TestGpuTime();
 }

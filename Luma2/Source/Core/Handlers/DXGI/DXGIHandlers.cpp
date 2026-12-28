@@ -195,7 +195,7 @@ void ReportInitSwapchain(IDXGISwapChain* swapchain, const Presenter& presenter, 
    }
 #endif
    if (DeviceData* device_data = Devices::Find(GetPresenterDevice(presenter)))
-      Game::Registry::Call(Game::Registry::GetEvents().on_init_swapchain, *device_data, swapchain, resize);
+      Game::Registry::CallBoth(Game::Registry::GetEngineEvents().on_init_swapchain, Game::Registry::GetEvents().on_init_swapchain, *device_data, swapchain, resize);
 }
 
 // ---- Swapchain creation and destruction ----
@@ -242,10 +242,10 @@ void PreCreateSwapChain(IUnknown* creator, DXGI_SWAP_CHAIN_DESC& desc, std::opti
       (known_api && Game::Registry::GetSupportedApis().Has(*known_api)) ? known_api : GetCreatorApi(creator);
    if (!api)
       return;
-   if (Game::Registry::GetEvents().on_create_swapchain)
+   if (Game::Registry::GetEngineEvents().on_create_swapchain || Game::Registry::GetEvents().on_create_swapchain)
    {
       Game::SwapchainDesc reported = {*api, desc.BufferDesc.Format, desc.BufferCount, desc.Flags, desc.SwapEffect, desc.SampleDesc.Count, desc.Windowed != FALSE};
-      Game::Registry::GetEvents().on_create_swapchain(reported);
+      Game::Registry::CallBoth(Game::Registry::GetEngineEvents().on_create_swapchain, Game::Registry::GetEvents().on_create_swapchain, reported);
       desc.BufferDesc.Format = reported.format;
       desc.BufferCount = reported.buffer_count;
       desc.Flags = reported.flags;
@@ -271,10 +271,10 @@ void PreCreateSwapChainForHwnd(IUnknown* creator, DXGI_SWAP_CHAIN_DESC1& desc, D
    const std::optional<Api> api = GetCreatorApi(creator);
    if (!api)
       return;
-   if (Game::Registry::GetEvents().on_create_swapchain)
+   if (Game::Registry::GetEngineEvents().on_create_swapchain || Game::Registry::GetEvents().on_create_swapchain)
    {
       Game::SwapchainDesc reported = {*api, desc.Format, desc.BufferCount, desc.Flags, desc.SwapEffect, desc.SampleDesc.Count, fullscreen_desc.Windowed != FALSE};
-      Game::Registry::GetEvents().on_create_swapchain(reported);
+      Game::Registry::CallBoth(Game::Registry::GetEngineEvents().on_create_swapchain, Game::Registry::GetEvents().on_create_swapchain, reported);
       desc.Format = reported.format;
       desc.BufferCount = reported.buffer_count;
       desc.Flags = reported.flags;
@@ -453,7 +453,7 @@ void OnSwapChainDestroyed(IDXGISwapChain* swapchain)
    if (last_output)
       System::Display::UpdateHdr10PlusGaming(nullptr, false);
    if (logical)
-      Game::Registry::Call(Game::Registry::GetEvents().on_destroy_swapchain, swapchain);
+      Game::Registry::CallBoth(Game::Registry::GetEvents().on_destroy_swapchain, Game::Registry::GetEngineEvents().on_destroy_swapchain, swapchain);
    UI::DXGI::DetachFromSwapchain(swapchain);
    Trace::RemoveSwapchain(swapchain);
    Log::Info("DXGI: swapchain {} destroyed", static_cast<const void*>(swapchain));
@@ -546,14 +546,14 @@ HRESULT PreResizeBuffers(IDXGISwapChain* swapchain, UINT& count, UINT& width, UI
    const std::optional<Presenter> presenter = FindPresenter(swapchain);
    if (!presenter)
       return S_OK;
-   if (Game::Registry::GetEvents().on_create_swapchain)
+   if (Game::Registry::GetEngineEvents().on_create_swapchain || Game::Registry::GetEvents().on_create_swapchain)
    {
       DXGI_SWAP_CHAIN_DESC current = {};
       swapchain->GetDesc(&current);
       const DXGI_FORMAT resolved_format = format == DXGI_FORMAT_UNKNOWN ? current.BufferDesc.Format : format;
       const UINT resolved_count = count == 0 ? current.BufferCount : count;
       Game::SwapchainDesc reported = {GetApi(*presenter), resolved_format, resolved_count, flags, current.SwapEffect, current.SampleDesc.Count, current.Windowed != FALSE, true};
-      Game::Registry::GetEvents().on_create_swapchain(reported);
+      Game::Registry::CallBoth(Game::Registry::GetEngineEvents().on_create_swapchain, Game::Registry::GetEvents().on_create_swapchain, reported);
       if (reported.format != resolved_format)
          format = reported.format;
       if (reported.buffer_count != resolved_count)
@@ -680,7 +680,7 @@ void PrePresentWork(IDXGISwapChain* swapchain)
    const Device device = FindDevice(swapchain);
    Shaders::CountFrame(device);
    if (DeviceData* device_data = Devices::Find(device))
-      Game::Registry::Call(Game::Registry::GetEvents().on_present, *device_data, swapchain);
+      Game::Registry::CallBoth(Game::Registry::GetEngineEvents().on_present, Game::Registry::GetEvents().on_present, *device_data, swapchain);
    std::visit(
       Overloaded{
          [&](ID3D11Device* device) {
@@ -688,7 +688,7 @@ void PrePresentWork(IDXGISwapChain* swapchain)
                Display::Swapchain::DXGI::IsMirror(swapchain));
          },
          [&](ID3D12CommandQueue* queue) {
-            Game::Registry::Call(Game::Registry::GetD3D12Events().on_present, swapchain, queue);
+            Game::Registry::CallBoth(Game::Registry::GetEngineD3D12Events().on_present, Game::Registry::GetD3D12Events().on_present, swapchain, queue);
             PresentD3D12(queue, swapchain);
 #if DEVELOPMENT
             Trace::Stats::D3D12::CountFrame();
@@ -823,7 +823,7 @@ HRESULT PostPresent(IDXGISwapChain* swapchain, HRESULT result)
    Display::Swapchain::DXGI::FinishFrame(swapchain, true);
    UI::DXGI::RenderDetachedOverlay(swapchain);
    if (DeviceData* device_data = Devices::Find(GetPresenterDevice(*presenter)))
-      Game::Registry::Call(Game::Registry::GetEvents().on_post_present, *device_data, swapchain);
+      Game::Registry::CallBoth(Game::Registry::GetEngineEvents().on_post_present, Game::Registry::GetEvents().on_post_present, *device_data, swapchain);
    return result;
 }
 } // namespace Handlers

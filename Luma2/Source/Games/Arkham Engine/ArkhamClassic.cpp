@@ -1,11 +1,11 @@
 #ifndef _WIN64
 #include "Luma.hpp"
 #include "Display/Display.hpp"
+#include "Engine/UE/UnrealEngine.hpp"
 #include "Engine/UE3/Resolution.hpp"
 #include "ArkhamAdapter.hpp"
 #include "Engine/UE3/SceneMotion.hpp"
 #include "Adapters/ArkhamApexCape.hpp"
-#include "Engine/UE3/ObjectVelocity.hpp"
 #include "Hooks/HookScope.hpp"
 #include <cmath>
 #include <utility>
@@ -15,12 +15,10 @@ struct Luma::Game::GameDeviceData
 {
    Engine::UE3::SceneMotion motion;
    Engine::UE3::SceneMotion::Resource scene, resolved, depth;
-   Engine::UE3::ObjectVelocity velocity;
    Arkham::ApexCape::History cape;
    DXGI_FORMAT scene_format{}, depth_format{};
    bool evaluated = false;
    bool depth_tagged = false;
-   bool hooks = false;
 };
 
 namespace Luma::Game {
@@ -120,7 +118,7 @@ DrawResult ObserveDraw(const D3D11::Call& call)
       if (desc.Width == output.x / divisor && desc.Height == output.y / divisor &&
          (full ? (target.Format == DXGI_FORMAT_R16G16_UNORM || target.Format == DXGI_FORMAT_R16G16_FLOAT) : (target.Format == DXGI_FORMAT_B8G8R8A8_UNORM || target.Format == DXGI_FORMAT_R8G8B8A8_UNORM)))
       {
-         state.velocity.Replay(call, output, Engine::UE3::UE3RendererHooks::CurrentView().rect, full, Engine::UE3::UE3RendererHooks::CurrentFactory());
+         call.device_data->ue->ue3_velocity.Replay(call, output, Engine::UE3::UE3RendererHooks::CurrentView().rect, full, Engine::UE3::UE3RendererHooks::CurrentFactory());
       }
       return DrawResult::None;
    }
@@ -143,7 +141,7 @@ DrawResult ObserveDraw(const D3D11::Call& call)
    {
       scene_device = call.device;
       if (state.depth != depth)
-         state.velocity.SetDepth(call.device, dsv.Get(), depth.Get());
+         call.device_data->ue->ue3_velocity.SetDepth(call.device, dsv.Get(), depth.Get());
       state.depth = depth;
       state.depth_format = Format::GetDepthReadFormat(desc.Format, false);
       state.scene = color;
@@ -213,8 +211,8 @@ bool Reconstruct(ID3D11Device* device, ID3D11DeviceContext* context, DeviceData&
          Db::TagResource(context, Db::Scene::DEPTH, state.depth.Get(), Db::Tag::Copy);
       const auto depth = Db::FindResource(device, Db::Scene::DEPTH);
       auto depth_srv = Motion::ReadView(device, depth.tagged ? depth.resource.Get() : nullptr, state.depth_format);
-      const auto screen_mask = view.has_history ? state.cape.Replay(device, context, state.velocity, output, size) : nullptr;
-      auto* objects = view.has_history ? state.velocity.objects.Get() : nullptr;
+      const auto screen_mask = view.has_history ? state.cape.Replay(device, context, data.ue->ue3_velocity, output, size) : nullptr;
+      auto* objects = view.has_history ? data.ue->ue3_velocity.objects.Get() : nullptr;
       Motion::Inputs inputs{view.reprojection, view.rect, {objects ? 1.f : 0.f, adapter == &Arkham::asylum ? 1.f : 0.f, 0.f, 0.f}};
       const Math::float2 delta{view.previous_jitter_pixels.x - view.camera.jitter_pixels.x,
          view.previous_jitter_pixels.y - view.camera.jitter_pixels.y};
@@ -243,6 +241,8 @@ bool Reconstruct(ID3D11Device* device, ID3D11DeviceContext* context, DeviceData&
    }
    else
       data.MarkPass(PassMarker::Taa);
+   if (state.evaluated)
+      data.ue->ue3_evaluated = true;
    context->CopySubresourceRegion(color, 0, 0, 0, 0, result->resource.Get(), 0, nullptr);
    if (state.scene.Get() != color)
       context->CopySubresourceRegion(state.scene.Get(), 0, 0, 0, 0, result->resource.Get(), 0, nullptr);
@@ -251,30 +251,19 @@ bool Reconstruct(ID3D11Device* device, ID3D11DeviceContext* context, DeviceData&
 
 } // namespace
 
-void Arkham::OnInitDevice(DeviceData& device)
-{
-   device.game->hooks = Engine::UE3::UE3RendererHooks::Install(*adapter);
-   if (!device.game->hooks)
-      Log::Warning("Arkham Engine: waiting for matching unpacked renderer code");
-}
+void Arkham::OnInitDevice(DeviceData&) {}
 
 void Arkham::OnPresent(DeviceData& data, IDXGISwapChain*)
 {
    auto& state = *data.game;
-   if (!state.hooks)
-      state.hooks = Engine::UE3::UE3RendererHooks::Install(*adapter);
    state.scene.Reset();
    state.resolved.Reset();
    state.depth.Reset();
    state.depth_tagged = false;
-   state.velocity.history.Advance();
    state.cape.Advance();
-   state.velocity.objects.Reset();
-   state.velocity.scene_depth.Reset();
    scene_device = nullptr;
    inspected_context = nullptr;
-   const bool active = std::exchange(state.evaluated, false) && Settings::IsEnabled() && SR::IsActive();
-   data.SetRenderResolution(Engine::UE3::UE3RendererHooks::BeginFrame(data.GetResolutions().output, active, Engine::UE3::GetTargetScreenPercentage()));
+   state.evaluated = false;
 }
 
 void Arkham::OnInitSwapchain(DeviceData& data, IDXGISwapChain*, bool)
@@ -312,13 +301,11 @@ bool Arkham::ResolvePlayerScene(const FrameView& view)
 D3D11::Events Arkham::Configure(const Adapter& selected, Options& options)
 {
    adapter = &selected;
-   Engine::UE3::SceneMotion::Register();
    Db::RegisterRuntimeTexture("arkham_screen_motion");
    Db::RegisterRuntimeTexture("arkham_reconstructed");
    Db::RegisterRuntimeTexture("arkham_spatial_input");
    options.device_data = GameDeviceDataType::Of<GameDeviceData>();
-   return {.on_create_shader = &Engine::UE3::ObjectVelocity::Classify,
-      .on_bind_render_targets = &OnTargets,
+   return {.on_bind_render_targets = &OnTargets,
       .on_bind_render_targets_and_unordered_access_views = &OnTargetsAndUavs,
       .on_bind_viewports = [](ID3D11DeviceContext*, UINT, const D3D11_VIEWPORT*) { inspected_context = nullptr; },
       .on_copy_resource = &ObserveCopy,

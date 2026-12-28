@@ -859,8 +859,7 @@ const Pipeline* TrackPipeline(ID3D12Device* device, const PipelineDesc& desc, st
       {
          Shader& shader = Track(store.get(), ShaderStage(i), desc.stages[i]);
          tracked.shaders[i] = &shader;
-         if (const auto callback = Game::Registry::GetD3D12Events().on_create_shader)
-            callback(device, ShaderStage(i), shader.hash, desc.stages[i]);
+         Game::Registry::CallBoth(Game::Registry::GetEngineD3D12Events().on_create_shader, Game::Registry::GetD3D12Events().on_create_shader, device, ShaderStage(i), shader.hash, desc.stages[i]);
       }
    }
    uint64_t hash = 0xCBF29CE484222325ull;

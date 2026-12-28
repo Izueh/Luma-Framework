@@ -220,7 +220,7 @@ float3 TonemapAndEncode(float3 color, out float3 SDROutput)
    const float inputPivot = 0.39390834;
    const float outputPivot = 0.5;
    const float slope = outputPivot * GradingGamma * (power / inputPivot - decay * log(2.0));
-   return LumaHDR::ExtendLinearShoulderHDR(color, SDROutput, slope, outputPivot - inputPivot * slope, inputPivot, GetGammaAdjustedRelativePeak(), LumaSettings.GameSettings.HDRHighlightsSoftening, GradingGamma);
+   return LumaHDR::ExtendLinearShoulderHDR(color, SDROutput, slope, outputPivot - inputPivot * slope, inputPivot, GetGammaAdjustedRelativePeak(), LumaSettings.UE.HDRHighlightsSoftening, GradingGamma);
 #else
    return SDROutput;
 #endif
@@ -255,7 +255,7 @@ float3 ExtendShoulderHDR(float3 color, float3 encodedShoulder)
    // Derivative of the linear output, (b*x/(x+a))^gamma, at the pivot.
    // It carries the contrast of the curve, so the tangent grows a lot faster than the stock highlights, and they'd end up overly bright without a softer shoulder.
    const float slope = outputPivot * gamma * a / (inputPivot * (inputPivot + a));
-   return LumaHDR::ExtendLinearShoulderHDR(color, encodedShoulder, slope, outputPivot - inputPivot * slope, inputPivot, relativePeakWhite, LumaSettings.GameSettings.HDRHighlightsSoftening, gamma);
+   return LumaHDR::ExtendLinearShoulderHDR(color, encodedShoulder, slope, outputPivot - inputPivot * slope, inputPivot, relativePeakWhite, LumaSettings.UE.HDRHighlightsSoftening, gamma);
 }
 
 // Returns the HDR upgraded value in HDR
@@ -500,8 +500,8 @@ float4 main(float4 screen : TEXCOORD0, float4 filterUV : TEXCOORD1, float2 pixel
 #if ENABLE_LUMA && UE3_TONEMAP_MODE != 0
    // Use the stock clamped SDR color as the reference and increase restoration with HDR headroom.
    const float restoration = 1.0 - rcp(max(GetGammaAdjustedRelativePeak(), 1.0));
-   const float hue = LumaSettings.GameSettings.HDRHighlightsHuePreservation * restoration;
-   const float chroma = LumaSettings.GameSettings.HDRHighlightsChrominancePreservation * restoration;
+   const float hue = LumaSettings.UE.HDRHighlightsHuePreservation * restoration;
+   const float chroma = LumaSettings.UE.HDRHighlightsChrominancePreservation * restoration;
    if ((hue > 0.0 || chroma > 0.0) && any(tonemappedEncodedColor != tonemappedEncodedColorSDR))
    {
       const float3 sdrLinear = gamma_to_linear(saturate(tonemappedEncodedColorSDR), GCT_NONE, GradingGamma);

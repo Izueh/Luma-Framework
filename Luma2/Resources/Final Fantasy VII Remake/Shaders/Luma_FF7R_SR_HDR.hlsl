@@ -10,7 +10,7 @@ Texture2D<float4> sr_output : register(t15);
 
 int2 ToScenePixel(int2 px)
 {
-   return px + int2(LumaData.GameData.ViewportRect.xy);
+   return px + int2(LumaData.UE.ViewportRect.xy);
 }
 
 // Inf would stay in SR's history: the scene is clamped to FP16's range (max() already drops NaN)

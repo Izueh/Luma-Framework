@@ -123,6 +123,7 @@ struct Status
 
 // Init only (Game::SetOptions)
 void SetOptions(const Options& options);
+void SetEnginePatcher(ContainerPatcher patcher);
 const Options& GetOptions();
 
 // After the game's Init and the roots, before the settings load: reads the recipes and registers their settings

@@ -44,13 +44,18 @@ struct Declarations
 {
    Info info;
    Events events;
+   Events engine_events;
    D3D11::Events d3d11_events;
+   D3D11::Events engine_d3d11_events;
    D3D12::Events d3d12_events;
+   D3D12::Events engine_d3d12_events;
    GameDeviceDataType device_data;
    ApiSet supported_apis = {Api::D3D11, Api::D3D12};
    bool options_set = false;
    std::unordered_map<uint32_t, D3D11::DrawCallback> draw_callbacks;
+   std::unordered_map<uint32_t, D3D11::DrawCallback> engine_draw_callbacks;
    std::unordered_map<uint32_t, D3D12::DrawCallback> d3d12_draw_callbacks;
+   std::unordered_map<uint32_t, D3D12::DrawCallback> engine_d3d12_draw_callbacks;
 };
 
 Declarations declarations;
@@ -153,14 +158,46 @@ const Events& GetEvents()
    return declarations.events;
 }
 
+const Events& GetEngineEvents()
+{
+   return declarations.engine_events;
+}
+
 const D3D11::Events& GetD3D11Events()
 {
    return declarations.d3d11_events;
 }
 
+const D3D11::Events& GetEngineD3D11Events()
+{
+   return declarations.engine_d3d11_events;
+}
+
 const D3D12::Events& GetD3D12Events()
 {
    return declarations.d3d12_events;
+}
+
+const D3D12::Events& GetEngineD3D12Events()
+{
+   return declarations.engine_d3d12_events;
+}
+
+void SetEngineEvents(const Events& events)
+{
+   declarations.engine_events = events;
+}
+
+void SetEngineEvents(const D3D11::Events& events)
+{
+   declarations.engine_d3d11_events = events;
+   IndexShaderDraws(events.on_shader_draw, declarations.engine_draw_callbacks, Api::D3D11);
+}
+
+void SetEngineEvents(const D3D12::Events& events)
+{
+   declarations.engine_d3d12_events = events;
+   IndexShaderDraws(events.on_shader_draw, declarations.engine_d3d12_draw_callbacks, Api::D3D12);
 }
 
 ApiSet GetSupportedApis()
@@ -181,10 +218,18 @@ D3D11::DrawCallback FindDrawCallback(uint32_t hash)
    return it != declarations.draw_callbacks.end() ? it->second : nullptr;
 }
 
+D3D11::DrawCallback FindEngineDrawCallback(uint32_t hash)
+{
+   const auto it = declarations.engine_draw_callbacks.find(hash);
+   return it != declarations.engine_draw_callbacks.end() ? it->second : nullptr;
+}
+
 bool HasDrawCallbacks()
 {
    const D3D11::Events& events = declarations.d3d11_events;
-   return !declarations.draw_callbacks.empty() || events.on_draw_or_dispatch || events.on_variant_draw;
+   const D3D11::Events& engine = declarations.engine_d3d11_events;
+   return !declarations.draw_callbacks.empty() || events.on_draw_or_dispatch || events.on_variant_draw ||
+      !declarations.engine_draw_callbacks.empty() || engine.on_draw_or_dispatch || engine.on_variant_draw;
 }
 
 D3D12::DrawCallback FindD3D12DrawCallback(uint32_t hash)
@@ -193,10 +238,18 @@ D3D12::DrawCallback FindD3D12DrawCallback(uint32_t hash)
    return it != declarations.d3d12_draw_callbacks.end() ? it->second : nullptr;
 }
 
+D3D12::DrawCallback FindEngineD3D12DrawCallback(uint32_t hash)
+{
+   const auto it = declarations.engine_d3d12_draw_callbacks.find(hash);
+   return it != declarations.engine_d3d12_draw_callbacks.end() ? it->second : nullptr;
+}
+
 bool HasD3D12DrawCallbacks()
 {
    const D3D12::Events& events = declarations.d3d12_events;
-   return !declarations.d3d12_draw_callbacks.empty() || events.on_draw_or_dispatch || events.on_variant_draw;
+   const D3D12::Events& engine = declarations.engine_d3d12_events;
+   return !declarations.d3d12_draw_callbacks.empty() || events.on_draw_or_dispatch || events.on_variant_draw ||
+      !declarations.engine_d3d12_draw_callbacks.empty() || engine.on_draw_or_dispatch || engine.on_variant_draw;
 }
 
 Hooks::D3D12::Functions GetRequestedD3D12Functions()
@@ -211,78 +264,84 @@ Hooks::D3D12::Functions GetRequestedD3D12Functions()
       for (const Hooks::D3D12::Function function : {Reset, ClearState, SetPipelineState, Draw, Dispatch, ExecuteIndirect, ExecuteBundle})
          functions.set(size_t(function));
    }
-   const D3D12::Events& events = declarations.d3d12_events;
-   Request(functions, events.on_create_shader, {CreatePipelineState});
-   Request(functions, events.on_map, {ResourcePool});
-   Request(functions, events.on_unmap, {ResourcePool});
-   Request(functions, events.on_copy, {Copy});
-   Request(functions, events.on_resource_barrier, {ResourceBarrier});
-   Request(functions, events.on_set_root_cbv, {SetRootArguments});
-   Request(functions, events.on_set_root_srv, {SetRootArguments});
-   Request(functions, events.on_set_root_uav, {SetRootArguments});
-   Request(functions, events.on_set_root_constants, {SetRootArguments});
-   Request(functions, events.on_set_root_descriptor_table, {SetRootArguments});
+   for (const D3D12::Events* events : {&declarations.d3d12_events, &declarations.engine_d3d12_events})
+   {
+      Request(functions, events->on_create_shader, {CreatePipelineState});
+      Request(functions, events->on_map, {ResourcePool});
+      Request(functions, events->on_unmap, {ResourcePool});
+      Request(functions, events->on_copy, {Copy});
+      Request(functions, events->on_resource_barrier, {ResourceBarrier});
+      Request(functions, events->on_set_root_cbv, {SetRootArguments});
+      Request(functions, events->on_set_root_srv, {SetRootArguments});
+      Request(functions, events->on_set_root_uav, {SetRootArguments});
+      Request(functions, events->on_set_root_constants, {SetRootArguments});
+      Request(functions, events->on_set_root_descriptor_table, {SetRootArguments});
+   }
    return functions;
 }
 
 Hooks::DXGI::Functions GetRequestedDXGIFunctions()
 {
    using enum Hooks::DXGI::Function;
-   const Events& events = declarations.events;
    // Core hooks every DXGI function at startup, so these requests only record what the events need.
    Hooks::DXGI::Functions functions;
-   Request(functions, events.on_create_swapchain, {ResizeBuffers});
-   Request(functions, events.on_init_swapchain, {ResizeBuffers});
-   Request(functions, events.on_present, {Present});
-   Request(functions, events.on_post_present, {Present});
-   Request(functions, declarations.d3d12_events.on_present, {Present});
+   for (const Events* events : {&declarations.events, &declarations.engine_events})
+   {
+      Request(functions, events->on_create_swapchain, {ResizeBuffers});
+      Request(functions, events->on_init_swapchain, {ResizeBuffers});
+      Request(functions, events->on_present, {Present});
+      Request(functions, events->on_post_present, {Present});
+   }
+   Request(functions, declarations.d3d12_events.on_present || declarations.engine_d3d12_events.on_present, {Present});
    return functions;
 }
 
 Hooks::D3D11::Functions GetRequestedFunctions()
 {
    using enum Hooks::D3D11::Function;
-   const D3D11::Events& d3d11 = declarations.d3d11_events;
    Hooks::D3D11::Functions functions;
-   Request(functions, d3d11.on_create_shader,
-      {CreateVertexShader, CreateHullShader, CreateDomainShader, CreateGeometryShader, CreateGeometryShaderWithStreamOutput, CreatePixelShader, CreateComputeShader});
-   Request(functions, d3d11.on_create_buffer, {CreateBuffer});
-   Request(functions, d3d11.on_init_buffer, {CreateBuffer});
-   Request(functions, d3d11.on_create_texture_2d, {CreateTexture2D});
-   Request(functions, d3d11.on_init_texture_2d, {CreateTexture2D});
-   Request(functions, d3d11.on_resource_destroyed, {CreateBuffer, CreateTexture1D, CreateTexture2D, CreateTexture3D, OpenSharedResource});
-   Request(functions, d3d11.on_init_shader_resource_view, {CreateShaderResourceView});
-   Request(functions, d3d11.on_init_render_target_view, {CreateRenderTargetView});
-   Request(functions, d3d11.on_init_unordered_access_view, {CreateUnorderedAccessView});
-   Request(functions, d3d11.on_init_depth_stencil_view, {CreateDepthStencilView});
-   Request(functions, d3d11.on_view_destroyed, {CreateShaderResourceView, CreateRenderTargetView, CreateUnorderedAccessView, CreateDepthStencilView});
-   Request(functions, d3d11.on_create_sampler_state, {CreateSamplerState});
-   Request(functions, d3d11.on_create_blend_state, {CreateBlendState});
-   Request(functions, d3d11.on_bind_render_targets, {OMSetRenderTargets});
-   Request(functions, d3d11.on_bind_render_targets_and_unordered_access_views, {OMSetRenderTargetsAndUnorderedAccessViews});
-   Request(functions, d3d11.on_bind_constant_buffers,
-      {VSSetConstantBuffers, HSSetConstantBuffers, DSSetConstantBuffers, GSSetConstantBuffers, PSSetConstantBuffers, CSSetConstantBuffers});
-   Request(functions, d3d11.on_bind_viewports, {RSSetViewports});
-   Request(functions, d3d11.on_bind_scissor_rects, {RSSetScissorRects});
-   Request(functions, d3d11.on_bind_blend_state, {OMSetBlendState});
-   Request(functions, d3d11.on_bind_depth_stencil_state, {OMSetDepthStencilState});
-   Request(functions, d3d11.on_bind_vertex_buffers, {IASetVertexBuffers});
-   Request(functions, d3d11.on_bind_index_buffer, {IASetIndexBuffer});
-   Request(functions, d3d11.on_clear_state, {ClearState});
-   Request(functions, d3d11.on_map, {Map});
-   Request(functions, d3d11.on_unmap, {Unmap});
-   Request(functions, d3d11.on_unmapped, {Unmap});
-   Request(functions, d3d11.on_update_subresource, {UpdateSubresource});
-   Request(functions, d3d11.on_copy_resource, {CopyResource});
-   Request(functions, d3d11.on_copy_subresource_region, {CopySubresourceRegion});
-   Request(functions, d3d11.on_copy_structure_count, {CopyStructureCount});
-   Request(functions, d3d11.on_resolve_subresource, {ResolveSubresource});
-   Request(functions, d3d11.on_clear_render_target_view, {ClearRenderTargetView});
-   Request(functions, d3d11.on_clear_view, {ClearView});
-   Request(functions, d3d11.on_init_deferred_context, {CreateDeferredContext});
-   Request(functions, d3d11.on_deferred_context_destroyed, {CreateDeferredContext});
-   Request(functions, d3d11.on_finish_command_list, {FinishCommandList});
-   Request(functions, d3d11.on_execute_command_list, {ExecuteCommandList});
+   for (const D3D11::Events* d3d11 : {&declarations.d3d11_events, &declarations.engine_d3d11_events})
+   {
+      Request(functions, d3d11->on_create_shader,
+         {CreateVertexShader, CreateHullShader, CreateDomainShader, CreateGeometryShader, CreateGeometryShaderWithStreamOutput, CreatePixelShader, CreateComputeShader});
+      Request(functions, d3d11->on_create_buffer, {CreateBuffer});
+      Request(functions, d3d11->on_init_buffer, {CreateBuffer});
+      Request(functions, d3d11->on_create_texture_2d, {CreateTexture2D});
+      Request(functions, d3d11->on_init_texture_2d, {CreateTexture2D});
+      Request(functions, d3d11->on_resource_destroyed, {CreateBuffer, CreateTexture1D, CreateTexture2D, CreateTexture3D, OpenSharedResource});
+      Request(functions, d3d11->on_init_shader_resource_view, {CreateShaderResourceView});
+      Request(functions, d3d11->on_init_render_target_view, {CreateRenderTargetView});
+      Request(functions, d3d11->on_init_unordered_access_view, {CreateUnorderedAccessView});
+      Request(functions, d3d11->on_init_depth_stencil_view, {CreateDepthStencilView});
+      Request(functions, d3d11->on_view_destroyed, {CreateShaderResourceView, CreateRenderTargetView, CreateUnorderedAccessView, CreateDepthStencilView});
+      Request(functions, d3d11->on_create_sampler_state, {CreateSamplerState});
+      Request(functions, d3d11->on_create_blend_state, {CreateBlendState});
+      Request(functions, d3d11->on_bind_render_targets, {OMSetRenderTargets});
+      Request(functions, d3d11->on_bind_render_targets_and_unordered_access_views, {OMSetRenderTargetsAndUnorderedAccessViews});
+      Request(functions, d3d11->on_bind_constant_buffers,
+         {VSSetConstantBuffers, HSSetConstantBuffers, DSSetConstantBuffers, GSSetConstantBuffers, PSSetConstantBuffers, CSSetConstantBuffers});
+      Request(functions, d3d11->on_bind_viewports, {RSSetViewports});
+      Request(functions, d3d11->on_bind_scissor_rects, {RSSetScissorRects});
+      Request(functions, d3d11->on_bind_blend_state, {OMSetBlendState});
+      Request(functions, d3d11->on_bind_depth_stencil_state, {OMSetDepthStencilState});
+      Request(functions, d3d11->on_bind_vertex_buffers, {IASetVertexBuffers});
+      Request(functions, d3d11->on_bind_index_buffer, {IASetIndexBuffer});
+      Request(functions, d3d11->on_clear_state, {ClearState});
+      Request(functions, d3d11->on_map, {Map});
+      Request(functions, d3d11->on_unmap, {Unmap});
+      Request(functions, d3d11->on_unmapped, {Unmap});
+      Request(functions, d3d11->on_update_subresource, {UpdateSubresource});
+      Request(functions, d3d11->on_copy_resource, {CopyResource});
+      Request(functions, d3d11->on_copy_subresource_region, {CopySubresourceRegion});
+      Request(functions, d3d11->on_copy_structure_count, {CopyStructureCount});
+      Request(functions, d3d11->on_resolve_subresource, {ResolveSubresource});
+      Request(functions, d3d11->on_clear_render_target_view, {ClearRenderTargetView});
+      Request(functions, d3d11->on_clear_view, {ClearView});
+      Request(functions, d3d11->on_init_deferred_context, {CreateDeferredContext});
+      Request(functions, d3d11->on_deferred_context_destroyed, {CreateDeferredContext});
+      Request(functions, d3d11->on_finish_command_list, {FinishCommandList});
+      Request(functions, d3d11->on_execute_command_list, {ExecuteCommandList});
+   }
    Request(functions, HasDrawCallbacks(),
       {Draw, DrawInstanced, DrawIndexed, DrawIndexedInstanced, DrawAuto, DrawInstancedIndirect, DrawIndexedInstancedIndirect, Dispatch, DispatchIndirect});
    return functions;
@@ -318,6 +377,7 @@ void Reset()
    Resources::Bindings::SetOptions({});
    Resources::Textures::SetOptions({});
    Shaders::Patching::SetOptions({});
+   Shaders::Patching::SetEnginePatcher(nullptr);
    Resources::Samplers::SetOptions({});
    Resources::Chains::SetOptions({});
    Resources::Scaling::SetOptions({});

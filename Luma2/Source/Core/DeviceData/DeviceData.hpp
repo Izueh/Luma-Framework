@@ -15,6 +15,13 @@ namespace Game {
 struct GameDeviceData;
 }
 
+namespace Engine {
+namespace UE {
+
+struct State;
+}
+} // namespace Engine
+
 struct RenderSizeRange
 {
    uint2 min;
@@ -82,6 +89,7 @@ struct DeviceData
 {
    Device device;
    Game::GameDeviceData* game = nullptr;
+   Engine::UE::State* ue = nullptr;
 
    DeviceData(Device device, const Resolutions& resolutions);
 

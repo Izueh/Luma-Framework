@@ -100,7 +100,7 @@ static const float LegacyFilmicBlackBias = LUMA_UE_VERSION >= 409 ? -0.002 : 0.0
 float3 LegacyFilmicBlackOffset(float3 color)
 {
    // The contrast remap's falloff assumes positive colors; preserve negative channels.
-   return RemapColorOffsetAsContrast(max(color, 0.0), LegacyFilmicBlackBias, saturate(LumaSettings.GameSettings.RaisedBlacksReduction * 2.0)) + min(color, 0.0);
+   return RemapColorOffsetAsContrast(max(color, 0.0), LegacyFilmicBlackBias, saturate(LumaSettings.UE.RaisedBlacksReduction * 2.0)) + min(color, 0.0);
 }
 #endif
 half3 LegacyFilmicColorCorrect(half3 LinearColor)
@@ -257,9 +257,9 @@ float3 FilmicToneMapLumaCore(float3 color, out float3 sdr, float peak, float3 lu
    float3 shadow = FilmBlackClip == 0.0 ? sdr : FilmicToneMapCurve(working, true, AP1_RGB2Y);
    float3 q = FilmicToneMapCurve(float3(0.179, 0.181, 0.18), true, AP1_RGB2Y);
    // Committed type 1 defaults: highlights softening 1.5, mid brightness 1.
-   float3 hdr = LumaHDR::F0(working, shadow, q, MidGray, 0.001, peak, LumaSettings.GameSettings.HDRHighlightsSoftening);
+   float3 hdr = LumaHDR::F0(working, shadow, q, MidGray, 0.001, peak, LumaSettings.UE.HDRHighlightsSoftening);
    // HDR post-desaturation defaults to half the vanilla amount.
-   float postDesaturation = lerp(0.93, 1.0, isHdr ? (LumaSettings.GameSettings.HDRChrominance * 0.5) : 0.0);
+   float postDesaturation = lerp(0.93, 1.0, isHdr ? (LumaSettings.UE.HDRChrominance * 0.5) : 0.0);
    sdr = lerp(dot(sdr, luminance), sdr, postDesaturation);
    return lerp(dot(hdr, luminance), hdr, postDesaturation);
 }
@@ -286,12 +286,12 @@ float3 FilmicToneMapLuma(float3 color, float peak, float blue, float curveAmount
    sdr = mul(BT709_TO_AP1_MAT, saturate(mul(AP1_TO_BT709_MAT, sdr)));
 #endif
    hdr = CorrectNegativeLuminance(max(min(original, 0.0), hdr), AP1_RGB2Y);
-   hdr = LumaHDR::F1(sdr, hdr, peak, LumaSettings.GameSettings.HDRHighlightsHuePreservation, LumaSettings.GameSettings.HDRHighlightsChrominancePreservation);
+   hdr = LumaHDR::F1(sdr, hdr, peak, LumaSettings.UE.HDRHighlightsHuePreservation, LumaSettings.UE.HDRHighlightsChrominancePreservation);
    hdr = lerp(original, hdr, curveAmount);
 #if 1
    return hdr;
-#else // TODO: expose "LumaSettings.GameSettings.HDRChrominance" as a different user setting here or delete this
-   return LumaHDR::ApplyHDRSaturation(hdr, LumaSettings.GameSettings.HDRChrominance, AP1_RGB2Y);
+#else // TODO: expose "LumaSettings.UE.HDRChrominance" as a different user setting here or delete this
+   return LumaHDR::ApplyHDRSaturation(hdr, LumaSettings.UE.HDRChrominance, AP1_RGB2Y);
 #endif
 }
 
@@ -317,7 +317,7 @@ float3 LegacyFilmicToneMapLuma(float3 color, float peak, bool isHdr)
    const float inputPivot = ColorCurve_Cm0Cd0_Cd2_Ch0Cm1_Ch3.z;
    const float slope = ColorMatrixB_ColorCurveCm2.w;
    const float offset = ColorMatrixG_ColorCurveCd3Cm3.w + LegacyFilmicBlackBias;
-   float3 hdr = LumaHDR::ExtendLinearShoulderHDR(working, sdr, slope, offset, inputPivot, peak, LumaSettings.GameSettings.HDRHighlightsSoftening);
+   float3 hdr = LumaHDR::ExtendLinearShoulderHDR(working, sdr, slope, offset, inputPivot, peak, LumaSettings.UE.HDRHighlightsSoftening);
 
    float3x3 toAP1 = WorkingToAP1();
    float3x3 fromAP1 = WorkingFromAP1();
@@ -327,8 +327,8 @@ float3 LegacyFilmicToneMapLuma(float3 color, float peak, bool isHdr)
 #endif
    // Same SDR hue/chroma restoration as the filmic curve, in AP1.
    // The legacy curve clips each channel towards white in highlights, so restoring its chroma desaturates the HDR highlights.
-   hdrAP1 = LumaHDR::F1(mul(toAP1, sdr), hdrAP1, peak, LumaSettings.GameSettings.HDRHighlightsHuePreservation, LumaSettings.GameSettings.HDRHighlightsChrominancePreservation);
-   return mul(fromAP1, LumaHDR::ApplyHDRSaturation(hdrAP1, LumaSettings.GameSettings.HDRChrominance, AP1_RGB2Y));
+   hdrAP1 = LumaHDR::F1(mul(toAP1, sdr), hdrAP1, peak, LumaSettings.UE.HDRHighlightsHuePreservation, LumaSettings.UE.HDRHighlightsChrominancePreservation);
+   return mul(fromAP1, LumaHDR::ApplyHDRSaturation(hdrAP1, LumaSettings.UE.HDRChrominance, AP1_RGB2Y));
 }
 #endif
 

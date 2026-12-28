@@ -16,6 +16,9 @@
 #include "Effects/FrameGeneration/FrameGenerationModule.hpp"
 #include "Effects/SuperResolution/SuperResolutionModule.hpp"
 #include "Game/GameRegistry.hpp"
+#if LUMA_USE_UE
+#include "Engine/UE/UnrealEngine.hpp"
+#endif
 #include "Hooks/ThirdPartyModules.hpp"
 #include "Hooks/HookManager.hpp"
 #include "Hooks/DepthGuard.hpp"
@@ -220,6 +223,9 @@ void InitializeOnce(bool from_loader)
    Validation::Register();
    Compatibility::ReShade::Register();
    Game::Init();
+#if LUMA_USE_UE
+   Engine::UE::Install();
+#endif
    Game::Registry::LogDeclarations();
 #if !DEVELOPMENT && !TEST
    if (const Game::DevelopmentState state = Game::Registry::GetInfo().state;
@@ -267,6 +273,9 @@ void InitializeOnce(bool from_loader)
    else if (std::error_code error; !std::filesystem::exists(settings_path, error) && !Settings::Storage::Save(settings_path))
       Log::Warning("Core: {} couldn't be created", Utils::Strings::ToUtf8(settings_path));
    Settings::RecordLaunchValues();
+#if LUMA_USE_UE
+   Engine::UE::Finalize();
+#endif
    Display::Swapchain::ApplyLaunchSettings();
    UI::SaveSettingsTo(settings_path);
    // LumaSettings with what the settings bound to it loaded, for the draws before the first present

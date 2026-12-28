@@ -362,14 +362,14 @@ void main(uint3 DispatchThreadId : SV_DispatchThreadID, uint GroupIndex : SV_Gro
   float4 blue = sourceLUT.SampleLevel(linearSampler, EncodedColorToUVZ(float3(0, 0, 1)), 0.0);
 #endif
 
-  if (LumaSettings.GameSettings.RaisedBlacksReduction > 0.0 && any(black > 0.0))
+  if (LumaSettings.UE.RaisedBlacksReduction > 0.0 && any(black > 0.0))
   {
     // Work in linear light. A flat or inverted channel has no reliable black floor.
     const float3 offset = min(max(upgradedColor.rgb, 0.0), max(black, 0.0));
     const float3 base = upgradedColor.rgb - offset;
     // The remap returns "base + offset" (the original color) once the base reaches the offset, and does nothing on a 0 offset, so there's no need to restrict it to the shadows.
     // Flat or inverted LUTs (e.g. fades) are restored to the original LUT through "flattenedLUTAmount" anyway.
-    upgradedColor.rgb = RemapColorOffsetAsContrast(base, offset, LumaSettings.GameSettings.RaisedBlacksReduction);
+    upgradedColor.rgb = RemapColorOffsetAsContrast(base, offset, LumaSettings.UE.RaisedBlacksReduction);
   }
 
   // Luma: Blend or Branch with untonemapped above mid grey
@@ -402,17 +402,17 @@ void main(uint3 DispatchThreadId : SV_DispatchThreadID, uint GroupIndex : SV_Gro
 
     // The more we are above mid grey, the more we restore the original hue, but from the "halved" tonemapped color,
     // so theren't no weird hue shift or desaturation from strong highlights.
-    float tonemapHalveScale = lerp(1.0, lerp(0.667, 1.0, saturate((LumaSettings.GameSettings.HDRHighlightsHuePreservation - 0.75) / (1.0 - 0.75))) * (debug ? DVS2 : 1.0), sqrt(maxMidGrayProgress)); // Lower seems to break gradients. The value is fixed though the optimal value might depend by game or by scene.
+    float tonemapHalveScale = lerp(1.0, lerp(0.667, 1.0, saturate((LumaSettings.UE.HDRHighlightsHuePreservation - 0.75) / (1.0 - 0.75))) * (debug ? DVS2 : 1.0), sqrt(maxMidGrayProgress)); // Lower seems to break gradients. The value is fixed though the optimal value might depend by game or by scene.
     float3 hueSourceTonemappedColor = DecodeLUTOutput(SampleLUTColor(EncodeLUTInput(originalHDRColor * tonemapHalveScale), sourceSize).rgb) / tonemapHalveScale;
     //hueSourceTonemappedColor = lerp(upgradedColor.rgb, hueSourceTonemappedColor, sqrt(maxMidGrayProgress) /*sqrt(saturate(upgradedColor.rgb))*/); // We'd do the same lerp twice, we already do it above. Also it's probably bad to do it by channel.
-    float hueRestorationAmount = LumaSettings.GameSettings.HDRHighlightsHuePreservation;
+    float hueRestorationAmount = LumaSettings.UE.HDRHighlightsHuePreservation;
     float shadowChrominanceRestorationAmount = 1.0 - sqrt(maxMidGrayProgress); // We always do it to improve blends and preserve chrominance in shadow
     remappedHDRColor = RestoreHueAndChrominance(remappedHDRColor, hueSourceTonemappedColor, hueRestorationAmount, shadowChrominanceRestorationAmount);
 
     // The more we are above mid grey, the more we restore the original chrominance (saturation),
     // but as we reach 1, we lower the restoration intensity, because in SDR highlights often coverge to white (too much).
     // We don't go too high to leave enough HDR "saturation" on highlights.
-    float maxHighlightsDiscoloration = LumaSettings.GameSettings.HDRHighlightsChrominancePreservation;
+    float maxHighlightsDiscoloration = LumaSettings.UE.HDRHighlightsChrominancePreservation;
     remappedHDRColor = RestoreHueAndChrominance(remappedHDRColor, upgradedColor.rgb, 0.0, sqrt(maxMidGrayToWhiteProgress) * maxHighlightsDiscoloration);
 
     remappedHDRColor = lerp(originalRemappedHDRColor, remappedHDRColor, colorGradingIntensity);
@@ -440,7 +440,7 @@ void main(uint3 DispatchThreadId : SV_DispatchThreadID, uint GroupIndex : SV_Gro
 
   if (LumaSettings.DisplayMode == 1)
   {
-    upgradedColor = Saturation(upgradedColor, LumaSettings.GameSettings.HDRChrominance);
+    upgradedColor = Saturation(upgradedColor, LumaSettings.UE.HDRChrominance);
 
 #if LEGACY_HDR_TONEMAP_TYPE == 2
     const float paperWhite = LumaSettings.GamePaperWhiteNits / sRGB_WhiteLevelNits;

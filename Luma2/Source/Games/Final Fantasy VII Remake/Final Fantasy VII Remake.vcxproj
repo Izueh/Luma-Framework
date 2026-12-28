@@ -5,9 +5,9 @@
     <VCProjectVersion>18.0</VCProjectVersion>
     <ProjectGuid>{F382787C-51CA-4EB8-80B1-F627CE17FE08}</ProjectGuid>
     <RootNamespace>FinalFantasyVIIRemake</RootNamespace>
-    <LumaShaderSets>UE;UESR</LumaShaderSets>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
     <!-- The Dithering Fix recipe and Super Resolution SDKs -->
+    <UseLumaUE>true</UseLumaUE>
     <UseLumaDXP>true</UseLumaDXP>
     <UseLumaNGX>true</UseLumaNGX>
     <UseLumaFSR>true</UseLumaFSR>
@@ -22,7 +22,6 @@
     <ConfigurationType>DynamicLibrary</ConfigurationType>
   </PropertyGroup>
   <Import Project="..\..\..\Props\Luma2.Common.props" />
-  <Import Project="..\..\..\Props\Luma2.Game.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="Shared">
     <Import Project="..\..\Core\Core.vcxitems" Label="Shared" />
@@ -51,5 +50,7 @@
     </None>
   </ItemGroup>
 
+  <!-- After the project's own properties, including the ones "Luma Properties" writes -->
+  <Import Project="..\..\..\Props\Luma2.Game.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

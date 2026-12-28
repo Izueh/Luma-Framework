@@ -607,7 +607,7 @@ void PreSetDescriptorHeaps(ID3D12GraphicsCommandList* command_list, UINT count, 
 
 void PreSetRootTable(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_DESCRIPTOR_HANDLE table)
 {
-   Game::Registry::Call(Game::Registry::GetD3D12Events().on_set_root_descriptor_table, command_list, compute, index, table);
+   Game::Registry::CallBoth(Game::Registry::GetEngineD3D12Events().on_set_root_descriptor_table, Game::Registry::GetD3D12Events().on_set_root_descriptor_table, command_list, compute, index, table);
    if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers || Resources::Bindings::GetOptions().track_compute || Resources::Chains::TracksIndirect())
       Resources::Database::D3D12::SetRootTable(command_list, compute, index, table);
 #if DEVELOPMENT
@@ -618,16 +618,17 @@ void PreSetRootTable(ID3D12GraphicsCommandList* command_list, bool compute, UINT
 void PreSetRootDescriptor(ID3D12GraphicsCommandList* command_list, bool compute, UINT index, D3D12_GPU_VIRTUAL_ADDRESS address, RootDescriptorKind kind)
 {
    const auto& events = Game::Registry::GetD3D12Events();
+   const auto& engine = Game::Registry::GetEngineD3D12Events();
    switch (kind)
    {
    case RootDescriptorKind::ConstantBuffer:
-      Game::Registry::Call(events.on_set_root_cbv, command_list, compute, index, address);
+      Game::Registry::CallBoth(engine.on_set_root_cbv, events.on_set_root_cbv, command_list, compute, index, address);
       break;
    case RootDescriptorKind::ShaderResource:
-      Game::Registry::Call(events.on_set_root_srv, command_list, compute, index, address);
+      Game::Registry::CallBoth(engine.on_set_root_srv, events.on_set_root_srv, command_list, compute, index, address);
       break;
    case RootDescriptorKind::UnorderedAccess:
-      Game::Registry::Call(events.on_set_root_uav, command_list, compute, index, address);
+      Game::Registry::CallBoth(engine.on_set_root_uav, events.on_set_root_uav, command_list, compute, index, address);
       break;
    }
    if (Effects::SR::IsNeeded() || Resources::Bindings::GetOptions().track_cbuffers || Resources::Bindings::GetOptions().track_compute || Resources::Chains::TracksIndirect())
@@ -641,7 +642,7 @@ void PreSetRootConstants(ID3D12GraphicsCommandList* command_list, bool compute, 
 {
    if (compute && Resources::Bindings::GetOptions().track_compute)
       Resources::Database::D3D12::SetComputeConstants(command_list, index, count, values, offset);
-   Game::Registry::Call(Game::Registry::GetD3D12Events().on_set_root_constants, command_list, compute, index, count, values, offset);
+   Game::Registry::CallBoth(Game::Registry::GetEngineD3D12Events().on_set_root_constants, Game::Registry::GetD3D12Events().on_set_root_constants, command_list, compute, index, count, values, offset);
 #if DEVELOPMENT
    Trace::Capture::D3D12::RecordRootConstants(command_list, compute, index, count, values, offset);
 #endif
@@ -713,7 +714,7 @@ void PreSetStencilRef([[maybe_unused]] ID3D12GraphicsCommandList* command_list, 
 
 std::span<const D3D12_RESOURCE_BARRIER> PreResourceBarrier(ID3D12GraphicsCommandList* command_list, std::span<const D3D12_RESOURCE_BARRIER> barriers)
 {
-   Game::Registry::Call(Game::Registry::GetD3D12Events().on_resource_barrier, command_list, UINT(barriers.size()), barriers.data());
+   Game::Registry::CallBoth(Game::Registry::GetEngineD3D12Events().on_resource_barrier, Game::Registry::GetD3D12Events().on_resource_barrier, command_list, UINT(barriers.size()), barriers.data());
 #if DEVELOPMENT
    Trace::Capture::D3D12::RecordBarrier(command_list, UINT(barriers.size()), barriers.data());
    if (Trace::DebugDraw::IsActive())
@@ -732,18 +733,18 @@ std::span<const D3D12_RESOURCE_BARRIER> PreResourceBarrier(ID3D12GraphicsCommand
 
 void PostMapResource(ID3D12Resource* resource, UINT subresource, const D3D12_RANGE* read_range, void* data)
 {
-   Game::Registry::Call(Game::Registry::GetD3D12Events().on_map, resource, subresource, read_range, data);
+   Game::Registry::CallBoth(Game::Registry::GetEngineD3D12Events().on_map, Game::Registry::GetD3D12Events().on_map, resource, subresource, read_range, data);
 }
 
 void PreUnmapResource(ID3D12Resource* resource, UINT subresource, const D3D12_RANGE* written_range)
 {
-   Game::Registry::Call(Game::Registry::GetD3D12Events().on_unmap, resource, subresource, written_range);
+   Game::Registry::CallBoth(Game::Registry::GetEngineD3D12Events().on_unmap, Game::Registry::GetD3D12Events().on_unmap, resource, subresource, written_range);
 }
 
-// The game's copy before any of Core's handling: true skips it
+// Engine's copy, then game's copy before any of Core's handling: true skips it
 bool ReportCopy(ID3D12GraphicsCommandList* command_list, const Game::D3D12::CopyCall& call)
 {
-   return Game::Registry::Call(Game::Registry::GetD3D12Events().on_copy, command_list, call);
+   return Game::Registry::CallBoth(Game::Registry::GetEngineD3D12Events().on_copy, Game::Registry::GetD3D12Events().on_copy, command_list, call);
 }
 
 bool PreCopyResource(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& destination, ID3D12Resource*& source)

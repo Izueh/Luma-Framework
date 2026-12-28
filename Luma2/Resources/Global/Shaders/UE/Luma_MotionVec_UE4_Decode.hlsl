@@ -44,8 +44,8 @@ float2 ViewUVToNDC(float2 uv)
 
 float4 SVToNDCPosition(float4 svPos)
 {
-   float2 viewMin = float2(LumaData.GameData.ViewportRect.xy);
-   float4 viewSize = LumaData.GameData.RenderResolution; // Todo make it output to support not full res
+   float2 viewMin = float2(LumaData.UE.ViewportRect.xy);
+   float4 viewSize = LumaData.UE.RenderResolution; // Todo make it output to support not full res
    float2 pixelPos = svPos.xy - viewMin.xy;
    float3 NDCPos = float3((pixelPos * viewSize.zw - 0.5f) * float2(2, -2), svPos.z);
 
@@ -61,17 +61,17 @@ void main(float4 pos: SV_Position0, out float2 OutMotionVectorTex: SV_Target0)
 #endif
 {
 
-    float4 renderRes = LumaData.GameData.RenderResolution;
-    uint4 viewportRect = uint4((uint2)LumaData.GameData.ViewportRect.xy, (uint2)(LumaData.GameData.ViewportRect.xy +
+    float4 renderRes = LumaData.UE.RenderResolution;
+    uint4 viewportRect = uint4((uint2)LumaData.UE.ViewportRect.xy, (uint2)(LumaData.UE.ViewportRect.xy +
                                                                                  renderRes.xy));
     uint depthWidth, depthHeight;
     SceneDepthTex.GetDimensions(depthWidth, depthHeight);
     float4 bufferRes = (depthWidth > 0 && depthHeight > 0)
        ? float4(depthWidth, depthHeight, 1.0 / depthWidth, 1.0 / depthHeight)
-       : LumaData.GameData.BufferSizeAndInvSize;
+       : LumaData.UE.BufferSizeAndInvSize;
 
     float2 jitter =
-      LumaData.GameData.JitterOffset.xy * renderRes.xy * float2(0.5, -0.5);
+      LumaData.UE.JitterOffset.xy * renderRes.xy * float2(0.5, -0.5);
 
 #if !CS
    uint2 globalThreadId = (uint2)pos.xy;
@@ -135,7 +135,7 @@ void main(float4 pos: SV_Position0, out float2 OutMotionVectorTex: SV_Target0)
 
    float4 currentClipPos = float4(nearestPos.xy, nearestPos.z, 1);
 
-   float4 prevClipPos = mul(currentClipPos, LumaData.GameData.ClipToPrevClip);
+   float4 prevClipPos = mul(currentClipPos, LumaData.UE.ClipToPrevClip);
    float2 prevScreenPos = abs(prevClipPos.w) > 1e-6 ? (prevClipPos.xy / prevClipPos.w) : nearestPos.xy;
    float2 motionDelta = nearestPos.xy - prevScreenPos;
 

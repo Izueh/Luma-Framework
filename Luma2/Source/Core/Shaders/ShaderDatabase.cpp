@@ -405,7 +405,8 @@ Shader& FindOrAdd(ShaderStage stage, std::span<const uint8_t> bytecode, uint32_t
    added->target = Container::GetTarget(bytecode);
    added->size = uint32_t(bytecode.size());
    added->name = GetName(hash);
-   added->draw_callback = Game::Registry::FindDrawCallback(hash) != nullptr || Game::Registry::FindD3D12DrawCallback(hash) != nullptr;
+   added->draw_callback = Game::Registry::FindDrawCallback(hash) || Game::Registry::FindD3D12DrawCallback(hash) ||
+      Game::Registry::FindEngineDrawCallback(hash) || Game::Registry::FindEngineD3D12DrawCallback(hash);
 #if DEVELOPMENT || TEST
    added->bytecode.assign(bytecode.begin(), bytecode.end());
 #else

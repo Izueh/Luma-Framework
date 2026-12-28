@@ -224,7 +224,7 @@ float3 ColorCorrect(float3 color, float4 saturation, float4 contrast, float4 gam
    color = MultiplyExtendedGamutColor(color, max(gain.xyz * gain.w, 0.0), true, true, AP1_RGB2Y);
    // Turn part of the offset into contrast near black, so it raises the black floor less but keeps the shadows visibility boost
    const float3 summedOffset = offset.xyz + offset.w;
-   const float raisedBlacksReduction = LumaSettings.GameSettings.RaisedBlacksReduction;
+   const float raisedBlacksReduction = LumaSettings.UE.RaisedBlacksReduction;
    const float3 offsetColor = raisedBlacksReduction != 0.0 ? RemapColorOffsetAsContrast(color, summedOffset, raisedBlacksReduction, MidGray) : (color + summedOffset);
    // Negative offsets stop at zero instead of expanding the gamut, and never produce a negative luminance
    color = CorrectNegativeLuminance(max(offsetColor, min(color, 0.0)), AP1_RGB2Y);
@@ -443,7 +443,7 @@ float3 ApplySDRLUTsLuma(float3 color, bool hdr)
    float3 graded = SRGBToLinear(BlendSDRLUTs(LinearToSRGB(source), true, true));
 
 #if LUMA_UE_FORCE_CLIPPING // Skip reprojecting the LUT in SDR if we aren't doing a full gamut mapping
-   if (!hdr && LumaSettings.GameSettings.RaisedBlacksReduction == 0.0)
+   if (!hdr && LumaSettings.UE.RaisedBlacksReduction == 0.0)
       return graded;
 #endif
 
@@ -456,7 +456,7 @@ float3 ApplySDRLUTsLuma(float3 color, bool hdr)
 
    float3x3 toAP1, fromAP1;
    GetWorkingAP1D65Matrices(toAP1, fromAP1);
-   return LumaHDR::F3(target, source, graded, SRGBToLinear(black), LumaSettings.GameSettings.RaisedBlacksReduction, toAP1, fromAP1);
+   return LumaHDR::F3(target, source, graded, SRGBToLinear(black), LumaSettings.UE.RaisedBlacksReduction, toAP1, fromAP1);
 }
 #endif
 
@@ -541,7 +541,7 @@ float4 CombineLUT(float3 encoded)
    // Vanilla clamped the input at "EarlyLogZero", flattening near black detail and raising black to the curve's value there.
    // Restore that floor gradually, unless the user asked to reduce raised blacks.
    static const float EarlyLogZero = exp2((-444.0 / 1023.0) * 14.0) * 0.18;
-   sceneColor = max(sceneColor, EarlyLogZero * (1.0 - saturate(LumaSettings.GameSettings.RaisedBlacksReduction * 2.0)));
+   sceneColor = max(sceneColor, EarlyLogZero * (1.0 - saturate(LumaSettings.UE.RaisedBlacksReduction * 2.0)));
 #endif
 #endif
 #if LUMA_UE_VERSION >= 508

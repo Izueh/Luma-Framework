@@ -122,7 +122,7 @@ float3 ExtendShoulderHDR(float3 color, float3 tonemappedColor)
    const float relativePeakWhite = pow(LumaSettings.PeakWhiteNits / LumaSettings.GamePaperWhiteNits, 1.0 / InverseGamma.y);
    // The stock curve is linear from mid gray up to here, so anything below is left untouched
    const float inputPivot = FilmBreakpoints.z;
-   return LumaHDR::ExtendLinearShoulderHDR(color, tonemappedColor, slope, offset, inputPivot, relativePeakWhite, LumaSettings.GameSettings.HDRHighlightsSoftening);
+   return LumaHDR::ExtendLinearShoulderHDR(color, tonemappedColor, slope, offset, inputPivot, relativePeakWhite, LumaSettings.UE.HDRHighlightsSoftening);
 }
 
 // Note: mostly matches "LegacyFilmicToneMapLuma"

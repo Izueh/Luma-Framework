@@ -23,6 +23,7 @@
     <ResourceCompile Include="EngineVersionFixture.rc" />
     <ClCompile Include="..\Core\Engine\UE\UEEngineVersion.cpp" />
     <ClCompile Include="ViewBufferTests.cpp" />
+    <ClCompile Include="GameRegistryTests.cpp" />
     <ClCompile Include="GpuTimeTests.cpp" />
     <ClCompile Include="..\Core\Engine\UE\UEViewBuffer.cpp" />
     <ClCompile Include="..\Core\Hooks\ObjectLifetime.cpp" />

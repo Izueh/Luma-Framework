@@ -33,8 +33,7 @@ struct Luma::Game::GameDeviceData
       float resolution_scale = 1.f;
    };
 
-   UE::State ue;
-   // Shader generation of the pre-SR pass that compressed the scene, for its inverse. Guarded by ue.sr.mutex.
+   // Shader generation of the pre-SR pass that compressed the scene, for its inverse. Guarded by DeviceData::ue->sr.mutex.
    std::optional<uint64_t> sr_compressed;
    // The output pass's scene was drawn into "fg_hudless" (LumaData.GameData.HudlessDrawn): its draw adds only the UI
    std::atomic<bool> hudless_drawn = false;
@@ -221,12 +220,6 @@ void UpdateLumaInstanceDataCB(CB::LumaInstanceData& data, const GameDeviceData* 
       1.0f / upscaling.output_resolution.x, 1.0f / upscaling.output_resolution.y};
    data.GameData.ResolutionScale = {upscaling.resolution_scale, 1.0f / upscaling.resolution_scale};
    data.GameData.HudlessDrawn = game_data->hudless_drawn.load(std::memory_order_relaxed) ? 1u : 0u;
-   const std::scoped_lock lock(game_data->ue.views.mutex);
-   const UE::ViewBuffer::View& view = game_data->ue.views.current;
-   data.GameData.ViewportRect = {view.view_rect_min.x, view.view_rect_min.y, float(view.size.x), float(view.size.y)};
-   data.GameData.BufferSizeAndInvSize = view.buffer_size_and_inv_size;
-   data.GameData.JitterOffset = view.jitter;
-   std::ranges::copy(view.clip_to_prev, data.GameData.ClipToPrevClip);
 }
 
 #if !DEVELOPMENT
@@ -354,15 +347,6 @@ Resources::Database::CustomData SrCapData(uint2 size, bool compress)
 {
    const bool valid_size = size.x <= 0xffffu && size.y <= 0xffffu;
    return {.custom_data_1 = uint32_t(compress), .custom_data_2 = valid_size ? (size.x | (size.y << 16)) : 0u};
-}
-
-template <typename Call>
-Game::DrawResult OnDrawTaa(const Call& call)
-{
-   if (!call.device || !call.device_data || !call.device_data->game || call.device_data->HasPass(PassMarker::MainPostProcessing))
-      return Game::DrawResult::None;
-   call.device_data->MarkPass(PassMarker::Taa);
-   return UE::SuperResolution::DrawPass(call.device_data->game->ue.sr, call.device_data->game->ue.views, call);
 }
 
 namespace D3D11Events {
@@ -827,7 +811,7 @@ Game::DrawResult OnDrawOutputSdr(const Game::D3D12::Call& call)
 
 const UE::Options& GetUnrealOptions()
 {
-   static const UE::Options options = {
+   static const UE::Options OPTIONS = {
       .tonemap = false,
       .resolution_config = {.allow_screen_percentage = false},
       .sr_hooks = {
@@ -836,31 +820,16 @@ const UE::Options& GetUnrealOptions()
          .post_sr = &D3D11Events::PostSr,
          .post_sr_d3d12 = &D3D12Events::PostSr,
       },
+      .known_taa_hashes = SHADER_HASHES_TAA,
+      .known_taa_info = TAA_INFO,
    };
-   return options;
+   return OPTIONS;
 }
 
-void OnInitDevice(DeviceData& device_data)
+void OnInitSwapchain(DeviceData& device_data, IDXGISwapChain*, bool)
 {
-   GameDeviceData* const data = device_data.game;
-   if (!data)
-      return;
-   UE::OnInitDevice(data->ue, GetUnrealOptions());
-   for (const uint32_t hash : SHADER_HASHES_TAA)
-      UE::SuperResolution::TrackKnown(data->ue.sr, hash, TAA_INFO);
-}
-
-void OnDestroyDevice(DeviceData& device_data)
-{
-   if (device_data.game)
-      UE::OnDestroy(device_data.game->ue, device_data, GetUnrealOptions());
-}
-
-void OnInitSwapchain(DeviceData& device_data, IDXGISwapChain* chain, bool)
-{
-   static std::once_flag ue_init_once;
-   std::call_once(ue_init_once, [chain] {
-      UE::OnInitSwapchain(chain, GetUnrealOptions());
+   static std::once_flag init_once;
+   std::call_once(init_once, [] {
       ApplyLiveSettings();
       FF7R::LevelStreaming::Install();
       FF7R::EngineStalls::Install();
@@ -878,10 +847,7 @@ void OnInitSwapchain(DeviceData& device_data, IDXGISwapChain* chain, bool)
 void OnPresent(DeviceData& device_data, IDXGISwapChain*)
 {
    if (GameDeviceData* data = device_data.game)
-   {
       data->hudless_drawn = false;
-      UE::OnPresent(data->ue, device_data, GetUnrealOptions());
-   }
    static std::mt19937 random_generator(uint32_t(std::chrono::system_clock::now().time_since_epoch().count()));
    static auto random_range = static_cast<float>((std::mt19937::max)() - (std::mt19937::min)());
    cb_luma_global_settings.GameSettings.custom_random = static_cast<float>(random_generator() + (std::mt19937::min)()) / random_range;
@@ -1201,7 +1167,7 @@ void Luma::Game::Init()
       .default_value = 1,
       .range = Range{0, 1},
    });
-   UE::Register(GetUnrealOptions());
+   UE::Configure(GetUnrealOptions());
    Settings::Register(SETTINGS);
    Settings::AddChangeListener(&OnGameSettingChanged);
    Settings::SetDefault(Display::Keys::PAPER_WHITE, 250.f);
@@ -1214,7 +1180,6 @@ void Luma::Game::Init()
          .data_slot = 12,
          .update_luma_instance_data = &UpdateLumaInstanceDataCB,
       },
-      .bindings = {.static_samplers = true, .track_cbuffers = true, .track_compute = true},
       .textures = {.load = true},
       .samplers = {.upgrade = true},
       .scaling = {.mode = Resources::Scaling::Mode::ViewportsOnly},
@@ -1249,30 +1214,24 @@ void Luma::Game::Init()
       .lut = {.size = 32, .dimensions = Resources::Upgrade::LutDimensions::_3D},
    });
    SetEvents(Events{
-      .on_init_device = &OnInitDevice,
-      .on_destroy_device = &OnDestroyDevice,
       .on_init_swapchain = &OnInitSwapchain,
       .on_present = &OnPresent,
-      .on_draw_development = [](DeviceData&) { UE::OnDrawDevelopment(); },
    });
    D3D11::Events d3d11_events{
       .on_shader_draw = {
          {SHADER_HASHES_SSR, &D3D11Events::OnDrawSsr},
          {SHADER_HASHES_REFLECTION_ENV, &D3D11Events::OnDrawReflectionEnv},
-         {SHADER_HASHES_TAA, &OnDrawTaa<D3D11::Call>},
          {SHADER_HASHES_DOF, &D3D11Events::OnDrawDofAndMotionBlur},
          {SHADER_HASHES_MOTION_BLUR, &D3D11Events::OnDrawDofAndMotionBlur},
          {SHADER_HASHES_OUTPUT_HDR, &D3D11Events::OnDrawOutputHdr},
          {SHADER_HASHES_OUTPUT_SDR, &D3D11Events::OnDrawOutputSdr},
       },
    };
-   UE::AttachD3D11Events(d3d11_events, GetUnrealOptions());
    SetEvents(d3d11_events);
    SetEvents(D3D12::Events{
       .on_shader_draw = {
          {SHADER_HASHES_SSR, &D3D12Events::OnDrawSsr},
          {SHADER_HASHES_REFLECTION_ENV, &D3D12Events::OnDrawReflectionEnv},
-         {SHADER_HASHES_TAA, &OnDrawTaa<D3D12::Call>},
          {SHADER_HASHES_OUTPUT_HDR, &D3D12Events::OnDrawOutputHdr},
          {SHADER_HASHES_OUTPUT_SDR, &D3D12Events::OnDrawOutputSdr},
       },

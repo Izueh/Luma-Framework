@@ -30,16 +30,6 @@ namespace CB
         float4 OutputResolution;
 #ifdef LUMA_FF7R_LEGACY_GAME_DATA
 		uint4 ViewportRect;
-#else
-		// The View's, for the motion vector decode (UE/Luma_MotionVec_UE4_Decode.hlsl)
-		float4 ViewportRect; // Min, size
-		float4 BufferSizeAndInvSize;
-#ifdef __cplusplus
-		float4 ClipToPrevClip[4];
-#else
-		row_major float4x4 ClipToPrevClip;
-#endif
-		float2 JitterOffset;
 #endif
 		float2 ResolutionScale; //Scale, InvScale
 		uint HudlessDrawn; // "fg_hudless" holds the output pass's scene this frame: the pass only adds the UI (PostProcessDevicemap.hlsli)

@@ -75,7 +75,7 @@ struct Shader
 #endif
    uint32_t size = 0;
    std::string_view name; // SetDebugName
-   bool draw_callback = false; // A game's on_shader_draw named it
+   bool draw_callback = false; // A game's or the engine's on_shader_draw named it
    std::atomic<uint32_t> objects = 0;
    // Kept for dumping (Development and Test builds) and patching (Shaders::Patching, which patches again after a change)
    Bytecode bytecode;

@@ -1,5 +1,5 @@
 #include "Luma.hpp"
-#include "Engine/UE3/Resolution.hpp"
+#include "Engine/UE/UnrealEngine.hpp"
 #include "ArkhamAdapter.hpp"
 
 #ifndef _WIN64
@@ -42,7 +42,18 @@ void Init()
       SetOptions({.supported_apis = {}});
       return;
    }
-   Engine::UE3::EnableResolutionControls();
+   Engine::UE::Options ue_options{
+      // Knight tonemaps in compute shaders, which the UE3 HDR doesn't replace, but its LUT builders match: only half of the pair would change.
+      // The other games' shaders haven't been checked, and none of them upgrades the targets the HDR output needs.
+      .tonemap = false,
+      .ue3_mode = true,
+#ifndef _WIN64
+      .ue3_renderer_hooks = true,
+      .ue3_scene_motion = true,
+      .ue3_overrides = adapter,
+#endif
+   };
+   Engine::UE::Configure(ue_options);
    Options options{
       .cbuffers = {.settings_slot = 13, .data_slot = 12},
       .samplers = {.upgrade = true},

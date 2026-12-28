@@ -24,7 +24,7 @@ const std::array SETTINGS = {
       .tooltip = "D3D11/D3D12: enables the API debug layer and logs validation messages to Luma.log (requires Windows Graphics Tools).",
       .section = Settings::Section::Validation,
       .visibility = Settings::Visibility::Development,
-      .default_value = DEBUG_LAYER,
+      .default_value = false,
       .requires_restart = &Settings::ChangedSinceLaunch,
       .is_visible = [] { return Game::Registry::HasSupportedApi({Api::D3D11, Api::D3D12}); },
    },
@@ -34,7 +34,7 @@ const std::array SETTINGS = {
       .tooltip = "D3D12: enables the debug layer with GPU-based validation (slow; for finding GPU errors with Luma's changes).",
       .section = Settings::Section::Validation,
       .visibility = Settings::Visibility::Development,
-      .default_value = GPU_VALIDATION,
+      .default_value = false,
       .requires_restart = &Settings::ChangedSinceLaunch,
       .is_visible = [] { return Game::Registry::HasSupportedApi({Api::D3D12}); },
    },
@@ -51,8 +51,8 @@ const std::array SETTINGS = {
    },
 };
 #endif
-std::atomic<bool> active_debug_layer = DEBUG_LAYER;
-std::atomic<bool> active_gpu_validation = GPU_VALIDATION;
+std::atomic<bool> active_debug_layer = false;
+std::atomic<bool> active_gpu_validation = false;
 
 constexpr uint64_t LOGGED_PER_ID = 5;
 
@@ -95,18 +95,18 @@ void Register()
 bool WantsDebugLayer()
 {
 #if DEVELOPMENT
-   return DEBUG_LAYER || (Settings::Find(Validation::Keys::DEBUG_LAYER.key) && Settings::Get(Validation::Keys::DEBUG_LAYER));
+   return Settings::Find(Validation::Keys::DEBUG_LAYER.key) && Settings::Get(Validation::Keys::DEBUG_LAYER);
 #else
-   return DEBUG_LAYER;
+   return false;
 #endif
 }
 
 bool WantsGpuValidation()
 {
 #if DEVELOPMENT
-   return GPU_VALIDATION || (Settings::Find(Validation::Keys::GPU_VALIDATION.key) && Settings::Get(Validation::Keys::GPU_VALIDATION));
+   return Settings::Find(Validation::Keys::GPU_VALIDATION.key) && Settings::Get(Validation::Keys::GPU_VALIDATION);
 #else
-   return GPU_VALIDATION;
+   return false;
 #endif
 }
 

@@ -16,7 +16,7 @@ bool InvertedLUT = any(WhiteGammaColor <= BlackGammaColor);
       // Carry the LUT look over to the HDR color (in SDR, only the raised blacks change)
 		float3 LUTTargetColor = LumaSettings.DisplayMode == 1 ? gamma_to_linear(InColor, GCT_MIRROR, GradingGamma) : LUTInColor;
 		float3 LUTOutBlackColor = gamma_to_linear(BlackGammaColor, GCT_MIRROR, GradingGamma);
-      float RaisedBlacksReduction = LumaSettings.GameSettings.RaisedBlacksReduction * (1 - max3(FlattenedLUTAmount));
+      float RaisedBlacksReduction = LumaSettings.UE.RaisedBlacksReduction * (1 - max3(FlattenedLUTAmount));
 		LUTOutColor = LumaHDR::F3(LUTTargetColor, LUTInColor, LUTOutColor, LUTOutBlackColor, RaisedBlacksReduction
 #if LUMA_UE_VERSION == 300
          , BT709_2_BT2020, BT2020_2_BT709, Rec2020_Luminance

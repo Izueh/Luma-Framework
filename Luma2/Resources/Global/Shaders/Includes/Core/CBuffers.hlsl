@@ -43,6 +43,37 @@ namespace CB
     uint DebugFlags; // Bit 0: 2xZoom, bits 1..3: SplitViewMode (0..4), bit 4: SplitViewNativeImpl
   };
 
+#if LUMA_USE_UE
+  // Unreal Engine HDR settings (32 bytes, 16-byte aligned).
+  struct UnrealSettings
+  {
+    float HDRHighlightsHuePreservation;
+    float HDRHighlightsChrominancePreservation;
+    float HDRChrominance;
+    float HDRHighlightsSoftening;
+    float RaisedBlacksReduction;
+    float Padding0;
+    float Padding1;
+    float Padding2;
+  };
+
+  // Unreal Engine per-pass view data (128 bytes, 16-byte aligned).
+  struct UnrealData
+  {
+#ifdef __cplusplus
+    float4 ClipToPrevClip[4];
+#else
+    row_major float4x4 ClipToPrevClip;
+#endif
+    float4 RenderResolution;
+    float4 ViewportRect;
+    float4 BufferSizeAndInvSize;
+    float2 JitterOffset;
+    int ClipToPrevClipIndex;
+    int Padding;
+  };
+#endif
+
   // Luma global settings (usually, but not necessarily, changed a maximum of once per frame)
   struct LumaGlobalSettings
   {
@@ -83,6 +114,10 @@ namespace CB
     // NOTE: keep anything before the game settings aligned to 16 bytes (4 floats/ints). This is the only way to match both c++ and hlsl quirks at the same time.
     CB::DisplayCompositionSettings DisplayComposition;
 
+#if LUMA_USE_UE
+    CB::UnrealSettings UE;
+#endif
+
     // This is here to avoid taking too many cbuffer slots for separate buffers. It's at the end to avoid alignment issues with non game specific data in case the game specific includes were missing.
     CB::LumaGameSettings GameSettings; // Custom games setting, with a per game struct.
   };
@@ -108,6 +143,10 @@ namespace CB
 
     // SV_Position.xy * PositionScale is in the game's own pixels: original / scaled target size, 1 when the viewport wasn't scaled.
     float2 PositionScale;
+
+#if LUMA_USE_UE
+    CB::UnrealData UE;
+#endif
 
     CB::LumaGameData GameData;
   };

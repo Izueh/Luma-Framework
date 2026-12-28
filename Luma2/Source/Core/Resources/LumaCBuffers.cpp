@@ -17,6 +17,9 @@
 
 #include "Common/Math.hpp"
 #include "DeviceData/DeviceData.hpp"
+#if LUMA_USE_UE
+#include "Engine/UE/UnrealEngine.hpp"
+#endif
 #include "Game/GameRegistry.hpp"
 #include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
@@ -210,6 +213,9 @@ std::vector<Shaders::Compiler::Define> GetDefines(Api api)
       {"LUMA_UI_DATA_CB_INDEX", std::format("b{}{}", ui_slot, space)},
       {"LUMA_COMPOSITION_CB_INDEX", std::format("b{}{}", composition_slot, space)},
    };
+#if LUMA_USE_UE
+   defines.push_back({"LUMA_USE_UE", "1"});
+#endif
    // D3D12: a shader reading one of Luma's textures by name declares it in Luma's table (t112 to t127 of this space)
    if (api == Api::D3D12 && Bindings::GetOptions().d3d12_space != 0)
    {
@@ -261,6 +267,10 @@ void WriteData(std::span<std::byte> destination, const Database::CustomData& cus
       .DrewSR = frame.drew_sr ? 1u : 0u,
       .PositionScale = target.position_scale,
    };
+#if LUMA_USE_UE
+   if (target.device_data && target.device_data->ue)
+      Engine::UE::WriteInstanceData(data.UE, *target.device_data->ue);
+#endif
    if (options.update_luma_instance_data && target.device_data)
       options.update_luma_instance_data(data, target.device_data->game, resolutions);
    std::ranges::fill(destination, std::byte{0});

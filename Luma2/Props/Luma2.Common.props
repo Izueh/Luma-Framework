@@ -16,11 +16,6 @@
     <!-- Dependencies are submodules, keep a user wide "vcpkg integrate install" out of the build -->
     <VcpkgEnabled>false</VcpkgEnabled>
 
-    <!-- Validation of the game's devices, for Development and Test builds (Publishing builds ignore them). Rebuild after changing.
-         "LumaDebugLayer": the D3D11 and D3D12 debug layers (Windows "Graphics Tools" optional feature), messages go to Luma.log.
-         "LumaGpuValidation": D3D12 GPU-based validation too (much slower), implies the debug layer. -->
-    <LumaDebugLayer Condition="'$(LumaDebugLayer)'==''">false</LumaDebugLayer>
-    <LumaGpuValidation Condition="'$(LumaGpuValidation)'==''">false</LumaGpuValidation>
     <!-- Links NVIDIA NVAPI (on by default), used to engage HDR10+ Gaming and read the HDR10+ peak brightness on NVIDIA GPUs. Harmless on other GPUs. -->
     <UseLumaNVAPI Condition="'$(UseLumaNVAPI)'==''">true</UseLumaNVAPI>
 
@@ -67,8 +62,6 @@
       <!-- Development builds read shaders and textures from the repository in place, when it's there (System/Paths.cpp) -->
       <PreprocessorDefinitions Condition="'$(Configuration)'=='Development-Debug' or '$(Configuration)'=='Development-Release'">LUMA_RESOURCES_DIR=LR"($(Luma2Root)Resources\)";%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(Configuration)'=='Test-Release'">TEST=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <PreprocessorDefinitions Condition="'$(Configuration)'!='Publishing-Release' and ('$(LumaDebugLayer)'=='true' or '$(LumaGpuValidation)'=='true')">LUMA_DEBUG_LAYER=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <PreprocessorDefinitions Condition="'$(Configuration)'!='Publishing-Release' and '$(LumaGpuValidation)'=='true'">LUMA_GPU_VALIDATION=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(UseLumaNVAPI)'=='true'">LUMA_USE_NVAPI=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(LumaDebugConfiguration)'=='true'">_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(LumaDebugConfiguration)'=='false'">NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>

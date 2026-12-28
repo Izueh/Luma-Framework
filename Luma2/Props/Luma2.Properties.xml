@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The "Luma Properties" page of game projects. Visual Studio writes a changed value into the project file for the selected configuration,
+     over the project's "Globals". "LumaSupportWin32" is not here, "Luma2.Configurations.props" reads it before any configuration exists. -->
+<ProjectSchemaDefinitions xmlns="http://schemas.microsoft.com/build/2009/properties">
+  <Rule Name="Luma2Properties" PageTemplate="generic" DisplayName="Luma Properties" Order="10">
+    <Rule.Categories>
+      <Category Name="Features" DisplayName="Features" />
+      <Category Name="Build" DisplayName="Build" />
+    </Rule.Categories>
+    <Rule.DataSource>
+      <DataSource Persistence="ProjectFile" Label="" />
+    </Rule.DataSource>
+    <BoolProperty Name="UseLumaUE" DisplayName="Unreal Engine" Category="Features"
+                  Description="Unreal Engine 3, 4 and 5 support (shaders, recipes and Core engine code)." />
+    <BoolProperty Name="UseLumaDXP" DisplayName="DirectXShaderPatcher (DXP)" Category="Features"
+                  Description="Shader patching recipes (DXP through the project's vcpkg manifest)." />
+    <BoolProperty Name="UseLumaNGX" DisplayName="DLSS (NGX)" Category="Features"
+                  Description="NVIDIA DLSS super resolution. x64 only, through the SR bridge on Win32." />
+    <BoolProperty Name="UseLumaFSR" DisplayName="FSR (FidelityFX)" Category="Features"
+                  Description="AMD FidelityFX super resolution. x64 only, through the SR bridge on Win32." />
+    <BoolProperty Name="UseLumaFSR4" DisplayName="FSR 4" Category="Features"
+                  Description="FSR 4 through the FidelityFX API on D3D12. x64 only, through the SR bridge on Win32." />
+    <BoolProperty Name="UseLumaXeSS" DisplayName="XeSS" Category="Features"
+                  Description="Intel XeSS super resolution. x64 only, through the SR bridge on Win32." />
+    <BoolProperty Name="UseLumaStreamline" DisplayName="DLSS Frame Generation (Streamline)" Category="Features"
+                  Description="NVIDIA DLSS-G and Reflex through Streamline. x64 only." />
+    <BoolProperty Name="UseLumaFSRFG" DisplayName="FSR Frame Generation" Category="Features"
+                  Description="AMD FidelityFX frame generation. x64 only." />
+    <BoolProperty Name="UseLumaXeSSFG" DisplayName="XeSS Frame Generation" Category="Features"
+                  Description="Intel XeSS frame generation and XeLL. x64 only." />
+    <BoolProperty Name="UseLumaD3D12Interop" DisplayName="D3D11 to D3D12 interop" Category="Features"
+                  Description="On by default when FSR 4, XeSS or a frame generation is. x64 only." />
+    <BoolProperty Name="UseLumaNVAPI" DisplayName="NVAPI" Category="Features"
+                  Description="NVIDIA NVAPI (on by default), for HDR10+ Gaming and the HDR10+ peak brightness." />
+    <BoolProperty Name="UseLumaSRBridge" DisplayName="SR bridge (Win32)" Category="Features"
+                  Description="Runs super resolution in an x64 helper process. On by default on Win32 when an SR provider is enabled." />
+    <BoolProperty Name="UseLumaDgVoodoo" DisplayName="dgVoodoo2 (Win32)" Category="Features"
+                  Description="Ships dgVoodoo2's D3D9.dll and its config next to the mod. Win32 only." />
+    <EnumProperty Name="LumaDllName" DisplayName="Proxy DLL" Category="Build"
+                  Description="The system DLL the mod is built as and forwards the exports of.">
+      <EnumValue Name="dxgi" DisplayName="dxgi.dll" />
+      <EnumValue Name="version" DisplayName="version.dll" />
+      <EnumValue Name="vulkan-1" DisplayName="vulkan-1.dll" />
+    </EnumProperty>
+    <StringProperty Name="LumaGameDir" DisplayName="Game folder" Category="Build" Subtype="folder"
+                    Description="Builds are deployed here when set. Saved per user, in the .vcxproj.user file.">
+      <StringProperty.DataSource>
+        <DataSource Persistence="UserFile" />
+      </StringProperty.DataSource>
+    </StringProperty>
+    <BoolProperty Name="LumaCopyGameResources" DisplayName="Deploy shaders and textures" Category="Build"
+                  Description="Off by default in Development builds, which read them from the repository." />
+    <BoolProperty Name="LumaPackage" DisplayName="Package after build" Category="Build"
+                  Description="Creates the release zip (mod, shaders, textures, runtime DLLs and licenses) in the build's output folder after every build. Use Publishing-Release for the one to publish." />
+  </Rule>
+</ProjectSchemaDefinitions>

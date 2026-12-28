@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Build settings for game projects (the Luma dll). Import it right after "Luma2.Common.props". -->
+<!-- Build settings for game projects (the Luma dll). Import it right before "Microsoft.Cpp.targets". -->
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
     <!-- Every game is built as the system dll it replaces, in its own output folder so they don't overwrite each other -->
     <TargetName>$(LumaDllName)</TargetName>
     <OutDir>$(Luma2Root)Binaries\$(Configuration)\$(LumaPlatformDir)$(ProjectName)\</OutDir>
     <!-- Optional SDKs, opted into per game in its project's Globals -->
+    <UseLumaUE Condition="'$(UseLumaUE)'==''">false</UseLumaUE>
     <UseLumaDXP Condition="'$(UseLumaDXP)'==''">false</UseLumaDXP>
     <!-- Check the requested SR providers before disabling native SDKs on Win32. -->
     <UseLumaSRBridge Condition="'$(UseLumaSRBridge)'=='' and '$(Platform)'=='Win32' and ('$(UseLumaNGX)'=='true' or '$(UseLumaFSR)'=='true' or '$(UseLumaFSR4)'=='true' or '$(UseLumaXeSS)'=='true')">true</UseLumaSRBridge>
@@ -26,6 +27,21 @@
     <UseLumaD3D12Interop Condition="'$(UseLumaD3D12Interop)'=='' and ('$(UseLumaFSR4)'=='true' or '$(UseLumaXeSS)'=='true' or '$(UseLumaXeSSFG)'=='true' or '$(UseLumaStreamline)'=='true' or '$(UseLumaFSRFG)'=='true')">true</UseLumaD3D12Interop>
     <UseLumaD3D12Interop Condition="'$(Platform)'=='Win32' or '$(UseLumaD3D12Interop)'==''">false</UseLumaD3D12Interop>
   </PropertyGroup>
+
+  <!-- The folder of "LumaDllName"'s exports in Core ("System\<folder>") -->
+  <PropertyGroup>
+    <LumaDllFolder Condition="'$(LumaDllName)' == 'dxgi'">DXGI</LumaDllFolder>
+    <LumaDllFolder Condition="'$(LumaDllName)' == 'version'">Version</LumaDllFolder>
+    <LumaDllFolder Condition="'$(LumaDllName)' == 'vulkan-1'">Vulkan</LumaDllFolder>
+    <LumaDllFolder Condition="'$(LumaDllFolder)' == ''">$(LumaDllName)</LumaDllFolder>
+  </PropertyGroup>
+
+  <!-- Project Properties -> Configuration Properties -> Luma Properties -->
+  <ItemGroup>
+    <PropertyPageSchema Include="$(MSBuildThisFileDirectory)Luma2.Properties.xml">
+      <Context>Project</Context>
+    </PropertyPageSchema>
+  </ItemGroup>
 
   <!-- The bridge ships the helper's SDKs without linking them into the proxy. -->
   <PropertyGroup>
@@ -83,6 +99,9 @@
     <ClCompile Condition="'$(_LumaBridge)'=='true'">
       <PreprocessorDefinitions>LUMA_USE_SR_BRIDGE=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
+    <ClCompile Condition="'$(UseLumaUE)'=='true'">
+      <PreprocessorDefinitions>LUMA_USE_UE=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Condition="'$(UseLumaDXP)'=='true'">
       <PreprocessorDefinitions>LUMA_USE_DXP=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
@@ -137,6 +156,7 @@
   <PropertyGroup>
     <LumaCopyGameResources Condition="'$(LumaCopyGameResources)'=='' and ('$(Configuration)'=='Development-Debug' or '$(Configuration)'=='Development-Release')">false</LumaCopyGameResources>
     <LumaCopyGameResources Condition="'$(LumaCopyGameResources)'==''">true</LumaCopyGameResources>
+    <LumaPackage Condition="'$(LumaPackage)'==''">false</LumaPackage>
     <_LumaPackageSuffix Condition="'$(Configuration)'=='Development-Debug'">-Dev-Dbg</_LumaPackageSuffix>
     <_LumaPackageSuffix Condition="'$(Configuration)'=='Development-Release'">-Dev</_LumaPackageSuffix>
     <_LumaPackageSuffix Condition="'$(Configuration)'=='Test-Release'">-Test</_LumaPackageSuffix>
@@ -146,7 +166,7 @@
   <Target Name="LumaBuildSRBridgeHelper" Condition="'$(_LumaBridge)'=='true'">
     <MSBuild Projects="$(Luma2SourceDir)Tools\SRBridgeHelper\SRBridgeHelper.vcxproj" Targets="Build;GetTargetPath"
              Properties="Configuration=$(Configuration);Platform=x64;LumaGameDir="
-             RemoveProperties="OutDir;IntDir;TargetName;UseLumaSRBridge;CurrentSolutionConfigurationContents">
+             RemoveProperties="OutDir;IntDir;TargetName;UseLumaSRBridge;LumaPackage;LumaPackagePath;CurrentSolutionConfigurationContents">
       <Output TaskParameter="TargetOutputs" ItemName="_LumaRuntime" />
     </MSBuild>
   </Target>
@@ -208,15 +228,18 @@
     <ItemGroup Condition="'$(_LumaIncludeResources)'=='true'">
       <_LumaGlobalResource Include="$(Luma2Root)Resources\Global\Textures\*.dds" />
       <_LumaGlobalRecipe Include="$(Luma2Root)Resources\Global\Recipes\SM5\**\*.recipe.yml" Condition="'$(UseLumaDXP)'=='true'" Model="SM5" />
-      <_LumaGlobalRecipe Remove="$(Luma2Root)Resources\Global\Recipes\SM5\PS\UE_PostTonemapOutputClamp.recipe.yml" Condition="!$(LumaShaderSets.Contains('UEHDR'))" />
-      <_LumaGlobalRecipe Include="$(Luma2Root)Resources\Global\Recipes\UE\SM5\**\*.recipe.yml" Condition="'$(UseLumaDXP)'=='true' and $(LumaShaderSets.Contains('UEHDR'))" Model="UE\SM5" />
+      <_LumaGlobalRecipe Remove="$(Luma2Root)Resources\Global\Recipes\SM5\PS\UE_PostTonemapOutputClamp.recipe.yml" Condition="'$(UseLumaUE)'!='true'" />
+      <_LumaGlobalRecipe Include="$(Luma2Root)Resources\Global\Recipes\UE\SM5\**\*.recipe.yml" Condition="'$(UseLumaDXP)'=='true' and '$(UseLumaUE)'=='true'" Model="UE\SM5" />
+      <_LumaGlobalRecipe Include="$(Luma2Root)Resources\Global\Recipes\UE3\SM5\**\*.recipe.yml" Condition="'$(UseLumaDXP)'=='true' and '$(UseLumaUE)'=='true'" Model="UE3\SM5" />
       <_LumaGlobalRecipe Include="$(Luma2Root)Resources\Global\Recipes\SM6\**\*.recipe.yml" Condition="'$(UseLumaDXP)'=='true'" Model="SM6" />
       <_LumaGameResource Include="$(Luma2Root)Resources\$(ProjectName)\**\*" Exclude="$(Luma2Root)Resources\$(ProjectName)\dgVoodoo.conf;$(Luma2Root)Resources\$(ProjectName)\**\.gitkeep;$(Luma2Root)Resources\$(ProjectName)\Shaders\**\*.cso;$(Luma2Root)Resources\$(ProjectName)\Shaders\Cache\**\*;$(Luma2Root)Resources\$(ProjectName)\Shaders\Dump\**\*" />
     </ItemGroup>
-    <!-- Match the game's shader roots, including local overrides. LumaShaderSets is a semicolon-separated
-         list of engine folders or optional Core effects (SMAA, XeGTAO, Bloom). -->
+    <!-- Match the game's shader roots, including local overrides. -->
+    <PropertyGroup Condition="'$(_LumaIncludeResources)'=='true'">
+      <_LumaCollectShaderArgs Condition="'$(UseLumaUE)'=='true'">-UE</_LumaCollectShaderArgs>
+    </PropertyGroup>
     <Exec Condition="'$(_LumaIncludeResources)'=='true'" ConsoleToMSBuild="true" StandardOutputImportance="Low"
-          Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(Luma2Root)Props\CollectShaderFiles.ps1&quot; -Game &quot;$(ProjectName)&quot; -Sets &quot;$(LumaShaderSets)&quot;">
+          Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(Luma2Root)Props\CollectShaderFiles.ps1&quot; -Game &quot;$(ProjectName)&quot; $(_LumaCollectShaderArgs)">
       <Output TaskParameter="ConsoleOutput" ItemName="_LumaShaderPath" />
     </Exec>
     <Copy SourceFiles="@(_LumaShaderPath->'$(Luma2Root)Resources\Global\Shaders\%(Identity)')" DestinationFiles="@(_LumaShaderPath->'$(_LumaInstallDir)Luma\Shaders\%(Identity)')" SkipUnchangedFiles="true" />
@@ -258,7 +281,9 @@
   <Target Name="LumaPackage">
     <!-- Use a separate project instance so a live deploy cannot consume the package's copy target. -->
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="LumaStagePackage" Properties="LumaPackagePath=$(LumaPackagePath);LumaGameDir=" />
+    <Message Importance="high" Text="Packaged $(LumaPackagePath)" />
   </Target>
+  <Target Name="LumaPackageAfterBuild" AfterTargets="LumaCopySrRuntimes" DependsOnTargets="LumaPackage" Condition="'$(LumaPackage)'=='true'" />
 
   <Target Name="LumaStagePackage" DependsOnTargets="LumaPreparePackage;LumaCopyInstallFiles">
     <ItemGroup>

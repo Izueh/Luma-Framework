@@ -22,7 +22,6 @@
     <ConfigurationType>DynamicLibrary</ConfigurationType>
   </PropertyGroup>
   <Import Project="..\..\..\Props\Luma2.Common.props" />
-  <Import Project="..\..\..\Props\Luma2.Game.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="Shared">
     <Import Project="..\..\Core\Core.vcxitems" Label="Shared" />
@@ -41,6 +40,8 @@
     </None>
   </ItemGroup>
 
+  <!-- After the project's own properties, including the ones "Luma Properties" writes -->
+  <Import Project="..\..\..\Props\Luma2.Game.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 
   <!-- A new game has no Resources folder yet: the first build copies the template's (the game's cbuffer structs, which Core includes,
