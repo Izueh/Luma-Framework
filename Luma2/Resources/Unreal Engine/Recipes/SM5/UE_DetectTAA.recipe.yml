@@ -1,34 +1,13 @@
 # Detects Unreal Engine Gen4 TAA / TAAU shaders (PS or CS)
 # and exports their resource slots for Luma Super Resolution (no bytecode modification).
-version: 3
+version: 4
 steps:
   - kind: check_opcode_count
     name: count_ops
     opcodes: [loop, min, max]
 
-  # Require >= 4 textures (t3 declared).
-  - kind: apply_rule
-    name: has_tex_3
-    required: true
-    rewrite_mode: none
-    rule:
-      match:
-        - opcode: dcl_resource
-          operands:
-            - type: resource
-              indices: [{ immediate_lo: 3 }]
-
-  # Exclude TSRUpdateHistory (which declares u0..u3).
-  - kind: apply_rule
-    name: has_uav_3
-    required: false
-    rewrite_mode: none
-    rule:
-      match:
-        - opcode: dcl_unordered_access_view_typed
-          operands:
-            - type: unordered_access_view
-              indices: [{ immediate_lo: 3 }]
+  - kind: check_resource_count
+    name: resource_counts
 
   # Match UE's DecodeVelocityFromTexture factor (1 / (0.499 * 0.5) = 4.008016109466552734375)
   # across all 6 two-component channel pairs (mad or add+mul).
@@ -37,10 +16,11 @@ steps:
     required: false
     condition:
       and:
-        - { is: has_uav_3, not: true }
-        - { is: count_ops.loop, not: true }
-        - { is: count_ops.min }
-        - { is: count_ops.max }
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
     rewrite_mode: none
     rule:
       match:
@@ -58,10 +38,11 @@ steps:
     required: false
     condition:
       and:
-        - { is: has_uav_3, not: true }
-        - { is: count_ops.loop, not: true }
-        - { is: count_ops.min }
-        - { is: count_ops.max }
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
         - { is: vel_decode_xy, not: true }
     rewrite_mode: none
     rule:
@@ -80,10 +61,11 @@ steps:
     required: false
     condition:
       and:
-        - { is: has_uav_3, not: true }
-        - { is: count_ops.loop, not: true }
-        - { is: count_ops.min }
-        - { is: count_ops.max }
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
         - { is: vel_decode_xy, not: true }
         - { is: vel_decode_yz, not: true }
     rewrite_mode: none
@@ -103,10 +85,11 @@ steps:
     required: false
     condition:
       and:
-        - { is: has_uav_3, not: true }
-        - { is: count_ops.loop, not: true }
-        - { is: count_ops.min }
-        - { is: count_ops.max }
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
         - { is: vel_decode_xy, not: true }
         - { is: vel_decode_yz, not: true }
         - { is: vel_decode_zw, not: true }
@@ -127,10 +110,11 @@ steps:
     required: false
     condition:
       and:
-        - { is: has_uav_3, not: true }
-        - { is: count_ops.loop, not: true }
-        - { is: count_ops.min }
-        - { is: count_ops.max }
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
         - { is: vel_decode_xy, not: true }
         - { is: vel_decode_yz, not: true }
         - { is: vel_decode_zw, not: true }
@@ -152,10 +136,11 @@ steps:
     required: false
     condition:
       and:
-        - { is: has_uav_3, not: true }
-        - { is: count_ops.loop, not: true }
-        - { is: count_ops.min }
-        - { is: count_ops.max }
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
         - { is: vel_decode_xy, not: true }
         - { is: vel_decode_yz, not: true }
         - { is: vel_decode_zw, not: true }
@@ -179,10 +164,11 @@ steps:
     required: false
     condition:
       and:
-        - { is: has_uav_3, not: true }
-        - { is: count_ops.loop, not: true }
-        - { is: count_ops.min }
-        - { is: count_ops.max }
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
         - { is: vel_decode_xy, not: true }
         - { is: vel_decode_yz, not: true }
         - { is: vel_decode_zw, not: true }
@@ -205,10 +191,11 @@ steps:
     required: false
     condition:
       and:
-        - { is: has_uav_3, not: true }
-        - { is: count_ops.loop, not: true }
-        - { is: count_ops.min }
-        - { is: count_ops.max }
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
         - { is: vel_decode_xy, not: true }
         - { is: vel_decode_yz, not: true }
         - { is: vel_decode_zw, not: true }
@@ -232,10 +219,11 @@ steps:
     required: false
     condition:
       and:
-        - { is: has_uav_3, not: true }
-        - { is: count_ops.loop, not: true }
-        - { is: count_ops.min }
-        - { is: count_ops.max }
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
         - { is: vel_decode_xy, not: true }
         - { is: vel_decode_yz, not: true }
         - { is: vel_decode_zw, not: true }
