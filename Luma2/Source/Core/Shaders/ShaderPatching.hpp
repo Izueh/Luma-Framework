@@ -72,6 +72,72 @@ struct BindingInfo
    bool resolved = false; // A Resources::Database entry of that name and kind
 };
 
+enum class ProbeBindingClass : uint8_t
+{
+   Unknown,
+   Temp,
+   Input,
+   Output,
+   Texture,
+   TextureUav,
+   RawResource,
+   StructuredResource,
+   CBuffer,
+   Sampler,
+   Uav,
+};
+
+struct ProbeResource
+{
+   std::string name; // export_as key
+   std::string handle;
+   ProbeBindingClass binding_class = ProbeBindingClass::Unknown;
+   uint32_t slot = 0;
+   uint32_t space = 0;
+   uint8_t accessed_components = 0;
+   std::optional<uint8_t> dimension;
+   std::optional<uint8_t> return_type;
+   std::optional<uint32_t> structure_stride;
+   std::optional<uint8_t> semantic;
+   std::optional<uint8_t> interpolation;
+};
+
+struct ProbeImmediate
+{
+   std::string name; // export_as key
+   std::vector<uint64_t> raw_values;
+   uint8_t type = 0; // dxp::ComponentType
+};
+
+struct ProbeMatch
+{
+   std::string recipe; // Recipe identity, e.g. "SM5/CS/UE_DetectTSR.recipe.yml"
+   std::vector<ProbeResource> resources;
+   std::vector<ProbeImmediate> immediates;
+
+   const ProbeResource* FindResource(std::string_view name) const
+   {
+      for (const ProbeResource& resource : resources)
+      {
+         if (resource.name == name)
+            return &resource;
+      }
+      return nullptr;
+   }
+
+   const ProbeImmediate* FindImmediate(std::string_view name) const
+   {
+      for (const ProbeImmediate& immediate : immediates)
+      {
+         if (immediate.name == name)
+            return &immediate;
+      }
+      return nullptr;
+   }
+};
+
+using ProbeObserver = void (*)(Store& store, uint32_t hash, ShaderStage stage, std::span<const ProbeMatch> probes);
+
 struct PatchInfo
 {
    uint32_t hash = 0;
@@ -81,6 +147,7 @@ struct PatchInfo
    bool cached = false; // From the cache
    std::vector<std::string> recipes; // The ones that changed it, in chain order
    std::vector<BindingInfo> bindings;
+   std::vector<ProbeMatch> probes; // Probe-only recipes (rewrite_mode: none) that exported data
    std::string error; // Why it isn't used
    std::string report; // The recipes' step results, for this shader (Development builds, not when cached)
 };
@@ -148,6 +215,10 @@ Status GetStatus(const Store* store);
 std::vector<RecipeInfo> GetRecipes(const Store* store);
 std::vector<PatchInfo> GetPatches(const Store& store);
 std::optional<PatchInfo> FindPatch(const Store& store, uint32_t hash);
+// Probe-only recipe exports (rewrite_mode: none). Observer is invoked outside patching locks on match/change/removal.
+void AddProbeObserver(ProbeObserver observer);
+std::vector<ProbeMatch> FindProbes(const Store& store, uint32_t hash);
+std::vector<std::pair<uint32_t, std::vector<ProbeMatch>>> GetAllProbes(const Store& store);
 } // namespace Patching
 } // namespace Shaders
 } // namespace Luma

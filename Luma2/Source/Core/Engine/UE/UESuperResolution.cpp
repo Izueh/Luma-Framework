@@ -1,5 +1,6 @@
 #include "Engine/UE/SuperResolution.hpp"
 
+#include "Effects/SuperResolution/SuperResolutionModule.hpp"
 #include "Engine/UE/ConsoleManager.hpp"
 #include "Engine/UE/Resolution.hpp"
 #include "Engine/UE/ShaderHelpers.hpp"
@@ -13,14 +14,13 @@
 #include "Resources/ResourceScaling.hpp"
 #include "Shaders/D3D12/D3D12Variants.hpp"
 #include "Shaders/ShaderContainer.hpp"
-#include "System/MemoryScan.hpp"
+#include "Shaders/ShaderPatching.hpp"
+#include "Shaders/ShaderStore.hpp"
 #include "Utils/Hash.hpp"
-#include "../../../../../Source/External/WDK/includes/d3d11TokenizedProgramFormat.hpp"
 
 #include <atomic>
 #include <cmath>
 #include <format>
-#include <set>
 
 namespace Luma {
 namespace Engine {
@@ -36,23 +36,20 @@ namespace {
 // Constants
 constexpr std::string_view MOTION = "UE/Luma_MotionVec_UE4_Decode.hlsl";
 constexpr auto PS = Utils::Hash::Name("UE_MotionPS");
+constexpr auto PS_REACTIVE = Utils::Hash::Name("UE_MotionPS_Reactive");
 constexpr auto CS = Utils::Hash::Name("UE_MotionCS");
+constexpr auto CS_REACTIVE = Utils::Hash::Name("UE_MotionCS_Reactive");
+constexpr auto TSR_CS = Utils::Hash::Name("UE_MotionTSR_CS");
+constexpr auto TSR_REACTIVE_CS = Utils::Hash::Name("UE_MotionTSR_Reactive_CS");
 constexpr uint64_t UE_VELOCITY = Utils::Hash::Name("ue_velocity");
+constexpr uint64_t UE_STENCIL = Utils::Hash::Name("ue_stencil");
 constexpr uint64_t UE_SR_COLOR = Utils::Hash::Name("ue_sr_color");
 constexpr uint64_t UE_SR_DEPTH = Utils::Hash::Name("ue_sr_depth");
 
 // Types
-union word_t
-{
-   float f;
-   int32_t i;
-   uint32_t u;
-   std::byte b[4];
-};
-
 struct Inputs
 {
-   ComPtr<ID3D11ShaderResourceView> depth, velocity;
+   ComPtr<ID3D11ShaderResourceView> depth, velocity, stencil;
    ComPtr<ID3D11Texture2D> color, target;
    ComPtr<ID3D11RenderTargetView> target_rtv;
    D3D11_TEXTURE2D_DESC source_desc{}, output_desc{};
@@ -63,6 +60,7 @@ struct InputsD3D12
 {
    ComPtr<ID3D12Resource> depth;
    ComPtr<ID3D12Resource> velocity;
+   ComPtr<ID3D12Resource> stencil;
    ComPtr<ID3D12Resource> color;
    ComPtr<ID3D12Resource> target;
    D3D12_RESOURCE_DESC source_desc{}, output_desc{};
@@ -141,8 +139,10 @@ SRPlan PlanSROutput(uint2 render, uint2 output, uint2 native_out, bool is_dispat
    if (is_dispatch && render_below_output && SizeMatchesPadded(src_size, dst_size) && SizeMatchesPadded(dst_size, output))
    {
       const bool dispatch_covers_output = dispatch_x * 8 + 4 >= output.x && dispatch_y * 8 + 4 >= output.y;
-      const bool taau_on = Console::Get<int32_t>(L"r.TemporalAA.Upsampling").value_or(0) != 0;
-      if (dispatch_covers_output || taau_on)
+      const bool upsampling_on = Console::Get<int32_t>(L"r.TemporalAA.Upsampling").value_or(0) != 0 ||
+         Console::Get<int32_t>(L"r.AntiAliasingMethod").value_or(0) == 4 ||
+         Console::Get<int32_t>(L"r.TemporalAA.Algorithm").value_or(0) == 1;
+      if (dispatch_covers_output || upsampling_on)
          return {.valid = true, .early_scaling = false, .output_size = output};
       return {.valid = true, .early_scaling = true, .output_size = early_output_size()};
    }
@@ -174,563 +174,101 @@ Effects::SR::DrawOverrides RunPreSR(std::optional<Effects::SR::DrawOverrides> (*
    return overrides;
 }
 
-uint32_t* FindLargestCBufferDeclaration(const uint32_t* code_u32, const size_t size_u32)
+std::optional<int32_t> FindFirstExportSlot(const Shaders::Patching::ProbeMatch& probe, std::initializer_list<std::string_view> names)
 {
-   uint32_t offset = 0;
-   size_t max_cbuffer_size = 0;
-   size_t instruction_count = 0;
-   bool found_first_dcl_cbuffer = false;
-   uint32_t* max_cbuffer_declaration = nullptr;
-   while (offset < size_u32)
+   for (const std::string_view name : names)
    {
-      if (instruction_count > 16 && !found_first_dcl_cbuffer)
-         break; // bail out if we reached too far without finding any cbuffer declarations
-      const uint32_t token = code_u32[offset];
-      const uint32_t opcode = DECODE_D3D10_SB_OPCODE_TYPE(token);
-      uint32_t len = DECODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(token);
-      len = len == 0 ? 1 : len;
-
-      if (opcode == D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER)
-      {
-         if (size_u32 - offset < 4) return nullptr;
-         found_first_dcl_cbuffer = true;
-         // operand 0 is the cbuffer index
-         const uint32_t* operand_start = code_u32 + offset + 1;
-         const uint32_t buffer_size = operand_start[2];
-         if (buffer_size > max_cbuffer_size)
-         {
-            max_cbuffer_size = buffer_size;
-            max_cbuffer_declaration = const_cast<uint32_t*>(code_u32 + offset);
-         }
-      }
-      else
-      {
-         if (found_first_dcl_cbuffer)
-            break; // we scanned all cbuffer declarations
-      }
-      instruction_count++;
-      offset += len;
+      if (const Shaders::Patching::ProbeResource* res = probe.FindResource(name))
+         return int32_t(res->slot);
    }
-   return max_cbuffer_declaration;
+   return std::nullopt;
 }
 
-struct TaaFeatures
+std::optional<int32_t> FindExportSlotWithPrefix(const Shaders::Patching::ProbeMatch& probe, std::string_view prefix)
 {
-   float confidence = 0.0f;
-   size_t min_max_4ch_count = 0;
-   bool has_ycocg = false;
-   bool has_bicubic = false;
-   bool has_hdr_tone = false;
-};
-
-TaaFeatures AnalyzeTAAShader(const std::byte* code, size_t size)
-{
-   const uint32_t* code_u32 = reinterpret_cast<const uint32_t*>(code);
-   const size_t size_u32 = size / sizeof(uint32_t);
-
-   // 1. Scan for Opcodes and AA_TONE / AA_YCOCG / AA_BICUBIC / AA_FORCE_ALPHA_CLAMP signatures.
-   size_t min_max_count = 0;
-   size_t min_max_4ch_count = 0;
-   bool has_gather4 = false;
-   bool has_lds_op = false;
-
-   bool has_1_5 = false;
-   bool has_2_5 = false;
-   bool has_ycocg = false;
-   bool has_hdr_tone = false;
-   uint64_t tone_denom_regs = 0;
-
-   size_t offset = 0;
-
-   while (offset < size_u32)
+   for (const Shaders::Patching::ProbeResource& res : probe.resources)
    {
-      const uint32_t token = code_u32[offset];
-      const uint32_t opcode = DECODE_D3D10_SB_OPCODE_TYPE(token);
-      uint32_t len = DECODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(token);
-      len = len == 0 ? 1 : len; // Safety
-
-      if (offset + len > size_u32)
-         break;
-
-      // Track temp destination register for Karis AA_TONE pattern: rcp(color * exposure + 4.0)
-      size_t operand_offset = 1;
-      if (DECODE_IS_D3D10_SB_OPCODE_EXTENDED(token))
-      {
-         operand_offset = 2;
-      }
-
-      int32_t dst_reg = -1;
-      uint32_t dst_mask = 0;
-      if (operand_offset + 1 < len)
-      {
-         const uint32_t dst_tok = code_u32[offset + operand_offset];
-         if (DECODE_D3D10_SB_OPERAND_TYPE(dst_tok) == D3D10_SB_OPERAND_TYPE_TEMP &&
-            DECODE_D3D10_SB_OPERAND_INDEX_DIMENSION(dst_tok) == D3D10_SB_OPERAND_INDEX_1D &&
-            DECODE_D3D10_SB_OPERAND_INDEX_REPRESENTATION(0, dst_tok) == D3D10_SB_OPERAND_INDEX_IMMEDIATE32)
-         {
-            size_t idx_pos = operand_offset + 1;
-            uint32_t cur = dst_tok;
-            while (DECODE_IS_D3D10_SB_OPERAND_EXTENDED(cur) && idx_pos < len)
-            {
-               cur = code_u32[offset + idx_pos];
-               idx_pos++;
-            }
-            if (idx_pos < len && code_u32[offset + idx_pos] < 64)
-               dst_reg = int32_t(code_u32[offset + idx_pos]);
-            if (DECODE_D3D10_SB_OPERAND_4_COMPONENT_SELECTION_MODE(dst_tok) == D3D10_SB_OPERAND_4_COMPONENT_MASK_MODE)
-               dst_mask = DECODE_D3D10_SB_OPERAND_4_COMPONENT_MASK(dst_tok);
-         }
-      }
-
-      switch (opcode)
-      {
-      case D3D10_SB_OPCODE_MIN:
-      case D3D10_SB_OPCODE_MAX:
-         min_max_count++;
-         if (dst_mask == D3D10_SB_OPERAND_4_COMPONENT_MASK_ALL)
-            min_max_4ch_count++;
-         break;
-      case D3D10_1_SB_OPCODE_GATHER4:
-      case D3D11_SB_OPCODE_GATHER4_PO_C:
-      case D3D11_SB_OPCODE_GATHER4_PO:
-      case D3D11_SB_OPCODE_GATHER4_C:
-         has_gather4 = true;
-         break;
-      case D3D11_SB_OPCODE_STORE_STRUCTURED:
-      case D3D11_SB_OPCODE_LD_STRUCTURED:
-         has_lds_op = true;
-         break;
-      case D3D11_SB_OPCODE_RCP:
-         if (tone_denom_regs != 0)
-         {
-            for (size_t k = operand_offset; k < len; ++k)
-            {
-               const uint32_t op_tok = code_u32[offset + k];
-               if (DECODE_D3D10_SB_OPERAND_TYPE(op_tok) == D3D10_SB_OPERAND_TYPE_TEMP &&
-                  DECODE_D3D10_SB_OPERAND_INDEX_DIMENSION(op_tok) == D3D10_SB_OPERAND_INDEX_1D &&
-                  DECODE_D3D10_SB_OPERAND_INDEX_REPRESENTATION(0, op_tok) == D3D10_SB_OPERAND_INDEX_IMMEDIATE32)
-               {
-                  size_t idx_pos = k + 1;
-                  uint32_t cur = op_tok;
-                  while (DECODE_IS_D3D10_SB_OPERAND_EXTENDED(cur) && idx_pos < len)
-                  {
-                     cur = code_u32[offset + idx_pos];
-                     idx_pos++;
-                  }
-                  if (idx_pos < len && code_u32[offset + idx_pos] < 64)
-                  {
-                     const uint32_t src_reg = code_u32[offset + idx_pos];
-                     if (k > operand_offset && (tone_denom_regs & (uint64_t(1) << src_reg)) != 0)
-                        has_hdr_tone = true;
-                  }
-                  k = idx_pos;
-               }
-            }
-         }
-         break;
-      default:
-         break;
-      }
-
-      // Scan for Immediate Constants in this instruction
-      bool has_4_0 = false;
-
-      // Iterate through potential operands
-      for (size_t k = operand_offset; k < len; ++k)
-      {
-         uint32_t operand_token = code_u32[offset + k];
-
-         // Check if it is an immediate operand
-         if (DECODE_D3D10_SB_OPERAND_TYPE(operand_token) == D3D10_SB_OPERAND_TYPE_IMMEDIATE32)
-         {
-            // Handle extended operand tokens
-            size_t val_idx = k + 1;
-            uint32_t curr_op_tok = operand_token;
-            while (DECODE_IS_D3D10_SB_OPERAND_EXTENDED(curr_op_tok) && (val_idx < len))
-            {
-               curr_op_tok = code_u32[offset + val_idx];
-               val_idx++;
-            }
-
-            // Determine number of components
-            D3D10_SB_OPERAND_NUM_COMPONENTS num_comps_enum = DECODE_D3D10_SB_OPERAND_NUM_COMPONENTS(operand_token);
-            int num_comps = 0;
-            if (num_comps_enum == D3D10_SB_OPERAND_1_COMPONENT)
-               num_comps = 1;
-            else if (num_comps_enum == D3D10_SB_OPERAND_4_COMPONENT)
-               num_comps = 4;
-
-            if (num_comps > 0 && (val_idx + num_comps <= len))
-            {
-               const float* values = reinterpret_cast<const float*>(&code_u32[offset + val_idx]);
-
-               for (int i = 0; i < num_comps; ++i)
-               {
-                  if (values[i] == 1.5f)
-                     has_1_5 = true;
-                  if (values[i] == 2.5f || values[i] == -2.5f)
-                     has_2_5 = true;
-                  if (values[i] == 4.0f)
-                     has_4_0 = true;
-               }
-
-               if (num_comps == 4)
-               {
-                  // Check for YCoCg: 1.0, 1.0, 2.0
-                  if (values[0] == 1.0f && values[1] == 1.0f && values[2] == 2.0f)
-                     has_ycocg = true;
-                  // Check for YCoCg: -1.0, -1.0, 2.0
-                  if (values[0] == -1.0f && values[1] == -1.0f && values[2] == 2.0f)
-                     has_ycocg = true;
-               }
-
-               // Advance k to skip the values
-               k = val_idx + num_comps - 1;
-            }
-         }
-      }
-
-      if (dst_reg >= 0)
-      {
-         const uint64_t bit = uint64_t(1) << dst_reg;
-         if ((opcode == D3D10_SB_OPCODE_ADD || opcode == D3D10_SB_OPCODE_MAD) && has_4_0)
-            tone_denom_regs |= bit;
-         else
-            tone_denom_regs &= ~bit;
-      }
-
-      offset += len;
+      if (res.name.starts_with(prefix))
+         return int32_t(res.slot);
    }
-
-   TaaFeatures features;
-   features.min_max_4ch_count = min_max_4ch_count;
-   features.has_ycocg = has_ycocg;
-   features.has_bicubic = has_1_5 && has_2_5;
-   features.has_hdr_tone = has_hdr_tone;
-
-   float score = 0.0f;
-
-   // Scoring
-   if (min_max_count > 15)
-   {
-      score += 50.0f;
-   }
-
-   if (has_gather4)
-   {
-      score += 20.0f;
-   }
-
-   if (has_lds_op)
-   {
-      score += 20.0f;
-   }
-
-   if (features.has_bicubic)
-   {
-      score += 40.0f;
-   }
-
-   if (features.has_ycocg)
-   {
-      score += 40.0f;
-   }
-
-   if (features.has_hdr_tone)
-   {
-      score += 30.0f;
-   }
-
-   features.confidence = score;
-   return features;
+   return std::nullopt;
 }
 
-bool IsUE4TAACandidate(const std::byte* code, size_t size, uint64_t shader_hash, TAAShaderInfo& taa_shader_info)
+std::optional<TAAShaderInfo> BuildInfoFromProbes(std::span<const Shaders::Patching::ProbeMatch> probes)
 {
-   // detects if the shader is a UE4 TAA Pixel Shader
-   // first we should check resource declarations for textures:
-   // taa usually has two color textures (the current frame and the history frame)
-   // depth texture
-   // velocity texture (unorm RG texture)
-   // they should all have return type float on all components
-   // iterate over bytecode, texture declarations are usually near the top so we should look until we find the first dcl_resource
-   // they are likely consecutive so we iterate until we find a non dcl_resource opcode
-   // dcl_resource tN, resourceType, returnType(s) this is the assembly signature
-   // after we should look for decode velocity instructions to confirm
-
-   const uint32_t* code_u32 = reinterpret_cast<const uint32_t*>(code);
-   const size_t size_u32 = size / sizeof(uint32_t);
-   bool found_non_texture_declaration = false;
-   size_t offset = 0;
-   size_t detected_2d_texture_float_count = 0;
-   size_t detected_3d_texture_float_count = 0; // can be dithering texture, should hopefully always be just one or none
-   int32_t max_texture_register = -1;
-   int32_t output_count = 0;
-   while (offset < size_u32 && !found_non_texture_declaration)
+   // Prefer TSR over TAA if both somehow match the same shader.
+   const Shaders::Patching::ProbeMatch* matched = nullptr;
+   PassKind kind = PassKind::Taa;
+   for (const Shaders::Patching::ProbeMatch& probe : probes)
    {
-      // code_u32[offset] is the current instruction
-      // code_u32[offset + 1] is the first operand
-      // code_u32[offset + 2] operand index
-      // code_u32[offset + 3] is the resource return type
-      const uint32_t token = code_u32[offset];
-      const uint32_t opcode = DECODE_D3D10_SB_OPCODE_TYPE(token);
-      uint32_t len = DECODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(token);
-      const uint32_t resource_type = DECODE_D3D10_SB_RESOURCE_DIMENSION(token);
-      len = len == 0 ? 1 : len;
-
-      if (opcode == D3D10_SB_OPCODE_DCL_RESOURCE)
+      if (probe.recipe.ends_with("UE_DetectTSR.recipe.yml"))
       {
-         if (size_u32 - offset < 4) return false;
-         // check resource type and return type
-         const uint32_t resource_return_type_token = code_u32[offset + 3];
-         const uint32_t register_index = code_u32[offset + 2]; // asume immediate32
-         bool all_float_return =
-            DECODE_D3D10_SB_RESOURCE_RETURN_TYPE(resource_return_type_token, D3D10_SB_4_COMPONENT_X) == D3D10_SB_RETURN_TYPE_FLOAT &&
-            DECODE_D3D10_SB_RESOURCE_RETURN_TYPE(resource_return_type_token, D3D10_SB_4_COMPONENT_Y) == D3D10_SB_RETURN_TYPE_FLOAT &&
-            DECODE_D3D10_SB_RESOURCE_RETURN_TYPE(resource_return_type_token, D3D10_SB_4_COMPONENT_Z) == D3D10_SB_RETURN_TYPE_FLOAT &&
-            DECODE_D3D10_SB_RESOURCE_RETURN_TYPE(resource_return_type_token, D3D10_SB_4_COMPONENT_W) == D3D10_SB_RETURN_TYPE_FLOAT;
-
-         max_texture_register = std::max<int32_t>(max_texture_register, static_cast<int32_t>(register_index));
-         // velocity texture is usually a 2D texture with unorm RG return type
-         if (resource_type == D3D10_SB_RESOURCE_DIMENSION_TEXTURE2D && all_float_return)
-         {
-            detected_2d_texture_float_count++;
-         }
-         else if (resource_type == D3D10_SB_RESOURCE_DIMENSION_TEXTURE3D && all_float_return)
-         {
-            detected_3d_texture_float_count++;
-         }
-         offset += len;
-      }
-      else if (opcode == D3D10_SB_OPCODE_DCL_OUTPUT || opcode == D3D11_SB_OPCODE_DCL_UNORDERED_ACCESS_VIEW_TYPED)
-      {
-         output_count++;
-         offset += len;
-      }
-      else if ((opcode >= D3D11_SB_OPCODE_DCL_STREAM && opcode <= D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED) ||
-         (opcode >= D3D10_SB_OPCODE_DCL_RESOURCE && opcode <= D3D10_SB_OPCODE_DCL_GLOBAL_FLAGS) || opcode == D3D11_SB_OPCODE_DCL_GS_INSTANCE_COUNT)
-      {
-         offset += len;
-      }
-      else
-      {
-         found_non_texture_declaration = true;
-      }
-   }
-
-   if (detected_2d_texture_float_count < 4 || detected_3d_texture_float_count > 1)
-      return false;
-
-   if (output_count > 1)
-      taa_shader_info.has_multiple_render_targets = true;
-
-   taa_shader_info.max_texture_register = static_cast<int32_t>(max_texture_register);
-   // now look for velocity decode instructions
-   // usually velocity is decoded with a sequence like:
-   // float2 DecodeVelocityFromTexture(float2 In)
-   // {
-   // #if 1
-   //     return (In - (32767.0f / 65535.0f)) / (0.499f * 0.5f);
-   // #else // MAD layout to help compiler. This is what UE/FF7 used but it's an unnecessary approximation
-   //     const float InvDiv = 1.0f / (0.499f * 0.5f);
-   //     return In * InvDiv - 32767.0f / 65535.0f * InvDiv;
-   // #endif
-   // }
-   // in hlsl
-   // in assembly it looks something like:
-   // add r5.yz, r5.yyzy, l(0.000000, -0.499992, -0.499992, 0.000000) this one seems to vary
-   // mul r5.yz, r5.yyzy, l(0.000000, 4.008016, 4.008016, 0.000000)
-   // in some games this operation is made with a mad instruction instead of add+mul
-   // mad r1.yz, r1.zzyz, l(0.000000, 4.008016, 4.008016, 0.000000), l(0.000000, -2.003978, -2.003978, 0.000000)
-   // we should look for the immediate values using ScanMemoryForPattern
-   // then look backwards for an add/mul? probably not needed
-
-   word_t mul_1;
-   mul_1.f = 4.00801611f;
-   word_t mul_2;
-   mul_2.f = 0.000000f;
-   std::vector<std::byte> mul_pattern_bytes = {
-      std::byte{mul_1.b[0]}, std::byte{mul_1.b[1]}, std::byte{mul_1.b[2]}, std::byte{mul_1.b[3]},
-      std::byte{mul_1.b[0]}, std::byte{mul_1.b[1]}, std::byte{mul_1.b[2]}, std::byte{mul_1.b[3]}};
-   std::vector<const std::byte*> mul_hits = System::Memory::ScanForPattern({code, size}, mul_pattern_bytes);
-   bool found_mul_pattern = !mul_hits.empty();
-
-   mul_pattern_bytes = {
-      std::byte{mul_1.b[0]}, std::byte{mul_1.b[1]}, std::byte{mul_1.b[2]}, std::byte{mul_1.b[3]},
-      std::byte{mul_2.b[0]}, std::byte{mul_2.b[1]}, std::byte{mul_2.b[2]}, std::byte{mul_2.b[3]},
-      std::byte{mul_1.b[0]}, std::byte{mul_1.b[1]}, std::byte{mul_1.b[2]}, std::byte{mul_1.b[3]}};
-   mul_hits = System::Memory::ScanForPattern({code, size}, mul_pattern_bytes);
-   found_mul_pattern = found_mul_pattern || !mul_hits.empty();
-
-   mul_pattern_bytes = {
-      std::byte{mul_1.b[0]}, std::byte{mul_1.b[1]}, std::byte{mul_1.b[2]}, std::byte{mul_1.b[3]},
-      std::byte{mul_2.b[0]}, std::byte{mul_2.b[1]}, std::byte{mul_2.b[2]}, std::byte{mul_2.b[3]},
-      std::byte{mul_2.b[0]}, std::byte{mul_2.b[1]}, std::byte{mul_2.b[2]}, std::byte{mul_2.b[3]},
-      std::byte{mul_1.b[0]}, std::byte{mul_1.b[1]}, std::byte{mul_1.b[2]}, std::byte{mul_1.b[3]}};
-   mul_hits = System::Memory::ScanForPattern({code, size}, mul_pattern_bytes);
-   found_mul_pattern = found_mul_pattern || !mul_hits.empty();
-
-   // check if it has any type of loops, if so it's not likely to be TAA. Good sanity check to avoid false positives.
-   if (!found_mul_pattern)
-      return false;
-
-   word_t loop_opcode;
-   loop_opcode.u = ENCODE_D3D10_SB_OPCODE_TYPE(D3D10_SB_OPCODE_LOOP) |
-      ENCODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(1);
-   word_t endloop_opcode;
-   endloop_opcode.u = ENCODE_D3D10_SB_OPCODE_TYPE(D3D10_SB_OPCODE_ENDLOOP) |
-      ENCODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(1);
-   std::vector<std::byte> loop_pattern = {
-      std::byte{loop_opcode.b[0]},
-      std::byte{loop_opcode.b[1]},
-      std::byte{loop_opcode.b[2]},
-      std::byte{loop_opcode.b[3]},
-   };
-
-   std::vector<const std::byte*> loop_hits = System::Memory::ScanForPattern({code, size}, loop_pattern);
-   std::vector<std::byte> endloop_pattern = {
-      std::byte{endloop_opcode.b[0]},
-      std::byte{endloop_opcode.b[1]},
-      std::byte{endloop_opcode.b[2]},
-      std::byte{endloop_opcode.b[3]},
-   };
-   std::vector<const std::byte*> endloop_hits = System::Memory::ScanForPattern({code, size}, endloop_pattern);
-   if (!loop_hits.empty() || !endloop_hits.empty())
-   {
-      if (loop_hits.size() == endloop_hits.size())
-      {
-         return false;
-      }
-   }
-
-   const TaaFeatures features = AnalyzeTAAShader(code, size);
-   // Half-res Diaphragm DOF TAA (e.g. UE 4.27 0xC2367BC9) disables AA_TONE and AA_YCOCG while enabling 4-channel alpha/CoC clamping.
-   // Main TAA/TAAU enables AA_TONE and/or AA_YCOCG (or UE 4.18 AA_BICUBIC without 4-channel CoC clamping).
-   const bool is_main_taa_profile = features.has_ycocg || features.has_hdr_tone || (features.has_bicubic && features.min_max_4ch_count == 0);
-   if (!is_main_taa_profile || features.confidence < 60.0f)
-   {
-      Log::Info("UE4 TAA Shader detection for shader {:#08X} failed (confidence={:.2f}%, ycocg={}, tone={}, bicubic={}, minmax4ch={})",
-         shader_hash, features.confidence, features.has_ycocg, features.has_hdr_tone, features.has_bicubic, features.min_max_4ch_count);
-      return false;
-   }
-   Log::Info("UE4 TAA Shader detection for shader {:#08X} succeeded (confidence={:.2f}%, ycocg={}, tone={}, bicubic={}, minmax4ch={})",
-      shader_hash, features.confidence, features.has_ycocg, features.has_hdr_tone, features.has_bicubic, features.min_max_4ch_count);
-   return true;
-}
-
-bool FindShaderInfo(const std::byte* code, size_t size, TAAShaderInfo& taa_shader_info)
-{
-   // The strategy here is to identify the largest cbuffer (likely global cbuffer) and look for 4 consecutive float4 loads from it
-   // with indices that make a range of a 4x4 matrix (the mask xywx can be a hint too)
-   // below is an example from an Unreal Engine 4 TAA shader
-   // mul r3.xyz, r0.wwww, cb1[119].xywx
-   // mad r3.xyz, r0.zzzz, cb1[118].xywx, r3.xyzx
-   // mad r3.xyz, r2.xxxx, cb1[120].xywx, r3.xyzx
-   // add r3.xyz, r3.xyzx, cb1[121].xywx
-   // one way to do it is to scan for all operand tokens that are cbuffer loads, then group them by cbuffer index and look for 4 consecutive indices
-   // can use the pointer address to check if the operands are in instructions close to each other, we can use some heuristics with an average instruction size
-   // and look for 4 indices that are a max of x instructions apart
-
-   const uint32_t* code_u32 = reinterpret_cast<const uint32_t*>(code);
-   const size_t size_u32 = size / sizeof(uint32_t);
-   uint32_t* max_cbuffer_declaration = FindLargestCBufferDeclaration(code_u32, size_u32);
-
-   if (max_cbuffer_declaration == nullptr)
-      return false;
-   // cb1[121].xywx
-   word_t cbuffer_operand_pattern_tok;
-   word_t cbuffer_operand_register;
-   cbuffer_operand_register.u = max_cbuffer_declaration[2];
-
-   std::vector<std::byte> cbuffer_operand_pattern(8);
-   cbuffer_operand_pattern[4] = std::byte{cbuffer_operand_register.b[0]};
-   cbuffer_operand_pattern[5] = std::byte{cbuffer_operand_register.b[1]};
-   cbuffer_operand_pattern[6] = std::byte{cbuffer_operand_register.b[2]};
-   cbuffer_operand_pattern[7] = std::byte{cbuffer_operand_register.b[3]};
-
-   auto scan_pattern = [&](uint32_t swizzle, uint32_t index_representation) {
-      cbuffer_operand_pattern_tok.u =
-         ENCODE_D3D10_SB_OPERAND_NUM_COMPONENTS(D3D10_SB_OPERAND_4_COMPONENT) |
-         ENCODE_D3D10_SB_OPERAND_4_COMPONENT_SELECTION_MODE(D3D10_SB_OPERAND_4_COMPONENT_SWIZZLE_MODE) |
-         swizzle |
-         ENCODE_D3D10_SB_OPERAND_TYPE(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER) |
-         ENCODE_D3D10_SB_OPERAND_INDEX_DIMENSION(D3D10_SB_OPERAND_INDEX_2D) |
-         ENCODE_D3D10_SB_OPERAND_INDEX_REPRESENTATION(0, D3D10_SB_OPERAND_INDEX_IMMEDIATE32) |
-         ENCODE_D3D10_SB_OPERAND_INDEX_REPRESENTATION(1, index_representation);
-
-      cbuffer_operand_pattern[0] = std::byte{cbuffer_operand_pattern_tok.b[0]};
-      cbuffer_operand_pattern[1] = std::byte{cbuffer_operand_pattern_tok.b[1]};
-      cbuffer_operand_pattern[2] = std::byte{cbuffer_operand_pattern_tok.b[2]};
-      cbuffer_operand_pattern[3] = std::byte{cbuffer_operand_pattern_tok.b[3]};
-
-      return System::Memory::ScanForPattern({code, size}, cbuffer_operand_pattern);
-   };
-
-   std::vector<const std::byte*> cbuffer_operand_hits;
-
-   // Try xywx (0, 1, 3, 0)
-   uint32_t swizzle_xywx = ENCODE_D3D10_SB_OPERAND_4_COMPONENT_SWIZZLE(0, 1, 3, 0);
-   auto hits = scan_pattern(swizzle_xywx, D3D10_SB_OPERAND_INDEX_IMMEDIATE32);
-   cbuffer_operand_hits.insert(cbuffer_operand_hits.end(), hits.begin(), hits.end());
-
-   hits = scan_pattern(swizzle_xywx, D3D10_SB_OPERAND_INDEX_IMMEDIATE32_PLUS_RELATIVE);
-   cbuffer_operand_hits.insert(cbuffer_operand_hits.end(), hits.begin(), hits.end());
-
-   if (cbuffer_operand_hits.size() < 4) // try xxyw instead of xywx
-   {
-      cbuffer_operand_hits.clear();
-      uint32_t swizzle_xxyw = ENCODE_D3D10_SB_OPERAND_4_COMPONENT_SWIZZLE(0, 0, 1, 3);
-
-      hits = scan_pattern(swizzle_xxyw, D3D10_SB_OPERAND_INDEX_IMMEDIATE32);
-      cbuffer_operand_hits.insert(cbuffer_operand_hits.end(), hits.begin(), hits.end());
-
-      hits = scan_pattern(swizzle_xxyw, D3D10_SB_OPERAND_INDEX_IMMEDIATE32_PLUS_RELATIVE);
-      cbuffer_operand_hits.insert(cbuffer_operand_hits.end(), hits.begin(), hits.end());
-
-      if (cbuffer_operand_hits.size() < 4)
-         return false; // not enough hits
-   }
-
-   // iterate over hits and store the index (word after the register) and the instruction offset (to group by proximity)
-
-   std::set<uint32_t> indices;
-   for (const std::byte* hit : cbuffer_operand_hits)
-   {
-      size_t hit_offset = static_cast<size_t>(hit - code);
-      if (hit_offset + 12 > size)
-         continue; // out of bounds
-      const uint32_t* hit_token = reinterpret_cast<const uint32_t*>(hit);
-      uint32_t index = hit_token[2];
-      indices.insert(index);
-   }
-
-   if (indices.size() < 4)
-      return false; // not enough unique indices
-
-   // copy to array and look for 4 consecutive indices
-   std::vector<uint32_t> index_array(indices.begin(), indices.end());
-   // std::sort(index_array.code_u32(), index_array.end()); // should already be sorted in a set
-
-   // we need to read to find all potential candidates for PrevClipToClip matrix
-   // so we look for 4 consecutive indices
-   // if there are multiple candidates we pick the one with the highest average index (likely to be near the end of the cbuffer)
-
-   // loop backwards
-   int32_t best_start = -1;
-   for (size_t i = index_array.size(); i >= 4; i--)
-   {
-      if (index_array[i - 1] - index_array[i - 4] == 3)
-      {
-         best_start = static_cast<int32_t>(index_array[i - 4]);
+         matched = &probe;
+         kind = PassKind::Tsr;
          break;
       }
+      if (probe.recipe.ends_with("UE_DetectTAA.recipe.yml"))
+      {
+         matched = &probe;
+         kind = PassKind::Taa;
+      }
+   }
+   if (!matched)
+      return std::nullopt;
+
+   TAAShaderInfo info{};
+   info.kind = kind;
+   if (const auto slot = FindFirstExportSlot(*matched, {"output_uav", "output_rtv"}))
+      info.output_slot = uint32_t(*slot);
+   if (const auto slot = FindExportSlotWithPrefix(*matched, "velocity_srv"))
+      info.velocity_srv = *slot;
+   if (const auto slot = FindFirstExportSlot(*matched, {"stencil_srv"}))
+      info.stencil_srv = *slot;
+   if (const auto slot = FindFirstExportSlot(*matched, {"view_cb"}))
+   {
+      info.view_cb = *slot;
+      info.global_buffer_register_index = *slot;
+   }
+   return info;
+}
+
+// Caller holds state.mutex.
+void SyncProbes(State& state, Device device)
+{
+   const std::shared_ptr<Shaders::Store> store = Shaders::GetStore(device);
+   if (!store)
+      return;
+   const uint64_t generation = store->patching.generation.load(std::memory_order_acquire);
+   if (generation == state.patch_generation)
+      return;
+   state.patch_generation = generation;
+
+   std::unordered_map<uint32_t, TAAShaderInfo> previous = std::move(state.candidates);
+   state.candidates.clear();
+   for (const auto& [hash, info] : previous)
+   {
+      if (info.is_known)
+         state.candidates.emplace(hash, info);
    }
 
-   taa_shader_info.clip_to_prev_clip_start_index = best_start;
-   taa_shader_info.global_buffer_register_index = cbuffer_operand_register.u;
-   taa_shader_info.declared_cbuffer_size = max_cbuffer_declaration[3];
-
-   return true;
+   const auto all_probes = Shaders::Patching::GetAllProbes(*store);
+   for (const auto& [hash, probes] : all_probes)
+   {
+      if (state.candidates.contains(hash))
+         continue;
+      const std::optional<TAAShaderInfo> info = BuildInfoFromProbes(probes);
+      if (!info)
+         continue;
+      state.candidates.emplace(hash, *info);
+      if (!previous.contains(hash))
+      {
+         Log::Info("UE::SuperResolution: detected {} shader 0x{:08X} (out={}, vel=t{}, stencil={}, cb={})",
+            info->kind == PassKind::Tsr ? "TSR" : "TAA", hash, info->output_slot, info->velocity_srv,
+            info->stencil_srv >= 0 ? std::format("t{}", info->stencil_srv) : "none",
+            info->view_cb >= 0 ? std::format("cb{}", info->view_cb) : "none");
+      }
+   }
+   g_tracked_candidates.store(uint32_t(state.candidates.size()), std::memory_order_relaxed);
 }
 
 bool Collect(const Call& call, const TAAShaderInfo& info, Inputs& inputs)
@@ -739,13 +277,23 @@ bool Collect(const Call& call, const TAAShaderInfo& info, Inputs& inputs)
    if (call.dispatch)
    {
       ComPtr<ID3D11UnorderedAccessView> uav;
-      call.context->CSGetUnorderedAccessViews(0, 1, &uav);
+      call.context->CSGetUnorderedAccessViews(info.output_slot, 1, &uav);
       output = uav;
    }
    else
    {
       ComPtr<ID3D11RenderTargetView> rtv;
-      call.context->OMGetRenderTargets(1, &rtv, nullptr);
+      if (info.output_slot == 0)
+         call.context->OMGetRenderTargets(1, &rtv, nullptr);
+      else
+      {
+         std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> rtvs{};
+         const UINT count = std::min<UINT>(info.output_slot + 1u, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT);
+         call.context->OMGetRenderTargets(count, rtvs.data(), nullptr);
+         rtv = rtvs[info.output_slot];
+         for (UINT i = 0; i < count; ++i)
+            if (rtvs[i]) rtvs[i]->Release();
+      }
       inputs.target_rtv = rtv;
       output = rtv;
    }
@@ -755,14 +303,44 @@ bool Collect(const Call& call, const TAAShaderInfo& info, Inputs& inputs)
    if (FAILED(target.As(&inputs.target))) return false;
    inputs.target->GetDesc(&inputs.output_desc);
    if (inputs.output_desc.SampleDesc.Count != 1 || inputs.output_desc.ArraySize != 1) return false;
+
+   const auto get_srv = [&](UINT slot, ComPtr<ID3D11ShaderResourceView>& out) {
+      if (call.dispatch)
+         call.context->CSGetShaderResources(slot, 1, &out);
+      else
+         call.context->PSGetShaderResources(slot, 1, &out);
+   };
+
+   if (info.velocity_srv >= 0)
+   {
+      get_srv(UINT(info.velocity_srv), inputs.velocity);
+      if (inputs.velocity)
+      {
+         ComPtr<ID3D11Resource> resource;
+         inputs.velocity->GetResource(&resource);
+         ComPtr<ID3D11Texture2D> texture;
+         if (SUCCEEDED(resource.As(&texture)))
+         {
+            D3D11_TEXTURE2D_DESC desc{};
+            texture->GetDesc(&desc);
+            if (desc.Width > 32 && desc.Height > 32 && desc.SampleDesc.Count == 1)
+               inputs.velocity_size = {desc.Width, desc.Height};
+            else
+               inputs.velocity.Reset();
+         }
+         else
+            inputs.velocity.Reset();
+      }
+   }
+
+   if (info.stencil_srv >= 0)
+      get_srv(UINT(info.stencil_srv), inputs.stencil);
+
    int colors = 0;
    for (UINT slot = 0; slot < 16; ++slot)
    {
       ComPtr<ID3D11ShaderResourceView> srv;
-      if (call.dispatch)
-         call.context->CSGetShaderResources(slot, 1, &srv);
-      else
-         call.context->PSGetShaderResources(slot, 1, &srv);
+      get_srv(slot, srv);
       if (!srv) continue;
       ComPtr<ID3D11Resource> resource;
       srv->GetResource(&resource);
@@ -875,26 +453,46 @@ bool CopyEarlyScaledOutput(const Call& call, const Inputs& inputs, const DB::D3D
    return true;
 }
 
-bool DecodeMotionVectorsPS(const Call& call, const Inputs& inputs, const DB::D3D11::Texture& output, ID3D11SamplerState* sampler, uint2 size)
+bool DecodeMotionVectorsPS(const Call& call, const Inputs& inputs, const DB::D3D11::Texture& output, const DB::D3D11::Texture* reactive, ID3D11SamplerState* sampler, uint2 size)
 {
-   ComPtr<ID3D11ShaderResourceView> prior;
-   call.context->PSGetShaderResources(1, 1, &prior);
+   ComPtr<ID3D11ShaderResourceView> prior_vel, prior_stencil;
+   call.context->PSGetShaderResources(1, 1, &prior_vel);
    call.context->PSSetShaderResources(1, 1, inputs.velocity.GetAddressOf());
-   const bool drawn = Draw::D3D11::DrawFullscreen(call.context, {.shaders = {.vertex_shader = Utils::Hash::Name("Copy_VS"), .pixel_shader = PS}, .source = inputs.depth.Get(), .target = output.rtv.Get(), .viewport_size = size, .sampler = sampler});
-   call.context->PSSetShaderResources(1, 1, prior.GetAddressOf());
+   if (reactive)
+   {
+      call.context->PSGetShaderResources(2, 1, &prior_stencil);
+      call.context->PSSetShaderResources(2, 1, inputs.stencil.GetAddressOf());
+   }
+   const bool drawn = Draw::D3D11::DrawFullscreen(call.context, {
+                                                                   .shaders = {.vertex_shader = Utils::Hash::Name("Copy_VS"), .pixel_shader = reactive ? PS_REACTIVE : PS},
+                                                                   .source = inputs.depth.Get(),
+                                                                   .target = output.rtv.Get(),
+                                                                   .second_target = reactive ? reactive->rtv.Get() : nullptr,
+                                                                   .viewport_size = size,
+                                                                   .sampler = sampler,
+                                                                });
+   call.context->PSSetShaderResources(1, 1, prior_vel.GetAddressOf());
+   if (reactive)
+      call.context->PSSetShaderResources(2, 1, prior_stencil.GetAddressOf());
    return drawn;
 }
 
-bool DecodeMotionVectorsCS(const Call& call, const Inputs& inputs, const DB::D3D11::Texture& output, ID3D11SamplerState* sampler, uint2 size)
+bool DecodeMotionVectorsCS(const Call& call, const Inputs& inputs, const DB::D3D11::Texture& output, const DB::D3D11::Texture* reactive, ID3D11SamplerState* sampler, uint2 size, bool is_tsr)
 {
    auto* context = call.context;
    Draw::D3D11::StateStack saved{.mask = Draw::COMPUTE};
    Draw::D3D11::Save(context, saved);
-   if (!UE::BindShader(call, CS, ShaderStage::Compute)) return false;
-   ID3D11ShaderResourceView* srvs[]{inputs.depth.Get(), inputs.velocity.Get()};
-   context->CSSetShaderResources(0, 2, srvs);
+   const uint64_t shader = is_tsr ? (reactive ? TSR_REACTIVE_CS : TSR_CS) : (reactive ? CS_REACTIVE : CS);
+   if (!UE::BindShader(call, shader, ShaderStage::Compute))
+   {
+      Draw::D3D11::Restore(context, saved);
+      return false;
+   }
+   ID3D11ShaderResourceView* srvs[]{is_tsr ? nullptr : inputs.depth.Get(), inputs.velocity.Get(), reactive ? inputs.stencil.Get() : nullptr};
+   context->CSSetShaderResources(0, reactive ? 3u : 2u, srvs);
    context->CSSetSamplers(0, 1, &sampler);
-   context->CSSetUnorderedAccessViews(0, 1, output.uav.GetAddressOf(), nullptr);
+   ID3D11UnorderedAccessView* uavs[]{output.uav.Get(), reactive ? reactive->uav.Get() : nullptr};
+   context->CSSetUnorderedAccessViews(0, reactive ? 2u : 1u, uavs, nullptr);
    context->Dispatch((size.x + 7) / 8, (size.y + 7) / 8, 1);
    Draw::D3D11::Restore(context, saved);
    return true;
@@ -903,13 +501,37 @@ bool DecodeMotionVectorsCS(const Call& call, const Inputs& inputs, const DB::D3D
 bool CollectD3D12(const Game::D3D12::Call& call, const TAAShaderInfo& info, InputsD3D12& inputs)
 {
    const ShaderStage stage = call.dispatch ? ShaderStage::Compute : ShaderStage::Pixel;
-   inputs.target = call.dispatch ? DB::D3D12::FindBoundUAV(call.command_list, ShaderStage::Compute, 0) : DB::D3D12::FindBoundRTV(call.command_list, 0);
+   inputs.target = call.dispatch ? DB::D3D12::FindBoundUAV(call.command_list, ShaderStage::Compute, info.output_slot) : DB::D3D12::FindBoundRTV(call.command_list, info.output_slot);
    if (!inputs.target) return false;
    inputs.output_desc = inputs.target->GetDesc();
    if (inputs.output_desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || inputs.output_desc.SampleDesc.Count != 1 || inputs.output_desc.DepthOrArraySize != 1)
       return false;
    const Shaders::Database::D3D12::Pipeline* const tracked = Shaders::Variants::D3D12::GetBoundPipeline(call.command_list).tracked;
    const Shaders::Database::Shader* const shader = tracked ? tracked->shaders[size_t(stage)] : nullptr;
+
+   if (info.velocity_srv >= 0 && (!shader || shader->declared.HasSRV(UINT(info.velocity_srv))))
+   {
+      if (const auto srv = DB::D3D12::FindBoundSRV(call.command_list, stage, UINT(info.velocity_srv)); srv && srv->resource)
+      {
+         const D3D12_RESOURCE_DESC desc = srv->resource->GetDesc();
+         if (desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && desc.Width > 32 && desc.Height > 32 && desc.SampleDesc.Count == 1)
+         {
+            inputs.velocity = srv->resource;
+            inputs.velocity_size = {UINT(desc.Width), desc.Height};
+         }
+      }
+   }
+
+   if (info.stencil_srv >= 0 && (!shader || shader->declared.HasSRV(UINT(info.stencil_srv))))
+   {
+      if (const auto srv = DB::D3D12::FindBoundSRV(call.command_list, stage, UINT(info.stencil_srv)); srv && srv->resource)
+      {
+         const D3D12_RESOURCE_DESC desc = srv->resource->GetDesc();
+         if (desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && desc.Width > 32 && desc.Height > 32 && desc.SampleDesc.Count == 1)
+            inputs.stencil = srv->resource;
+      }
+   }
+
    const UINT max_slots = std::min<UINT>(UINT(info.max_texture_register) + 1u, 16u);
    int colors = 0;
    for (UINT slot = 0; slot < max_slots; ++slot)
@@ -1039,47 +661,30 @@ bool CopyEarlyScaledOutput(const Game::D3D12::Call& call, const InputsD3D12& inp
 
 void Register()
 {
-   constexpr std::pair<std::string_view, std::string_view> pixel[] = {{"CS", "0"}}, compute[] = {{"CS", "1"}};
-   Shaders::Files::AddCustom({.name = "UE_MotionPS", .file = MOTION, .target = "ps_5_0", .defines = pixel});
-   Shaders::Files::AddCustom({.name = "UE_MotionCS", .file = MOTION, .target = "cs_5_0", .defines = compute});
+   constexpr std::pair<std::string_view, std::string_view> PS_DEFS[] = {{"CS", "0"}, {"TSR", "0"}, {"REACTIVE", "0"}};
+   constexpr std::pair<std::string_view, std::string_view> PS_REACTIVE_DEFS[] = {{"CS", "0"}, {"TSR", "0"}, {"REACTIVE", "1"}};
+   constexpr std::pair<std::string_view, std::string_view> CS_DEFS[] = {{"CS", "1"}, {"TSR", "0"}, {"REACTIVE", "0"}};
+   constexpr std::pair<std::string_view, std::string_view> CS_REACTIVE_DEFS[] = {{"CS", "1"}, {"TSR", "0"}, {"REACTIVE", "1"}};
+   constexpr std::pair<std::string_view, std::string_view> TSR_CS_DEFS[] = {{"CS", "1"}, {"TSR", "1"}, {"REACTIVE", "0"}};
+   constexpr std::pair<std::string_view, std::string_view> TSR_REACTIVE_CS_DEFS[] = {{"CS", "1"}, {"TSR", "1"}, {"REACTIVE", "1"}};
+   Shaders::Files::AddCustom({.name = "UE_MotionPS", .file = MOTION, .target = "ps_5_0", .defines = PS_DEFS});
+   Shaders::Files::AddCustom({.name = "UE_MotionPS_Reactive", .file = MOTION, .target = "ps_5_0", .defines = PS_REACTIVE_DEFS});
+   Shaders::Files::AddCustom({.name = "UE_MotionCS", .file = MOTION, .target = "cs_5_0", .defines = CS_DEFS});
+   Shaders::Files::AddCustom({.name = "UE_MotionCS_Reactive", .file = MOTION, .target = "cs_5_0", .defines = CS_REACTIVE_DEFS});
+   Shaders::Files::AddCustom({.name = "UE_MotionTSR_CS", .file = MOTION, .target = "cs_5_0", .defines = TSR_CS_DEFS});
+   Shaders::Files::AddCustom({.name = "UE_MotionTSR_Reactive_CS", .file = MOTION, .target = "cs_5_0", .defines = TSR_REACTIVE_CS_DEFS});
    Resources::Database::RegisterRuntimeTexture("ue_velocity", Resources::Database::Invalidation::SwapchainResize | Resources::Database::Invalidation::RenderResolutionChange);
+   Resources::Database::RegisterRuntimeTexture("ue_stencil", Resources::Database::Invalidation::SwapchainResize | Resources::Database::Invalidation::RenderResolutionChange, true);
    Resources::Database::RegisterRuntimeTexture("ue_sr_color", Resources::Database::Invalidation::SwapchainResize | Resources::Database::Invalidation::RenderResolutionChange);
    Resources::Database::RegisterRuntimeTexture("ue_sr_depth", Resources::Database::Invalidation::SwapchainResize | Resources::Database::Invalidation::RenderResolutionChange);
-}
-
-void Track(State& state, uint32_t hash, std::span<const uint8_t> code)
-{
-   TAAShaderInfo info{};
-   const auto* bytes = reinterpret_cast<const std::byte*>(code.data());
-   if (!IsUE4TAACandidate(bytes, code.size(), hash, info))
-      return;
-   const bool found_cb = FindShaderInfo(bytes, code.size(), info) &&
-      info.clip_to_prev_clip_start_index >= 0 &&
-      size_t(info.clip_to_prev_clip_start_index) + 4 <= info.declared_cbuffer_size &&
-      info.global_buffer_register_index >= 0 &&
-      info.global_buffer_register_index < D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT;
-   info.has_bytecode_info = found_cb;
-   if (!found_cb)
-      Log::Info("UE::SuperResolution: TAA candidate 0x{:08X} tracked without bytecode cb info", hash);
-   bool inserted = false;
-   {
-      std::scoped_lock lock(state.mutex);
-      inserted = state.candidates.emplace(hash, info).second;
-   }
-   if (inserted)
-   {
-      g_tracked_candidates.fetch_add(1, std::memory_order_relaxed);
-      Log::Info("UE::SuperResolution: tracked TAA shader 0x{:08X} (cb{}, clip_to_prev={}, mrt={}, bc={})",
-         hash, info.global_buffer_register_index, info.clip_to_prev_clip_start_index, info.has_multiple_render_targets, info.has_bytecode_info);
-   }
 }
 
 void TrackKnown(State& state, uint32_t hash, TAAShaderInfo info)
 {
    info.is_known = true;
    std::scoped_lock lock(state.mutex);
-   if (state.candidates.insert_or_assign(hash, info).second)
-      g_tracked_candidates.fetch_add(1, std::memory_order_relaxed);
+   state.candidates.insert_or_assign(hash, info);
+   g_tracked_candidates.store(uint32_t(state.candidates.size()), std::memory_order_relaxed);
 }
 
 Game::DrawResult DrawPass(State& state, ViewBuffer::State& views, const Call& call)
@@ -1087,6 +692,7 @@ Game::DrawResult DrawPass(State& state, ViewBuffer::State& views, const Call& ca
    constexpr auto none = Game::DrawResult::None;
    constexpr auto replaced = Game::DrawResult::Replaced;
    std::scoped_lock lock(state.mutex);
+   SyncProbes(state, call.device);
    const ShaderStage stage = call.dispatch ? ShaderStage::Compute : ShaderStage::Pixel;
    const uint32_t shader_hash = call.hashes[size_t(stage)];
    const auto it = state.candidates.find(shader_hash);
@@ -1107,7 +713,7 @@ Game::DrawResult DrawPass(State& state, ViewBuffer::State& views, const Call& ca
       if (inputs.color != state.source || state.size != size || inputs.output_desc.Format != prior.Format) return none;
       const auto cached = DB::FindTexture(call.device, state.result_entry);
       if (!cached || cached->resource != state.result) return none;
-      if (info.has_multiple_render_targets) Draw::RunOriginal(call);
+      if (info.has_multiple_render_targets && info.kind != PassKind::Tsr) Draw::RunOriginal(call);
       const ViewportRect out_rect = {.origin = state.out_origin, .size = state.out_size};
       if (!state.early_scaling_active || !IsScaledMirror(Resources::Mirrors::FindMirrorSummary(inputs.target.Get())))
       {
@@ -1134,12 +740,20 @@ Game::DrawResult DrawPass(State& state, ViewBuffer::State& views, const Call& ca
    const bool active = Effects::SR::IsActive();
    SyncTemporalAASamples(size, sr_out, active);
    if (!active && !Effects::FG::ShouldGenerate()) return none;
+   const bool is_tsr = call.dispatch != nullptr && info.kind == PassKind::Tsr;
    auto mv = DB::GetTexture(call.device, DB::Scene::MOTION_VECTORS, size.x, size.y, DXGI_FORMAT_R32G32_FLOAT,
       D3D11_BIND_SHADER_RESOURCE | (call.dispatch ? D3D11_BIND_UNORDERED_ACCESS : D3D11_BIND_RENDER_TARGET));
    if (!mv) return none;
+   std::optional<DB::D3D11::Texture> reactive;
+   if (inputs.stencil && Effects::SR::IsReactiveMaskEnabled())
+   {
+      reactive = DB::GetTexture(call.device, DB::Sr::REACTIVE, size.x, size.y, DXGI_FORMAT_R8_UNORM,
+         D3D11_BIND_SHADER_RESOURCE | (call.dispatch ? D3D11_BIND_UNORDERED_ACCESS : D3D11_BIND_RENDER_TARGET));
+   }
    ID3D11SamplerState* const sampler = DB::GetSampler(call.device, Resources::Bindings::StaticSampler::PointClamp);
    if (!sampler) return none;
-   if (!(call.dispatch ? DecodeMotionVectorsCS(call, inputs, *mv, sampler, size) : DecodeMotionVectorsPS(call, inputs, *mv, sampler, size))) return none;
+   const DB::D3D11::Texture* const reactive_ptr = reactive ? &*reactive : nullptr;
+   if (!(call.dispatch ? DecodeMotionVectorsCS(call, inputs, *mv, reactive_ptr, sampler, size, is_tsr) : DecodeMotionVectorsPS(call, inputs, *mv, reactive_ptr, sampler, size))) return none;
    ComPtr<ID3D11Resource> depth;
    inputs.depth->GetResource(&depth);
    ID3D11Texture2D* sr_color = inputs.color.Get();
@@ -1167,6 +781,8 @@ Game::DrawResult DrawPass(State& state, ViewBuffer::State& views, const Call& ca
    }
    DB::TagResource(call.context, DB::Scene::DEPTH, sr_depth);
    DB::TagResource(call.context, DB::Scene::MOTION_VECTORS);
+   if (reactive)
+      DB::TagResource(call.context, DB::Sr::REACTIVE);
    DB::TagResource(call.context, DB::Sr::COLOR, sr_color);
    auto result = DB::GetTexture(call.device, DB::Sr::OUTPUT, sr_out.x, sr_out.y, inputs.output_desc.Format,
       D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET | D3D11_BIND_UNORDERED_ACCESS);
@@ -1179,7 +795,7 @@ Game::DrawResult DrawPass(State& state, ViewBuffer::State& views, const Call& ca
    if (replacement)
       result = DB::FindTexture(call.device, replacement);
    if (!result || !result->resource) return none;
-   if (info.has_multiple_render_targets) Draw::RunOriginal(call);
+   if (info.has_multiple_render_targets && info.kind != PassKind::Tsr) Draw::RunOriginal(call);
 
    const bool early_active = plan.early_scaling && CopyEarlyScaledOutput(call, inputs, *result, sr_out, out_rect, shader_hash);
    if (!early_active)
@@ -1213,6 +829,7 @@ Game::DrawResult DrawPass(State& state, ViewBuffer::State& views, const Game::D3
    const ShaderStage stage = call.dispatch ? ShaderStage::Compute : ShaderStage::Pixel;
    const uint32_t shader_hash = call.hashes[size_t(stage)];
    std::scoped_lock lock(state.mutex);
+   SyncProbes(state, call.device);
    const auto it = state.candidates.find(shader_hash);
    if (it == state.candidates.end()) return NONE;
    const auto& info = it->second;
@@ -1231,7 +848,7 @@ Game::DrawResult DrawPass(State& state, ViewBuffer::State& views, const Game::D3
       if (inputs.color.Get() != state.source_d3d12.Get() || state.size != size || inputs.output_desc.Format != state.result_d3d12->GetDesc().Format) return NONE;
       const auto cached = DB::FindTexture(call.device, state.result_entry);
       if (!cached || !cached->resource) return NONE;
-      if (info.has_multiple_render_targets) Draw::RunOriginal(call);
+      if (info.has_multiple_render_targets && info.kind != PassKind::Tsr) Draw::RunOriginal(call);
       const ViewportRect out_rect = {.origin = state.out_origin, .size = state.out_size};
       if (!state.early_scaling_active || !IsScaledMirror(Resources::Mirrors::FindMirrorSummary(inputs.target.Get())))
       {
@@ -1258,20 +875,28 @@ Game::DrawResult DrawPass(State& state, ViewBuffer::State& views, const Game::D3
    const bool active = Effects::SR::IsActive();
    SyncTemporalAASamples(size, sr_out, active);
    if (!active && !Effects::FG::ShouldGenerate()) return NONE;
+   const bool is_tsr = call.dispatch != nullptr && info.kind == PassKind::Tsr;
    auto mv = DB::GetTexture(call.device, DB::Scene::MOTION_VECTORS, size.x, size.y, DXGI_FORMAT_R32G32_FLOAT,
       D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
    if (!mv) return NONE;
-   // Copy depth and velocity so the compute decode pass and FG read them from managed copies in a shader-resource state.
+   const bool has_reactive = inputs.stencil != nullptr && Effects::SR::IsReactiveMaskEnabled() &&
+      DB::GetTexture(call.device, DB::Sr::REACTIVE, size.x, size.y, DXGI_FORMAT_R8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS).has_value();
+   // Copy depth and velocity (and optional stencil) so the compute decode pass and FG read them from managed copies in a shader-resource state.
    DB::TagResource(call.command_list, DB::Scene::DEPTH, inputs.depth.Get(), srv_state, DB::Tag::Copy);
    DB::TagResource(call.command_list, UE_VELOCITY, inputs.velocity.Get(), srv_state, DB::Tag::Copy);
+   if (has_reactive)
+      DB::TagResource(call.command_list, UE_STENCIL, inputs.stencil.Get(), srv_state, DB::Tag::Copy);
+   const uint64_t decode_shader = is_tsr ? (has_reactive ? TSR_REACTIVE_CS : TSR_CS) : (has_reactive ? CS_REACTIVE : CS);
    if (!Draw::D3D12::DispatchCompute(call.command_list, {
-                                                           .name = "UE_MotionDecode",
-                                                           .shader = CS,
-                                                           .outputs = {DB::Scene::MOTION_VECTORS},
+                                                           .name = is_tsr ? "UE_MotionTSRDecode" : "UE_MotionDecode",
+                                                           .shader = decode_shader,
+                                                           .outputs = {DB::Scene::MOTION_VECTORS, has_reactive ? DB::Sr::REACTIVE : 0},
                                                            .groups = {(size.x + 7) / 8, (size.y + 7) / 8},
                                                         }))
       return NONE;
    DB::TagResource(call.command_list, DB::Scene::MOTION_VECTORS);
+   if (has_reactive)
+      DB::TagResource(call.command_list, DB::Sr::REACTIVE);
    ComPtr<ID3D12Resource> sr_color = inputs.color;
    D3D12_RESOURCE_STATES sr_color_state = srv_state;
    if (src_origin.x || src_origin.y)
@@ -1301,7 +926,7 @@ Game::DrawResult DrawPass(State& state, ViewBuffer::State& views, const Game::D3
    const uint64_t result_entry = replacement ? replacement : DB::Sr::OUTPUT;
    const auto updated_result = DB::FindTexture(call.device, result_entry);
    if (!updated_result || !updated_result->resource) return NONE;
-   if (info.has_multiple_render_targets) Draw::RunOriginal(call);
+   if (info.has_multiple_render_targets && info.kind != PassKind::Tsr) Draw::RunOriginal(call);
 
    const bool early_active = plan.early_scaling && CopyEarlyScaledOutput(call, inputs, target_state, *updated_result, sr_out, out_rect, shader_hash);
    if (!early_active)
@@ -1470,15 +1095,18 @@ bool ReadsRenderPosition(uint16_t version, ShaderStage stage, std::span<const ui
 void Present(State& state, DeviceData& device)
 {
    std::scoped_lock lock(state.mutex);
+   SyncProbes(state, device.device);
    const bool has_result = state.result != nullptr || state.result_d3d12 != nullptr;
    g_active.store(has_result, std::memory_order_relaxed);
    g_after_tonemap.store(false, std::memory_order_relaxed);
    if (has_result)
    {
-      // TAAU already applies View.MaterialTextureMipBias; keep 16x AF without adding extra LOD bias on top.
-      // Without TAAU (UE 4.0-4.18 or <50% early scaling), fall back to Core's SR LOD bias (log2(render/output) - 1).
-      const bool taau_active = Console::Get<int32_t>(L"r.TemporalAA.Upsampling").value_or(0) != 0;
-      Resources::Samplers::SetLodBias(device.device, taau_active ? std::optional(0.f) : std::nullopt);
+      // TAAU/TSR already apply View.MaterialTextureMipBias; keep 16x AF without adding extra LOD bias on top.
+      // Without TAAU/TSR (UE 4.0-4.18 or <50% early scaling), fall back to Core's SR LOD bias (log2(render/output) - 1).
+      const bool upsampling_active = Console::Get<int32_t>(L"r.TemporalAA.Upsampling").value_or(0) != 0 ||
+         Console::Get<int32_t>(L"r.AntiAliasingMethod").value_or(0) == 4 ||
+         Console::Get<int32_t>(L"r.TemporalAA.Algorithm").value_or(0) == 1;
+      Resources::Samplers::SetLodBias(device.device, upsampling_active ? std::optional(0.f) : std::nullopt);
    }
    else
    {

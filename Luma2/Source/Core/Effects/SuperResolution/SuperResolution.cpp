@@ -163,7 +163,12 @@ SettingsData BuildSettingsData(const Options& opts, const Resolutions& resolutio
 {
    const Math::uint2 output = overrides.output_size.value_or(resolutions.output);
    const Math::uint2 render = overrides.render_size.value_or(resolutions.render);
-   const RenderSizeRange range = resolutions.render_range.value_or(RenderSizeRange{render, render});
+   RenderSizeRange range = resolutions.render_range.value_or(RenderSizeRange{render, render});
+   // Keep the active frame's render size inside the range (an in-flight frame can lag a CVar change by 1 frame).
+   range.min.x = std::min(range.min.x, render.x);
+   range.min.y = std::min(range.min.y, render.y);
+   range.max.x = std::max(range.max.x, render.x);
+   range.max.y = std::max(range.max.y, render.y);
    SettingsData data;
    data.output_width = std::max(1u, output.x);
    data.output_height = std::max(1u, output.y);
@@ -263,6 +268,14 @@ void Register()
          .is_visible = []() { return options.enable && GetRuntimeInfo().active_provider == Type::Fsr3; },
       },
       Settings::Setting{
+         .key = Effects::SR::Keys::SR_USE_REACTIVE_MASK.key,
+         .label = "Use Reactive Mask",
+         .tooltip = "Passes the engine's reactive / responsive AA mask to Super Resolution when available.",
+         .section = Settings::Section::SuperResolution,
+         .default_value = true,
+         .is_visible = []() { return options.enable && GetRuntimeInfo().active_provider != Type::None; },
+      },
+      Settings::Setting{
          .key = Effects::SR::Keys::SR_DEBUG_VIEW.key,
          .label = "FSR Debug View",
          .tooltip = "Makes FSR 3/4 draw its internal debug visualization in its output.",
@@ -320,6 +333,11 @@ uint32_t GetDlssRenderPreset()
 float GetFsrVelocityFactor()
 {
    return std::clamp(Settings::Get(Effects::SR::Keys::SR_VELOCITY_FACTOR), 0.f, 1.f);
+}
+
+bool IsReactiveMaskEnabled()
+{
+   return Settings::Get(Effects::SR::Keys::SR_USE_REACTIVE_MASK);
 }
 
 bool IsDebugViewEnabled()
@@ -418,6 +436,25 @@ std::optional<Prepared> PrepareDraw(const Record& record, Device device, const D
    Prepared prepared = {BuildSettingsData(GetOptions(), frame.resolutions, overrides), BuildDrawParams(frame.resolutions, frame.camera, frame.timing, overrides)};
    if (record.active_provider == Type::Fsr4)
       prepared.settings.fsr4_model = ::FidelityFX::GetFsr4Model(uint32_t(Settings::Get(Effects::SR::Keys::SR_FSR4_MODEL)));
+   if (record.active_provider == Type::Dlss && prepared.settings.dynamic_resolution)
+   {
+      // NGX DLSS dynamic-resolution modes cover [50%, 100%] of output:
+      // - At >= 50%, size the DRS feature to full output (matching FSR 3/4) so live MaxScale changes never fail an in-flight frame.
+      // - Below 50%, use an exact custom-ratio feature at the current render size so NGX never rejects InRenderSubrectDimensions.
+      const bool below_half = prepared.params.render_width * 2u < prepared.settings.output_width ||
+         prepared.params.render_height * 2u < prepared.settings.output_height;
+      if (below_half)
+      {
+         prepared.settings.dynamic_resolution = false;
+         prepared.settings.render_width = prepared.settings.max_render_width = prepared.params.render_width;
+         prepared.settings.render_height = prepared.settings.max_render_height = prepared.params.render_height;
+      }
+      else
+      {
+         prepared.settings.max_render_width = prepared.settings.output_width;
+         prepared.settings.max_render_height = prepared.settings.output_height;
+      }
+   }
    prepared.params.reset |= record.force_reset;
    const uint32_t min_res = record.capabilities[size_t(record.active_provider)].min_resolution;
    if (prepared.settings.output_width < min_res || prepared.settings.output_height < min_res || prepared.params.render_width < min_res ||

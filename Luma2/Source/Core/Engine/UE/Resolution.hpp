@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -28,12 +29,15 @@ struct ConsoleTweaks
 {
    bool default_aa = false;
    bool aa_method = false;
+   bool taa_algorithm = false;
+   bool taa_upsampling = false;
    bool quality = false;
    bool primary = false;
    bool secondary = false;
    bool motion_blur = false;
    bool post_process_compute = false;
    bool motion_blur_compute = false;
+   std::array<bool, 5> disable_native_sr{};
    int32_t shadow_base = 0;
    int32_t shadow_target = 0;
 };

@@ -265,6 +265,7 @@ bool IsNeeded();
 Provider GetProvider();
 uint32_t GetDlssRenderPreset();
 float GetFsrVelocityFactor();
+bool IsReactiveMaskEnabled();
 bool IsDebugViewEnabled();
 float GetCustomPreExposure();
 

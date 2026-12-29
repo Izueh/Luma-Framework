@@ -17,6 +17,8 @@ inline constexpr Settings::Id<float> SR_VELOCITY_FACTOR = {"Luma.SuperResolution
 
 inline constexpr Settings::Id<int32_t> SR_AUTO_EXPOSURE = {"Luma.SuperResolution.AutoExposure"};
 
+inline constexpr Settings::Id<bool> SR_USE_REACTIVE_MASK = {"Luma.SuperResolution.UseReactiveMask"};
+
 inline constexpr Settings::Id<bool> SR_DEBUG_VIEW = {"Development.SuperResolution.DebugView"};
 
 inline constexpr Settings::Id<float> SR_PRE_EXPOSURE = {"Development.SuperResolution.PreExposure"};

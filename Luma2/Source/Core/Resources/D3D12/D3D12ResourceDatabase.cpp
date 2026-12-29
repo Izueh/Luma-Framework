@@ -396,6 +396,18 @@ void WriteTable(ID3D12Device* device, const DeviceResources& device_resources, c
             device->CreateShaderResourceView(nullptr, &null_view, handle);
             continue;
          }
+         const bool stencil_plane = entries && (*entries)[i] < GetCount() && Get((*entries)[i]).runtime_view == RuntimeView::Stencil &&
+            (desc.Format == DXGI_FORMAT_R32G8X24_TYPELESS || desc.Format == DXGI_FORMAT_R24G8_TYPELESS);
+         if (stencil_plane)
+         {
+            D3D12_SHADER_RESOURCE_VIEW_DESC view = {
+               desc.Format == DXGI_FORMAT_R32G8X24_TYPELESS ? DXGI_FORMAT_X32_TYPELESS_G8X24_UINT : DXGI_FORMAT_X24_TYPELESS_G8_UINT,
+               D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
+            view.Texture2D.MipLevels = 1;
+            view.Texture2D.PlaneSlice = 1;
+            device->CreateShaderResourceView((*runtime)[i], &view, handle);
+            continue;
+         }
          const bool typed = !Utils::Format::DXGI::IsTypeless(desc.Format) && !Utils::Format::DXGI::IsDepthStencil(desc.Format);
          const bool is_3d = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
          D3D12_SHADER_RESOURCE_VIEW_DESC view = {Utils::Format::DXGI::GetDefaultTyped(desc.Format),

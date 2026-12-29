@@ -11,9 +11,22 @@ namespace UE {
 namespace SuperResolution {
 
 inline constexpr std::string_view POSITION_SCALE_RECIPE = "SM5/PS/UE_PositionScale.recipe.yml";
+inline constexpr std::string_view TSR_DETECT_RECIPE = "SM5/CS/UE_DetectTSR.recipe.yml";
+inline constexpr std::string_view TAA_DETECT_RECIPE = "SM5/UE_DetectTAA.recipe.yml";
+
+enum class PassKind : uint8_t
+{
+   Taa,
+   Tsr,
+};
 
 struct TAAShaderInfo
 {
+   PassKind kind = PassKind::Taa;
+   uint32_t output_slot = 0; // UAV slot (CS) or RTV slot (PS)
+   int32_t velocity_srv = -1; // -1 = heuristic format scan (TrackKnown fallback)
+   int32_t stencil_srv = -1; // -1 = none
+   int32_t view_cb = -1; // -1 = unknown
    size_t declared_cbuffer_size = 0;
    size_t max_texture_register = 16;
    int32_t global_buffer_register_index = -1;
@@ -56,6 +69,7 @@ struct State
    std::mutex mutex;
    PassHooks hooks; // Set at device init
    std::unordered_map<uint32_t, TAAShaderInfo> candidates;
+   uint64_t patch_generation = UINT64_MAX;
    Microsoft::WRL::ComPtr<ID3D11Texture2D> source, result;
    Microsoft::WRL::ComPtr<ID3D12Resource> source_d3d12, result_d3d12;
    uint64_t result_entry = 0;
@@ -69,7 +83,6 @@ struct State
 };
 
 void Register();
-void Track(State& state, uint32_t hash, std::span<const uint8_t> code);
 // A TAA shader of known bindings, tracked without detection. A frame without history (camera cuts) still runs SR.
 void TrackKnown(State& state, uint32_t hash, TAAShaderInfo info);
 Game::DrawResult DrawPass(State& state, ViewBuffer::State& views, const Game::D3D11::Call& call);

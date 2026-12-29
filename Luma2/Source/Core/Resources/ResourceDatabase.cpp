@@ -70,7 +70,7 @@ bool IsRead(const Entry& entry)
    return !entry.is_read || entry.is_read();
 }
 
-std::optional<uint32_t> RegisterRuntimeTexture(std::string_view name, Invalidation invalidation)
+std::optional<uint32_t> RegisterRuntimeTexture(std::string_view name, Invalidation invalidation, bool stencil_view)
 {
    return Register({
       .name_hash = Utils::Hash::Name(name),
@@ -78,6 +78,7 @@ std::optional<uint32_t> RegisterRuntimeTexture(std::string_view name, Invalidati
       .kind = Kind::RuntimeTexture,
       .owner = Owner::Game,
       .invalidation = invalidation,
+      .runtime_view = stencil_view ? RuntimeView::Stencil : RuntimeView::Default,
    });
 }
 

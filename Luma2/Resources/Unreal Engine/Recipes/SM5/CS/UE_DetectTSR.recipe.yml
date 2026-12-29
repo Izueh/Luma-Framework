@@ -1,0 +1,405 @@
+# Detects Unreal Engine Temporal Super Resolution (TSRUpdateHistory) compute shaders
+# and exports their resource slots for Luma Super Resolution (no bytecode modification).
+version: 3
+steps:
+  - kind: check_opcode_count
+    name: count_ops
+    opcodes: [loop]
+
+  - kind: apply_rule
+    name: has_tex_3
+    required: true
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: dcl_resource
+          operands:
+            - type: resource
+              indices: [{ immediate_lo: 3 }]
+
+  - kind: apply_rule
+    name: has_uav_3
+    required: true
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: dcl_unordered_access_view_typed
+          operands:
+            - type: unordered_access_view
+              indices: [{ immediate_lo: 3 }]
+
+  # Match UE's DecodeVelocityFromTexture factor (1 / (0.499 * 0.5) = 4.008016109466552734375)
+  # across all 6 two-component channel pairs.
+  - kind: apply_rule
+    name: vel_decode_xy
+    required: false
+    condition: { is: count_ops.loop, not: true }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mad
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ capture: vel_temp_xy }]
+            - type: immediate32
+              immediates_f32: [4.008016109466552734375, 4.008016109466552734375, 0.0, 0.0]
+            - any: true
+
+  - kind: apply_rule
+    name: vel_decode_yz
+    required: false
+    condition:
+      and:
+        - { is: count_ops.loop, not: true }
+        - { is: vel_decode_xy, not: true }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mad
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ capture: vel_temp_yz }]
+            - type: immediate32
+              immediates_f32: [0.0, 4.008016109466552734375, 4.008016109466552734375, 0.0]
+            - any: true
+
+  - kind: apply_rule
+    name: vel_decode_zw
+    required: false
+    condition:
+      and:
+        - { is: count_ops.loop, not: true }
+        - { is: vel_decode_xy, not: true }
+        - { is: vel_decode_yz, not: true }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mad
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ capture: vel_temp_zw }]
+            - type: immediate32
+              immediates_f32: [0.0, 0.0, 4.008016109466552734375, 4.008016109466552734375]
+            - any: true
+
+  - kind: apply_rule
+    name: vel_decode_xz
+    required: false
+    condition:
+      and:
+        - { is: count_ops.loop, not: true }
+        - { is: vel_decode_xy, not: true }
+        - { is: vel_decode_yz, not: true }
+        - { is: vel_decode_zw, not: true }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mad
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ capture: vel_temp_xz }]
+            - type: immediate32
+              immediates_f32: [4.008016109466552734375, 0.0, 4.008016109466552734375, 0.0]
+            - any: true
+
+  - kind: apply_rule
+    name: vel_decode_yw
+    required: false
+    condition:
+      and:
+        - { is: count_ops.loop, not: true }
+        - { is: vel_decode_xy, not: true }
+        - { is: vel_decode_yz, not: true }
+        - { is: vel_decode_zw, not: true }
+        - { is: vel_decode_xz, not: true }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mad
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ capture: vel_temp_yw }]
+            - type: immediate32
+              immediates_f32: [0.0, 4.008016109466552734375, 0.0, 4.008016109466552734375]
+            - any: true
+
+  - kind: apply_rule
+    name: vel_decode_xw
+    required: false
+    condition:
+      and:
+        - { is: count_ops.loop, not: true }
+        - { is: vel_decode_xy, not: true }
+        - { is: vel_decode_yz, not: true }
+        - { is: vel_decode_zw, not: true }
+        - { is: vel_decode_xz, not: true }
+        - { is: vel_decode_yw, not: true }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mad
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ capture: vel_temp_xw }]
+            - type: immediate32
+              immediates_f32: [4.008016109466552734375, 0.0, 0.0, 4.008016109466552734375]
+            - any: true
+
+  # Require Karis HDR tonemap weight (`add r, r, 4.0; rcp r, r`) used by TSRUpdateHistory
+  # when blending high/low-frequency history into SceneColorOutput (rejects non-TSR velocity passes).
+  - kind: apply_rule
+    name: check_karis_tone
+    required: true
+    condition:
+      or:
+        - is: vel_decode_xy
+        - is: vel_decode_yz
+        - is: vel_decode_zw
+        - is: vel_decode_xz
+        - is: vel_decode_yw
+        - is: vel_decode_xw
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: add
+          operands:
+            - type: temp
+              indices: [{ capture: karis_temp }]
+            - any: true
+            - type: immediate32
+              immediates_f32: [4.0]
+        - opcode: rcp
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ match_capture: karis_temp }]
+
+  # Optional: stencil responsive AA mask (t# with uint return type read before `and ..., l(8)`).
+  - kind: apply_rule
+    name: find_stencil_srv
+    required: false
+    condition: { is: check_karis_tone }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: ld
+          operands:
+            - type: temp
+              indices: [{ capture: stencil_temp }]
+            - any: true
+            - type: resource
+              decl:
+                dimension: texture2d
+                return_type: [uint, uint, uint, uint]
+              capture: stencil_tex
+              export_as: stencil_srv
+        - opcode: and
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ match_capture: stencil_temp }]
+            - type: immediate32
+              immediates_u32: [8]
+
+  # Dilated velocity loaded via ld (TSRUpdateHistory reads DilatedVelocityTexture with Load).
+  - kind: apply_rule
+    name: find_velocity_srv_xy_ld
+    required: false
+    condition:
+      and:
+        - { is: check_karis_tone }
+        - { is: vel_decode_xy }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: ld
+          operands:
+            - type: temp
+              indices: [{ match_capture: vel_temp_xy }]
+              components: { selection_mode: mask, value: xy }
+            - any: true
+            - type: resource
+              decl:
+                dimension: texture2d
+                return_type: [float, float, float, float]
+              capture: vel_tex_xy_ld
+              export_as: velocity_srv
+
+  - kind: apply_rule
+    name: find_velocity_srv_yz_ld
+    required: false
+    condition:
+      and:
+        - { is: check_karis_tone }
+        - { is: vel_decode_yz }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: ld
+          operands:
+            - type: temp
+              indices: [{ match_capture: vel_temp_yz }]
+              components: { selection_mode: mask, value: yz }
+            - any: true
+            - type: resource
+              decl:
+                dimension: texture2d
+                return_type: [float, float, float, float]
+              capture: vel_tex_yz_ld
+              export_as: velocity_srv_yz
+
+  - kind: apply_rule
+    name: find_velocity_srv_zw_ld
+    required: false
+    condition:
+      and:
+        - { is: check_karis_tone }
+        - { is: vel_decode_zw }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: ld
+          operands:
+            - type: temp
+              indices: [{ match_capture: vel_temp_zw }]
+              components: { selection_mode: mask, value: zw }
+            - any: true
+            - type: resource
+              decl:
+                dimension: texture2d
+                return_type: [float, float, float, float]
+              capture: vel_tex_zw_ld
+              export_as: velocity_srv_zw
+
+  - kind: apply_rule
+    name: find_velocity_srv_xz_ld
+    required: false
+    condition:
+      and:
+        - { is: check_karis_tone }
+        - { is: vel_decode_xz }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: ld
+          operands:
+            - type: temp
+              indices: [{ match_capture: vel_temp_xz }]
+              components: { selection_mode: mask, value: xz }
+            - any: true
+            - type: resource
+              decl:
+                dimension: texture2d
+                return_type: [float, float, float, float]
+              capture: vel_tex_xz_ld
+              export_as: velocity_srv_xz
+
+  - kind: apply_rule
+    name: find_velocity_srv_yw_ld
+    required: false
+    condition:
+      and:
+        - { is: check_karis_tone }
+        - { is: vel_decode_yw }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: ld
+          operands:
+            - type: temp
+              indices: [{ match_capture: vel_temp_yw }]
+              components: { selection_mode: mask, value: yw }
+            - any: true
+            - type: resource
+              decl:
+                dimension: texture2d
+                return_type: [float, float, float, float]
+              capture: vel_tex_yw_ld
+              export_as: velocity_srv_yw
+
+  - kind: apply_rule
+    name: find_velocity_srv_xw_ld
+    required: false
+    condition:
+      and:
+        - { is: check_karis_tone }
+        - { is: vel_decode_xw }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: ld
+          operands:
+            - type: temp
+              indices: [{ match_capture: vel_temp_xw }]
+              components: { selection_mode: mask, value: xw }
+            - any: true
+            - type: resource
+              decl:
+                dimension: texture2d
+                return_type: [float, float, float, float]
+              capture: vel_tex_xw_ld
+              export_as: velocity_srv_xw
+
+  # Fallback if a variant reads velocity with sample_l instead of ld.
+  - kind: apply_rule
+    name: find_velocity_srv_xy_sample
+    required: false
+    condition:
+      and:
+        - { is: check_karis_tone }
+        - { is: vel_decode_xy }
+        - { is: find_velocity_srv_xy_ld, not: true }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: sample_l
+          operands:
+            - type: temp
+              indices: [{ match_capture: vel_temp_xy }]
+            - any: true
+            - type: resource
+              decl:
+                dimension: texture2d
+                return_type: [float, float, float, float]
+              capture: vel_tex_xy_sample
+              export_as: velocity_srv_sample
+            - any: true
+            - any: true
+
+  # View uniform buffer (last declared constant buffer).
+  - kind: apply_rule
+    name: find_view_cb
+    required: false
+    condition: { is: check_karis_tone }
+    match_mode: last
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: dcl_constant_buffer
+          operands:
+            - type: constant_buffer
+              capture: view_cb_op
+              export_as: view_cb
+
+  # Final SceneColorOutput UAV (last store_uav_typed in TSRUpdateHistory).
+  - kind: apply_rule
+    name: find_output_uav
+    required: true
+    condition: { is: check_karis_tone }
+    match_mode: last
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: store_uav_typed
+          operands:
+            - type: unordered_access_view
+              capture: output_uav_op
+              export_as: output_uav
+            - any: true
+            - any: true

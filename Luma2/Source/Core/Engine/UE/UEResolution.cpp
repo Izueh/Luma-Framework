@@ -56,12 +56,16 @@ enum class OperationMode : int32_t
 constexpr const wchar_t* OPERATION_MODE_NAME = L"r.DynamicRes.OperationMode";
 constexpr const wchar_t* FRAME_TIME_BUDGET_NAME = L"r.DynamicRes.FrameTimeBudget";
 constexpr const wchar_t* TAA_UPSAMPLING_NAME = L"r.TemporalAA.Upsampling";
+constexpr const wchar_t* TAA_ALGORITHM_NAME = L"r.TemporalAA.Algorithm"; // UE4 Gen5 TSR = 1
 constexpr float BASE_TAA_SAMPLES = 8.f;
 constexpr float MAX_TAA_SAMPLES = 255.f; // The engine's own limit
 constexpr const wchar_t* RT_RESIZE_METHOD_NAME = L"r.SceneRenderTargetResizeMethod";
 constexpr const wchar_t* MAX_FPS_NAME = L"t.MaxFPS";
 constexpr const wchar_t* GPU_TIMING_METHOD_NAME = L"r.DynamicRes.GPUTimingMeasureMethod";
-constexpr const wchar_t* AA_METHOD_NAME = L"r.AntiAliasingMethod"; // UE 5
+constexpr const wchar_t* AA_METHOD_NAME = L"r.AntiAliasingMethod"; // UE5 TSR = 4, TAA = 2
+constexpr int32_t UE_AA_METHOD_TAA = 2;
+constexpr int32_t UE_AA_METHOD_TSR = 4;
+constexpr int32_t UE_TAA_ALGO_TSR = 1;
 // Widest range the FPS limit can be saved with; narrowed to the display's refresh rate once known
 constexpr float MAX_FPS_LIMIT = 1000.f;
 constexpr uint32_t DRS_VERIFY_FRAME_THRESHOLD = 15;
@@ -172,6 +176,13 @@ enum class ActiveScalingMode : uint8_t
    ScreenPctEarlyScaling, // Engine renders up to TAA at the scaled size; Luma SR upscales there
 };
 
+enum class TemporalUpscaler : uint8_t
+{
+   Taa,
+   Taau,
+   Tsr,
+};
+
 struct ScalingInputs
 {
    bool luma_enabled = true;
@@ -179,7 +190,20 @@ struct ScalingInputs
    std::optional<OperationMode> game_operation_mode;
    float resolution_scale = MAX_SCALE_PERCENT;
    bool drs_unsupported = false;
+   bool has_ue5_aa_method = false;
+   bool has_taa_algorithm = false;
    bool has_taau = false;
+
+   bool HasTsr() const { return has_ue5_aa_method || has_taa_algorithm; }
+
+   TemporalUpscaler BestUpscaler() const
+   {
+      if (HasTsr())
+         return TemporalUpscaler::Tsr;
+      if (has_taau)
+         return TemporalUpscaler::Taau;
+      return TemporalUpscaler::Taa;
+   }
 
    bool operator==(const ScalingInputs&) const = default;
 };
@@ -241,6 +265,8 @@ struct ResolutionCvars
    CvarOverride<float> increase_blend_factor{L"r.DynamicRes.IncreaseAmortizationBlendFactor"};
    CvarOverride<float> screen_percentage{L"r.ScreenPercentage"};
    CvarOverride<float> secondary_screen_percentage{L"r.SecondaryScreenPercentage.GameViewport"};
+   CvarOverride<int32_t> aa_method{AA_METHOD_NAME};
+   CvarOverride<int32_t> taa_algorithm{TAA_ALGORITHM_NAME};
    CvarOverride<int32_t> taa_upsampling{TAA_UPSAMPLING_NAME};
    CvarOverride<int32_t> rt_resize_method{RT_RESIZE_METHOD_NAME};
    CvarOverride<int32_t> taa_samples{L"r.TemporalAASamples"};
@@ -974,6 +1000,17 @@ bool IsDrsActive()
    return IsDrsForcedOn() || (!IsDrsUnsupported() && g_scaling_mode.load(std::memory_order_relaxed) == ActiveScalingMode::DynamicRes);
 }
 
+bool IsTsrActiveCvar()
+{
+   return Console::Get<int32_t>(AA_METHOD_NAME).value_or(0) == UE_AA_METHOD_TSR ||
+      Console::Get<int32_t>(TAA_ALGORITHM_NAME).value_or(0) == UE_TAA_ALGO_TSR;
+}
+
+bool IsUpsamplingActiveCvar()
+{
+   return IsTsrActiveCvar() || Console::Get<int32_t>(TAA_UPSAMPLING_NAME).value_or(0) != 0;
+}
+
 bool IsResolutionSetting(std::string_view key)
 {
    return key == "Luma.Enabled" || key == Resolution::Keys::UE_DYNAMIC_RESOLUTION.key || key == Resolution::Keys::UE_DRS_MIN_SCALE.key ||
@@ -994,7 +1031,12 @@ ActiveScalingMode ResolveScalingMode(const ScalingInputs& inputs)
    }
    if (!is_scaled)
       return ActiveScalingMode::None;
-   return (inputs.has_taau && inputs.resolution_scale >= TAAU_MIN_SCALE_PERCENT) ? ActiveScalingMode::ScreenPctTaau : ActiveScalingMode::ScreenPctEarlyScaling;
+   const TemporalUpscaler best = inputs.BestUpscaler();
+   if (best == TemporalUpscaler::Tsr)
+      return ActiveScalingMode::ScreenPctTaau;
+   if (best == TemporalUpscaler::Taau && inputs.resolution_scale >= TAAU_MIN_SCALE_PERCENT)
+      return ActiveScalingMode::ScreenPctTaau;
+   return ActiveScalingMode::ScreenPctEarlyScaling;
 }
 
 int32_t ComputeTaaSamples(float upscale_ratio)
@@ -1012,6 +1054,8 @@ ScalingInputs ReadScalingInputs()
       .game_operation_mode = game_op ? std::optional<OperationMode>(static_cast<OperationMode>(*game_op)) : std::nullopt,
       .resolution_scale = g_allow_screen_percentage.load(std::memory_order_relaxed) ? Settings::Get(Resolution::Keys::UE_SCREEN_PERCENTAGE) : MAX_SCALE_PERCENT,
       .drs_unsupported = IsDrsUnsupported(),
+      .has_ue5_aa_method = Console::Get<int32_t>(AA_METHOD_NAME).has_value(),
+      .has_taa_algorithm = Console::Get<int32_t>(TAA_ALGORITHM_NAME).has_value(),
       .has_taau = Console::Get<int32_t>(TAA_UPSAMPLING_NAME).has_value(),
    };
 }
@@ -1019,8 +1063,8 @@ ScalingInputs ReadScalingInputs()
 void UpdateSamples()
 {
    std::optional<int32_t> desired = sr_samples ? sr_samples : scale_samples;
-   // TAAU multiplies r.TemporalAASamples by the squared upscale ratio itself
-   if (desired && Console::Get<int32_t>(TAA_UPSAMPLING_NAME).value_or(0) != 0)
+   // TAAU/TSR multiply r.TemporalAASamples by the squared upscale ratio themselves
+   if (desired && IsUpsamplingActiveCvar())
       desired = int32_t(BASE_TAA_SAMPLES);
    if (desired == cvars.taa_samples.Target())
       return;
@@ -1038,16 +1082,17 @@ HWND FindGameWindow()
    return window && GetWindowThreadProcessId(window, &process_id) && process_id == GetCurrentProcessId() ? window : nullptr;
 }
 
-// Below 50% needs early scaling (render target resizing), only allowed for fixed Resolution Scale.
+// Below 50% needs TSR (supports down to 25% natively) or early scaling (render target resizing) for fixed Resolution Scale.
 void UpdateScaleRanges()
 {
    if (scale_ranges_set)
       return;
    scale_ranges_set = true;
-   const Settings::Range drs_range = {TAAU_MIN_SCALE_PERCENT, MAX_SCALE_PERCENT};
+   const bool has_tsr = Console::Get<int32_t>(AA_METHOD_NAME).has_value() || Console::Get<int32_t>(TAA_ALGORITHM_NAME).has_value();
+   const Settings::Range drs_range = {has_tsr ? MIN_SCALE_PERCENT : TAAU_MIN_SCALE_PERCENT, MAX_SCALE_PERCENT};
    Settings::SetRange(Resolution::Keys::UE_DRS_MIN_SCALE.key, drs_range);
    Settings::SetRange(Resolution::Keys::UE_DRS_MAX_SCALE.key, drs_range);
-   const bool below_taau = Console::Get<int32_t>(RT_RESIZE_METHOD_NAME).has_value();
+   const bool below_taau = has_tsr || Console::Get<int32_t>(RT_RESIZE_METHOD_NAME).has_value();
    Settings::SetRange(Resolution::Keys::UE_SCREEN_PERCENTAGE.key, {below_taau ? MIN_SCALE_PERCENT : TAAU_MIN_SCALE_PERCENT, MAX_SCALE_PERCENT});
 }
 
@@ -1152,10 +1197,31 @@ void RestoreDynamicRes()
    cvars.increase_blend_factor.Restore();
 }
 
-// Early scaling needs BufferSize == ViewRect, so that InUV stays in [0, 1]
-void ApplyUpsampling(bool taau, bool early_scaling)
+// Early scaling needs BufferSize == ViewRect, so that InUV stays in [0, 1].
+// Priority when forcing temporal upscaling: TSR > TAAU > TAA (CVar existence only, no version checks).
+void ApplyUpsampling(const ScalingInputs& inputs, TemporalUpscaler upscaler, bool early_scaling)
 {
-   cvars.taa_upsampling.Set(taau ? 1 : 0);
+   if (upscaler == TemporalUpscaler::Tsr)
+   {
+      if (inputs.has_ue5_aa_method)
+         cvars.aa_method.Set(UE_AA_METHOD_TSR);
+      else if (inputs.has_taa_algorithm)
+         cvars.taa_algorithm.Set(UE_TAA_ALGO_TSR);
+      if (inputs.has_taau)
+         cvars.taa_upsampling.Set(1);
+   }
+   else if (upscaler == TemporalUpscaler::Taau)
+   {
+      cvars.aa_method.Restore();
+      cvars.taa_algorithm.Restore();
+      cvars.taa_upsampling.Set(1);
+   }
+   else
+   {
+      cvars.aa_method.Restore();
+      cvars.taa_algorithm.Restore();
+      cvars.taa_upsampling.Set(0);
+   }
    cvars.secondary_screen_percentage.Set(100.f);
    if (early_scaling)
       cvars.rt_resize_method.Set(0);
@@ -1165,6 +1231,8 @@ void ApplyUpsampling(bool taau, bool early_scaling)
 
 void RestoreUpsampling()
 {
+   cvars.aa_method.Restore();
+   cvars.taa_algorithm.Restore();
    cvars.taa_upsampling.Restore();
    cvars.secondary_screen_percentage.Restore();
    cvars.rt_resize_method.Restore();
@@ -1228,7 +1296,7 @@ void ApplyControls()
    {
       const float target_fps = ApplyDynamicRes(min_scale, max_scale);
       cvars.screen_percentage.Restore();
-      ApplyUpsampling(inputs.has_taau, false);
+      ApplyUpsampling(inputs, inputs.BestUpscaler(), false);
       scale_samples = ComputeTaaSamples(MAX_SCALE_PERCENT / min_scale);
       summary = std::format("DRS {:.0f}-{:.0f}%, ~{:.0f} fps", min_scale, max_scale, target_fps);
       break;
@@ -1237,11 +1305,13 @@ void ApplyControls()
    case ActiveScalingMode::ScreenPctEarlyScaling:
    {
       RestoreDynamicRes();
-      const bool taau = mode == ActiveScalingMode::ScreenPctTaau;
+      const bool early_scaling = mode == ActiveScalingMode::ScreenPctEarlyScaling;
+      const TemporalUpscaler upscaler = early_scaling ? TemporalUpscaler::Taa : inputs.BestUpscaler();
+      const char* upscaler_label = early_scaling ? "early scaling" : (upscaler == TemporalUpscaler::Tsr ? "TSR" : "TAAU");
       cvars.screen_percentage.Set(inputs.resolution_scale);
-      ApplyUpsampling(taau, !taau);
+      ApplyUpsampling(inputs, upscaler, early_scaling);
       scale_samples = ComputeTaaSamples(MAX_SCALE_PERCENT / inputs.resolution_scale);
-      summary = std::format("resolution scale {:.0f}% ({})", inputs.resolution_scale, taau ? "TAAU" : "early scaling");
+      summary = std::format("resolution scale {:.0f}% ({})", inputs.resolution_scale, upscaler_label);
       break;
    }
    case ActiveScalingMode::None:
@@ -1317,12 +1387,12 @@ void RegisterConsoleTweaks()
 void UpdateConsoleTweaks(ConsoleTweaks& state, uint2 output, bool sr_active, bool enabled)
 {
    const bool screen_pct_scaling = IsScreenPercentageScalingActive();
+   const bool resolution_owns_upscaler = screen_pct_scaling || g_scaling_mode.load(std::memory_order_relaxed) == ActiveScalingMode::DynamicRes;
    const bool force = enabled && (sr_active || Settings::Get(FORCE_TAA));
    // Automatically force 100% screen percentage for UE 4 when neither AA, SR nor our upscaling scale is active.
    const bool check_scale = enabled && !force && !screen_pct_scaling;
    constexpr auto DEFAULT_AA_NAME = L"r.DefaultFeature.AntiAliasing";
    constexpr auto QUALITY_NAME = L"r.PostProcessAAQuality";
-   constexpr int32_t TAA_METHOD_VALUE = 2;
    constexpr int32_t TAA_QUALITY_VALUE = 6;
    auto apply = [](bool& owned, const wchar_t* name, bool wanted, Console::Value value) {
       if (wanted)
@@ -1340,15 +1410,49 @@ void UpdateConsoleTweaks(ConsoleTweaks& state, uint2 output, bool sr_active, boo
    };
    int32_t default_aa = -1;
    int32_t aa_method = -1;
+   int32_t taa_algorithm = -1;
+   int32_t taa_upsampling = -1;
    int32_t quality = -1;
-   if (force || check_scale || state.default_aa || state.aa_method || state.quality)
+   if (resolution_owns_upscaler)
+   {
+      // Release ownership without overwriting CVars while Resolution owns them.
+      state.aa_method = false;
+      state.taa_algorithm = false;
+      state.taa_upsampling = false;
+   }
+   if (force || check_scale || state.default_aa || state.aa_method || state.taa_algorithm || state.taa_upsampling || state.quality)
    {
       default_aa = Console::Get<int32_t>(DEFAULT_AA_NAME).value_or(-1);
       aa_method = Console::Get<int32_t>(AA_METHOD_NAME).value_or(-1);
+      taa_algorithm = Console::Get<int32_t>(TAA_ALGORITHM_NAME).value_or(-1);
+      taa_upsampling = Console::Get<int32_t>(TAA_UPSAMPLING_NAME).value_or(-1);
       quality = Console::Get<int32_t>(QUALITY_NAME).value_or(-1);
-      apply(state.default_aa, DEFAULT_AA_NAME, force && default_aa >= 0 && (default_aa != TAA_METHOD_VALUE || state.default_aa), TAA_METHOD_VALUE);
-      apply(state.aa_method, AA_METHOD_NAME, force && aa_method >= 0 && (aa_method != TAA_METHOD_VALUE || state.aa_method), TAA_METHOD_VALUE);
+      // Priority: TSR (UE5 r.AntiAliasingMethod=4 or UE4 Gen5 r.TemporalAA.Algorithm=1) > TAAU (r.TemporalAA.Upsampling=1) > TAA.
+      const int32_t desired_aa = aa_method >= 0 ? UE_AA_METHOD_TSR : UE_AA_METHOD_TAA;
+      apply(state.default_aa, DEFAULT_AA_NAME, force && default_aa >= 0 && (default_aa != desired_aa || state.default_aa), desired_aa);
+      if (!resolution_owns_upscaler)
+      {
+         apply(state.aa_method, AA_METHOD_NAME, force && aa_method >= 0 && (aa_method != UE_AA_METHOD_TSR || state.aa_method), UE_AA_METHOD_TSR);
+         apply(state.taa_algorithm, TAA_ALGORITHM_NAME,
+            force && aa_method < 0 && taa_algorithm >= 0 && (taa_algorithm != UE_TAA_ALGO_TSR || state.taa_algorithm), UE_TAA_ALGO_TSR);
+         apply(state.taa_upsampling, TAA_UPSAMPLING_NAME,
+            force && taa_upsampling >= 0 && (taa_upsampling != 1 || state.taa_upsampling), int32_t(1));
+      }
       apply(state.quality, QUALITY_NAME, force && quality >= 0 && (quality != TAA_QUALITY_VALUE || state.quality), TAA_QUALITY_VALUE);
+   }
+   // Disable game-shipped UE upscaler plugins (FSR 2/3/4, DLSS, XeSS) while Luma SR is active so UE routes to TSR/TAAU/TAA.
+   static constexpr std::array<const wchar_t*, 5> NATIVE_SR_CVARS = {
+      L"r.FidelityFX.FSR2.Enabled",
+      L"r.FidelityFX.FSR3.Enabled",
+      L"r.FidelityFX.FSR4.Enabled",
+      L"r.NGX.DLSS.Enable",
+      L"r.XeSS.Enabled",
+   };
+   const bool disable_native_sr = enabled && sr_active;
+   for (size_t i = 0; i < NATIVE_SR_CVARS.size(); ++i)
+   {
+      const bool active_or_owned = state.disable_native_sr[i] || Console::Get<int32_t>(NATIVE_SR_CVARS[i]).value_or(0) != 0;
+      apply(state.disable_native_sr[i], NATIVE_SR_CVARS[i], disable_native_sr && active_or_owned, int32_t(0));
    }
    const bool force_screen_100 = enabled && !screen_pct_scaling &&
       Settings::Find(Resolution::Keys::UE_FORCE_SCREEN_PERCENTAGE_100.key) &&
@@ -1406,7 +1510,7 @@ void UpdateConsoleTweaks(ConsoleTweaks& state, uint2 output, bool sr_active, boo
    }
 
    const std::string summary = std::format("taa={}, screen100={}, mb={}, compute={}, shadow={}",
-      state.default_aa || state.aa_method || state.quality ? "forced" : "auto",
+      state.default_aa || state.aa_method || state.taa_algorithm || state.taa_upsampling || state.quality ? "forced" : "auto",
       screen_pct_scaling ? "upscaling" : (state.primary || state.secondary ? "100%" : "auto"),
       state.motion_blur ? "off(early)" : "auto",
       state.post_process_compute || state.motion_blur_compute ? "off(early)" : "auto",
@@ -1642,7 +1746,10 @@ std::optional<RenderSizeRange> GetRenderSizeRange(uint2 render_size, uint2 outpu
    if (IsDrsUnsupported())
       return std::nullopt;
    const OperationMode mode = static_cast<OperationMode>(Console::Get<int32_t>(OPERATION_MODE_NAME).value_or(static_cast<int32_t>(OperationMode::On)));
-   const float min_scale = std::clamp(Console::Get<float>(L"r.DynamicRes.MinScreenPercentage").value_or(TAAU_MIN_SCALE_PERCENT), MIN_SCALE_PERCENT, MAX_SCALE_PERCENT) / 100.f;
+   const float default_min = (Console::Get<int32_t>(AA_METHOD_NAME).has_value() || Console::Get<int32_t>(TAA_ALGORITHM_NAME).has_value())
+      ? MIN_SCALE_PERCENT
+      : TAAU_MIN_SCALE_PERCENT;
+   const float min_scale = std::clamp(Console::Get<float>(L"r.DynamicRes.MinScreenPercentage").value_or(default_min), MIN_SCALE_PERCENT, MAX_SCALE_PERCENT) / 100.f;
    const float max_scale = std::clamp(Console::Get<float>(L"r.DynamicRes.MaxScreenPercentage").value_or(MAX_SCALE_PERCENT) / 100.f, min_scale, 1.f);
    const float scale = float(render_size.x) / float(std::max(output_size.x, 1u));
    if (mode == OperationMode::Off || min_scale >= max_scale || scale <= min_scale - 0.01f)

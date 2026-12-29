@@ -476,8 +476,6 @@ void OnCreateShaderD3D11(ID3D11Device* device, ShaderStage stage, uint32_t hash,
          UE3::HDR::Track(state.ue3_hdr, tonemap.lut, hash, code);
       return;
    }
-   if (options.super_resolution && options.known_taa_hashes.empty() && IsUE4OrLater(options, tonemap))
-      SuperResolution::Track(state.sr, hash, code);
    if (options.tonemap)
    {
       if (tonemap.lut.enabled)
@@ -515,8 +513,6 @@ void OnCreateShaderD3D12(ID3D12Device* device, ShaderStage stage, uint32_t hash,
    auto code = Shaders::Container::GetProgramCode(container);
    if (code.empty())
       return;
-   if (options.super_resolution && options.known_taa_hashes.empty())
-      SuperResolution::Track(state.sr, hash, code);
    if (options.tonemap)
    {
       if (tonemap.lut.enabled)
@@ -693,7 +689,7 @@ void Install()
 
    const bool known_only = !options.known_taa_hashes.empty() && !options.tonemap && !options.ue3_mode;
    Game::D3D11::Events d3d11{};
-   if (options.ue3_scene_motion || options.tonemap || (!options.ue3_mode && options.super_resolution && options.known_taa_hashes.empty()))
+   if (options.ue3_scene_motion || options.tonemap)
       d3d11.on_create_shader = &OnCreateShaderD3D11;
    if (options.super_resolution && modern)
    {
@@ -717,7 +713,7 @@ void Install()
    Game::D3D12::Events d3d12{};
    if (!options.ue3_mode)
    {
-      if (options.tonemap || (options.super_resolution && options.known_taa_hashes.empty()))
+      if (options.tonemap)
          d3d12.on_create_shader = &OnCreateShaderD3D12;
       if (known_only)
          d3d12.on_shader_draw.push_back({std::vector<uint32_t>(options.known_taa_hashes.begin(), options.known_taa_hashes.end()), &OnKnownTaaD3D12});

@@ -139,7 +139,8 @@ struct CustomData
    friend bool operator==(const CustomData&, const CustomData&) = default;
 };
 
-std::optional<uint32_t> RegisterRuntimeTexture(std::string_view name, Invalidation invalidation = Invalidation::SwapchainResize | Invalidation::RenderResolutionChange);
+std::optional<uint32_t> RegisterRuntimeTexture(std::string_view name, Invalidation invalidation = Invalidation::SwapchainResize | Invalidation::RenderResolutionChange,
+   bool stencil_view = false);
 
 // Changes with every build of Luma's shaders published to the device (a reload): temporal history drawn by older shaders is stale.
 // None for an unknown device.
