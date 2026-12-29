@@ -20,7 +20,7 @@
     <UseLumaNVAPI Condition="'$(UseLumaNVAPI)'==''">true</UseLumaNVAPI>
 
     <LumaDebugConfiguration>false</LumaDebugConfiguration>
-    <LumaDebugConfiguration Condition="'$(Configuration)'=='Development-Debug' or '$(Configuration)'=='Debug'">true</LumaDebugConfiguration>
+    <LumaDebugConfiguration Condition="'$(Configuration)'=='Development-Debug'">true</LumaDebugConfiguration>
   </PropertyGroup>
 
   <PropertyGroup Label="Configuration">
