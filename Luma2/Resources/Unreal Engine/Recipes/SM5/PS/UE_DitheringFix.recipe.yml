@@ -300,10 +300,10 @@ steps:
             - type: immediate32
               immediates_f32: [-0.5]
 
-  # 1g. DitherTemporalAA Material Function — Variant A: sample_b scheduled before mod-5,
-  #     ends with mad(noise, randScale, mod5) -> mad(dither, 1/6, alphaBias)
+  # 1g. DitherTemporalAA Material Function — integer mod-5 block. The compiler schedules the noise texture
+  #     sample and the math after it differently per pass, only this block stays contiguous.
   - kind: apply_rule
-    name: probe_dither_taa_mad
+    name: probe_dither_taa
     required: false
     rewrite_mode: none
     condition: { is: probe_sv_position }
@@ -330,82 +330,12 @@ steps:
               immediates_u32: [5]
         - &dtaa_utof
           opcode: utof
-        - &dtaa_mad_combine
-          opcode: mad
-        - &dtaa_mad_div6
-          opcode: mad
           operands:
             - type: temp
-              capture: dtaa_mad_dst
+              capture: dtaa_dst
             - type: temp
-            - type: immediate32
-              immediates_f32: [0.16666667]
-            - any: true
-              capture: dtaa_mad_bias
 
-  # 1h. DitherTemporalAA Material Function — Variant B: sample_b after mod-5,
-  #     ends with add(noise, mod5) -> mul(dither, scale) -> mul(dither, 1/6)
-  - kind: apply_rule
-    name: probe_dither_taa_scale
-    required: false
-    rewrite_mode: none
-    condition: { is: probe_sv_position }
-    rule:
-      match:
-        - *dtaa_ftou
-        - *dtaa_ishl
-        - *dtaa_iadd
-        - *dtaa_udiv
-        - *dtaa_utof
-        - &dtaa_mul_texcoord
-          opcode: mul
-        - &dtaa_sample_b
-          opcode: sample_b
-        - &dtaa_add_combine
-          opcode: add
-        - &dtaa_mul_scale
-          opcode: mul
-          operands:
-            - type: temp
-            - type: temp
-            - any: true
-              capture: dtaa_scale_val
-        - &dtaa_mul_div6
-          opcode: mul
-          operands:
-            - type: temp
-              capture: dtaa_scale_dst
-            - type: temp
-            - type: immediate32
-              immediates_f32: [0.16666667]
-
-  # 1i. DitherTemporalAA Material Function — Variant C: sample_b after mod-5,
-  #     ends with add(noise, mod5) -> mul(dither, 1/6) (no extra scale)
-  - kind: apply_rule
-    name: probe_dither_taa_plain
-    required: false
-    rewrite_mode: none
-    condition: { is: probe_sv_position }
-    rule:
-      match:
-        - *dtaa_ftou
-        - *dtaa_ishl
-        - *dtaa_iadd
-        - *dtaa_udiv
-        - *dtaa_utof
-        - *dtaa_mul_texcoord
-        - *dtaa_sample_b
-        - *dtaa_add_combine
-        - &dtaa_plain_div6
-          opcode: mul
-          operands:
-            - type: temp
-              capture: dtaa_plain_dst
-            - type: temp
-            - type: immediate32
-              immediates_f32: [0.16666667]
-
-  # 1j. ClipLODTransition / DitheredTransitionStencil (cos hash)
+  # 1h. ClipLODTransition / DitheredTransitionStencil (cos hash)
   - kind: apply_rule
     name: probe_clip_lod
     required: false
@@ -467,9 +397,7 @@ steps:
         - { is: probe_dither_mask_split_mad }
         - { is: probe_dither_mask_vec_mul }
         - { is: probe_dither_mask_vec_mad }
-        - { is: probe_dither_taa_mad }
-        - { is: probe_dither_taa_scale }
-        - { is: probe_dither_taa_plain }
+        - { is: probe_dither_taa }
         - { is: probe_clip_lod }
     temps: [stbn_coord, stbn_val]
     textures:
@@ -520,9 +448,7 @@ steps:
             - { is: probe_dither_mask_split_mad }
             - { is: probe_dither_mask_vec_mul }
             - { is: probe_dither_mask_vec_mad }
-            - { is: probe_dither_taa_mad }
-            - { is: probe_dither_taa_scale }
-            - { is: probe_dither_taa_plain }
+            - { is: probe_dither_taa }
     temps: [layer_hash]
     inputs:
       - { handle: layer_primitive, semantic_name: SV_PrimitiveID }
@@ -822,13 +748,15 @@ steps:
 
   # ---------------------------------------------------------------------------
   # 5. Rewrites — DitherTemporalAA Material Function (STBN + SV_PrimitiveID marker)
+  #    The game computes (mod5 + noise * scale) / 6: mod5 becomes STBN in (0, 5) and noise 0, the rest is kept.
+  #    Every pass of a material must match, or their pixel depth offsets differ and the depth test rejects pixels.
   # ---------------------------------------------------------------------------
   - kind: apply_rule
-    name: replace_dither_taa_mad
+    name: replace_dither_taa
     required: false
     match_mode: match_all
     rewrite_mode: replace
-    condition: { is: probe_dither_taa_mad }
+    condition: { is: probe_dither_taa }
     rule:
       match:
         - *dtaa_ftou
@@ -836,11 +764,8 @@ steps:
         - *dtaa_iadd
         - *dtaa_udiv
         - *dtaa_utof
-        - *dtaa_mad_combine
-        - *dtaa_mad_div6
       emit:
-        - &stbn_svpos_xy
-          opcode: ftou
+        - opcode: ftou
           operands:
             - type: temp
               handle: { name: stbn_coord }
@@ -850,91 +775,157 @@ steps:
         - *stbn_frame_z
         - *stbn_layer_marker
         - *stbn_ld
-        - &stbn_remap_56
-          opcode: mad
-          operands:
-            - type: temp
-              handle: { name: stbn_val }
-              components: { selection_mode: mask, value: x }
-            - type: temp
-              handle: { name: stbn_val }
-              components: { selection_mode: select, value: x }
-            - type: immediate32
-              immediates_f32: [0.830078125]
-            - type: immediate32
-              immediates_f32: [0.0016276042]
-        - opcode: add
-          operands:
-            - capture: dtaa_mad_dst
-            - type: temp
-              handle: { name: stbn_val }
-              components: { selection_mode: select, value: x }
-            - capture: dtaa_mad_bias
-
-  - kind: apply_rule
-    name: replace_dither_taa_scale
-    required: false
-    match_mode: match_all
-    rewrite_mode: replace
-    condition: { is: probe_dither_taa_scale }
-    rule:
-      match:
-        - *dtaa_ftou
-        - *dtaa_ishl
-        - *dtaa_iadd
-        - *dtaa_udiv
-        - *dtaa_utof
-        - *dtaa_mul_texcoord
-        - *dtaa_sample_b
-        - *dtaa_add_combine
-        - *dtaa_mul_scale
-        - *dtaa_mul_div6
-      emit:
-        - *stbn_svpos_xy
-        - *stbn_frame_z
-        - *stbn_layer_marker
-        - *stbn_ld
-        - *stbn_remap_56
-        - opcode: mul
-          operands:
-            - capture: dtaa_scale_dst
-            - type: temp
-              handle: { name: stbn_val }
-              components: { selection_mode: select, value: x }
-            - capture: dtaa_scale_val
-
-  - kind: apply_rule
-    name: replace_dither_taa_plain
-    required: false
-    match_mode: match_all
-    rewrite_mode: replace
-    condition: { is: probe_dither_taa_plain }
-    rule:
-      match:
-        - *dtaa_ftou
-        - *dtaa_ishl
-        - *dtaa_iadd
-        - *dtaa_udiv
-        - *dtaa_utof
-        - *dtaa_mul_texcoord
-        - *dtaa_sample_b
-        - *dtaa_add_combine
-        - *dtaa_plain_div6
-      emit:
-        - *stbn_svpos_xy
-        - *stbn_frame_z
-        - *stbn_layer_marker
-        - *stbn_ld
         - opcode: mad
           operands:
-            - capture: dtaa_plain_dst
+            - capture: dtaa_dst
             - type: temp
               handle: { name: stbn_val }
               components: { selection_mode: select, value: x }
             - type: immediate32
-              immediates_f32: [0.830078125]
+              immediates_f32: [4.98046875]
             - type: immediate32
-              immediates_f32: [0.0016276042]
+              immediates_f32: [0.009765625]
+
+  # The 64x64 noise sample, one rule per register pair the compiler can put its UV in
+  - kind: apply_rule
+    name: remove_dither_taa_noise_xy
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace_range
+    range_start_offset: 1
+    range_end_offset: 1
+    condition: { is: probe_dither_taa }
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - type: temp
+              indices: [{ capture: dtaa_uv_reg }]
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.015625, 0.015625, 0.0, 0.0]
+        - &dtaa_sample_b
+          opcode: sample_b
+          operands:
+            - type: temp
+              capture: dtaa_noise_dst
+            - type: temp
+              indices: [{ match_capture: dtaa_uv_reg }]
+            - any: true
+            - any: true
+            - any: true
+      emit:
+        - &dtaa_noise_zero
+          opcode: mov
+          operands:
+            - capture: dtaa_noise_dst
+            - type: immediate32
+              immediates_f32: [0.0]
+
+  - kind: apply_rule
+    name: remove_dither_taa_noise_xz
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace_range
+    range_start_offset: 1
+    range_end_offset: 1
+    condition: { is: probe_dither_taa }
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - type: temp
+              indices: [{ capture: dtaa_uv_reg }]
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.015625, 0.0, 0.015625, 0.0]
+        - *dtaa_sample_b
+      emit:
+        - *dtaa_noise_zero
+
+  - kind: apply_rule
+    name: remove_dither_taa_noise_xw
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace_range
+    range_start_offset: 1
+    range_end_offset: 1
+    condition: { is: probe_dither_taa }
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - type: temp
+              indices: [{ capture: dtaa_uv_reg }]
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.015625, 0.0, 0.0, 0.015625]
+        - *dtaa_sample_b
+      emit:
+        - *dtaa_noise_zero
+
+  - kind: apply_rule
+    name: remove_dither_taa_noise_yz
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace_range
+    range_start_offset: 1
+    range_end_offset: 1
+    condition: { is: probe_dither_taa }
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - type: temp
+              indices: [{ capture: dtaa_uv_reg }]
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.0, 0.015625, 0.015625, 0.0]
+        - *dtaa_sample_b
+      emit:
+        - *dtaa_noise_zero
+
+  - kind: apply_rule
+    name: remove_dither_taa_noise_yw
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace_range
+    range_start_offset: 1
+    range_end_offset: 1
+    condition: { is: probe_dither_taa }
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - type: temp
+              indices: [{ capture: dtaa_uv_reg }]
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.0, 0.015625, 0.0, 0.015625]
+        - *dtaa_sample_b
+      emit:
+        - *dtaa_noise_zero
+
+  - kind: apply_rule
+    name: remove_dither_taa_noise_zw
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace_range
+    range_start_offset: 1
+    range_end_offset: 1
+    condition: { is: probe_dither_taa }
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - type: temp
+              indices: [{ capture: dtaa_uv_reg }]
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.0, 0.0, 0.015625, 0.015625]
+        - *dtaa_sample_b
+      emit:
+        - *dtaa_noise_zero
 
   # ---------------------------------------------------------------------------
   # 6. Rewrites — ClipLODTransition / DitheredTransitionStencil (pure screen-space)
