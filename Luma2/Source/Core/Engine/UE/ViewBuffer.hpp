@@ -43,8 +43,7 @@ struct State
    View previous; // The last frame's `current`
 };
 
-// Finds where the members of the engine's View uniform buffer are, from its metadata in the game's image. Call at device creation and on
-// each present: it searches once. True if found.
+// Finds where the members of the engine's View uniform buffer are, from its metadata in the game's image. Call once at device creation. True if found.
 bool Install();
 
 // D3D11's on_init_buffer, on_map and on_unmap: a dynamic buffer can't be read back, so these keep the Views written to the game's

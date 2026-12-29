@@ -44,6 +44,9 @@ void UpdateConsoleTweaks(ConsoleTweaks& state, uint2 output, bool sr_active, boo
 // Init only, before Luma.toml loads; subscribes a listener to apply edits live.
 void EnableResolutionControls(const ResolutionConfig& config = {});
 
+// Once on the first device, after the console manager is initialized: scans the game's code for dynamic resolution targets.
+void InitializeDynamicResolution();
+
 // Presenting thread, after console variables initialize (e.g. the on_init_swapchain event).
 void ApplyResolutionControls();
 

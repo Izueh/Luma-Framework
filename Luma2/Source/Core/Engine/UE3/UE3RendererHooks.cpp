@@ -251,10 +251,6 @@ void AllowScale(SafetyHookContext& ctx)
 
 bool Install(const Overrides& build)
 {
-   static std::mutex mutex;
-   std::scoped_lock lock(mutex);
-   if (installed)
-      return true;
    auto image = UE3Discovery::MainModule();
    Layout x{};
    if (!image.FindScreenScale(x) || !image.FindSceneViewCtor(x) || !image.FindVelocityPipeline(x) ||

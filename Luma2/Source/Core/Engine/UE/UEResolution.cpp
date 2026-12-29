@@ -20,7 +20,6 @@
 #include <Zydis/Zydis.h>
 
 #include "Engine/UE/ConsoleManager.hpp"
-#include "Engine/UE/DiaphragmDof.hpp"
 #include "Log/Log.hpp"
 #include "Profile/D3D11GpuTime.hpp"
 #include "Profile/D3D12GpuTime.hpp"
@@ -132,7 +131,6 @@ struct DrsTarget
 
 enum class DrsSearchState : uint8_t
 {
-   NotSearched,
    WaitingForEngine,
    Found,
    Unavailable,
@@ -277,14 +275,16 @@ std::optional<int32_t> scale_samples, sr_samples;
 std::optional<float> budget_max_fps;
 bool scale_ranges_set = false;
 bool max_fps_range_set = false;
-bool warned_no_console = false;
 std::string last_summary;
 DrsPeLayout drs_pe;
 DrsTarget drs_target;
-DrsSearchState drs_search_state = DrsSearchState::NotSearched;
+DrsSearchState drs_search_state = DrsSearchState::Unavailable;
 uint8_t* drs_rhi_flag = nullptr; // GRHISupportsDynamicResolution
 bool overrode_rhi_flag = false;
-bool searched_gpu_time = false;
+#if defined(_M_X64)
+std::optional<GpuTimeTarget> gpu_time_target;
+bool gpu_time_missing = false;
+#endif
 bool trusts_gpu_time = false; // The engine doesn't keep its scale when CPU limited
 uint8_t* idle_removed_flag = nullptr; // Null when it stays as is
 GetGpuFrameCyclesFn original_get_gpu_frame_cycles = nullptr; // Null until RHIGetGPUFrameCycles is replaced
@@ -618,12 +618,6 @@ std::vector<uintptr_t> FindCvarRefs(const wchar_t* name)
 
 void FindDrsUnlockTarget()
 {
-   if (drs_search_state != DrsSearchState::NotSearched)
-      return;
-   drs_search_state = DrsSearchState::Unavailable;
-   if (!ReadDrsPeLayout(GetModuleHandleW(nullptr), drs_pe))
-      return;
-
    const std::vector<uintptr_t> refs = FindCvarRefs(OPERATION_MODE_NAME);
    std::vector<uintptr_t> functions;
    for (const uintptr_t ref : refs)
@@ -852,34 +846,26 @@ bool ReadsGpuFrameTime(const uint8_t* code)
 
 void ReplaceGpuFrameCycles(bool is_d3d11)
 {
-   if (searched_gpu_time || !Console::GetManager())
-      return;
-   searched_gpu_time = true;
-   if (!Console::FindVariable(GPU_TIMING_METHOD_NAME))
+   if (gpu_time_missing)
    {
-      // Removed along with RHIGetGPUFrameCycles in 5.6
-      trusts_gpu_time = bool(Console::FindVariable(OPERATION_MODE_NAME));
+      gpu_time_missing = false;
+      Log::Warning("UE::Resolution: RHIGetGPUFrameCycles not found; dynamic resolution keeps the engine's GPU time, idle included");
       return;
    }
-   if (!drs_pe.base && !ReadDrsPeLayout(GetModuleHandleW(nullptr), drs_pe))
+   if (!gpu_time_target)
       return;
-
-   std::optional<GpuTimeTarget> target;
-   for (const uintptr_t ref : FindCvarRefs(GPU_TIMING_METHOD_NAME))
-      for (const uint8_t* load : FindDrsRipMovLoads(drs_pe, ref))
-         if (const auto found = FindGpuTimeTarget(drs_pe, load))
-            target = found;
-   trusts_gpu_time = target && !target->idle_removed_flag;
-   const uintptr_t rhi = target ? SafeRead<uintptr_t>(target->rhi_slot).value_or(0) : 0;
+   const GpuTimeTarget target = *gpu_time_target;
+   gpu_time_target.reset();
+   const uintptr_t rhi = SafeRead<uintptr_t>(target.rhi_slot).value_or(0);
    const uintptr_t vtable = SafeRead<uintptr_t>(rhi).value_or(0);
-   const uintptr_t entry = vtable ? vtable + target->vtable_offset : 0;
+   const uintptr_t entry = vtable ? vtable + target.vtable_offset : 0;
    const uintptr_t function = SafeRead<uintptr_t>(entry).value_or(0);
    if (!ReadsGpuFrameTime(System::Memory::ResolveJumpThunk(reinterpret_cast<const void*>(function))))
    {
-      Log::Warning("UE::Resolution: RHIGetGPUFrameCycles {}; dynamic resolution keeps the engine's GPU time, idle included", target ? "isn't the engine's" : "not found");
+      Log::Warning("UE::Resolution: RHIGetGPUFrameCycles isn't the engine's; dynamic resolution keeps the engine's GPU time, idle included");
       return;
    }
-   auto* const flag = reinterpret_cast<uint8_t*>(target->idle_removed_flag);
+   auto* const flag = reinterpret_cast<uint8_t*>(target.idle_removed_flag);
    if (flag ? *flag != 0 : !is_d3d11)
    {
       Log::Info("UE::Resolution: the engine's GPU time has no idle time already; left as is");
@@ -895,8 +881,8 @@ void ReplaceGpuFrameCycles(bool is_d3d11)
    // D3D11's time still has the GPU's waits for the CPU within the frame: the engine has to keep its CPU limited checks
    idle_removed_flag = is_d3d11 ? nullptr : flag;
    const auto base = reinterpret_cast<uintptr_t>(drs_pe.base);
-   Log::Info("UE::Resolution: dynamic resolution uses the GPU's busy time (GDynamicRHI +0x{:X}, RHIGetGPUFrameCycles +0x{:X} at 0x{:X}, GRHISupportsFrameCyclesBubblesRemoval {})", target->rhi_slot - base,
-      function - base, target->vtable_offset, flag ? std::format("+0x{:X}", target->idle_removed_flag - base) : "not read");
+   Log::Info("UE::Resolution: dynamic resolution uses the GPU's busy time (GDynamicRHI +0x{:X}, RHIGetGPUFrameCycles +0x{:X} at 0x{:X}, GRHISupportsFrameCyclesBubblesRemoval {})", target.rhi_slot - base,
+      function - base, target.vtable_offset, flag ? std::format("+0x{:X}", target.idle_removed_flag - base) : "not read");
 }
 #endif
 
@@ -1087,10 +1073,7 @@ void UpdateDrsSupport()
    if (g_drs_support.load(std::memory_order_relaxed) == DrsSupport::UnsupportedNoCVar)
       g_drs_support.store(DrsSupport::Unknown, std::memory_order_relaxed);
    if (IsDrsForcedOn())
-   {
-      FindDrsUnlockTarget();
       UnlockDrs();
-   }
    else
       RelockDrs();
 }
@@ -1191,13 +1174,8 @@ void ApplyControls()
 {
    if (!Console::GetManager())
    {
-      if (!warned_no_console)
-      {
-         warned_no_console = true;
-         Log::Warning("UE::Resolution: FConsoleManager unavailable, resolution controls wait for it");
-         std::scoped_lock lock(status_mutex);
-         g_resolution_status = "No console manager";
-      }
+      std::scoped_lock lock(status_mutex);
+      g_resolution_status = "No console manager";
       return;
    }
    UpdateScaleRanges();
@@ -1285,74 +1263,6 @@ void ApplyControls()
    std::scoped_lock lock(status_mutex);
    g_resolution_status = std::move(summary);
 }
-
-const std::array SETTINGS = {
-   Settings::WithSchema(Resolution::Keys::UE_DYNAMIC_RESOLUTION, {RESOLUTION_TABLE, "DynamicResolution"}, static_cast<int32_t>(DynamicResMode::GameDefault), Settings::Setting{
-                                                                                                                                                                .label = "Dynamic Resolution",
-                                                                                                                                                                .tooltip = "Adjusts the render resolution to hold the frame rate.\n"
-                                                                                                                                                                           "Game Default: the game's own setting.\n"
-                                                                                                                                                                           "Off: always disabled.\n"
-                                                                                                                                                                           "On: always enabled, between the minimum and maximum resolution scale.",
-                                                                                                                                                                .section = Settings::Section::UnrealEngine,
-                                                                                                                                                                .category = "Unreal Engine - Resolution",
-                                                                                                                                                                .enum_labels = DYNAMIC_RES_MODE_LABELS,
-                                                                                                                                                                .is_visible = [] { return !IsDrsUnsupported(); },
-                                                                                                                                                             }),
-   Settings::WithSchema(Resolution::Keys::UE_DRS_MIN_SCALE, {RESOLUTION_TABLE, "MinScale"}, TAAU_MIN_SCALE_PERCENT, Settings::Setting{
-                                                                                                                       .label = "Minimum Resolution Scale",
-                                                                                                                       .tooltip = "The lowest render resolution that dynamic resolution can drop to, as a percentage of the output resolution.",
-                                                                                                                       .section = Settings::Section::UnrealEngine,
-                                                                                                                       .category = "Unreal Engine - Resolution",
-                                                                                                                       .range = Settings::Range{TAAU_MIN_SCALE_PERCENT, MAX_SCALE_PERCENT},
-                                                                                                                       .format = "%.0f%%",
-                                                                                                                       .live = true,
-                                                                                                                       .is_visible = &IsDrsActive,
-                                                                                                                    }),
-   Settings::WithSchema(Resolution::Keys::UE_DRS_MAX_SCALE, {RESOLUTION_TABLE, "MaxScale"}, MAX_SCALE_PERCENT, Settings::Setting{
-                                                                                                                  .label = "Maximum Resolution Scale",
-                                                                                                                  .tooltip = "The highest render resolution that dynamic resolution can reach, as a percentage of the output resolution.",
-                                                                                                                  .section = Settings::Section::UnrealEngine,
-                                                                                                                  .category = "Unreal Engine - Resolution",
-                                                                                                                  .range = Settings::Range{TAAU_MIN_SCALE_PERCENT, MAX_SCALE_PERCENT},
-                                                                                                                  .format = "%.0f%%",
-                                                                                                                  .live = true,
-                                                                                                                  .is_visible = &IsDrsActive,
-                                                                                                               }),
-   Settings::WithSchema(Resolution::Keys::UE_SCREEN_PERCENTAGE, {RESOLUTION_TABLE, "ScreenPercentage"}, MAX_SCALE_PERCENT, Settings::Setting{
-                                                                                                                              .label = "Resolution Scale",
-                                                                                                                              .tooltip = "The render resolution, as a percentage of the output resolution. Lower is faster, and Super Resolution upscales it. 100% leaves it to the game.",
-                                                                                                                              .section = Settings::Section::UnrealEngine,
-                                                                                                                              .category = "Unreal Engine - Resolution",
-                                                                                                                              .range = Settings::Range{MIN_SCALE_PERCENT, MAX_SCALE_PERCENT},
-                                                                                                                              .format = "%.0f%%",
-                                                                                                                              .live = true,
-                                                                                                                              .is_visible = [] { return g_allow_screen_percentage.load(std::memory_order_relaxed) && !IsDrsActive(); },
-                                                                                                                           }),
-   Settings::WithSchema(Resolution::Keys::UE_DISABLE_MOTION_BLUR_EARLY_SCALING, {RESOLUTION_TABLE, "DisableMotionBlurEarlyScaling"}, false, Settings::Setting{
-                                                                                                                                               .label = "Disable Motion Blur During Early Scaling",
-                                                                                                                                               .tooltip = "Sets r.MotionBlurQuality = 0 while the early post-process scaling fallback is active. Only needed if motion blur still shows artifacts there.",
-                                                                                                                                               .section = Settings::Section::UnrealEngine,
-                                                                                                                                               .category = "Unreal Engine - Resolution",
-                                                                                                                                               .visibility = Settings::Visibility::Development,
-                                                                                                                                               .live = true,
-                                                                                                                                            }),
-   Settings::WithSchema(Resolution::Keys::UE_MAX_FPS, {RESOLUTION_TABLE, "MaxFps"}, 0.f, Settings::Setting{
-                                                                                            .label = "Frame Rate Limit",
-                                                                                            .tooltip = "Up to the display's refresh rate. 0 leaves it to the game's own frame rate option.",
-                                                                                            .section = Settings::Section::UnrealEngine,
-                                                                                            .category = "Unreal Engine - Resolution",
-                                                                                            .range = Settings::Range{0.f, MAX_FPS_LIMIT},
-                                                                                            .format = "%.0f fps",
-                                                                                            .live = true,
-                                                                                         }),
-   Settings::WithSchema(Resolution::Keys::UE_FORCE_SCREEN_PERCENTAGE_100, {RESOLUTION_TABLE, "ForceScreenPercentage100"}, false, Settings::Setting{
-                                                                                                                                    .label = "Force 100% Screen Percentage",
-                                                                                                                                    .tooltip = "Forces r.ScreenPercentage and r.SecondaryScreenPercentage.GameViewport to 100%.",
-                                                                                                                                    .section = Settings::Section::UnrealEngine,
-                                                                                                                                    .category = "Unreal Engine - Resolution",
-                                                                                                                                    .visibility = Settings::Visibility::Development,
-                                                                                                                                 }),
-};
 
 void OnSettingChanged(const Settings::Setting& setting, const Settings::Value&)
 {
@@ -1510,6 +1420,73 @@ void EnableResolutionControls(const ResolutionConfig& config)
    g_allow_screen_percentage.store(config.allow_screen_percentage, std::memory_order_relaxed);
    if (!Settings::Find(Resolution::Keys::UE_DYNAMIC_RESOLUTION.key))
    {
+      static const std::array SETTINGS = {
+         Settings::WithSchema(Resolution::Keys::UE_DYNAMIC_RESOLUTION, {RESOLUTION_TABLE, "DynamicResolution"}, static_cast<int32_t>(DynamicResMode::GameDefault), Settings::Setting{
+                                                                                                                                                                      .label = "Dynamic Resolution",
+                                                                                                                                                                      .tooltip = "Adjusts the render resolution to hold the frame rate.\n"
+                                                                                                                                                                                 "Game Default: the game's own setting.\n"
+                                                                                                                                                                                 "Off: always disabled.\n"
+                                                                                                                                                                                 "On: always enabled, between the minimum and maximum resolution scale.",
+                                                                                                                                                                      .section = Settings::Section::UnrealEngine,
+                                                                                                                                                                      .category = "Unreal Engine - Resolution",
+                                                                                                                                                                      .enum_labels = DYNAMIC_RES_MODE_LABELS,
+                                                                                                                                                                      .is_visible = [] { return !IsDrsUnsupported(); },
+                                                                                                                                                                   }),
+         Settings::WithSchema(Resolution::Keys::UE_DRS_MIN_SCALE, {RESOLUTION_TABLE, "MinScale"}, TAAU_MIN_SCALE_PERCENT, Settings::Setting{
+                                                                                                                             .label = "Minimum Resolution Scale",
+                                                                                                                             .tooltip = "The lowest render resolution that dynamic resolution can drop to, as a percentage of the output resolution.",
+                                                                                                                             .section = Settings::Section::UnrealEngine,
+                                                                                                                             .category = "Unreal Engine - Resolution",
+                                                                                                                             .range = Settings::Range{TAAU_MIN_SCALE_PERCENT, MAX_SCALE_PERCENT},
+                                                                                                                             .format = "%.0f%%",
+                                                                                                                             .live = true,
+                                                                                                                             .is_visible = &IsDrsActive,
+                                                                                                                          }),
+         Settings::WithSchema(Resolution::Keys::UE_DRS_MAX_SCALE, {RESOLUTION_TABLE, "MaxScale"}, MAX_SCALE_PERCENT, Settings::Setting{
+                                                                                                                        .label = "Maximum Resolution Scale",
+                                                                                                                        .tooltip = "The highest render resolution that dynamic resolution can reach, as a percentage of the output resolution.",
+                                                                                                                        .section = Settings::Section::UnrealEngine,
+                                                                                                                        .category = "Unreal Engine - Resolution",
+                                                                                                                        .range = Settings::Range{TAAU_MIN_SCALE_PERCENT, MAX_SCALE_PERCENT},
+                                                                                                                        .format = "%.0f%%",
+                                                                                                                        .live = true,
+                                                                                                                        .is_visible = &IsDrsActive,
+                                                                                                                     }),
+         Settings::WithSchema(Resolution::Keys::UE_SCREEN_PERCENTAGE, {RESOLUTION_TABLE, "ScreenPercentage"}, MAX_SCALE_PERCENT, Settings::Setting{
+                                                                                                                                    .label = "Resolution Scale",
+                                                                                                                                    .tooltip = "The render resolution, as a percentage of the output resolution. Lower is faster, and Super Resolution upscales it. 100% leaves it to the game.",
+                                                                                                                                    .section = Settings::Section::UnrealEngine,
+                                                                                                                                    .category = "Unreal Engine - Resolution",
+                                                                                                                                    .range = Settings::Range{MIN_SCALE_PERCENT, MAX_SCALE_PERCENT},
+                                                                                                                                    .format = "%.0f%%",
+                                                                                                                                    .live = true,
+                                                                                                                                    .is_visible = [] { return g_allow_screen_percentage.load(std::memory_order_relaxed) && !IsDrsActive(); },
+                                                                                                                                 }),
+         Settings::WithSchema(Resolution::Keys::UE_DISABLE_MOTION_BLUR_EARLY_SCALING, {RESOLUTION_TABLE, "DisableMotionBlurEarlyScaling"}, false, Settings::Setting{
+                                                                                                                                                     .label = "Disable Motion Blur During Early Scaling",
+                                                                                                                                                     .tooltip = "Sets r.MotionBlurQuality = 0 while the early post-process scaling fallback is active. Only needed if motion blur still shows artifacts there.",
+                                                                                                                                                     .section = Settings::Section::UnrealEngine,
+                                                                                                                                                     .category = "Unreal Engine - Resolution",
+                                                                                                                                                     .visibility = Settings::Visibility::Development,
+                                                                                                                                                     .live = true,
+                                                                                                                                                  }),
+         Settings::WithSchema(Resolution::Keys::UE_MAX_FPS, {RESOLUTION_TABLE, "MaxFps"}, 0.f, Settings::Setting{
+                                                                                                  .label = "Frame Rate Limit",
+                                                                                                  .tooltip = "Up to the display's refresh rate. 0 leaves it to the game's own frame rate option.",
+                                                                                                  .section = Settings::Section::UnrealEngine,
+                                                                                                  .category = "Unreal Engine - Resolution",
+                                                                                                  .range = Settings::Range{0.f, MAX_FPS_LIMIT},
+                                                                                                  .format = "%.0f fps",
+                                                                                                  .live = true,
+                                                                                               }),
+         Settings::WithSchema(Resolution::Keys::UE_FORCE_SCREEN_PERCENTAGE_100, {RESOLUTION_TABLE, "ForceScreenPercentage100"}, false, Settings::Setting{
+                                                                                                                                          .label = "Force 100% Screen Percentage",
+                                                                                                                                          .tooltip = "Forces r.ScreenPercentage and r.SecondaryScreenPercentage.GameViewport to 100%.",
+                                                                                                                                          .section = Settings::Section::UnrealEngine,
+                                                                                                                                          .category = "Unreal Engine - Resolution",
+                                                                                                                                          .visibility = Settings::Visibility::Development,
+                                                                                                                                       }),
+      };
       Settings::Register(SETTINGS, Settings::Kind::Luma);
       auto drs_unavailable_reason = []() -> std::optional<std::string> {
          if (IsDrsUnsupported())
@@ -1552,6 +1529,32 @@ void EnableResolutionControls(const ResolutionConfig& config)
    Settings::SetDefault(Resolution::Keys::UE_DRS_MAX_SCALE, config.default_max_screen_percentage);
 }
 
+void InitializeDynamicResolution()
+{
+   std::scoped_lock lock(state_mutex);
+   if (!Console::GetManager() || !ReadDrsPeLayout(GetModuleHandleW(nullptr), drs_pe))
+      return;
+   const bool has_operation_mode = bool(Console::FindVariable(OPERATION_MODE_NAME));
+   if (has_operation_mode)
+      FindDrsUnlockTarget();
+#if defined(_M_X64)
+   if (!Console::FindVariable(GPU_TIMING_METHOD_NAME))
+   {
+      // Removed along with RHIGetGPUFrameCycles in 5.6
+      trusts_gpu_time = has_operation_mode;
+      return;
+   }
+   for (const uintptr_t ref : FindCvarRefs(GPU_TIMING_METHOD_NAME))
+      for (const uint8_t* load : FindDrsRipMovLoads(drs_pe, ref))
+         if (const auto found = FindGpuTimeTarget(drs_pe, load))
+            gpu_time_target = found;
+   trusts_gpu_time = gpu_time_target && !gpu_time_target->idle_removed_flag;
+   gpu_time_missing = !gpu_time_target;
+#else
+   (void)has_operation_mode;
+#endif
+}
+
 void ApplyResolutionControls()
 {
    if (!Settings::Find(Resolution::Keys::UE_DYNAMIC_RESOLUTION.key))
@@ -1562,7 +1565,6 @@ void ApplyResolutionControls()
 
 void UpdateDynamicResolution(const DeviceData& device_data)
 {
-   DiaphragmDof::Install();
    if (!Settings::Find(Resolution::Keys::UE_DYNAMIC_RESOLUTION.key))
       return;
    std::scoped_lock lock(state_mutex);

@@ -135,7 +135,6 @@ using AddPassesFn = void* (*)(void*, void*, void*, void*, void*);
 #endif
 
 // State
-std::once_flag install_once;
 std::mutex status_mutex;
 std::string status = "Not run";
 std::atomic<bool> is_hooked = false;
@@ -514,9 +513,12 @@ void* AddPasses(void* first, void* second, void* third, void* fourth, void* fift
    return original_add_passes(first, second, third, fourth, fifth);
 }
 #endif
+} // namespace
 
-void FindAndHook()
+void Install()
 {
+   if (!Console::GetManager())
+      return;
 #if defined(_M_X64)
    // UE 5, which has this variable, keeps the blur
    if (!Console::FindVariable(CVAR_NAMES[0]) || Console::FindVariable(L"r.AntiAliasingMethod"))
@@ -545,13 +547,6 @@ void FindAndHook()
 #else
    SetStatus("Not hooked: 32-bit");
 #endif
-}
-} // namespace
-
-void Install()
-{
-   if (Console::GetManager())
-      std::call_once(install_once, &FindAndHook);
 }
 
 std::string GetStatus()

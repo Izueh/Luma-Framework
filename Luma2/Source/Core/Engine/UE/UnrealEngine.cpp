@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <format>
@@ -59,8 +60,11 @@ constexpr std::string_view DEFINE_ENABLE_HIGHLIGHTS_SOFTENING = "Defines.ENABLE_
 bool g_configured = false;
 Options g_base_options;
 std::once_flag g_resolve_once;
+std::once_flag g_init_once;
+std::atomic<bool> g_initialized = false;
 ResolvedConfig g_resolved;
 std::atomic<bool> g_ue3_post_process = false;
+bool g_high_dpi_patched = false;
 float g_default_hue = 0.4f;
 float g_default_chroma = 0.2f;
 bool g_swapping_hdr_defaults = false;
@@ -244,12 +248,6 @@ bool IsUE4OrLater(const Options& options, const Tonemap::Options& tonemap)
    return options.tonemap ? tonemap.lut.version >= 400 : !GetStaticVersion().IsUE3();
 }
 
-bool PrepareSlate()
-{
-   static const bool CHANGED = HighDPI::Prepare(GetStaticVersion().Value());
-   return CHANGED;
-}
-
 void DumpSkippedSM51Shader(uint32_t hash, std::span<const uint8_t> container)
 {
    {
@@ -274,14 +272,19 @@ void DumpSkippedSM51Shader(uint32_t hash, std::span<const uint8_t> container)
 
 std::vector<Trace::PropertyEntry> CollectStatus()
 {
+   if (!g_initialized.load(std::memory_order_acquire))
+      return {{"EngineVersion", "", "Waiting for the first device", ""}};
    const auto& [options, tonemap] = GetResolvedConfig();
    const Version version = GetVersion();
-   const bool has_console = Console::GetManager() != nullptr;
    const bool ue3 = g_ue3_post_process.load(std::memory_order_relaxed) || options.ue3_mode || GetStaticVersion().IsUE3();
    std::vector<Trace::PropertyEntry> entries = {
       {"EngineVersion", "", version.ToString(), version.IsValid() ? "ok" : "warning"},
-      {"ConsoleManager", "", has_console ? "Found" : "NotFound", has_console ? "ok" : "warning"},
    };
+   if (!ue3)
+   {
+      const bool has_console = Console::GetManager() != nullptr;
+      entries.push_back({"ConsoleManager", "", has_console ? "Found" : "NotFound", has_console ? "ok" : "warning"});
+   }
    const auto add = [&entries](bool enabled, const char* name, auto get_status) {
       if (enabled)
          entries.push_back({name, "", std::string(get_status()), ""});
@@ -315,31 +318,53 @@ void OnDrawDevelopment(DeviceData&)
    Console::DrawEditor();
 }
 
+void Initialize()
+{
+   const auto start = std::chrono::steady_clock::now();
+   const auto& [options, tonemap] = GetResolvedConfig();
+   const bool ue3 = IsUE3(options, tonemap);
+   const bool modern = IsUE4OrLater(options, tonemap);
+   if (!ue3)
+      Console::Initialize();
+   if (options.tonemap && !options.ue3_mode && tonemap.lut.enabled && tonemap.lut.version >= 400)
+      CombineLUT::Initialize(g_resolved.tonemap.lut);
+   if (options.high_dpi && modern)
+      g_high_dpi_patched = HighDPI::Prepare(GetVersion().Value());
+   if (options.super_resolution && modern)
+      ViewBuffer::Install();
+   if (options.resolution && modern)
+   {
+      DiaphragmDof::Install();
+      InitializeDynamicResolution();
+   }
+#ifndef _WIN64
+   if (options.ue3_renderer_hooks && options.ue3_overrides && !UE3::UE3RendererHooks::Install(*options.ue3_overrides))
+      Log::Warning("UE3: renderer code not recognized");
+#endif
+   if (options.game_speed_hook && modern)
+      GameSpeedHook::Update();
+   if (options.camera_hook)
+      CameraHook::Update(ue3 ? Version{3} : GetVersion(), options.camera_profile);
+   const auto elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+   Log::Info("UE: initialized in {:.1f} ms", elapsed_ms);
+   g_initialized.store(true, std::memory_order_release);
+}
+
 void OnInitDevice(DeviceData& data)
 {
    if (!data.ue)
       return;
+   std::call_once(g_init_once, &Initialize);
    const auto& [options, tonemap] = GetResolvedConfig();
    const bool ue3 = IsUE3(options, tonemap);
    const bool modern = IsUE4OrLater(options, tonemap);
    g_ue3_post_process.store(ue3, std::memory_order_relaxed);
-   if (options.high_dpi && modern)
-      PrepareSlate();
    if (options.super_resolution && modern)
    {
-      ViewBuffer::Install();
       data.ue->sr.hooks = options.sr_hooks;
       for (const uint32_t hash : options.known_taa_hashes)
          SuperResolution::TrackKnown(data.ue->sr, hash, options.known_taa_info);
    }
-#ifndef _WIN64
-   if (options.ue3_renderer_hooks && options.ue3_overrides)
-   {
-      data.ue->ue3_hooks_installed = UE3::UE3RendererHooks::Install(*options.ue3_overrides);
-      if (!data.ue->ue3_hooks_installed)
-         Log::Warning("UE3: waiting for matching unpacked renderer code");
-   }
-#endif
 }
 
 #ifndef _WIN64
@@ -348,8 +373,6 @@ void BeginUE3Frame(DeviceData& data, const Options& options)
    if (!options.ue3_renderer_hooks || !options.ue3_overrides)
       return;
    auto& state = *data.ue;
-   if (!state.ue3_hooks_installed)
-      state.ue3_hooks_installed = UE3::UE3RendererHooks::Install(*options.ue3_overrides);
    if (options.ue3_scene_motion)
    {
       state.ue3_velocity.history.Advance();
@@ -380,7 +403,7 @@ void OnInitSwapchain(DeviceData& data, IDXGISwapChain* swapchain, bool resize)
       if (options.resolution)
          ApplyResolutionControls();
       DXGI_SWAP_CHAIN_DESC desc{};
-      if (options.high_dpi && PrepareSlate() && SUCCEEDED(swapchain->GetDesc(&desc)))
+      if (options.high_dpi && g_high_dpi_patched && SUCCEEDED(swapchain->GetDesc(&desc)))
          HighDPI::Refresh(desc.OutputWindow);
    }
    if (options.on_first_swapchain)
@@ -407,7 +430,6 @@ void OnPresent(DeviceData& data, IDXGISwapChain*)
          UpdateDynamicResolution(data);
       if (options.super_resolution)
       {
-         ViewBuffer::Install();
          SuperResolution::Present(state.sr, data);
          ViewBuffer::Present(state.views);
       }
@@ -712,12 +734,6 @@ void Install()
    Trace::RegisterPropertyProvider("Unreal Engine", &CollectStatus);
 }
 
-void Finalize()
-{
-   if (g_configured)
-      (void)GetResolvedConfig();
-}
-
 const ResolvedConfig& GetResolvedConfig()
 {
    std::call_once(g_resolve_once, [] {
@@ -740,8 +756,6 @@ const ResolvedConfig& GetResolvedConfig()
          if (initial_legacy)
             SyncLegacyHDRDefaults(true, false);
          g_resolved.tonemap.soften = Settings::Get<int32_t>(DEFINE_ENABLE_HIGHLIGHTS_SOFTENING) != 0;
-         if (g_resolved.tonemap.lut.enabled && g_resolved.tonemap.lut.version >= 400)
-            CombineLUT::Initialize(g_resolved.tonemap.lut);
       }
    });
    return g_resolved;

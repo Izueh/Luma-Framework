@@ -68,8 +68,10 @@ struct TrackedVariable
    bool matches = false;
 };
 
-// Scans the game executable (once) for FConsoleManager::Singleton. Returns the live IConsoleManager* or nullptr if not a UE4 binary
-// or not yet initialized.
+// Scans the game executable for FConsoleManager::Singleton. Once, on the first device: never from DllMain, where the code can still be packed.
+void Initialize();
+
+// Returns the live IConsoleManager*, or nullptr before Initialize or if it wasn't found. Never scans for it.
 void* GetManager();
 
 // Locates a TAutoConsoleVariable by its exact UE name (e.g. L"r.Streaming.PoolSize"). Cached after first lookup.

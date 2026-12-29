@@ -33,7 +33,7 @@ struct Options
    bool high_dpi = true;
    bool game_speed_hook = true;
    bool ue3_mode = false; // Explicit UE3 adapter mode (e.g. Arkham), bypassing GetStaticVersion() checks
-   bool ue3_renderer_hooks = false; // Install UE3RendererHooks with retry on present (Win32 only)
+   bool ue3_renderer_hooks = false; // Install UE3RendererHooks on the first device (Win32 only)
    bool ue3_scene_motion = false; // Register UE3 SceneMotion shaders and ObjectVelocity classification
    CameraHook::Profile camera_profile = CameraHook::Profile::Generic;
    ResolutionConfig resolution_config{};
@@ -61,7 +61,6 @@ struct State
    std::mutex seen_d3d12_mutex;
    std::unordered_set<uint32_t> seen_d3d12_shaders;
    bool swapchain_initialized = false;
-   bool ue3_hooks_installed = false;
    bool ue3_evaluated = false;
 #ifndef _WIN64
    UE3::ObjectVelocity ue3_velocity;
@@ -78,8 +77,7 @@ struct ResolvedConfig
 void Configure(const Options& options = {});
 bool IsConfigured();
 void Install();
-// After saved settings load, before shader workers start. Safe to call from any thread (runs once).
-void Finalize();
+// From the first device on: resolving it can scan the game's code for the engine version. Safe to call from any thread (runs once).
 const ResolvedConfig& GetResolvedConfig();
 
 void CreateDeviceState(DeviceData& device_data);

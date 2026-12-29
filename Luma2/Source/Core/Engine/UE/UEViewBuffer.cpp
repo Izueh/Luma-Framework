@@ -127,8 +127,6 @@ constexpr std::array REFLECTED_MEMBERS = {
 };
 
 // State
-std::mutex g_install_mutex;
-bool g_install_attempted = false;
 std::string_view g_install_error;
 ReflectedOffsets g_offsets; // Constant once `g_active`, as `g_members`
 uint32_t g_members = 0;
@@ -754,11 +752,6 @@ std::optional<View> Publish(const State& state, std::optional<View> view, uint32
 bool Install()
 {
 #if defined(_M_X64)
-   std::scoped_lock lock(g_install_mutex);
-   if (g_install_attempted)
-      return g_active.load(std::memory_order_relaxed);
-   g_install_attempted = true;
-
    const auto meta = FindViewMetadata(GetSections(GetModuleHandleW(nullptr)));
    if (!meta)
    {
@@ -857,10 +850,7 @@ void Present(State& state)
 std::string GetStatus()
 {
    if (!g_active.load(std::memory_order_acquire))
-   {
-      std::scoped_lock lock(g_install_mutex);
       return g_install_error.empty() ? "Waiting" : std::format("Off ({})", g_install_error);
-   }
    const std::string size = std::format("{}B, {} members", g_offsets.size, g_members);
    if (!g_resolved.load(std::memory_order_relaxed))
       return std::format("Waiting for TAA ({})", size);

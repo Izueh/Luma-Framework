@@ -105,7 +105,6 @@ struct ReadableCache
 // State
 // Lock order: never held with another lock
 std::mutex mutex;
-bool scanned_manager = false;
 ExecutableLayout executable;
 void** manager_slot = nullptr;
 std::unordered_map<std::wstring, Variable> variable_cache;
@@ -682,77 +681,6 @@ const uint8_t* FindIntegerRef(const uint8_t* name, const uint8_t* begin, const u
    return nullptr;
 }
 
-void EnsureManagerScanned()
-{
-   if (scanned_manager)
-      return;
-   scanned_manager = true;
-   if (!ReadExecutableLayout(GetModuleHandleW(nullptr), executable))
-      return;
-
-   // Vote for FConsoleManager::Singleton across multiple stock UE4 cvar initializers.
-   // Inside each TAutoConsoleVariable initializer, Singleton is loaded twice (before and after SetupSingleton),
-   // and every anchor cvar loads the exact same global pointer.
-   std::unordered_map<uintptr_t, uint32_t> votes;
-   for (std::wstring_view anchor : SINGLETON_SCAN_ANCHORS)
-   {
-      const std::vector<uintptr_t> strings = FindWideStrings(executable, anchor);
-      std::unordered_map<uintptr_t, bool> seen_for_anchor;
-      for (uintptr_t str_addr : strings)
-      {
-         for (const uint8_t* ref : FindRipLeaRefs(executable, str_addr))
-         {
-            auto loads = FindPrecedingGlobalLoads(executable, ref);
-            AddConstructorLoads(ref, loads);
-            for (auto address : loads)
-            {
-               auto** slot = reinterpret_cast<void**>(address);
-               if (System::Memory::IsModuleData(slot) && LoadObjects(slot, anchor))
-               {
-                  manager_slot = slot;
-                  const uintptr_t rva = address - reinterpret_cast<uintptr_t>(executable.base);
-                  Log::Info("UE::Console: located FConsoleManager::Singleton at +0x{:X} (direct anchor match)", rva);
-                  return;
-               }
-            }
-            // Prefer globals loaded twice in the same 96-byte prologue (null-check + post-init reload)
-            for (size_t i = 0; i < loads.size(); i++)
-            {
-               for (size_t j = i + 1; j < loads.size(); j++)
-               {
-                  if (loads[i] == loads[j])
-                     seen_for_anchor[loads[i]] = true;
-               }
-            }
-         }
-      }
-      for (const auto& [addr, _] : seen_for_anchor)
-         votes[addr]++;
-   }
-
-   uintptr_t best_addr = 0;
-   uint32_t best_votes = 0;
-   for (const auto& [addr, count] : votes)
-   {
-      if (count > best_votes)
-      {
-         best_votes = count;
-         best_addr = addr;
-      }
-   }
-
-   if (best_addr != 0 && best_votes >= 2)
-   {
-      manager_slot = reinterpret_cast<void**>(best_addr);
-      const uintptr_t rva = best_addr - reinterpret_cast<uintptr_t>(executable.base);
-      Log::Info("UE::Console: located FConsoleManager::Singleton at +0x{:X} ({} anchor matches)", rva, best_votes);
-   }
-   else
-   {
-      Log::Warning("UE::Console: FConsoleManager::Singleton not found (best anchor matches: {})", best_votes);
-   }
-}
-
 template <typename T>
 T* Address(const Variable& var, bool render)
 {
@@ -870,10 +798,78 @@ bool LockVariablePriority(const Variable& var)
 }
 } // namespace
 
+void Initialize()
+{
+   std::scoped_lock lock(mutex);
+   if (!ReadExecutableLayout(GetModuleHandleW(nullptr), executable))
+      return;
+
+   // Vote for FConsoleManager::Singleton across multiple stock UE4 cvar initializers.
+   // Inside each TAutoConsoleVariable initializer, Singleton is loaded twice (before and after SetupSingleton),
+   // and every anchor cvar loads the exact same global pointer.
+   std::unordered_map<uintptr_t, uint32_t> votes;
+   for (std::wstring_view anchor : SINGLETON_SCAN_ANCHORS)
+   {
+      const std::vector<uintptr_t> strings = FindWideStrings(executable, anchor);
+      std::unordered_map<uintptr_t, bool> seen_for_anchor;
+      for (uintptr_t str_addr : strings)
+      {
+         for (const uint8_t* ref : FindRipLeaRefs(executable, str_addr))
+         {
+            auto loads = FindPrecedingGlobalLoads(executable, ref);
+            AddConstructorLoads(ref, loads);
+            for (auto address : loads)
+            {
+               auto** slot = reinterpret_cast<void**>(address);
+               if (System::Memory::IsModuleData(slot) && LoadObjects(slot, anchor))
+               {
+                  manager_slot = slot;
+                  const uintptr_t rva = address - reinterpret_cast<uintptr_t>(executable.base);
+                  Log::Info("UE::Console: located FConsoleManager::Singleton at +0x{:X} (direct anchor match)", rva);
+                  return;
+               }
+            }
+            // Prefer globals loaded twice in the same 96-byte prologue (null-check + post-init reload)
+            for (size_t i = 0; i < loads.size(); i++)
+            {
+               for (size_t j = i + 1; j < loads.size(); j++)
+               {
+                  if (loads[i] == loads[j])
+                     seen_for_anchor[loads[i]] = true;
+               }
+            }
+         }
+      }
+      for (const auto& [addr, _] : seen_for_anchor)
+         votes[addr]++;
+   }
+
+   uintptr_t best_addr = 0;
+   uint32_t best_votes = 0;
+   for (const auto& [addr, count] : votes)
+   {
+      if (count > best_votes)
+      {
+         best_votes = count;
+         best_addr = addr;
+      }
+   }
+
+   if (best_addr != 0 && best_votes >= 2)
+   {
+      manager_slot = reinterpret_cast<void**>(best_addr);
+      const uintptr_t rva = best_addr - reinterpret_cast<uintptr_t>(executable.base);
+      Log::Info("UE::Console: located FConsoleManager::Singleton at +0x{:X} ({} anchor matches)", rva, best_votes);
+   }
+   else
+   {
+      Log::Warning("UE::Console: FConsoleManager::Singleton not found (best anchor matches: {})", best_votes);
+   }
+}
+
 void* GetManager()
 {
    std::scoped_lock lock(mutex);
-   EnsureManagerScanned();
    void* manager = nullptr;
    return SafeReadPtr(manager_slot, manager) ? manager : nullptr;
 }
@@ -881,7 +877,6 @@ void* GetManager()
 std::vector<std::wstring> Enumerate()
 {
    std::scoped_lock lock(mutex);
-   EnsureManagerScanned();
    std::vector<std::wstring> names;
    if (LoadObjects(manager_slot))
    {
@@ -895,7 +890,6 @@ std::vector<std::wstring> Enumerate()
 Variable FindVariable(std::wstring_view name)
 {
    std::scoped_lock lock(mutex);
-   EnsureManagerScanned();
    if (!manager_slot)
       return {};
 
