@@ -37,6 +37,7 @@ using LdrUnregisterDllNotificationFunction = NTSTATUS(NTAPI*)(PVOID cookie);
 
 constexpr std::array<std::wstring_view, 3> GRAPHICS_MODULES = {L"d3d11.dll", L"d3d12.dll", L"vulkan-1.dll"};
 
+constinit void (*prepare_exports)() = nullptr;
 void* notification_cookie = nullptr;
 
 bool IsGraphicsModule(std::wstring_view name)
@@ -98,11 +99,18 @@ void UnregisterNotification()
 }
 } // namespace
 
+void SetPrepareExports(void (*prepare)())
+{
+   prepare_exports = prepare;
+}
+
 void Attach(HMODULE module)
 {
    System::Modules::SetSelf(module);
    DisableThreadLibraryCalls(module);
    Log::Info("Luma2 loaded from {}", Utils::Strings::ToUtf8(System::Modules::GetPath(module)));
+   if (prepare_exports)
+      prepare_exports();
 
    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
    const auto register_notification = reinterpret_cast<LdrRegisterDllNotificationFunction>(GetProcAddress(ntdll, "LdrRegisterDllNotification"));

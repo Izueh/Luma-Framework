@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -30,6 +31,12 @@ HMODULE FindSystemModule(std::wstring_view name);
 // Loader-lock safe; name may be a MAKEINTRESOURCEA ordinal. Unloaded forwarders return null with waits_for_dll; no DLL is loaded.
 ExportLookup LookupExport(HMODULE module, const char* name);
 void* FindExport(HMODULE module, const char* name);
+// Counts forwarders, wherever they lead. `module` can be a file mapped as an image.
+bool HasExport(HMODULE module, const char* name);
+// Hides them from GetProcAddress. False if the table can't be written.
+bool RemoveExports(HMODULE module, std::span<const char* const> names);
+// The system's function behind Luma's export, null if none. Loads the dll and keeps a reference. Takes the loader lock.
+void* LoadSystemExport(std::wstring_view dll, const char* name);
 
 // File name of the module containing an address, "?" if none. Takes the loader lock.
 std::string GetName(const void* address);
