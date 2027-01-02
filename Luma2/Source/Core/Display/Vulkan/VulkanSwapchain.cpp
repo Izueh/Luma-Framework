@@ -11,6 +11,7 @@ namespace Display {
 namespace Swapchain {
 namespace Vulkan {
 namespace {
+
 thread_local CreationScope* active_creation_scope = nullptr;
 
 std::shared_mutex swapchains_mutex;

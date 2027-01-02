@@ -33,6 +33,7 @@
 // and zero when there's no jitter (the patched shaders then output the same as the original ones).
 namespace Luma::Game::ArkhamKnight::JitterPatch {
 namespace Detail {
+
 // DXBC (SM4/5) tokens
 constexpr uint32_t opcode_add = 0x00;
 constexpr uint32_t opcode_div = 0x0E;

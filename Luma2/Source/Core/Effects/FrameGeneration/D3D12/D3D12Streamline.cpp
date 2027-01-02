@@ -21,6 +21,7 @@ namespace FG {
 namespace D3D12 {
 namespace Streamline {
 namespace {
+
 // Taken after the FG session lock. Streamline owns a single process-wide device binding.
 std::mutex mutex;
 HMODULE interposer = nullptr;

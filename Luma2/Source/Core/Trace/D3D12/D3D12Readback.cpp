@@ -34,6 +34,7 @@ namespace Trace {
 namespace Readback {
 namespace D3D12 {
 namespace {
+
 using namespace Utils::Format::DXGI;
 
 // A resource's mip copied into a readback buffer, one placed footprint per array slice

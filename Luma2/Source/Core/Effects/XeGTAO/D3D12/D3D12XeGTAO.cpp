@@ -15,6 +15,7 @@
 
 namespace Luma::Effects::XeGTAO::D3D12 {
 namespace {
+
 using Microsoft::WRL::ComPtr;
 namespace DB = Resources::Database;
 namespace Lifetime = Hooks::Lifetime::D3D12;

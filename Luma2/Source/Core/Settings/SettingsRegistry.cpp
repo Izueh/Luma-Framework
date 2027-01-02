@@ -20,6 +20,7 @@
 namespace Luma {
 namespace Settings {
 namespace {
+
 std::string_view WithoutPrefix(std::string_view key, std::string_view prefix)
 {
    if (key.size() > prefix.size() + 1 && key.starts_with(prefix) && key[prefix.size()] == '.')
@@ -100,11 +101,54 @@ struct Entry
    // Views in the registered descriptor point into this fixed-address entry.
    std::vector<std::string> path;
    std::vector<std::string_view> tables;
+   std::string key_storage;
+   std::string label_storage;
+   std::string tooltip_storage;
+   std::string category_storage;
+   std::string game_table_storage;
+   std::string format_storage;
+   std::vector<std::string> enum_label_storage;
+   std::vector<std::string_view> enum_label_views;
+   std::string source_storage_a;
+   std::string source_storage_b;
 
    Entry(const Setting& descriptor, std::vector<std::string> resolved) : setting(descriptor), path(std::move(resolved))
    {
       tables.assign(path.begin(), path.end() - 1);
       setting.placement = Placement{tables, path.back()};
+
+      const auto copy = [](std::string_view& view, std::string& storage) {
+         if (!view.empty())
+         {
+            storage.assign(view);
+            view = storage;
+         }
+      };
+      copy(setting.key, key_storage);
+      copy(setting.label, label_storage);
+      copy(setting.tooltip, tooltip_storage);
+      copy(setting.category, category_storage);
+      copy(setting.game_table, game_table_storage);
+      if (auto* fmt = std::get_if<std::string_view>(&setting.format))
+         copy(*fmt, format_storage);
+      if (!setting.enum_labels.empty())
+      {
+         enum_label_storage.reserve(setting.enum_labels.size());
+         enum_label_views.reserve(setting.enum_labels.size());
+         for (std::string_view label : setting.enum_labels)
+         {
+            enum_label_storage.emplace_back(label);
+            enum_label_views.emplace_back(enum_label_storage.back());
+         }
+         setting.enum_labels = enum_label_views;
+      }
+      if (auto* define = std::get_if<Sources::Define>(&setting.source))
+         copy(define->name, source_storage_a);
+      else if (auto* recipe = std::get_if<Sources::Recipe>(&setting.source))
+      {
+         copy(recipe->identity, source_storage_a);
+         copy(recipe->env, source_storage_b);
+      }
    }
 };
 
@@ -490,7 +534,7 @@ std::string_view GetCategory(const Setting& setting)
    case Section::SuperResolution: return "Super Resolution";
    case Section::FrameGeneration: return "Frame Generation";
    case Section::Display: return "Display";
-   case Section::UnrealEngine: return "Unreal Engine";
+   case Section::UnrealEngine: return setting.category.empty() ? "Unreal Engine" : setting.category;
    case Section::Recipes: return "Recipes";
    case Section::Overlay: return "Overlay";
    case Section::System: return "System";

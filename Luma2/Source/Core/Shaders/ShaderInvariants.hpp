@@ -12,6 +12,7 @@
 namespace Luma {
 namespace Shaders {
 namespace Invariants {
+
 struct D3D12Rules
 {
    uint32_t space = 0;

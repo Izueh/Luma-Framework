@@ -29,6 +29,7 @@ namespace Luma {
 namespace Shaders {
 namespace Compiler {
 namespace {
+
 struct Library
 {
    pD3DPreprocess preprocess = nullptr;
@@ -48,6 +49,126 @@ Library library;
 std::once_flag load_once;
 DxcLibrary dxc_library;
 std::once_flag dxc_load_once;
+
+std::optional<std::string> ReadPath(const std::filesystem::path& path);
+std::optional<std::string> ReadFile(std::span<const std::filesystem::path> roots, std::string_view name, std::filesystem::path* resolved);
+bool IsInRoots(std::span<const std::filesystem::path> roots, const std::filesystem::path& path);
+
+struct Include final : ID3DInclude
+{
+   std::span<const std::filesystem::path> roots;
+   std::vector<std::filesystem::path> dependencies;
+   // Where each open buffer came from: a quoted include is first looked up next to the file that includes it
+   std::unordered_map<LPCVOID, std::filesystem::path> opened;
+
+   explicit Include(std::span<const std::filesystem::path> roots) : roots(roots) {}
+
+   HRESULT STDMETHODCALLTYPE Open(D3D_INCLUDE_TYPE type, LPCSTR name, LPCVOID parent_data, LPCVOID* data, UINT* size) override
+   {
+      std::filesystem::path resolved;
+      std::optional<std::string> text;
+      if (const auto parent = type == D3D_INCLUDE_LOCAL ? opened.find(parent_data) : opened.end(); parent != opened.end())
+      {
+         const std::filesystem::path sibling = (parent->second.parent_path() / std::filesystem::path(std::u8string(name, name + std::strlen(name)))).lexically_normal();
+         if (IsInRoots(roots, sibling) && (text = ReadPath(sibling)))
+            resolved = sibling;
+      }
+      if (!text)
+         text = ReadFile(roots, name, &resolved);
+      if (!text)
+         return E_FAIL;
+      char* copy = static_cast<char*>(std::malloc(text->size() + 1));
+      std::memcpy(copy, text->c_str(), text->size() + 1);
+      *data = copy;
+      *size = UINT(text->size());
+      if (!resolved.empty())
+      {
+         if (!std::ranges::contains(dependencies, resolved))
+            dependencies.push_back(resolved);
+         opened[copy] = std::move(resolved);
+      }
+      return S_OK;
+   }
+
+   HRESULT STDMETHODCALLTYPE Close(LPCVOID data) override
+   {
+      opened.erase(data);
+      std::free(const_cast<void*>(data));
+      return S_OK;
+   }
+};
+
+struct WritableDxcBlob final : IDxcBlob
+{
+   Bytecode* bytes = nullptr;
+
+   explicit WritableDxcBlob(Bytecode& bytes) : bytes(&bytes) {}
+
+   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override
+   {
+      if (riid == __uuidof(IDxcBlob) || riid == __uuidof(IUnknown))
+      {
+         *object = this;
+         return S_OK;
+      }
+      *object = nullptr;
+      return E_NOINTERFACE;
+   }
+
+   ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+
+   ULONG STDMETHODCALLTYPE Release() override { return 1; }
+
+   LPVOID STDMETHODCALLTYPE GetBufferPointer() override { return bytes->data(); }
+
+   SIZE_T STDMETHODCALLTYPE GetBufferSize() override { return bytes->size(); }
+};
+
+struct DxcInclude final : IDxcIncludeHandler
+{
+   IDxcUtils* utils = nullptr;
+   std::span<const std::filesystem::path> roots;
+   std::vector<std::filesystem::path> dependencies;
+
+   DxcInclude(IDxcUtils* utils, std::span<const std::filesystem::path> roots) : utils(utils), roots(roots) {}
+
+   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override
+   {
+      if (riid == __uuidof(IDxcIncludeHandler) || riid == __uuidof(IUnknown))
+      {
+         *object = this;
+         return S_OK;
+      }
+      *object = nullptr;
+      return E_NOINTERFACE;
+   }
+
+   ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+
+   ULONG STDMETHODCALLTYPE Release() override { return 1; }
+
+   HRESULT STDMETHODCALLTYPE LoadSource(LPCWSTR filename, IDxcBlob** include_source) override
+   {
+      if (!filename || !include_source || !utils)
+         return E_INVALIDARG;
+      std::string normalized = Utils::Strings::ToUtf8(std::wstring_view(filename));
+      std::ranges::replace(normalized, '\\', '/');
+      while (normalized.starts_with("./"))
+         normalized.erase(0, 2);
+      std::filesystem::path resolved;
+      const std::optional<std::string> text = ReadFile(roots, normalized, &resolved);
+      if (!text)
+         return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+      if (!resolved.empty() && !std::ranges::contains(dependencies, resolved))
+         dependencies.push_back(std::move(resolved));
+      ComPtr<IDxcBlobEncoding> blob;
+      const HRESULT hr = utils->CreateBlob(text->data(), UINT32(text->size()), DXC_CP_UTF8, &blob);
+      if (FAILED(hr))
+         return hr;
+      *include_source = blob.Detach();
+      return S_OK;
+   }
+};
 
 uint64_t GetProductVersion(const std::filesystem::path& path)
 {
@@ -221,50 +342,6 @@ bool IsInRoots(std::span<const std::filesystem::path> roots, const std::filesyst
    });
 }
 
-struct Include final : ID3DInclude
-{
-   std::span<const std::filesystem::path> roots;
-   std::vector<std::filesystem::path> dependencies;
-   // Where each open buffer came from: a quoted include is first looked up next to the file that includes it
-   std::unordered_map<LPCVOID, std::filesystem::path> opened;
-
-   explicit Include(std::span<const std::filesystem::path> roots) : roots(roots) {}
-
-   HRESULT STDMETHODCALLTYPE Open(D3D_INCLUDE_TYPE type, LPCSTR name, LPCVOID parent_data, LPCVOID* data, UINT* size) override
-   {
-      std::filesystem::path resolved;
-      std::optional<std::string> text;
-      if (const auto parent = type == D3D_INCLUDE_LOCAL ? opened.find(parent_data) : opened.end(); parent != opened.end())
-      {
-         const std::filesystem::path sibling = (parent->second.parent_path() / std::filesystem::path(std::u8string(name, name + std::strlen(name)))).lexically_normal();
-         if (IsInRoots(roots, sibling) && (text = ReadPath(sibling)))
-            resolved = sibling;
-      }
-      if (!text)
-         text = ReadFile(roots, name, &resolved);
-      if (!text)
-         return E_FAIL;
-      char* copy = static_cast<char*>(std::malloc(text->size() + 1));
-      std::memcpy(copy, text->c_str(), text->size() + 1);
-      *data = copy;
-      *size = UINT(text->size());
-      if (!resolved.empty())
-      {
-         if (!std::ranges::contains(dependencies, resolved))
-            dependencies.push_back(resolved);
-         opened[copy] = std::move(resolved);
-      }
-      return S_OK;
-   }
-
-   HRESULT STDMETHODCALLTYPE Close(LPCVOID data) override
-   {
-      opened.erase(data);
-      std::free(const_cast<void*>(data));
-      return S_OK;
-   }
-};
-
 // FXC makes the source's name absolute with the current directory. The file is included by a one line source instead, so
 // every #line and message names it from the Shaders root: only that line's #line carries a machine's path.
 std::string GetSource(std::string_view file)
@@ -297,78 +374,6 @@ std::string GetDxcText(IDxcResult* result, DXC_OUT_KIND kind)
       return {};
    return std::string(text->GetStringPointer(), text->GetStringLength());
 }
-
-struct WritableDxcBlob final : IDxcBlob
-{
-   Bytecode* bytes = nullptr;
-
-   explicit WritableDxcBlob(Bytecode& bytes) : bytes(&bytes) {}
-
-   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override
-   {
-      if (riid == __uuidof(IDxcBlob) || riid == __uuidof(IUnknown))
-      {
-         *object = this;
-         return S_OK;
-      }
-      *object = nullptr;
-      return E_NOINTERFACE;
-   }
-
-   ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
-
-   ULONG STDMETHODCALLTYPE Release() override { return 1; }
-
-   LPVOID STDMETHODCALLTYPE GetBufferPointer() override { return bytes->data(); }
-
-   SIZE_T STDMETHODCALLTYPE GetBufferSize() override { return bytes->size(); }
-};
-
-struct DxcInclude final : IDxcIncludeHandler
-{
-   IDxcUtils* utils = nullptr;
-   std::span<const std::filesystem::path> roots;
-   std::vector<std::filesystem::path> dependencies;
-
-   DxcInclude(IDxcUtils* utils, std::span<const std::filesystem::path> roots) : utils(utils), roots(roots) {}
-
-   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override
-   {
-      if (riid == __uuidof(IDxcIncludeHandler) || riid == __uuidof(IUnknown))
-      {
-         *object = this;
-         return S_OK;
-      }
-      *object = nullptr;
-      return E_NOINTERFACE;
-   }
-
-   ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
-
-   ULONG STDMETHODCALLTYPE Release() override { return 1; }
-
-   HRESULT STDMETHODCALLTYPE LoadSource(LPCWSTR filename, IDxcBlob** include_source) override
-   {
-      if (!filename || !include_source || !utils)
-         return E_INVALIDARG;
-      std::string normalized = Utils::Strings::ToUtf8(std::wstring_view(filename));
-      std::ranges::replace(normalized, '\\', '/');
-      while (normalized.starts_with("./"))
-         normalized.erase(0, 2);
-      std::filesystem::path resolved;
-      const std::optional<std::string> text = ReadFile(roots, normalized, &resolved);
-      if (!text)
-         return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
-      if (!resolved.empty() && !std::ranges::contains(dependencies, resolved))
-         dependencies.push_back(std::move(resolved));
-      ComPtr<IDxcBlobEncoding> blob;
-      const HRESULT hr = utils->CreateBlob(text->data(), UINT32(text->size()), DXC_CP_UTF8, &blob);
-      if (FAILED(hr))
-         return hr;
-      *include_source = blob.Detach();
-      return S_OK;
-   }
-};
 
 std::wstring ToWide(std::string_view text)
 {
@@ -495,6 +500,98 @@ Compiled CompileDxc(std::span<const std::filesystem::path> roots, std::string_vi
       compiled.messages = std::format("DXC compile failed (0x{:08X})", uint32_t(status));
    return compiled;
 }
+
+#if DEVELOPMENT
+Variable::Kind GetKind(D3D_SHADER_VARIABLE_TYPE type)
+{
+   switch (type)
+   {
+   case D3D_SVT_FLOAT: return Variable::Kind::Float;
+   case D3D_SVT_INT: return Variable::Kind::Int;
+   case D3D_SVT_UINT: return Variable::Kind::Uint;
+   case D3D_SVT_BOOL: return Variable::Kind::Bool;
+   default: return Variable::Kind::Other;
+   }
+}
+
+// A variable of `type` at `offset`, or its members for a struct (an array of structs stays one raw variable)
+template <typename TypeDesc, typename ReflectionType>
+void AddVariables(ReflectionType* type, const std::string& name, uint32_t offset, uint32_t size, std::vector<Variable>& variables)
+{
+   TypeDesc desc = {};
+   if (!type || FAILED(type->GetDesc(&desc)))
+      return;
+   if (desc.Class == D3D_SVC_STRUCT && desc.Elements == 0)
+   {
+      for (UINT i = 0; i < desc.Members; i++)
+      {
+         ReflectionType* member = type->GetMemberTypeByIndex(i);
+         TypeDesc member_desc = {};
+         if (!member || FAILED(member->GetDesc(&member_desc)))
+            continue;
+         // The member's size isn't given: until the next member, or the struct's end
+         uint32_t member_size = size - member_desc.Offset;
+         if (i + 1 < desc.Members)
+         {
+            TypeDesc next_desc = {};
+            if (ReflectionType* next = type->GetMemberTypeByIndex(i + 1); next && SUCCEEDED(next->GetDesc(&next_desc)))
+               member_size = next_desc.Offset - member_desc.Offset;
+         }
+         AddVariables<TypeDesc>(member, std::format("{}.{}", name, type->GetMemberTypeName(i)), offset + member_desc.Offset, member_size, variables);
+      }
+      return;
+   }
+   const bool numeric = desc.Class == D3D_SVC_SCALAR || desc.Class == D3D_SVC_VECTOR || desc.Class == D3D_SVC_MATRIX_ROWS || desc.Class == D3D_SVC_MATRIX_COLUMNS;
+   variables.push_back({
+      .name = name,
+      .type = desc.Name ? desc.Name : "",
+      .offset = offset,
+      .size = size,
+      .kind = numeric ? GetKind(desc.Type) : Variable::Kind::Other,
+      .rows = desc.Rows,
+      .columns = desc.Columns,
+      .elements = desc.Elements,
+      .column_major = desc.Class == D3D_SVC_MATRIX_COLUMNS,
+   });
+}
+
+std::vector<ConstantBuffer> ReflectDxilConstantBuffers(std::span<const uint8_t> bytecode)
+{
+   std::vector<ConstantBuffer> buffers;
+   const DxcLibrary& dxc = GetDxc();
+   if (!dxc.create_instance)
+      return buffers;
+   ComPtr<IDxcUtils> utils;
+   if (FAILED(dxc.create_instance(CLSID_DxcUtils, IID_PPV_ARGS(&utils))))
+      return buffers;
+   const DxcBuffer container = {.Ptr = bytecode.data(), .Size = bytecode.size(), .Encoding = 0};
+   ComPtr<ID3D12ShaderReflection> reflector;
+   if (FAILED(utils->CreateReflection(&container, IID_PPV_ARGS(&reflector))))
+      return buffers;
+   D3D12_SHADER_DESC desc = {};
+   if (FAILED(reflector->GetDesc(&desc)))
+      return buffers;
+   for (UINT i = 0; i < desc.ConstantBuffers; i++)
+   {
+      ID3D12ShaderReflectionConstantBuffer* buffer = reflector->GetConstantBufferByIndex(i);
+      D3D12_SHADER_BUFFER_DESC buffer_desc = {};
+      D3D12_SHADER_INPUT_BIND_DESC binding = {};
+      if (!buffer || FAILED(buffer->GetDesc(&buffer_desc)) || buffer_desc.Type != D3D_CT_CBUFFER ||
+         FAILED(reflector->GetResourceBindingDescByName(buffer_desc.Name, &binding)))
+         continue;
+      ConstantBuffer& reflected = buffers.emplace_back(buffer_desc.Name, binding.BindPoint, buffer_desc.Size);
+      for (UINT j = 0; j < buffer_desc.Variables; j++)
+      {
+         ID3D12ShaderReflectionVariable* variable = buffer->GetVariableByIndex(j);
+         D3D12_SHADER_VARIABLE_DESC variable_desc = {};
+         if (variable && SUCCEEDED(variable->GetDesc(&variable_desc)))
+            AddVariables<D3D12_SHADER_TYPE_DESC>(variable->GetType(), variable_desc.Name, variable_desc.StartOffset, variable_desc.Size, reflected.variables);
+      }
+   }
+   return buffers;
+}
+#endif
+
 } // namespace
 
 bool IsDxilTarget(std::string_view target)
@@ -715,97 +812,6 @@ std::vector<Binding> ReflectTextureBindings(std::span<const uint8_t> bytecode)
 }
 
 #if DEVELOPMENT
-namespace {
-Variable::Kind GetKind(D3D_SHADER_VARIABLE_TYPE type)
-{
-   switch (type)
-   {
-   case D3D_SVT_FLOAT: return Variable::Kind::Float;
-   case D3D_SVT_INT: return Variable::Kind::Int;
-   case D3D_SVT_UINT: return Variable::Kind::Uint;
-   case D3D_SVT_BOOL: return Variable::Kind::Bool;
-   default: return Variable::Kind::Other;
-   }
-}
-
-// A variable of `type` at `offset`, or its members for a struct (an array of structs stays one raw variable)
-template <typename TypeDesc, typename ReflectionType>
-void AddVariables(ReflectionType* type, const std::string& name, uint32_t offset, uint32_t size, std::vector<Variable>& variables)
-{
-   TypeDesc desc = {};
-   if (!type || FAILED(type->GetDesc(&desc)))
-      return;
-   if (desc.Class == D3D_SVC_STRUCT && desc.Elements == 0)
-   {
-      for (UINT i = 0; i < desc.Members; i++)
-      {
-         ReflectionType* member = type->GetMemberTypeByIndex(i);
-         TypeDesc member_desc = {};
-         if (!member || FAILED(member->GetDesc(&member_desc)))
-            continue;
-         // The member's size isn't given: until the next member, or the struct's end
-         uint32_t member_size = size - member_desc.Offset;
-         if (i + 1 < desc.Members)
-         {
-            TypeDesc next_desc = {};
-            if (ReflectionType* next = type->GetMemberTypeByIndex(i + 1); next && SUCCEEDED(next->GetDesc(&next_desc)))
-               member_size = next_desc.Offset - member_desc.Offset;
-         }
-         AddVariables<TypeDesc>(member, std::format("{}.{}", name, type->GetMemberTypeName(i)), offset + member_desc.Offset, member_size, variables);
-      }
-      return;
-   }
-   const bool numeric = desc.Class == D3D_SVC_SCALAR || desc.Class == D3D_SVC_VECTOR || desc.Class == D3D_SVC_MATRIX_ROWS || desc.Class == D3D_SVC_MATRIX_COLUMNS;
-   variables.push_back({
-      .name = name,
-      .type = desc.Name ? desc.Name : "",
-      .offset = offset,
-      .size = size,
-      .kind = numeric ? GetKind(desc.Type) : Variable::Kind::Other,
-      .rows = desc.Rows,
-      .columns = desc.Columns,
-      .elements = desc.Elements,
-      .column_major = desc.Class == D3D_SVC_MATRIX_COLUMNS,
-   });
-}
-
-std::vector<ConstantBuffer> ReflectDxilConstantBuffers(std::span<const uint8_t> bytecode)
-{
-   std::vector<ConstantBuffer> buffers;
-   const DxcLibrary& dxc = GetDxc();
-   if (!dxc.create_instance)
-      return buffers;
-   ComPtr<IDxcUtils> utils;
-   if (FAILED(dxc.create_instance(CLSID_DxcUtils, IID_PPV_ARGS(&utils))))
-      return buffers;
-   const DxcBuffer container = {.Ptr = bytecode.data(), .Size = bytecode.size(), .Encoding = 0};
-   ComPtr<ID3D12ShaderReflection> reflector;
-   if (FAILED(utils->CreateReflection(&container, IID_PPV_ARGS(&reflector))))
-      return buffers;
-   D3D12_SHADER_DESC desc = {};
-   if (FAILED(reflector->GetDesc(&desc)))
-      return buffers;
-   for (UINT i = 0; i < desc.ConstantBuffers; i++)
-   {
-      ID3D12ShaderReflectionConstantBuffer* buffer = reflector->GetConstantBufferByIndex(i);
-      D3D12_SHADER_BUFFER_DESC buffer_desc = {};
-      D3D12_SHADER_INPUT_BIND_DESC binding = {};
-      if (!buffer || FAILED(buffer->GetDesc(&buffer_desc)) || buffer_desc.Type != D3D_CT_CBUFFER ||
-         FAILED(reflector->GetResourceBindingDescByName(buffer_desc.Name, &binding)))
-         continue;
-      ConstantBuffer& reflected = buffers.emplace_back(buffer_desc.Name, binding.BindPoint, buffer_desc.Size);
-      for (UINT j = 0; j < buffer_desc.Variables; j++)
-      {
-         ID3D12ShaderReflectionVariable* variable = buffer->GetVariableByIndex(j);
-         D3D12_SHADER_VARIABLE_DESC variable_desc = {};
-         if (variable && SUCCEEDED(variable->GetDesc(&variable_desc)))
-            AddVariables<D3D12_SHADER_TYPE_DESC>(variable->GetType(), variable_desc.Name, variable_desc.StartOffset, variable_desc.Size, reflected.variables);
-      }
-   }
-   return buffers;
-}
-} // namespace
-
 std::vector<ConstantBuffer> ReflectConstantBuffers(std::span<const uint8_t> bytecode)
 {
    if (Container::HasChunk(bytecode, "DXIL"))

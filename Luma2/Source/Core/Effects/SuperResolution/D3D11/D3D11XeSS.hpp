@@ -12,6 +12,7 @@ namespace Luma {
 namespace Display {
 namespace D3D11 {
 namespace D3D12Interop {
+
 struct Context;
 } // namespace D3D12Interop
 } // namespace D3D11
@@ -21,6 +22,7 @@ namespace Effects {
 namespace SR {
 namespace D3D11 {
 namespace XeSS {
+
 struct State
 {
    Capabilities capabilities;

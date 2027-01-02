@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <wrl/client.h>
@@ -32,6 +33,7 @@
 #include "Resources/TextureLoader.hpp"
 #include "Shaders/D3D12/D3D12Database.hpp"
 #include "Shaders/D3D12/D3D12RootSignatures.hpp"
+#include "Shaders/D3D12/D3D12Variants.hpp"
 #include "Utils/DXGI/DXGIFormat.hpp"
 #include "Utils/Debug.hpp"
 #include "Log/Log.hpp"
@@ -42,6 +44,7 @@ namespace Luma {
 namespace Resources {
 namespace Database {
 namespace {
+
 using D3D12::NO_TABLE;
 using D3D12::TextureEntriesBySlot;
 
@@ -115,6 +118,14 @@ struct RootArg
    uint64_t value = 0; // GPU descriptor handle ptr or GPU VA
 };
 
+// Luma's clone of a table the game bound, for a scaling window
+struct TableClone
+{
+   uint64_t game = 0;
+   uint64_t window = 0;
+   D3D12_GPU_DESCRIPTOR_HANDLE table = {};
+};
+
 struct CommandListBindingState
 {
    DeviceResources* device_resources = nullptr;
@@ -139,6 +150,7 @@ struct CommandListBindingState
    std::array<const Shaders::Database::D3D12::RootLayout*, 2> root_layouts = {};
    std::array<std::vector<RootArg>, 2> root_args;
    std::vector<std::vector<UINT>> compute_constants;
+   std::vector<TableClone> compute_clones; // Per root parameter
    ID3D12PipelineState* pipeline = nullptr;
    std::array<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT> rtvs = {};
    uint32_t rtv_count = 0;
@@ -215,6 +227,7 @@ D3D12_GPU_VIRTUAL_ADDRESS UploadBytes(ID3D12GraphicsCommandList* command_list, c
 
 void UploadEntry(ID3D12GraphicsCommandList* command_list, CommandListBindingState& bindings, uint32_t index, const Entry& entry, const CustomData& custom)
 {
+   bindings.target.position_scale = Mirrors::D3D12::GetPositionScale(command_list);
    UploadIfDirty(entry, bindings.uploads[index], bindings.written, custom, bindings.target, [&](auto&& write) {
       bindings.addresses[index] = UploadBytes(command_list, bindings, entry.size, write);
       return bindings.addresses[index] != 0;
@@ -383,10 +396,27 @@ void WriteTable(ID3D12Device* device, const DeviceResources& device_resources, c
             device->CreateShaderResourceView(nullptr, &null_view, handle);
             continue;
          }
+         const bool stencil_plane = entries && (*entries)[i] < GetCount() && Get((*entries)[i]).runtime_view == RuntimeView::Stencil &&
+            (desc.Format == DXGI_FORMAT_R32G8X24_TYPELESS || desc.Format == DXGI_FORMAT_R24G8_TYPELESS);
+         if (stencil_plane)
+         {
+            D3D12_SHADER_RESOURCE_VIEW_DESC view = {
+               desc.Format == DXGI_FORMAT_R32G8X24_TYPELESS ? DXGI_FORMAT_X32_TYPELESS_G8X24_UINT : DXGI_FORMAT_X24_TYPELESS_G8_UINT,
+               D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
+            view.Texture2D.MipLevels = 1;
+            view.Texture2D.PlaneSlice = 1;
+            device->CreateShaderResourceView((*runtime)[i], &view, handle);
+            continue;
+         }
          const bool typed = !Utils::Format::DXGI::IsTypeless(desc.Format) && !Utils::Format::DXGI::IsDepthStencil(desc.Format);
-         D3D12_SHADER_RESOURCE_VIEW_DESC view = {Utils::Format::DXGI::GetDefaultTyped(desc.Format), D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
-         view.Texture2D.MipLevels = UINT(-1);
-         device->CreateShaderResourceView((*runtime)[i], typed || desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ? nullptr : &view, handle);
+         const bool is_3d = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+         D3D12_SHADER_RESOURCE_VIEW_DESC view = {Utils::Format::DXGI::GetDefaultTyped(desc.Format),
+            is_3d ? D3D12_SRV_DIMENSION_TEXTURE3D : D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
+         if (is_3d)
+            view.Texture3D.MipLevels = UINT(-1);
+         else
+            view.Texture2D.MipLevels = UINT(-1);
+         device->CreateShaderResourceView((*runtime)[i], typed || (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D && !is_3d) ? nullptr : &view, handle);
          continue;
       }
       const LoadedDdsTexture* texture = entries && (*entries)[i] < device_resources.dds_textures.size() ? &device_resources.dds_textures[(*entries)[i]] : nullptr;
@@ -491,6 +521,254 @@ bool BindTable(ID3D12GraphicsCommandList* command_list, CommandListBindingState&
    SetTable(command_list, bindings, compute, gpu);
    return true;
 }
+
+bool VisibilityMatches(D3D12_SHADER_VISIBILITY visibility, ShaderStage stage)
+{
+   if (visibility == D3D12_SHADER_VISIBILITY_ALL)
+      return true;
+   switch (stage)
+   {
+   case ShaderStage::Vertex: return visibility == D3D12_SHADER_VISIBILITY_VERTEX;
+   case ShaderStage::Hull: return visibility == D3D12_SHADER_VISIBILITY_HULL;
+   case ShaderStage::Domain: return visibility == D3D12_SHADER_VISIBILITY_DOMAIN;
+   case ShaderStage::Geometry: return visibility == D3D12_SHADER_VISIBILITY_GEOMETRY;
+   case ShaderStage::Pixel: return visibility == D3D12_SHADER_VISIBILITY_PIXEL;
+   case ShaderStage::Compute: return true;
+   }
+   return false;
+}
+
+const Shaders::Database::Shader* GetStageShader(ID3D12GraphicsCommandList* command_list, ShaderStage stage)
+{
+   const Shaders::Database::D3D12::Pipeline* const tracked = Shaders::Variants::D3D12::GetBoundPipeline(command_list).tracked;
+   return tracked ? tracked->shaders[size_t(stage)] : nullptr;
+}
+
+bool IsSlotDeclared(const Shaders::Database::Shader* shader, D3D12_DESCRIPTOR_RANGE_TYPE type, uint32_t space, uint32_t slot)
+{
+   if (!shader || !shader->declared.found || space != 0)
+      return true;
+   switch (type)
+   {
+   case D3D12_DESCRIPTOR_RANGE_TYPE_SRV: return shader->declared.HasSRV(slot);
+   case D3D12_DESCRIPTOR_RANGE_TYPE_UAV: return shader->declared.HasUAV(slot);
+   case D3D12_DESCRIPTOR_RANGE_TYPE_CBV: return shader->declared.HasCBV(slot);
+   default: return true;
+   }
+}
+
+ComPtr<ID3D12Resource> ResolveActiveResource(ComPtr<ID3D12Resource> resource)
+{
+   if (!resource)
+      return nullptr;
+   if (Mirrors::IsSwapping())
+   {
+      if (ID3D12Resource* mirror = Mirrors::FindMirror(resource.Get()))
+         return mirror;
+   }
+   return resource;
+}
+
+ComPtr<ID3D12Resource> ResolveLiveResource(const Descriptors::D3D12::Descriptor& desc)
+{
+   if (!desc.resource)
+      return nullptr;
+   const std::optional<Descriptors::D3D12::LiveResource> live = Descriptors::D3D12::AcquireResource(desc.resource, desc.resource_id);
+   if (!live || !live->resource)
+      return nullptr;
+   return ResolveActiveResource(live->resource);
+}
+
+// The descriptors of `type` in a bound table that the shader declares
+template <typename Visit>
+void VisitTable(const Shaders::Database::D3D12::RootParameter& parameter, const RootArg& arg, const Shaders::Database::Shader* shader, D3D12_DESCRIPTOR_RANGE_TYPE type,
+   Visit&& visit)
+{
+   using Slots = Shaders::Database::DeclaredSlots;
+   if (parameter.type != D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE || arg.kind != RootArg::Kind::Table || arg.value == 0)
+      return;
+   const bool srv = type == D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+   const uint32_t slot_count = srv ? Slots::SRV_COUNT : Slots::UAV_COUNT;
+   const Descriptors::D3D12::Kind kind = srv ? Descriptors::D3D12::Kind::ShaderResource : Descriptors::D3D12::Kind::UnorderedAccess;
+   for (const D3D12_DESCRIPTOR_RANGE& range : parameter.ranges)
+   {
+      if (range.RangeType != type || range.RegisterSpace != 0)
+         continue;
+      for (uint32_t slot = range.BaseShaderRegister; slot < slot_count && slot - range.BaseShaderRegister < range.NumDescriptors; slot++)
+      {
+         if (!IsSlotDeclared(shader, type, 0, slot))
+            continue;
+         const std::optional<Descriptors::D3D12::Descriptor> desc =
+            Descriptors::D3D12::Read({arg.value}, range.OffsetInDescriptorsFromTableStart + (slot - range.BaseShaderRegister));
+         if (desc && desc->kind == kind && desc->resource)
+            visit(slot, *desc);
+      }
+   }
+}
+
+// The table bound at `parameter` in the bound heap's Luma ring, with the views in use now, and `replacement` at `replaced`. Null when it
+// can't be cloned.
+D3D12_GPU_DESCRIPTOR_HANDLE CloneTable(ID3D12GraphicsCommandList* command_list, const CommandListBindingState& bindings, ShaderStage stage, size_t parameter,
+   uint32_t replaced = UINT32_MAX, D3D12_CPU_DESCRIPTOR_HANDLE replacement = {})
+{
+   auto* const* device_ptr = std::get_if<ID3D12Device*>(&bindings.target.device);
+   if (!device_ptr || !*device_ptr || !bindings.heap)
+      return {};
+   ID3D12Device* const device = *device_ptr;
+   const bool compute = stage == ShaderStage::Compute;
+   const Shaders::Database::Shader* shader = GetStageShader(command_list, stage);
+   const auto& ranges = bindings.root_layouts[compute]->parameters[parameter].ranges;
+   const D3D12_GPU_DESCRIPTOR_HANDLE table = {bindings.root_args[compute][parameter].value};
+   uint32_t total_count = 0;
+   for (const D3D12_DESCRIPTOR_RANGE& range : ranges)
+   {
+      if (range.NumDescriptors == UINT_MAX)
+         return {};
+      total_count = std::max(total_count, range.OffsetInDescriptorsFromTableStart + range.NumDescriptors);
+   }
+   if (total_count == 0 || total_count > HeapTail::D3D12::RING_BLOCK_SIZE)
+      return {};
+   const std::optional<HeapTail::D3D12::RingRange> ring = HeapTail::D3D12::AllocateRing(command_list, bindings.heap, total_count);
+   if (!ring)
+      return {};
+   D3D12_SHADER_RESOURCE_VIEW_DESC null_srv = {DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
+   null_srv.Texture2D.MipLevels = 1;
+   const D3D12_UNORDERED_ACCESS_VIEW_DESC null_uav = {.Format = DXGI_FORMAT_R8G8B8A8_UNORM, .ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D};
+   Hooks::Scope::Guard scope;
+   for (uint32_t i = 0; i < total_count; i++)
+   {
+      const D3D12_CPU_DESCRIPTOR_HANDLE dst = {ring->cpu.ptr + SIZE_T(i) * ring->increment};
+      if (i == replaced)
+      {
+         device->CopyDescriptorsSimple(1, dst, replacement, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+         continue;
+      }
+      D3D12_DESCRIPTOR_RANGE_TYPE range_type = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+      uint32_t range_space = 0;
+      uint32_t range_reg = i;
+      for (const D3D12_DESCRIPTOR_RANGE& range : ranges)
+      {
+         if (i >= range.OffsetInDescriptorsFromTableStart && i < range.OffsetInDescriptorsFromTableStart + range.NumDescriptors)
+         {
+            range_type = range.RangeType;
+            range_space = range.RegisterSpace;
+            range_reg = range.BaseShaderRegister + (i - range.OffsetInDescriptorsFromTableStart);
+            break;
+         }
+      }
+      using Kind = Descriptors::D3D12::Kind;
+      const std::optional<Descriptors::D3D12::Descriptor> desc =
+         IsSlotDeclared(shader, range_type, range_space, range_reg) ? Descriptors::D3D12::Read(table, i) : std::nullopt;
+      const std::optional<Descriptors::D3D12::LiveResource> live =
+         desc && desc->resource ? Descriptors::D3D12::AcquireResource(desc->resource, desc->resource_id) : std::nullopt;
+      if (desc && desc->kind == Kind::ConstantBuffer)
+         device->CreateConstantBufferView(desc->has_desc ? &desc->desc.constant_buffer : nullptr, dst);
+      else if (live && live->resource && (desc->kind == Kind::ShaderResource || desc->kind == Kind::UnorderedAccess))
+         Mirrors::D3D12::WriteActiveView(device, dst,
+            desc->kind == Kind::ShaderResource ? Mirrors::D3D12::ViewKind::ShaderResource : Mirrors::D3D12::ViewKind::UnorderedAccess, live->resource.Get(),
+            desc->has_desc ? &desc->desc : nullptr);
+      else if (range_type == D3D12_DESCRIPTOR_RANGE_TYPE_CBV)
+         device->CreateConstantBufferView(nullptr, dst);
+      else if (range_type == D3D12_DESCRIPTOR_RANGE_TYPE_UAV)
+         device->CreateUnorderedAccessView(nullptr, nullptr, &null_uav, dst);
+      else
+         device->CreateShaderResourceView(nullptr, &null_srv, dst);
+   }
+   return ring->gpu;
+}
+
+ComPtr<ID3D12Resource> FindBoundDSV(ID3D12GraphicsCommandList* command_list)
+{
+   const CommandListBindingState* bindings = GetCommandListBindings(command_list);
+   if (!bindings || !bindings->has_dsv)
+      return nullptr;
+   D3D12_CPU_DESCRIPTOR_HANDLE handle = bindings->dsv;
+   if (const D3D12_CPU_DESCRIPTOR_HANDLE original = Mirrors::D3D12::FindOriginalHandle(handle); original.ptr != 0)
+      handle = original;
+   if (const std::optional<Descriptors::D3D12::Descriptor> desc = Descriptors::D3D12::Read(handle);
+      desc && desc->kind == Descriptors::D3D12::Kind::DepthStencil && desc->resource)
+      return ResolveLiveResource(*desc);
+   return nullptr;
+}
+
+// The entry's own texture as `source` is now, in COMMON after (any reader promotes it to a read state, on any queue)
+bool CopyTag(ID3D12GraphicsCommandList* command_list, ID3D12Device* device, DeviceResources& device_resources, const Entry& entry, ID3D12Resource* source, D3D12_RESOURCE_STATES state)
+{
+   const uint64_t key = CopyKey(entry.name_hash);
+   const D3D12_RESOURCE_DESC source_desc = source->GetDesc();
+   if (source_desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || source_desc.SampleDesc.Count != 1)
+   {
+      LUMA_UNIMPLEMENTED("a copy tag of a texture that isn't 2D or has samples");
+      return false;
+   }
+   // A depth format can't be a texture without depth stencil use: its family's typeless one, which copies the same
+   const DXGI_FORMAT format = Utils::Format::DXGI::IsDepthStencil(source_desc.Format) && !Utils::Format::DXGI::IsTypeless(source_desc.Format)
+      ? Utils::Format::DXGI::GetTypeless(source_desc.Format)
+      : source_desc.Format;
+   // Serialize replacement with FindResource until the list retains this allocation.
+   std::unique_lock lock(device_resources.mutex);
+   if (device_resources.released)
+      return false;
+   const std::optional<Allocator::D3D12::Texture> copy = Allocator::D3D12::Acquire(device, key,
+      {.name = entry.name,
+         .width = uint32_t(source_desc.Width),
+         .height = source_desc.Height,
+         .format = format,
+         .usage = Allocator::Usage::ShaderRead,
+         .invalidation = entry.invalidation & Invalidation::SwapchainResize},
+      D3D12_RESOURCE_STATE_COMMON);
+   if (!copy)
+      return false;
+   const auto retained = Allocator::D3D12::ReferenceWithState(command_list, device, key, copy->resource);
+   lock.unlock();
+   if (!retained || !retained->resource)
+      return false;
+   ID3D12Resource* const destination = retained->resource;
+   const D3D12_RESOURCE_STATES destination_state = retained->state;
+   std::array<D3D12_RESOURCE_BARRIER, 2> barriers;
+   uint32_t count = 0;
+   const auto transition = [&](ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
+      if (before != after)
+         barriers[count++] = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION, .Transition = {resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, before, after}};
+   };
+   Hooks::Scope::Guard scope;
+   transition(source, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+   transition(destination, destination_state, D3D12_RESOURCE_STATE_COPY_DEST);
+   if (count)
+      command_list->ResourceBarrier(count, barriers.data());
+   if (source_desc.MipLevels == 1 && source_desc.DepthOrArraySize == 1)
+      command_list->CopyResource(destination, source);
+   else
+   {
+      const D3D12_TEXTURE_COPY_LOCATION to = {.pResource = destination, .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = 0};
+      const D3D12_TEXTURE_COPY_LOCATION from = {.pResource = source, .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = 0};
+      command_list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+   }
+   count = 0;
+   transition(source, D3D12_RESOURCE_STATE_COPY_SOURCE, state);
+   transition(destination, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
+   command_list->ResourceBarrier(count, barriers.data());
+   Allocator::D3D12::SetState(device, key, D3D12_RESOURCE_STATE_COMMON, destination);
+   return true;
+}
+
+D3D12_RESOURCE_STATES GetShaderReadState(ShaderStage stage)
+{
+   return stage == ShaderStage::Pixel ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+}
+
+ID3D12Resource* TagFound(ID3D12GraphicsCommandList* command_list, uint64_t name_hash, ID3D12Resource* resource, D3D12_RESOURCE_STATES state, Tag tag)
+{
+   if (resource)
+      TagResource(command_list, name_hash, resource, state, tag);
+   return resource;
+}
+
+D3D12::Texture ToTexture(const Allocator::D3D12::Texture& texture)
+{
+   return {.resource = texture.resource, .srv = texture.srv, .rtv = texture.rtv, .uav = texture.uav, .dsv = texture.dsv, .state = texture.state, .created = texture.created};
+}
+
 } // namespace
 
 // ---- Lifecycle and table registration ----
@@ -580,7 +858,10 @@ void D3D12::SetRootSignature(ID3D12GraphicsCommandList* command_list, bool compu
    {
       bindings->root_args[compute].clear();
       if (compute)
+      {
          bindings->compute_constants.clear();
+         bindings->compute_clones.clear();
+      }
    }
    bindings->root_signatures[compute] = root_signature;
    bindings->root_layouts[compute] = layout;
@@ -680,6 +961,7 @@ void D3D12::ForgetList(ID3D12GraphicsCommandList* command_list)
       bindings->root_args[0].clear();
       bindings->root_args[1].clear();
       bindings->compute_constants.clear();
+      bindings->compute_clones.clear();
       bindings->pipeline = nullptr;
       bindings->rtvs = {};
       bindings->rtv_count = 0;
@@ -717,10 +999,13 @@ void D3D12::SetDescriptorHeaps(ID3D12GraphicsCommandList* command_list, UINT cou
       }
    }
    if (previous_heaps != bindings->bound_heaps)
+   {
       for (auto& args : bindings->root_args)
          for (RootArg& arg : args)
             if (arg.kind == RootArg::Kind::Table)
                arg = {};
+      bindings->compute_clones.clear();
+   }
 }
 
 void D3D12::NamePipeline(ID3D12PipelineState* pipeline, uint64_t name_hash)
@@ -799,49 +1084,20 @@ void D3D12::RestoreListState(ID3D12GraphicsCommandList* command_list)
       command_list->OMSetRenderTargets(bindings->rtv_count, bindings->rtv_count > 0 ? bindings->rtvs.data() : nullptr, FALSE, bindings->has_dsv ? &bindings->dsv : nullptr);
 }
 
-namespace {
-bool VisibilityMatches(D3D12_SHADER_VISIBILITY visibility, ShaderStage stage)
-{
-   if (visibility == D3D12_SHADER_VISIBILITY_ALL)
-      return true;
-   switch (stage)
-   {
-   case ShaderStage::Vertex: return visibility == D3D12_SHADER_VISIBILITY_VERTEX;
-   case ShaderStage::Hull: return visibility == D3D12_SHADER_VISIBILITY_HULL;
-   case ShaderStage::Domain: return visibility == D3D12_SHADER_VISIBILITY_DOMAIN;
-   case ShaderStage::Geometry: return visibility == D3D12_SHADER_VISIBILITY_GEOMETRY;
-   case ShaderStage::Pixel: return visibility == D3D12_SHADER_VISIBILITY_PIXEL;
-   case ShaderStage::Compute: return true;
-   }
-   return false;
-}
-
-ID3D12Resource* ResolveActiveResource(ID3D12Resource* resource)
-{
-   if (!resource)
-      return nullptr;
-   if (Mirrors::IsSwapping())
-   {
-      if (ID3D12Resource* mirror = Mirrors::FindMirror(resource))
-         return mirror;
-   }
-   return resource;
-}
-} // namespace
-
 ID3D12DescriptorHeap* D3D12::GetBoundHeap(ID3D12GraphicsCommandList* command_list)
 {
    const CommandListBindingState* bindings = GetCommandListBindings(command_list);
    return bindings ? bindings->heap : nullptr;
 }
 
-namespace {
-ID3D12Resource* FindBoundSRV(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot)
+std::optional<D3D12::BoundSRV> D3D12::FindBoundSRV(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot)
 {
    const CommandListBindingState* bindings = GetCommandListBindings(command_list);
    const bool compute = stage == ShaderStage::Compute;
    if (!bindings || !bindings->root_layouts[compute])
-      return nullptr;
+      return std::nullopt;
+   if (const Shaders::Database::Shader* shader = GetStageShader(command_list, stage); shader && !shader->declared.HasSRV(slot))
+      return std::nullopt;
    const auto& params = bindings->root_layouts[compute]->parameters;
    const auto& args = bindings->root_args[compute];
    for (size_t p = 0; p < params.size() && p < args.size(); p++)
@@ -851,8 +1107,8 @@ ID3D12Resource* FindBoundSRV(ID3D12GraphicsCommandList* command_list, ShaderStag
          continue;
       if (param.type == D3D12_ROOT_PARAMETER_TYPE_SRV && param.space == 0 && param.shader_register == slot && args[p].kind == RootArg::Kind::Descriptor)
       {
-         if (const std::optional<Descriptors::D3D12::ResourceInfo> info = Descriptors::D3D12::FindBuffer(args[p].value))
-            return ResolveActiveResource(info->resource);
+         if (const std::optional<Descriptors::D3D12::LiveResource> live = Descriptors::D3D12::AcquireBuffer(args[p].value))
+            return BoundSRV{.resource = ResolveActiveResource(live->resource)};
       }
       if (param.type == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE && args[p].kind == RootArg::Kind::Table && args[p].value != 0)
       {
@@ -865,15 +1121,23 @@ ID3D12Resource* FindBoundSRV(ID3D12GraphicsCommandList* command_list, ShaderStag
                const uint32_t descriptor_index = range.OffsetInDescriptorsFromTableStart + (slot - range.BaseShaderRegister);
                if (const std::optional<Descriptors::D3D12::Descriptor> desc = Descriptors::D3D12::Read({args[p].value}, descriptor_index);
                   desc && desc->kind == Descriptors::D3D12::Kind::ShaderResource && desc->resource)
-                  return ResolveActiveResource(desc->resource);
+               {
+                  ComPtr<ID3D12Resource> active = ResolveLiveResource(*desc);
+                  if (!active)
+                     return std::nullopt;
+                  std::optional<D3D12_SHADER_RESOURCE_VIEW_DESC> srv_desc;
+                  if (active.Get() == desc->resource && desc->has_desc)
+                     srv_desc = desc->desc.shader_resource;
+                  return BoundSRV{.resource = std::move(active), .desc = srv_desc};
+               }
             }
          }
       }
    }
-   return nullptr;
+   return std::nullopt;
 }
 
-ID3D12Resource* FindBoundRTV(ID3D12GraphicsCommandList* command_list, UINT slot)
+ComPtr<ID3D12Resource> D3D12::FindBoundRTV(ID3D12GraphicsCommandList* command_list, UINT slot)
 {
    const CommandListBindingState* bindings = GetCommandListBindings(command_list);
    if (!bindings || slot >= bindings->rtv_count)
@@ -883,35 +1147,78 @@ ID3D12Resource* FindBoundRTV(ID3D12GraphicsCommandList* command_list, UINT slot)
       handle = original;
    if (const std::optional<Descriptors::D3D12::Descriptor> desc = Descriptors::D3D12::Read(handle);
       desc && desc->kind == Descriptors::D3D12::Kind::RenderTarget && desc->resource)
-      return ResolveActiveResource(desc->resource);
+      return ResolveLiveResource(*desc);
    return nullptr;
 }
 
-ID3D12Resource* FindBoundDSV(ID3D12GraphicsCommandList* command_list)
-{
-   const CommandListBindingState* bindings = GetCommandListBindings(command_list);
-   if (!bindings || !bindings->has_dsv)
-      return nullptr;
-   D3D12_CPU_DESCRIPTOR_HANDLE handle = bindings->dsv;
-   if (const D3D12_CPU_DESCRIPTOR_HANDLE original = Mirrors::D3D12::FindOriginalHandle(handle); original.ptr != 0)
-      handle = original;
-   if (const std::optional<Descriptors::D3D12::Descriptor> desc = Descriptors::D3D12::Read(handle);
-      desc && desc->kind == Descriptors::D3D12::Kind::DepthStencil && desc->resource)
-      return ResolveActiveResource(desc->resource);
-   return nullptr;
-}
-
-struct BoundCBuffer
-{
-   D3D12_GPU_VIRTUAL_ADDRESS address = 0;
-   uint32_t size = 0; // A root CBV only records its address.
-};
-
-std::optional<BoundCBuffer> FindBoundCBuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot)
+ComPtr<ID3D12Resource> D3D12::FindBoundUAV(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot)
 {
    const CommandListBindingState* bindings = GetCommandListBindings(command_list);
    const bool compute = stage == ShaderStage::Compute;
    if (!bindings || !bindings->root_layouts[compute])
+      return nullptr;
+   if (const Shaders::Database::Shader* shader = GetStageShader(command_list, stage); shader && !shader->declared.HasUAV(slot))
+      return nullptr;
+   const auto& params = bindings->root_layouts[compute]->parameters;
+   const auto& args = bindings->root_args[compute];
+   for (size_t p = 0; p < params.size() && p < args.size(); p++)
+   {
+      const auto& param = params[p];
+      if (!VisibilityMatches(param.visibility, stage))
+         continue;
+      if (param.type == D3D12_ROOT_PARAMETER_TYPE_UAV && param.space == 0 && param.shader_register == slot && args[p].kind == RootArg::Kind::Descriptor)
+      {
+         if (const std::optional<Descriptors::D3D12::LiveResource> live = Descriptors::D3D12::AcquireBuffer(args[p].value))
+            return ResolveActiveResource(live->resource);
+      }
+      if (param.type == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE && args[p].kind == RootArg::Kind::Table && args[p].value != 0)
+      {
+         for (const auto& range : param.ranges)
+         {
+            if (range.RangeType != D3D12_DESCRIPTOR_RANGE_TYPE_UAV || range.RegisterSpace != 0)
+               continue;
+            if (slot >= range.BaseShaderRegister && (range.NumDescriptors == UINT_MAX || slot < range.BaseShaderRegister + range.NumDescriptors))
+            {
+               const uint32_t descriptor_index = range.OffsetInDescriptorsFromTableStart + (slot - range.BaseShaderRegister);
+               if (const std::optional<Descriptors::D3D12::Descriptor> desc = Descriptors::D3D12::Read({args[p].value}, descriptor_index);
+                  desc && desc->kind == Descriptors::D3D12::Kind::UnorderedAccess && desc->resource)
+                  return ResolveLiveResource(*desc);
+            }
+         }
+      }
+   }
+   return nullptr;
+}
+
+void D3D12::ForEachBoundTexture(ID3D12GraphicsCommandList* command_list, ShaderStage stage, D3D12_DESCRIPTOR_RANGE_TYPE type,
+   const std::function<void(UINT slot, ID3D12Resource* resource)>& visit)
+{
+   const CommandListBindingState* bindings = GetCommandListBindings(command_list);
+   const bool compute = stage == ShaderStage::Compute;
+   if (!bindings || !bindings->root_layouts[compute])
+      return;
+   const Shaders::Database::Shader* shader = GetStageShader(command_list, stage);
+   const auto& params = bindings->root_layouts[compute]->parameters;
+   const auto& args = bindings->root_args[compute];
+   for (size_t p = 0; p < params.size() && p < args.size(); p++)
+   {
+      if (!VisibilityMatches(params[p].visibility, stage))
+         continue;
+      VisitTable(params[p], args[p], shader, type, [&](UINT slot, const Descriptors::D3D12::Descriptor& desc) {
+         const std::optional<Descriptors::D3D12::LiveResource> live = Descriptors::D3D12::AcquireResource(desc.resource, desc.resource_id);
+         if (live && live->resource && live->info.desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D)
+            visit(slot, live->resource.Get());
+      });
+   }
+}
+
+std::optional<D3D12::BoundCBuffer> D3D12::FindBoundCBuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot)
+{
+   const CommandListBindingState* bindings = GetCommandListBindings(command_list);
+   const bool compute = stage == ShaderStage::Compute;
+   if (!bindings || !bindings->root_layouts[compute])
+      return std::nullopt;
+   if (const Shaders::Database::Shader* shader = GetStageShader(command_list, stage); shader && !shader->declared.HasCBV(slot))
       return std::nullopt;
    const auto& params = bindings->root_layouts[compute]->parameters;
    const auto& args = bindings->root_args[compute];
@@ -920,10 +1227,14 @@ std::optional<BoundCBuffer> FindBoundCBuffer(ID3D12GraphicsCommandList* command_
       const auto& param = params[p];
       if (!VisibilityMatches(param.visibility, stage))
          continue;
+      D3D12_GPU_VIRTUAL_ADDRESS address = 0;
+      uint32_t size = 0;
       if (param.type == D3D12_ROOT_PARAMETER_TYPE_CBV && param.space == 0 && param.shader_register == slot && args[p].kind == RootArg::Kind::Descriptor &&
          args[p].value != 0)
-         return BoundCBuffer{args[p].value, 0};
-      if (param.type == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE && args[p].kind == RootArg::Kind::Table && args[p].value != 0)
+      {
+         address = args[p].value;
+      }
+      else if (param.type == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE && args[p].kind == RootArg::Kind::Table && args[p].value != 0)
       {
          for (const auto& range : param.ranges)
          {
@@ -934,108 +1245,140 @@ std::optional<BoundCBuffer> FindBoundCBuffer(ID3D12GraphicsCommandList* command_
                const uint32_t descriptor_index = range.OffsetInDescriptorsFromTableStart + (slot - range.BaseShaderRegister);
                if (const std::optional<Descriptors::D3D12::Descriptor> desc = Descriptors::D3D12::Read({args[p].value}, descriptor_index);
                   desc && desc->kind == Descriptors::D3D12::Kind::ConstantBuffer && desc->has_desc && desc->desc.constant_buffer.BufferLocation != 0)
-                  return BoundCBuffer{desc->desc.constant_buffer.BufferLocation, desc->desc.constant_buffer.SizeInBytes};
+               {
+                  address = desc->desc.constant_buffer.BufferLocation;
+                  size = desc->desc.constant_buffer.SizeInBytes;
+                  break;
+               }
             }
          }
       }
+      if (!address)
+         continue;
+      BoundCBuffer result{.address = address, .size = size};
+      if (const std::optional<Descriptors::D3D12::LiveResource> live = Descriptors::D3D12::AcquireBuffer(address); live && address >= live->info.address)
+      {
+         const uint64_t offset = address - live->info.address;
+         const uint64_t remaining = offset <= live->info.desc.Width ? live->info.desc.Width - offset : 0;
+         result.resource = live->resource;
+         result.offset = offset;
+         result.mapped = live->info.mapped ? live->info.mapped + offset : nullptr;
+         if (result.size == 0)
+            result.size = uint32_t(std::min<uint64_t>(remaining, UINT32_MAX));
+         else
+            result.size = uint32_t(std::min<uint64_t>(result.size, remaining));
+      }
+      return result;
    }
    return std::nullopt;
 }
-} // namespace
+
+size_t D3D12::ReadBoundCBuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot, std::span<std::byte> destination, bool allow_partial)
+{
+   if (!command_list || destination.empty())
+      return 0;
+   const std::optional<BoundCBuffer> bound = FindBoundCBuffer(command_list, stage, slot);
+   if (!bound || !bound->mapped || bound->size == 0)
+      return 0;
+   if (!allow_partial && bound->size < destination.size())
+      return 0;
+   const size_t bytes = std::min<size_t>(destination.size(), bound->size);
+   std::memcpy(destination.data(), bound->mapped, bytes);
+   return bytes;
+}
+
+bool D3D12::OverrideBoundSRV(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot, D3D12_CPU_DESCRIPTOR_HANDLE replacement_srv)
+{
+   CommandListBindingState* bindings = GetCommandListBindings(command_list);
+   const bool compute = stage == ShaderStage::Compute;
+   if (!bindings || !bindings->heap || !bindings->root_layouts[compute] || replacement_srv.ptr == 0)
+      return false;
+   const Shaders::Database::Shader* shader = GetStageShader(command_list, stage);
+   if (shader && !shader->declared.HasSRV(slot))
+      return false;
+   const auto& params = bindings->root_layouts[compute]->parameters;
+   const auto& args = bindings->root_args[compute];
+   for (size_t p = 0; p < params.size() && p < args.size(); p++)
+   {
+      const auto& param = params[p];
+      if (!VisibilityMatches(param.visibility, stage) || param.type != D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE ||
+         args[p].kind != RootArg::Kind::Table || args[p].value == 0)
+         continue;
+      std::optional<uint32_t> target_index;
+      for (const auto& range : param.ranges)
+      {
+         if (range.RangeType != D3D12_DESCRIPTOR_RANGE_TYPE_SRV || range.RegisterSpace != 0)
+            continue;
+         if (slot >= range.BaseShaderRegister && (range.NumDescriptors == UINT_MAX || slot < range.BaseShaderRegister + range.NumDescriptors))
+         {
+            target_index = range.OffsetInDescriptorsFromTableStart + (slot - range.BaseShaderRegister);
+            break;
+         }
+      }
+      if (!target_index)
+         continue;
+      const D3D12_GPU_DESCRIPTOR_HANDLE clone = CloneTable(command_list, *bindings, stage, p, *target_index, replacement_srv);
+      if (!clone.ptr)
+         return false;
+      Hooks::Scope::Guard scope;
+      if (compute)
+         command_list->SetComputeRootDescriptorTable(UINT(p), clone);
+      else
+         command_list->SetGraphicsRootDescriptorTable(UINT(p), clone);
+      return true;
+   }
+   return false;
+}
+
+bool D3D12::SwapUnorderedAccessTables(ID3D12GraphicsCommandList* command_list, uint64_t window, std::span<ID3D12Resource* const> written)
+{
+   CommandListBindingState* bindings = GetCommandListBindings(command_list);
+   if (!bindings || !bindings->root_layouts[1])
+      return written.empty();
+   if (written.empty() && bindings->compute_clones.empty())
+      return true;
+   const Shaders::Database::Shader* shader = GetStageShader(command_list, ShaderStage::Compute);
+   const auto& params = bindings->root_layouts[1]->parameters;
+   const auto& args = bindings->root_args[1];
+   std::vector<TableClone> clones = bindings->compute_clones;
+   clones.resize(std::min(params.size(), args.size()));
+   for (size_t p = 0; p < clones.size(); p++)
+   {
+      bool writes = false;
+      if (!written.empty())
+         VisitTable(params[p], args[p], shader, D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
+            [&](UINT, const Descriptors::D3D12::Descriptor& desc) { writes |= std::ranges::find(written, desc.resource) != written.end(); });
+      if (writes)
+      {
+         clones[p] = {args[p].value, window, CloneTable(command_list, *bindings, ShaderStage::Compute, p)};
+         if (!clones[p].table.ptr)
+            return false;
+      }
+   }
+   Hooks::Scope::Guard scope;
+   bool any = false;
+   for (size_t p = 0; p < clones.size(); p++)
+   {
+      if (!clones[p].game)
+         continue;
+      const bool bound = args[p].kind == RootArg::Kind::Table && args[p].value == clones[p].game;
+      const bool usable = clones[p].window == window;
+      if (bound)
+         command_list->SetComputeRootDescriptorTable(UINT(p), usable ? clones[p].table : D3D12_GPU_DESCRIPTOR_HANDLE{args[p].value});
+      if (!usable)
+         clones[p] = {};
+      any |= usable;
+   }
+   if (!any)
+      clones.clear();
+   bindings->compute_clones = std::move(clones);
+   return true;
+}
 
 bool ReadBoundCBuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot, std::span<std::byte> destination)
 {
-   if (!command_list || destination.empty())
-      return false;
-   const std::optional<BoundCBuffer> bound = FindBoundCBuffer(command_list, stage, slot);
-   if (!bound || bound->address == 0)
-      return false;
-   if (bound->size != 0 && bound->size < destination.size())
-      return false;
-   const std::optional<Descriptors::D3D12::ResourceInfo> info = Descriptors::D3D12::FindBuffer(bound->address);
-   if (!info || !info->mapped || bound->address < info->address)
-      return false;
-   const uint64_t offset = bound->address - info->address;
-   if (offset + destination.size() > info->desc.Width)
-      return false;
-   std::memcpy(destination.data(), info->mapped + offset, destination.size());
-   return true;
+   return D3D12::ReadBoundCBuffer(command_list, stage, slot, destination, false) == destination.size();
 }
-
-namespace {
-// The entry's own texture as `source` is now, in COMMON after (any reader promotes it to a read state, on any queue)
-bool CopyTag(ID3D12GraphicsCommandList* command_list, ID3D12Device* device, DeviceResources& device_resources, const Entry& entry, ID3D12Resource* source, D3D12_RESOURCE_STATES state)
-{
-   const uint64_t key = CopyKey(entry.name_hash);
-   const D3D12_RESOURCE_DESC source_desc = source->GetDesc();
-   if (source_desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || source_desc.SampleDesc.Count != 1)
-   {
-      LUMA_UNIMPLEMENTED("a copy tag of a texture that isn't 2D or has samples");
-      return false;
-   }
-   // A depth format can't be a texture without depth stencil use: its family's typeless one, which copies the same
-   const DXGI_FORMAT format = Utils::Format::DXGI::IsDepthStencil(source_desc.Format) && !Utils::Format::DXGI::IsTypeless(source_desc.Format)
-      ? Utils::Format::DXGI::GetTypeless(source_desc.Format)
-      : source_desc.Format;
-   // Serialize replacement with FindResource until the list retains this allocation.
-   std::unique_lock lock(device_resources.mutex);
-   if (device_resources.released)
-      return false;
-   const std::optional<Allocator::D3D12::Texture> copy = Allocator::D3D12::Acquire(device, key,
-      {.name = entry.name,
-         .width = uint32_t(source_desc.Width),
-         .height = source_desc.Height,
-         .format = format,
-         .usage = Allocator::Usage::ShaderRead,
-         .invalidation = entry.invalidation},
-      D3D12_RESOURCE_STATE_COMMON);
-   if (!copy)
-      return false;
-   const auto retained = Allocator::D3D12::ReferenceWithState(command_list, device, key, copy->resource);
-   lock.unlock();
-   if (!retained || !retained->resource)
-      return false;
-   ID3D12Resource* const destination = retained->resource;
-   const D3D12_RESOURCE_STATES destination_state = retained->state;
-   std::array<D3D12_RESOURCE_BARRIER, 2> barriers;
-   uint32_t count = 0;
-   const auto transition = [&](ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
-      if (before != after)
-         barriers[count++] = {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION, .Transition = {resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, before, after}};
-   };
-   Hooks::Scope::Guard scope;
-   transition(source, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
-   transition(destination, destination_state, D3D12_RESOURCE_STATE_COPY_DEST);
-   if (count)
-      command_list->ResourceBarrier(count, barriers.data());
-   if (source_desc.MipLevels == 1 && source_desc.DepthOrArraySize == 1)
-      command_list->CopyResource(destination, source);
-   else
-   {
-      const D3D12_TEXTURE_COPY_LOCATION to = {.pResource = destination, .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = 0};
-      const D3D12_TEXTURE_COPY_LOCATION from = {.pResource = source, .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = 0};
-      command_list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
-   }
-   count = 0;
-   transition(source, D3D12_RESOURCE_STATE_COPY_SOURCE, state);
-   transition(destination, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
-   command_list->ResourceBarrier(count, barriers.data());
-   Allocator::D3D12::SetState(device, key, D3D12_RESOURCE_STATE_COMMON, destination);
-   return true;
-}
-
-D3D12_RESOURCE_STATES GetShaderReadState(ShaderStage stage)
-{
-   return stage == ShaderStage::Pixel ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-}
-
-ID3D12Resource* TagFound(ID3D12GraphicsCommandList* command_list, uint64_t name_hash, ID3D12Resource* resource, D3D12_RESOURCE_STATES state, Tag tag)
-{
-   if (resource)
-      TagResource(command_list, name_hash, resource, state, tag);
-   return resource;
-}
-} // namespace
 
 void TagResource(ID3D12GraphicsCommandList* command_list, uint64_t name_hash, ID3D12Resource* resource, D3D12_RESOURCE_STATES state, Tag tag)
 {
@@ -1046,7 +1389,8 @@ void TagResource(ID3D12GraphicsCommandList* command_list, uint64_t name_hash, ID
    const std::optional<uint32_t> index = Find(name_hash);
    if (!device_resources || !index || *index >= device_resources->runtime.size())
       return;
-   resource = ResolveActiveResource(resource);
+   const ComPtr<ID3D12Resource> active = ResolveActiveResource(resource);
+   resource = active.Get();
    const Entry& entry = Get(*index);
    if (tag == Tag::Copy)
    {
@@ -1080,27 +1424,23 @@ void TagResource(ID3D12GraphicsCommandList* command_list, uint64_t name_hash, Ta
 
 ID3D12Resource* TagBoundSRV(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot, uint64_t name_hash, Tag tag, std::optional<D3D12_RESOURCE_STATES> state)
 {
-   return TagFound(command_list, name_hash, FindBoundSRV(command_list, stage, slot), state.value_or(GetShaderReadState(stage)), tag);
+   const std::optional<D3D12::BoundSRV> bound = D3D12::FindBoundSRV(command_list, stage, slot);
+   return TagFound(command_list, name_hash, bound ? bound->resource.Get() : nullptr, state.value_or(GetShaderReadState(stage)), tag);
 }
 
 ID3D12Resource* TagBoundRTV(ID3D12GraphicsCommandList* command_list, UINT slot, uint64_t name_hash, Tag tag, std::optional<D3D12_RESOURCE_STATES> state)
 {
-   return TagFound(command_list, name_hash, FindBoundRTV(command_list, slot), state.value_or(D3D12_RESOURCE_STATE_RENDER_TARGET), tag);
+   const ComPtr<ID3D12Resource> resource = D3D12::FindBoundRTV(command_list, slot);
+   return TagFound(command_list, name_hash, resource.Get(), state.value_or(D3D12_RESOURCE_STATE_RENDER_TARGET), tag);
 }
 
 ID3D12Resource* TagBoundDSV(ID3D12GraphicsCommandList* command_list, uint64_t name_hash, Tag tag, std::optional<D3D12_RESOURCE_STATES> state)
 {
-   return TagFound(command_list, name_hash, FindBoundDSV(command_list), state.value_or(D3D12_RESOURCE_STATE_DEPTH_WRITE), tag);
+   const ComPtr<ID3D12Resource> resource = FindBoundDSV(command_list);
+   return TagFound(command_list, name_hash, resource.Get(), state.value_or(D3D12_RESOURCE_STATE_DEPTH_WRITE), tag);
 }
 
 // ---- Managed textures and views ----
-
-namespace {
-D3D12::Texture ToTexture(const Allocator::D3D12::Texture& texture)
-{
-   return {.resource = texture.resource, .srv = texture.srv, .rtv = texture.rtv, .uav = texture.uav, .dsv = texture.dsv, .state = texture.state, .created = texture.created};
-}
-} // namespace
 
 std::optional<D3D12::Texture> GetTexture(ID3D12Device* device, uint64_t name_hash, UINT width, UINT height, DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags,
    D3D12_RESOURCE_STATES initial_state)

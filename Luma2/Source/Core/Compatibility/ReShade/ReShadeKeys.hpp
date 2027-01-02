@@ -6,6 +6,7 @@ namespace Luma {
 namespace Compatibility {
 namespace ReShade {
 namespace Keys {
+
 // Test builds: "ReShade64.dll" next to Luma is loaded, from the game's next start
 inline constexpr Settings::Id<bool> LOAD_RESHADE = {"Luma.Compatibility.ReShade.Load"};
 

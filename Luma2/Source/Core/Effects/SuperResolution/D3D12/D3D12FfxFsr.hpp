@@ -14,6 +14,7 @@ namespace Effects {
 namespace SR {
 namespace D3D12 {
 namespace FfxFsr {
+
 struct State
 {
    Capabilities capabilities;

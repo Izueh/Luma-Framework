@@ -8,6 +8,7 @@
 namespace Luma {
 namespace Resources {
 namespace Textures {
+
 // Init only (Game::SetOptions)
 void SetOptions(const Options& options);
 const Options& GetOptions();

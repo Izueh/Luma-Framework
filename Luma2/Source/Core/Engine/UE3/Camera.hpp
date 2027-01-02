@@ -7,6 +7,7 @@
 #include "DeviceData/DeviceData.hpp"
 
 namespace Luma::Engine::UE3 {
+
 // Builds Luma::Camera from a UE3 row-vector perspective projection matrix (1 unit = 1 cm).
 inline Camera BuildCamera(const float* projection, Math::float2 jitter_ndc, Math::uint2 render_size, bool camera_cut, bool inverted_depth = false)
 {

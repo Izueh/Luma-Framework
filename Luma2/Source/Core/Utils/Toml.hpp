@@ -10,6 +10,7 @@
 namespace Luma {
 namespace Utils {
 namespace Toml {
+
 using Value = glz::generic_i64;
 // Keys in insertion order. A document is its root table.
 using Table = Value::object_t;

@@ -10,6 +10,7 @@
 namespace Luma {
 namespace Hooks {
 namespace Lifetime {
+
 // Receives what was passed to Track (the device that created the object, or the swapchain's creator) and the object,
 // which can't be used anymore. The object still holds its own references.
 using DestroyCallback = void (*)(IUnknown* device, const IUnknown* object);

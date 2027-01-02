@@ -1,6 +1,7 @@
 #pragma once
 
 namespace Luma {
+
 template <typename... Fs>
 struct Overloaded : Fs...
 {

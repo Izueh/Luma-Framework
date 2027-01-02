@@ -19,6 +19,7 @@ namespace Luma {
 namespace System {
 namespace Jobs {
 namespace {
+
 struct Job
 {
    std::string name;
@@ -48,14 +49,34 @@ struct State
    std::atomic<uint32_t> burst_count = 0;
 };
 
+thread_local Job* current_job = nullptr;
+
+struct ParallelContext
+{
+   const std::function<void(size_t)>* body = nullptr;
+   size_t count = 0;
+   std::atomic<size_t> next = 0;
+   bool burst = false;
+};
+
+struct BurstGuard
+{
+   State& state;
+   bool active = false;
+
+   BurstGuard(State& state, bool enable);
+   ~BurstGuard();
+
+   BurstGuard(const BurstGuard&) = delete;
+   BurstGuard& operator=(const BurstGuard&) = delete;
+};
+
 // Leaked: a worker may still be running while the dll unloads
 State& GetState()
 {
    static State* state = new State();
    return *state;
 }
-
-thread_local Job* current_job = nullptr;
 
 uint32_t GetBurstThreadCount(const State& state)
 {
@@ -116,29 +137,6 @@ void CALLBACK Run(PTP_CALLBACK_INSTANCE, void* context)
    state.finished.enqueue(std::move(job));
    state.active.fetch_sub(1, std::memory_order_release);
 }
-} // namespace
-
-void Queue(std::string name, std::function<void()> work, std::function<Outcome()> done, Priority priority)
-{
-   State& state = GetState();
-   // The pool's threads start on the first job, which may be under the loader lock: they only run once it's released.
-   std::call_once(state.pool_created, &CreatePool, std::ref(state));
-   auto* job = new Job{std::move(name), std::move(work), std::move(done)};
-   state.queued.fetch_add(1, std::memory_order_acq_rel);
-   if (state.pool.load(std::memory_order_acquire) && TrySubmitThreadpoolCallback(&Run, job, &state.environments[size_t(priority)]))
-      return;
-   // No pool: never joined, like the MCP server's
-   std::thread([job] { Run(nullptr, job); }).detach();
-}
-
-namespace {
-struct ParallelContext
-{
-   const std::function<void(size_t)>* body = nullptr;
-   size_t count = 0;
-   std::atomic<size_t> next = 0;
-   bool burst = false;
-};
 
 void RunParallelSlice(ParallelContext& ctx)
 {
@@ -158,33 +156,38 @@ void CALLBACK RunParallelWork(PTP_CALLBACK_INSTANCE, void* context, PTP_WORK)
    RunParallelSlice(*ctx);
 }
 
-struct BurstGuard
+BurstGuard::BurstGuard(State& state, bool enable) : state(state), active(enable)
 {
-   State& state;
-   bool active = false;
-
-   BurstGuard(State& state, bool enable) : state(state), active(enable)
+   if (active)
    {
-      if (active)
-      {
-         state.burst_count.fetch_add(1, std::memory_order_acq_rel);
-         ApplyThreadCount(state);
-      }
+      state.burst_count.fetch_add(1, std::memory_order_acq_rel);
+      ApplyThreadCount(state);
    }
+}
 
-   ~BurstGuard()
+BurstGuard::~BurstGuard()
+{
+   if (active)
    {
-      if (active)
-      {
-         state.burst_count.fetch_sub(1, std::memory_order_acq_rel);
-         ApplyThreadCount(state);
-      }
+      state.burst_count.fetch_sub(1, std::memory_order_acq_rel);
+      ApplyThreadCount(state);
    }
+}
 
-   BurstGuard(const BurstGuard&) = delete;
-   BurstGuard& operator=(const BurstGuard&) = delete;
-};
 } // namespace
+
+void Queue(std::string name, std::function<void()> work, std::function<Outcome()> done, Priority priority)
+{
+   State& state = GetState();
+   // The pool's threads start on the first job, which may be under the loader lock: they only run once it's released.
+   std::call_once(state.pool_created, &CreatePool, std::ref(state));
+   auto* job = new Job{std::move(name), std::move(work), std::move(done)};
+   state.queued.fetch_add(1, std::memory_order_acq_rel);
+   if (state.pool.load(std::memory_order_acquire) && TrySubmitThreadpoolCallback(&Run, job, &state.environments[size_t(priority)]))
+      return;
+   // No pool: never joined, like the MCP server's
+   std::thread([job] { Run(nullptr, job); }).detach();
+}
 
 void ParallelFor(size_t count, const std::function<void(size_t)>& body, Concurrency concurrency)
 {

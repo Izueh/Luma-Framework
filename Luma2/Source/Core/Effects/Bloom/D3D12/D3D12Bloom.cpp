@@ -9,6 +9,7 @@
 
 namespace Luma::Effects::Bloom::D3D12 {
 namespace {
+
 namespace DB = Resources::Database;
 
 struct DeviceState

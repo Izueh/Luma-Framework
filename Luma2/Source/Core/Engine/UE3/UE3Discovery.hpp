@@ -5,6 +5,7 @@
 #include <vector>
 
 namespace Luma::Engine::UE3 {
+
 struct Site
 {
    std::string_view pattern;

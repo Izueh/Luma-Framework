@@ -16,6 +16,7 @@ namespace Luma {
 namespace Compatibility {
 namespace XeSS {
 namespace {
+
 decltype(&xessD3D11Init) original_d3d11_init = nullptr;
 decltype(&xessD3D11Execute) original_d3d11_execute = nullptr;
 decltype(&xessD3D12Init) original_d3d12_init = nullptr;

@@ -14,6 +14,7 @@ namespace Effects {
 namespace SMAA {
 namespace D3D12 {
 namespace {
+
 struct DeviceState
 {
    std::mutex mutex;

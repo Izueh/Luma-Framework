@@ -40,6 +40,7 @@ namespace Shaders {
 namespace Variants {
 namespace D3D12 {
 namespace {
+
 using Key = std::array<std::shared_ptr<const CompiledShader>, STAGE_COUNT>;
 using Database::D3D12::TargetFormats;
 

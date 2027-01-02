@@ -7,6 +7,7 @@ namespace Effects {
 namespace FG {
 namespace D3D12 {
 namespace Providers {
+
 std::optional<Capabilities> Load(NoProvider&, ID3D12Device*)
 {
    return std::nullopt;

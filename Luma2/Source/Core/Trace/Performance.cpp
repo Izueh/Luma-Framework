@@ -10,6 +10,7 @@ namespace Luma {
 namespace Trace {
 namespace Performance {
 namespace {
+
 constexpr double WINDOW_SECONDS = 1.0;
 // A second at 2000 fps
 constexpr size_t MAX_SAMPLES = 2048;

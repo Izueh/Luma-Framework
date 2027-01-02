@@ -4,6 +4,7 @@ namespace Luma {
 namespace Resources {
 namespace Bindings {
 namespace {
+
 Options options;
 } // namespace
 
@@ -23,7 +24,7 @@ Hooks::D3D12::Functions GetD3D12Functions()
    if (!options.track_cbuffers)
       return functions;
    using enum Hooks::D3D12::Function;
-   for (const Hooks::D3D12::Function fn : {CreateResource, CreateDescriptorHeap, CreateView, CopyDescriptors, SetRootSignature, SetRootArguments})
+   for (const Hooks::D3D12::Function fn : {CreateResource, CreateDescriptorHeap, CreateView, CopyDescriptors, SetRootSignature, SetRootArguments, ReleaseResource})
       functions.set(size_t(fn));
    return functions;
 }

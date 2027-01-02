@@ -5,6 +5,7 @@
 
 namespace Luma::Draw {
 namespace {
+
 using Microsoft::WRL::ComPtr;
 
 template <class Texture>
@@ -50,15 +51,11 @@ bool Dispatch(ID3D11DeviceContext* context, uint64_t hash, Texture* target, std:
          return false;
       if (FAILED(device->CreateShaderResourceView(source, nullptr, &srv))) return false;
    }
-   ComPtr<ID3D11SamplerState> sampler;
+   ID3D11SamplerState* sampler = nullptr;
    if constexpr (lut)
    {
-      D3D11_SAMPLER_DESC sd = {};
-      sd.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
-      sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-      sd.MaxAnisotropy = 1;
-      sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
-      if (FAILED(device->CreateSamplerState(&sd, &sampler))) return false;
+      sampler = Resources::Database::GetSampler(device.Get(), Resources::Bindings::StaticSampler::LinearClamp);
+      if (!sampler) return false;
    }
    const UINT levels = mips ? desc.MipLevels : 1;
    if (mips && levels == 1) return true;
@@ -94,7 +91,7 @@ bool Dispatch(ID3D11DeviceContext* context, uint64_t hash, Texture* target, std:
    context->CSSetUnorderedAccessViews(0, slots, unbound, nullptr);
    context->OMSetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, 0, slots, unbound, nullptr);
    context->CSSetShader(static_cast<ID3D11ComputeShader*>(shader->object.Get()), nullptr, 0);
-   if (sampler) context->CSSetSamplers(0, 1, sampler.GetAddressOf());
+   if (sampler) context->CSSetSamplers(0, 1, &sampler);
    if (srv) context->CSSetShaderResources(0, 1, srv.GetAddressOf());
    for (UINT i = mips ? 1 : 0; i < levels; ++i)
    {

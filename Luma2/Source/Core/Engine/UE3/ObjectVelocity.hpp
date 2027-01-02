@@ -7,6 +7,7 @@
 #include "Shaders/ShaderContainer.hpp"
 
 namespace Luma::Engine::UE3 {
+
 // Replay only the geometry subset of RenderVelocities. Native color, resolve,
 // downsampled depth, radial blur and material constants remain the game's.
 struct ObjectVelocity
@@ -19,8 +20,8 @@ struct ObjectVelocity
    Ptr<ID3D11DepthStencilState> test_less_equal;
    Ptr<ID3D11ShaderResourceView> objects;
 
-   static constexpr GUID layout_key{0x79cc349b, 0x1317, 0x41d8, {0xad, 0xec, 0x8b, 0xb9, 0xc4, 0xa8, 0x74, 0x62}};
-   static constexpr GUID masked_key{0xa2277c58, 0xa4d6, 0x4ab3, {0x99, 0xf2, 0xff, 0x72, 0x3b, 0xd7, 0x34, 0x81}};
+   static constexpr GUID LAYOUT_KEY{0x79cc349b, 0x1317, 0x41d8, {0xad, 0xec, 0x8b, 0xb9, 0xc4, 0xa8, 0x74, 0x62}};
+   static constexpr GUID MASKED_KEY{0xa2277c58, 0xa4d6, 0x4ab3, {0x99, 0xf2, 0xff, 0x72, 0x3b, 0xd7, 0x34, 0x81}};
    enum class Layout
    {
       Clip,
@@ -56,17 +57,17 @@ struct ObjectVelocity
       else if (input(5, 0, 3) && input(11, 6, 3))
       {
 #if LUMA_USE_DXP
-         static const auto recipe = ReplayShader::Load(L"../Recipes/UE3/SM5/PS/ue3_dg_velocity.recipe.yml", "ue3_dg_velocity_ps");
-         if (!recipe)
+         static const auto RECIPE = ReplayShader::Load(L"UE3/SM5/PS/ue3_dg_velocity.recipe.yml", "ue3_dg_velocity_ps");
+         if (!RECIPE)
             return;
-         auto result = recipe->Execute(code);
+         auto result = RECIPE->Execute(code);
          if (!result || !result->modified || !ReplayShader::Applied(*result, "raw_velocity"))
             return;
          Hooks::Scope::Guard guard;
          Ptr<ID3D11PixelShader> replay;
          const auto& bytes = result->output_bytes;
          if (FAILED(device->CreatePixelShader(bytes.data(), bytes.size(), nullptr, &replay)) ||
-            FAILED(shader->SetPrivateDataInterface(masked_key, replay.Get())))
+            FAILED(shader->SetPrivateDataInterface(MASKED_KEY, replay.Get())))
             return;
          layout = Layout::DgVoodooMasked;
 #else
@@ -77,7 +78,7 @@ struct ObjectVelocity
          layout = Layout::DgVoodooScreen;
       else
          return;
-      shader->SetPrivateData(layout_key, sizeof(layout), &layout);
+      shader->SetPrivateData(LAYOUT_KEY, sizeof(layout), &layout);
    }
 
    void SetDepth(ID3D11Device* device, ID3D11DepthStencilView* source, ID3D11Resource* texture)
@@ -112,8 +113,8 @@ struct ObjectVelocity
          return nullptr;
       if (objects != target->srv)
       {
-         constexpr float clear[4] = {8.f, 8.f, 0.f, 0.f};
-         context->ClearRenderTargetView(target->rtv.Get(), clear);
+         constexpr float CLEAR[4] = {8.f, 8.f, 0.f, 0.f};
+         context->ClearRenderTargetView(target->rtv.Get(), CLEAR);
          objects = target->srv;
       }
       return target->rtv;
@@ -133,13 +134,13 @@ struct ObjectVelocity
       context->PSGetShader(&original, nullptr, nullptr);
       Layout layout{};
       UINT bytes = sizeof(layout);
-      if (!original || FAILED(original->GetPrivateData(layout_key, &bytes, &layout)) || screen != (layout != Layout::Clip))
+      if (!original || FAILED(original->GetPrivateData(LAYOUT_KEY, &bytes, &layout)) || screen != (layout != Layout::Clip))
          return;
       Ptr<ID3D11PixelShader> pixel;
       if (layout == Layout::DgVoodooMasked)
       {
          bytes = sizeof(ID3D11PixelShader*);
-         if (FAILED(original->GetPrivateData(masked_key, &bytes, pixel.GetAddressOf())) || !pixel)
+         if (FAILED(original->GetPrivateData(MASKED_KEY, &bytes, pixel.GetAddressOf())) || !pixel)
             return;
       }
       else

@@ -13,6 +13,7 @@ namespace Luma {
 namespace Display {
 namespace Swapchain {
 namespace {
+
 Options options;
 
 constexpr std::array<std::string_view, 4> OUTPUT_MODES = {"Auto", "HDR10", "scRGB", "SDR"};
@@ -129,6 +130,15 @@ const std::array LUMA_SETTINGS = {
       .is_visible = &IsSupported,
    },
    Settings::Setting{
+      .key = Display::Keys::SWAPCHAIN_FORCE_DPI_AWARE.key,
+      .label = "Force DPI Aware",
+      .tooltip = "Marks the process Per-Monitor V2 DPI aware so Windows does not scale the game window on high-DPI displays.",
+      .section = Settings::Section::Swapchain,
+      .default_value = false,
+      .requires_restart = &Settings::ChangedSinceLaunch,
+      .is_visible = &IsSupported,
+   },
+   Settings::Setting{
       .key = Display::Keys::HDR_METADATA.key,
       .label = "HDR10 Metadata",
       .tooltip = "In HDR10, tells the display the image's peak brightness is the display's own, so the display doesn't tone map it again.",
@@ -184,6 +194,8 @@ void ApplyOptionDefaults()
       Settings::SetDefault(Display::Keys::SWAPCHAIN_MODE, int32_t(options.mode));
    if (Settings::Find(Display::Keys::SWAPCHAIN_FULLSCREEN.key))
       Settings::SetDefault(Display::Keys::SWAPCHAIN_FULLSCREEN, options.borderless ? 0 : 1);
+   if (Settings::Find(Display::Keys::SWAPCHAIN_FORCE_DPI_AWARE.key))
+      Settings::SetDefault(Display::Keys::SWAPCHAIN_FORCE_DPI_AWARE, options.force_dpi_aware);
 #if DEVELOPMENT
    if (Settings::Find(Display::Keys::SWAPCHAIN_AUTO_SOURCE.key))
       Settings::SetDefault(Display::Keys::SWAPCHAIN_AUTO_SOURCE, int32_t(options.auto_source));
@@ -228,6 +240,12 @@ void Register()
    Settings::AddChangeListener(&OnSettingChanged);
 }
 
+void ApplyLaunchSettings()
+{
+   if (ForcesDpiAwareness())
+      System::Window::EnablePerMonitorDpiAwareness();
+}
+
 Mode GetMode()
 {
    switch (Settings::Get(Display::Keys::SWAPCHAIN_MODE))
@@ -264,6 +282,18 @@ bool IsCompatibilityMode()
 bool AllowsTearing()
 {
    return UsesFlipModel() && Settings::Get(Display::Keys::SWAPCHAIN_TEARING) && !IsCompatibilityMode();
+}
+
+bool ForcesDpiAwareness()
+{
+   if (const std::optional<Settings::Value> value = Settings::GetLaunchValue(Display::Keys::SWAPCHAIN_FORCE_DPI_AWARE.key))
+   {
+      if (const bool* enabled = std::get_if<bool>(&*value))
+         return *enabled;
+   }
+   return Settings::Find(Display::Keys::SWAPCHAIN_FORCE_DPI_AWARE.key)
+      ? Settings::Get(Display::Keys::SWAPCHAIN_FORCE_DPI_AWARE)
+      : options.force_dpi_aware;
 }
 
 bool IsBorderless()

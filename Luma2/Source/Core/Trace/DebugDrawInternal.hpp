@@ -13,6 +13,7 @@ namespace Luma {
 namespace Trace {
 namespace DebugDraw {
 namespace Internal {
+
 constexpr uint32_t DIM_BIT_MS = 1u << 11;
 constexpr uint32_t DIM_BIT_ARRAY = 1u << 12;
 constexpr uint32_t DIM_BIT_2D = 1u << 13;

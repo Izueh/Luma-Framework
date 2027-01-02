@@ -43,6 +43,7 @@ namespace Luma {
 namespace UI {
 namespace Panels {
 namespace {
+
 using Trace::Capture::Event;
 using Trace::Capture::EventType;
 using Trace::Capture::Outcome;

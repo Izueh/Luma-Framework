@@ -53,6 +53,7 @@ if (-not $features.ContainsKey('UseLumaD3D12Interop')) {
     $features['UseLumaD3D12Interop'] = @(@('UseLumaFSR4', 'UseLumaXeSS', 'UseLumaXeSSFG', 'UseLumaStreamline', 'UseLumaFSRFG') | Where-Object { $features[$_] -eq $true }).Count -gt 0
 }
 $featureDefines = @{
+    UseLumaUE = 'LUMA_USE_UE'
     UseLumaDXP = 'LUMA_USE_DXP'; UseLumaNGX = 'LUMA_USE_NGX'
     UseLumaFSR = 'LUMA_USE_FSR'; UseLumaFSR4 = 'LUMA_USE_FSR4'
     UseLumaXeSS = 'LUMA_USE_XESS'; UseLumaXeSSFG = 'LUMA_USE_XESS_FG'
@@ -123,6 +124,10 @@ $sourceFiles = @()
 $sourceFiles += Get-ChildItem -Path $coreDir -Recurse -File -Filter '*.cpp' | Where-Object { $_.FullName -notmatch '[/\\]vcpkg_installed[/\\]' }
 if (Test-Path $gameDir) {
     $sourceFiles += Get-ChildItem -Path $gameDir -Recurse -File -Filter '*.cpp' | Where-Object { $_.FullName -notmatch '[/\\]vcpkg_installed[/\\]' }
+}
+
+if (-not $features.ContainsKey('UseLumaUE') -or -not $features['UseLumaUE']) {
+    $sourceFiles = @($sourceFiles | Where-Object { $_.FullName -notmatch '[/\\]Core[/\\]Engine[/\\]UE3?[/\\]' })
 }
 
 $entries = New-Object System.Collections.Generic.List[object]

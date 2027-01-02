@@ -19,6 +19,7 @@
 
 #include "Display/Swapchain.hpp"
 #include "Handlers/DXGI/DXGIHandlers.hpp"
+#include "Resources/ResourceScaling.hpp"
 #include "Hooks/DeviceProxy.hpp"
 #include "System/Modules.hpp"
 #include "Hooks/DXGI/DXGIHooks.hpp"
@@ -35,6 +36,7 @@ using Microsoft::WRL::ComPtr;
 namespace Luma {
 namespace Hooks {
 namespace {
+
 using ReferenceFunction = ULONG(STDMETHODCALLTYPE*)(IDXGISwapChain*);
 ReferenceFunction original_add_ref = nullptr;
 ReferenceFunction original_release = nullptr;
@@ -873,6 +875,7 @@ HRESULT STDMETHODCALLTYPE SetHDRMetaData(IDXGISwapChain4* swapchain, DXGI_HDR_ME
 } // namespace
 
 namespace DXGI {
+
 void ObserveDevice(IUnknown* device)
 {
    if (!device || Vtables::Get(Vtables::Interface::DXGIFactory))

@@ -11,6 +11,7 @@ namespace Luma {
 namespace System {
 namespace DXGI {
 namespace {
+
 constexpr uint64_t BYTES_PER_MB = 1024ull * 1024ull;
 
 uint64_t PackLuid(const LUID& luid)

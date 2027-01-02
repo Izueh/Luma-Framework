@@ -17,6 +17,9 @@
 
 #include "Common/Math.hpp"
 #include "DeviceData/DeviceData.hpp"
+#if LUMA_USE_UE
+#include "Engine/UE/UnrealEngine.hpp"
+#endif
 #include "Game/GameRegistry.hpp"
 #include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
@@ -30,6 +33,7 @@
 namespace Luma {
 namespace Resources {
 namespace LumaCBuffers {
+
 // Display mode and white levels are defaults until Display::DisplayMode updates them. Sizes and the frame index are the uploading device's and frame's.
 CB::LumaGlobalSettings cb_luma_global_settings = {
    .DisplayMode = 1, // HDR
@@ -43,6 +47,7 @@ CB::LumaGlobalSettings cb_luma_global_settings = {
 };
 
 namespace {
+
 constexpr uint32_t SLOT_COUNT = 14; // D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT
 constexpr size_t DEV_SETTING_COUNT = 10;
 
@@ -208,6 +213,9 @@ std::vector<Shaders::Compiler::Define> GetDefines(Api api)
       {"LUMA_UI_DATA_CB_INDEX", std::format("b{}{}", ui_slot, space)},
       {"LUMA_COMPOSITION_CB_INDEX", std::format("b{}{}", composition_slot, space)},
    };
+#if LUMA_USE_UE
+   defines.push_back({"LUMA_USE_UE", "1"});
+#endif
    // D3D12: a shader reading one of Luma's textures by name declares it in Luma's table (t112 to t127 of this space)
    if (api == Api::D3D12 && Bindings::GetOptions().d3d12_space != 0)
    {
@@ -247,7 +255,7 @@ void WriteData(std::span<std::byte> destination, const Database::CustomData& cus
    const Math::float2 output = ToFloat(resolutions.output);
    const Math::float2 render = ToFloat(resolutions.render);
    const Math::float2 previous_render = ToFloat(resolutions.previous_render);
-   // render_scale_active stays 0 until SR derives it from the render target bound. The game's part starts zeroed.
+   // The game's part starts zeroed.
    CB::LumaInstanceData data = {
       .CustomData1 = custom.custom_data_1,
       .CustomData2 = custom.custom_data_2,
@@ -255,8 +263,14 @@ void WriteData(std::span<std::byte> destination, const Database::CustomData& cus
       .CustomData4 = custom.custom_data_4,
       .RenderResolutionScale = {render.x / output.x, render.y / output.y},
       .PreviousRenderResolutionScale = {previous_render.x / output.x, previous_render.y / output.y},
+      .RenderScaleActive = target.position_scale != Math::float2{1.f, 1.f} ? 1u : 0u,
       .DrewSR = frame.drew_sr ? 1u : 0u,
+      .PositionScale = target.position_scale,
    };
+#if LUMA_USE_UE
+   if (target.device_data && target.device_data->ue)
+      Engine::UE::WriteInstanceData(data.UE, *target.device_data->ue);
+#endif
    if (options.update_luma_instance_data && target.device_data)
       options.update_luma_instance_data(data, target.device_data->game, resolutions);
    std::ranges::fill(destination, std::byte{0});

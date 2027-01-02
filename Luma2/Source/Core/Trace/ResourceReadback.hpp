@@ -13,6 +13,7 @@
 namespace Luma {
 namespace Trace {
 namespace Readback {
+
 enum class ViewKind : uint8_t
 {
    RenderTarget,

@@ -18,6 +18,7 @@ namespace Luma {
 namespace Shaders {
 namespace Variants {
 namespace {
+
 std::atomic<bool> loaded = true;
 std::atomic<uint64_t> any_generation = 0;
 

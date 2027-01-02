@@ -7,6 +7,7 @@
 
 namespace Luma {
 namespace Compatibility {
+
 // Resolve against the observed module instance. Keep detour and trampoline types checked up to the hook boundary.
 class ModuleHooks
 {

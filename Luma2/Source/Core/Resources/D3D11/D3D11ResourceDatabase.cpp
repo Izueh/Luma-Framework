@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <memory>
 #include <mutex>
+#include <deque>
 #include <optional>
 #include <span>
 #include <vector>
@@ -38,6 +39,7 @@ namespace Luma {
 namespace Resources {
 namespace Database {
 namespace {
+
 struct RuntimeSlot
 {
    ComPtr<ID3D11Resource> tagged; // Cleared at present.
@@ -62,8 +64,11 @@ struct DeviceResources
 {
    // Null for a device created inside Luma's scope: Luma's shaders aren't made on it
    std::shared_ptr<Shaders::Store> shader_store;
+   // Only late shaders need storage beyond the immutable device arrays.
+   std::deque<Shaders::D3D11::Published> late_shaders;
    uint32_t count = 0;
    std::unique_ptr<DeviceEntryObjects[]> objects;
+   std::array<ComPtr<ID3D11SamplerState>, Bindings::STATIC_SAMPLER_COUNT> samplers;
    // Lock order: before Database's publication lock (GetShader). Mutable: binding a runtime texture reads it.
    mutable std::mutex mutex;
    Shaders::D3D11::Retired retired;
@@ -78,6 +83,39 @@ struct ContextUploadState
    std::vector<Upload> uploads; // Per entry
    std::vector<std::byte> written; // Scratch for writing an entry before uploading it
 };
+
+D3D11_SAMPLER_DESC MakeSamplerDesc(Bindings::StaticSampler sampler)
+{
+   D3D11_SAMPLER_DESC desc = {};
+   desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+   desc.MaxLOD = D3D11_FLOAT32_MAX;
+   desc.MaxAnisotropy = 1;
+   switch (sampler)
+   {
+   case Bindings::StaticSampler::PointClamp:
+      desc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+      desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+      break;
+   case Bindings::StaticSampler::LinearClamp:
+      desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+      desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+      break;
+   case Bindings::StaticSampler::LinearWrap:
+      desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+      desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+      break;
+   case Bindings::StaticSampler::AnisotropicWrap:
+      desc.Filter = D3D11_FILTER_ANISOTROPIC;
+      desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+      desc.MaxAnisotropy = 16;
+      break;
+   case Bindings::StaticSampler::PointWrap:
+      desc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+      desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+      break;
+   }
+   return desc;
+}
 
 ComPtr<ID3D11Buffer> CreateBuffer(ID3D11Device* device, const Entry& entry)
 {
@@ -109,11 +147,13 @@ void UpdateShaders(ID3D11Device* device, DeviceResources& device_resources)
    if (device_resources.generation == generation)
       return;
    device_resources.generation = generation;
-   for (uint32_t index = 0; index < device_resources.count; index++)
+   const uint32_t count = GetCount();
+   device_resources.late_shaders.resize(count - device_resources.count);
+   for (uint32_t index = 0; index < count; index++)
    {
       const Entry& entry = Get(index);
       if (entry.kind == Kind::Shader &&
-         !Shaders::D3D11::Publish(device, entry.stage, device_resources.objects[index].shader, Database::GetShader(*device_resources.shader_store, index).compiled,
+         !Shaders::D3D11::Publish(device, entry.stage, index < device_resources.count ? device_resources.objects[index].shader : device_resources.late_shaders[index - device_resources.count], Database::GetShader(*device_resources.shader_store, index).compiled,
             device_resources.retired, nullptr))
          Log::Error("Resources: the device refused shader \"{}\"", entry.name);
    }
@@ -153,88 +193,7 @@ void CheckSlot(ID3D11DeviceContext* context, ShaderStage stage, uint32_t slot, I
    ASSERT_ONCE_MSG(!bound || bound.Get() == buffer, "The game has a cbuffer bound at a slot Luma binds its own to");
 }
 #endif
-} // namespace
 
-void CreateDeviceObjects(ID3D11Device* device)
-{
-   DeviceResources* device_resources = Hooks::Lifetime::SetState<DeviceResources>(device);
-   if (!device_resources)
-      return;
-   std::scoped_lock lock(device_resources->mutex);
-   device_resources->shader_store = Shaders::GetStore(device);
-   device_resources->count = GetCount();
-   device_resources->objects = std::make_unique<DeviceEntryObjects[]>(device_resources->count);
-   for (uint32_t index = 0; index < device_resources->count; index++)
-   {
-      if (const Entry& entry = Get(index); entry.kind == Kind::ConstantBuffer)
-         device_resources->objects[index].buffer = CreateBuffer(device, entry);
-      else if (entry.kind == Kind::Texture)
-         device_resources->objects[index].view = LoadTexture(device, index);
-   }
-   UpdateShaders(device, *device_resources);
-}
-
-void D3D11::UpdateShaderObjects(ID3D11Device* device)
-{
-   DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device);
-   if (!device_resources)
-      return;
-   std::scoped_lock lock(device_resources->mutex);
-   if (device_resources->released)
-      return;
-   Shaders::D3D11::ReleaseRetired(device_resources->retired);
-   UpdateShaders(device, *device_resources);
-}
-
-void ReleaseDeviceObjects(ID3D11Device* device)
-{
-   DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device);
-   if (!device_resources)
-      return;
-   std::scoped_lock lock(device_resources->mutex);
-   for (uint32_t index = 0; index < device_resources->count; index++)
-   {
-      Shaders::D3D11::Release(device_resources->objects[index].shader);
-      device_resources->objects[index].buffer.Reset();
-      device_resources->objects[index].view.Reset();
-      device_resources->objects[index].runtime = {};
-   }
-   device_resources->retired.lives.clear();
-   device_resources->shader_store.reset();
-   device_resources->released = true;
-}
-
-const Shaders::D3D11::Live* D3D11::GetShader(ID3D11Device* device, uint64_t name_hash)
-{
-   const DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device);
-   const std::optional<uint32_t> index = Find(name_hash);
-   if (!device_resources || !index || *index >= device_resources->count)
-      return nullptr;
-   return device_resources->objects[*index].shader.current.load(std::memory_order_acquire);
-}
-
-bool HasShader(ID3D11Device* device, uint64_t name_hash)
-{
-   const Shaders::D3D11::Live* shader = D3D11::GetShader(device, name_hash);
-   return shader && shader->object;
-}
-
-void BindShader(ID3D11DeviceContext* context, uint64_t name_hash, const CustomData& custom)
-{
-   ComPtr<ID3D11Device> device;
-   context->GetDevice(&device);
-   const Shaders::D3D11::Live* shader = D3D11::GetShader(device.Get(), name_hash);
-   const std::optional<uint32_t> entry = Find(name_hash);
-   if (!shader || !entry)
-      return;
-   const ShaderStage stage = Get(*entry).stage;
-   Shaders::D3D11::Bind(context, stage, shader->object.Get());
-   // From a draw event, the handler restores the game's buffers after the call and binds no other requests
-   if (D3D11::BindRequested(context, stage, *shader->compiled, custom))
-      Game::DrawEvents::D3D11::RecordLumaStage(context, stage);
-}
-
-namespace {
 ID3D11Resource* ResolveActiveResource(ID3D11Resource* resource)
 {
    if (!resource)
@@ -287,7 +246,7 @@ ComPtr<ID3D11Texture2D> CopyResourceIntoSlot(ID3D11DeviceContext* context, ID3D1
          return nullptr;
       const Entry& entry = Get(*index);
       const auto copy = Allocator::D3D11::Acquire(device.Get(), CopyKey(name_hash),
-         {.name = entry.name, .width = desc.Width, .height = desc.Height, .format = format, .usage = Allocator::Usage::ShaderRead, .invalidation = entry.invalidation});
+         {.name = entry.name, .width = desc.Width, .height = desc.Height, .format = format, .usage = Allocator::Usage::ShaderRead, .invalidation = entry.invalidation & Invalidation::SwapchainResize});
       managed = copy ? copy->resource : nullptr;
    }
    else if (const std::optional<D3D11::Texture> texture = GetTexture(device.Get(), name_hash, desc.Width, desc.Height, format, bind_flags))
@@ -302,7 +261,172 @@ ComPtr<ID3D11Texture2D> CopyResourceIntoSlot(ID3D11DeviceContext* context, ID3D1
       context->CopySubresourceRegion(managed.Get(), 0, 0, 0, 0, source, 0, nullptr);
    return managed;
 }
+
+// With the device resources locked: the references are taken before another thread can drop the texture
+D3D11::Texture ToTexture(const Allocator::D3D11::Texture& texture)
+{
+   return {.resource = texture.resource, .srv = texture.srv, .rtv = texture.rtv, .uav = texture.uav, .dsv = texture.dsv, .created = texture.created};
+}
+
+bool BindAvailableRequests(ID3D11DeviceContext* context, ContextUploadState& upload_state, const DeviceResources& device_resources, ShaderStage stage,
+   std::span<const Shaders::Request> requests, const CustomData& custom)
+{
+   upload_state.uploads.resize(device_resources.count);
+   bool bound = false;
+   for (const Shaders::Request& request : requests)
+   {
+      if (request.entry >= device_resources.count)
+         continue;
+      const Entry& entry = Get(request.entry);
+      if (IsTexture(entry.kind))
+      {
+         ComPtr<ID3D11ShaderResourceView> view;
+         if (entry.kind == Kind::RuntimeTexture)
+         {
+            std::scoped_lock lock(device_resources.mutex);
+            const RuntimeSlot& runtime = device_resources.objects[request.entry].runtime;
+            if (runtime.HasOwn())
+            {
+               if (const auto texture = Allocator::D3D11::Find(std::get<ID3D11Device*>(upload_state.target.device), runtime.GetOwnKey(entry.name_hash)))
+                  view = texture->srv;
+            }
+            // A reference-only entry can have an eligible key but no allocated texture.
+            if (!view)
+               view = runtime.tagged_srv;
+         }
+         else
+            view = device_resources.objects[request.entry].view;
+         ID3D11ShaderResourceView* const raw = view.Get();
+         Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() { (context->*Hooks::D3D11::StageTraits<Stage>::SetShaderResources)(request.slot, 1, &raw); });
+         bound = bound || raw != nullptr;
+         continue;
+      }
+      ID3D11Buffer* buffer = device_resources.objects[request.entry].buffer.Get();
+      if (entry.kind != Kind::ConstantBuffer || !buffer)
+         continue;
+      upload_state.target.position_scale = Mirrors::D3D11::GetPositionScale(context);
+      UploadIfDirty(entry, upload_state.uploads[request.entry], upload_state.written, custom, upload_state.target,
+         [&](auto&& write) { return WriteBuffer(context, buffer, entry.size, write); });
+#if DEVELOPMENT && defined(_DEBUG)
+      // With the game's buffers restored after the draw, Luma's in a slot of the game's is expected
+      if (!LumaCBuffers::GetOptions().restore_after_draw)
+         CheckSlot(context, stage, request.slot, buffer);
+#endif
+      Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() { (context->*Hooks::D3D11::StageTraits<Stage>::SetConstantBuffers)(request.slot, 1, &buffer); });
+      bound = true;
+   }
+   return bound;
+}
+
 } // namespace
+
+void CreateDeviceObjects(ID3D11Device* device)
+{
+   DeviceResources* device_resources = Hooks::Lifetime::SetState<DeviceResources>(device);
+   if (!device_resources)
+      return;
+   std::scoped_lock lock(device_resources->mutex);
+   device_resources->shader_store = Shaders::GetStore(device);
+   device_resources->count = GetCount();
+   device_resources->objects = std::make_unique<DeviceEntryObjects[]>(device_resources->count);
+   for (uint32_t index = 0; index < device_resources->count; index++)
+   {
+      if (const Entry& entry = Get(index); entry.kind == Kind::ConstantBuffer)
+         device_resources->objects[index].buffer = CreateBuffer(device, entry);
+      else if (entry.kind == Kind::Texture)
+         device_resources->objects[index].view = LoadTexture(device, index);
+   }
+   UpdateShaders(device, *device_resources);
+}
+
+void D3D11::UpdateShaderObjects(ID3D11Device* device)
+{
+   DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device);
+   if (!device_resources)
+      return;
+   std::scoped_lock lock(device_resources->mutex);
+   if (device_resources->released)
+      return;
+   Shaders::D3D11::ReleaseRetired(device_resources->retired);
+   UpdateShaders(device, *device_resources);
+}
+
+void ReleaseDeviceObjects(ID3D11Device* device)
+{
+   DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device);
+   if (!device_resources)
+      return;
+   std::scoped_lock lock(device_resources->mutex);
+   for (uint32_t index = 0; index < device_resources->count; index++)
+   {
+      Shaders::D3D11::Release(device_resources->objects[index].shader);
+      device_resources->objects[index].buffer.Reset();
+      device_resources->objects[index].view.Reset();
+      device_resources->objects[index].runtime = {};
+   }
+   for (auto& shader : device_resources->late_shaders)
+      Shaders::D3D11::Release(shader);
+   device_resources->retired.lives.clear();
+   device_resources->samplers = {};
+   device_resources->shader_store.reset();
+   device_resources->released = true;
+}
+
+ID3D11SamplerState* GetSampler(ID3D11Device* device, Bindings::StaticSampler sampler)
+{
+   const uint32_t index = uint32_t(sampler);
+   if (!device || index >= Bindings::STATIC_SAMPLER_COUNT)
+      return nullptr;
+   DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device);
+   if (!device_resources)
+      return nullptr;
+   std::scoped_lock lock(device_resources->mutex);
+   if (device_resources->released)
+      return nullptr;
+   if (!device_resources->samplers[index])
+   {
+      const D3D11_SAMPLER_DESC desc = MakeSamplerDesc(sampler);
+      Hooks::Scope::Guard scope;
+      device->CreateSamplerState(&desc, &device_resources->samplers[index]);
+   }
+   return device_resources->samplers[index].Get();
+}
+
+const Shaders::D3D11::Live* D3D11::GetShader(ID3D11Device* device, uint64_t name_hash)
+{
+   const DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device);
+   const std::optional<uint32_t> index = Find(name_hash);
+   if (!device_resources || !index)
+      return nullptr;
+   if (*index >= device_resources->count)
+   {
+      std::scoped_lock lock(device_resources->mutex);
+      const auto late = *index - device_resources->count;
+      return late < device_resources->late_shaders.size() ? device_resources->late_shaders[late].current.load(std::memory_order_acquire) : nullptr;
+   }
+   return device_resources->objects[*index].shader.current.load(std::memory_order_acquire);
+}
+
+bool HasShader(ID3D11Device* device, uint64_t name_hash)
+{
+   const Shaders::D3D11::Live* shader = D3D11::GetShader(device, name_hash);
+   return shader && shader->object;
+}
+
+void BindShader(ID3D11DeviceContext* context, uint64_t name_hash, const CustomData& custom)
+{
+   ComPtr<ID3D11Device> device;
+   context->GetDevice(&device);
+   const Shaders::D3D11::Live* shader = D3D11::GetShader(device.Get(), name_hash);
+   const std::optional<uint32_t> entry = Find(name_hash);
+   if (!shader || !entry)
+      return;
+   const ShaderStage stage = Get(*entry).stage;
+   Shaders::D3D11::Bind(context, stage, shader->object.Get());
+   // From a draw event, the handler restores the game's buffers after the call and binds no other requests
+   if (D3D11::BindRequested(context, stage, *shader->compiled, custom))
+      Game::DrawEvents::D3D11::RecordLumaStage(context, stage);
+}
 
 static void TagActiveResource(ID3D11DeviceContext* context, uint64_t name_hash, ID3D11Resource* resource, Tag tag, ID3D11ShaderResourceView* srv)
 {
@@ -437,14 +561,6 @@ ComPtr<ID3D11Texture2D> D3D11::CopyBoundRTV(ID3D11DeviceContext* context, UINT s
    return CopyResourceIntoSlot(context, ResolveActiveResource(resource.Get()), name_hash, format_override, extra_bind_flags);
 }
 
-namespace {
-// With the device resources locked: the references are taken before another thread can drop the texture
-D3D11::Texture ToTexture(const Allocator::D3D11::Texture& texture)
-{
-   return {.resource = texture.resource, .srv = texture.srv, .rtv = texture.rtv, .uav = texture.uav, .dsv = texture.dsv, .created = texture.created};
-}
-} // namespace
-
 std::optional<D3D11::Texture> GetTexture(ID3D11Device* device, uint64_t name_hash, UINT width, UINT height, DXGI_FORMAT format, UINT bind_flags)
 {
    DeviceResources* device_resources = Hooks::Lifetime::GetState<DeviceResources>(device);
@@ -563,57 +679,6 @@ void Invalidate(ID3D11Device* device, Invalidation reason)
          device_resources->objects[index].runtime = {};
    }
 }
-
-namespace {
-bool BindAvailableRequests(ID3D11DeviceContext* context, ContextUploadState& upload_state, const DeviceResources& device_resources, ShaderStage stage,
-   std::span<const Shaders::Request> requests, const CustomData& custom)
-{
-   upload_state.uploads.resize(device_resources.count);
-   bool bound = false;
-   for (const Shaders::Request& request : requests)
-   {
-      if (request.entry >= device_resources.count)
-         continue;
-      const Entry& entry = Get(request.entry);
-      if (IsTexture(entry.kind))
-      {
-         ComPtr<ID3D11ShaderResourceView> view;
-         if (entry.kind == Kind::RuntimeTexture)
-         {
-            std::scoped_lock lock(device_resources.mutex);
-            const RuntimeSlot& runtime = device_resources.objects[request.entry].runtime;
-            if (runtime.HasOwn())
-            {
-               if (const auto texture = Allocator::D3D11::Find(std::get<ID3D11Device*>(upload_state.target.device), runtime.GetOwnKey(entry.name_hash)))
-                  view = texture->srv;
-            }
-            // A reference-only entry can have an eligible key but no allocated texture.
-            if (!view)
-               view = runtime.tagged_srv;
-         }
-         else
-            view = device_resources.objects[request.entry].view;
-         ID3D11ShaderResourceView* const raw = view.Get();
-         Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() { (context->*Hooks::D3D11::StageTraits<Stage>::SetShaderResources)(request.slot, 1, &raw); });
-         bound = bound || raw != nullptr;
-         continue;
-      }
-      ID3D11Buffer* buffer = device_resources.objects[request.entry].buffer.Get();
-      if (entry.kind != Kind::ConstantBuffer || !buffer)
-         continue;
-      UploadIfDirty(entry, upload_state.uploads[request.entry], upload_state.written, custom, upload_state.target,
-         [&](auto&& write) { return WriteBuffer(context, buffer, entry.size, write); });
-#if DEVELOPMENT && defined(_DEBUG)
-      // With the game's buffers restored after the draw, Luma's in a slot of the game's is expected
-      if (!LumaCBuffers::GetOptions().restore_after_draw)
-         CheckSlot(context, stage, request.slot, buffer);
-#endif
-      Hooks::D3D11::WithStage(stage, [&]<ShaderStage Stage>() { (context->*Hooks::D3D11::StageTraits<Stage>::SetConstantBuffers)(request.slot, 1, &buffer); });
-      bound = true;
-   }
-   return bound;
-}
-} // namespace
 
 std::expected<bool, D3D11::BindError> D3D11::BindPatchRequests(ID3D11DeviceContext* context, ShaderStage stage, const Shaders::CompiledShader& compiled)
 {

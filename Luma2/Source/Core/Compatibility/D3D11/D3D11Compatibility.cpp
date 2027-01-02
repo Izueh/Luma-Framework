@@ -9,6 +9,7 @@
 namespace Luma {
 namespace Compatibility {
 namespace D3D11 {
+
 void* FindMirrorResource(void* resource)
 {
    if (!resource || !Resources::Mirrors::IsSwapping())

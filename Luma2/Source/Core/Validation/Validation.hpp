@@ -13,17 +13,8 @@
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
 
-#ifndef LUMA_DEBUG_LAYER
-#define LUMA_DEBUG_LAYER 0
-#endif
-#ifndef LUMA_GPU_VALIDATION
-#define LUMA_GPU_VALIDATION 0
-#endif
-
 namespace Luma {
 namespace Validation {
-inline constexpr bool DEBUG_LAYER = LUMA_DEBUG_LAYER != 0;
-inline constexpr bool GPU_VALIDATION = LUMA_GPU_VALIDATION != 0;
 
 enum class Severity : uint8_t
 {
@@ -56,7 +47,7 @@ struct InfoQueueStore
 };
 
 void Register();
-// Whether the debug layer / GPU validation is requested for new devices (build prop or setting)
+// Whether the debug layer / GPU validation is requested for new devices (Development setting)
 bool WantsDebugLayer();
 bool WantsGpuValidation();
 // D3D12's Device Removed Extended Data, for new devices (Development setting)

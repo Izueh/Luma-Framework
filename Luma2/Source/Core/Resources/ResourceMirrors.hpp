@@ -1,13 +1,18 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <format>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "Common/Device.hpp"
+#include "Common/Math.hpp"
 #include "Hooks/HookFunctions.hpp"
 #include "Hooks/ObjectLifetime.hpp"
 #include "Resources/ResourceChains.hpp"
@@ -19,6 +24,7 @@
 namespace Luma {
 namespace Resources {
 namespace Mirrors {
+
 struct Stats
 {
    uint32_t mirrors = 0;
@@ -92,14 +98,21 @@ bool HasAnyResizedInPlace();
 void CountView(int32_t count);
 void LogCreationFailure(std::string_view what, HRESULT result);
 uint64_t EstimateBytes(const Upgrade::TextureInfo& info);
+bool ShouldScaleToOutput(const Upgrade::TextureInfo& info, const Upgrade::FrameState& frame_state);
+Upgrade::TextureInfo ScaleToOutput(Upgrade::TextureInfo info, const Upgrade::FrameState& frame_state);
+// The mirror a target chained from the mirror `source`, or a seed without one, is written in: none when it stays in what it has
+// (`existing`, the mirror bound at any time)
+std::optional<Upgrade::TextureInfo> PlanMirror(const Upgrade::TextureInfo& info, const Upgrade::TextureInfo* existing, const Upgrade::TextureInfo* source, bool can_scale,
+   const Upgrade::FrameState& frame_state);
 DXGI_FORMAT GetResolveFormat(DXGI_FORMAT game_format, DXGI_FORMAT original_format, DXGI_FORMAT mirror_format);
 
 #if DEVELOPMENT
-void AddInfo(const void* original, Info info);
-void RemoveInfo(const void* original);
+void AddInfo(const void* mirror, Info info);
+void RemoveInfo(const void* mirror);
 std::vector<Info> GetInfos();
 #endif
 
+// The mirror bound in place of its original at any time: in another format, or resized by custom dimensions
 template <typename Resource, typename OwnedResource>
 struct MirrorState
 {
@@ -108,19 +121,63 @@ struct MirrorState
    Upgrade::TextureInfo info;
    Chains::Origin origin = {};
    int64_t bytes = 0;
-   Resource* original = nullptr;
-   uint64_t generation = 0;
    bool is_scaled = false;
-   bool was_rule_mirror = false;
+
+   MirrorState(Resource* original, OwnedResource&& resource, const Upgrade::TextureInfo& original_info, const Upgrade::TextureInfo& info, Chains::Origin origin) : mirror(std::move(resource)), original_info(original_info), info(info), origin(origin), bytes(int64_t(EstimateBytes(info))),
+                                                                                                                                                                   is_scaled(info.width != original_info.width || info.height != original_info.height)
+   {
+      Hooks::Lifetime::SetState<OriginalState<Resource>>(mirror.Get(), original);
+      CountMirror(1, bytes);
+      if (is_scaled)
+         Scaling::CountScaledMirror(1);
+#if DEVELOPMENT
+      AddInfo(mirror.Get(), {.original = std::format("0x{:X}", reinterpret_cast<uintptr_t>(original)), .original_desc = original_info, .mirror_desc = info, .origin = origin, .is_scaled = is_scaled, .frame = Shaders::GetFrame()});
+#endif
+   }
+
+   MirrorState(const MirrorState&) = delete;
+   MirrorState& operator=(const MirrorState&) = delete;
 
    ~MirrorState()
    {
+      Hooks::Lifetime::RemoveState<OriginalState<Resource>>(mirror.Get());
       CountMirror(-1, -bytes);
       if (is_scaled)
          Scaling::CountScaledMirror(-1);
 #if DEVELOPMENT
-      RemoveInfo(original);
+      RemoveInfo(mirror.Get());
 #endif
+   }
+};
+
+// The scaling window a scaled mirror was last written in: outside it, and in any later one, its content is out of date
+struct ScaledContent
+{
+   const Device device;
+   std::atomic<uint64_t> window = 0;
+
+   explicit ScaledContent(Device device) : device(device) {}
+
+   bool IsLive() const
+   {
+      const uint64_t written = window.load(std::memory_order_relaxed);
+      return written != 0 && written == Scaling::GetActiveWindow(device);
+   }
+
+   void MarkWritten() { window.store(Scaling::GetActiveWindow(device), std::memory_order_relaxed); }
+
+   void Invalidate() { window.store(0, std::memory_order_relaxed); }
+};
+
+// Beside the mirror above, at the output resolution and bound only within the scaling window that wrote it. Kept for the next ones.
+template <typename Resource, typename OwnedResource>
+struct ScaledMirrorState : MirrorState<Resource, OwnedResource>
+{
+   std::shared_ptr<ScaledContent> content;
+
+   ScaledMirrorState(Device device, Resource* original, OwnedResource&& resource, const Upgrade::TextureInfo& original_info, const Upgrade::TextureInfo& info,
+      Chains::Origin origin) : MirrorState<Resource, OwnedResource>(original, std::move(resource), original_info, info, origin), content(std::make_shared<ScaledContent>(device))
+   {
    }
 };
 
@@ -171,25 +228,6 @@ const Upgrade::TextureInfo* FindSpoofedDesc(Resource* resource)
    return state ? &state->original_info : nullptr;
 }
 
-template <typename Resource, typename OwnedResource>
-void AttachMirror(Resource* original, OwnedResource mirror, const Upgrade::TextureInfo& original_info, const Upgrade::TextureInfo& mirror_info,
-   Chains::Origin origin = {}, uint64_t generation = 0, bool was_rule_mirror = false)
-{
-   const int64_t bytes = int64_t(EstimateBytes(mirror_info));
-   const bool scaled = mirror_info.width != original_info.width || mirror_info.height != original_info.height;
-   Hooks::Lifetime::SetState<OriginalState<Resource>>(mirror.Get(), original);
-   // Count before attachment: a failed SetState destroys the state and rolls these counters back.
-   CountMirror(1, bytes);
-   if (scaled)
-      Scaling::CountScaledMirror(1);
-   if (!Hooks::Lifetime::SetState<MirrorState<Resource, OwnedResource>>(original, std::move(mirror), original_info, mirror_info, origin, bytes, original,
-          generation, scaled, was_rule_mirror))
-      return;
-#if DEVELOPMENT
-   AddInfo(original, {.original = std::format("0x{:X}", reinterpret_cast<uintptr_t>(original)), .original_desc = original_info, .mirror_desc = mirror_info, .origin = origin, .is_scaled = scaled, .frame = Shaders::GetFrame()});
-#endif
-}
-
 template <typename OwnedResource, typename Resource>
 const MirrorState<Resource, OwnedResource>* FindMirrorState(Resource* resource)
 {
@@ -198,11 +236,54 @@ const MirrorState<Resource, OwnedResource>* FindMirrorState(Resource* resource)
    return Hooks::Lifetime::GetState<MirrorState<Resource, OwnedResource>>(resource);
 }
 
+// Whether or not its content is live
+template <typename OwnedResource, typename Resource>
+const ScaledMirrorState<Resource, OwnedResource>* FindScaledMirrorState(Resource* resource)
+{
+   if (!resource || !Scaling::HasScaledMirrors())
+      return nullptr;
+   return Hooks::Lifetime::GetState<ScaledMirrorState<Resource, OwnedResource>>(resource);
+}
+
+template <typename OwnedResource, typename Resource>
+bool HasScaledMirror(Resource* resource, const Upgrade::TextureInfo& info)
+{
+   const auto* state = FindScaledMirrorState<OwnedResource>(resource);
+   return state && state->info.width == info.width && state->info.height == info.height && state->info.format == info.format;
+}
+
+template <typename OwnedResource, typename Resource>
+const ScaledMirrorState<Resource, OwnedResource>* FindLiveScaledMirrorState(Resource* resource)
+{
+   if (!Scaling::IsAnyActive())
+      return nullptr;
+   const auto* state = FindScaledMirrorState<OwnedResource>(resource);
+   return state && state->content->IsLive() ? state : nullptr;
+}
+
+// The mirror to use for the resource now: the scaled one while live, else the one bound at any time
+template <typename OwnedResource, typename Resource>
+const MirrorState<Resource, OwnedResource>* FindActiveMirrorState(Resource* resource)
+{
+   if (const auto* scaled = FindLiveScaledMirrorState<OwnedResource>(resource))
+      return scaled;
+   return FindMirrorState<OwnedResource>(resource);
+}
+
 template <typename OwnedResource, typename Resource>
 Resource* FindMirror(Resource* resource)
 {
-   const auto* state = FindMirrorState<OwnedResource>(resource);
+   const auto* state = FindActiveMirrorState<OwnedResource>(resource);
    return state ? state->mirror.Get() : nullptr;
+}
+
+template <typename Resource, typename OwnedResource>
+Math::float2 GetMirrorScale(const MirrorState<Resource, OwnedResource>* state)
+{
+   if (!state || !state->is_scaled)
+      return {1.f, 1.f};
+   return {float(state->info.width) / float(std::max(state->original_info.width, 1u)),
+      float(state->info.height) / float(std::max(state->original_info.height, 1u))};
 }
 
 template <typename Resource>
@@ -212,6 +293,19 @@ Resource* FindOriginal(Resource* mirror)
       return nullptr;
    const auto* state = Hooks::Lifetime::GetState<OriginalState<Resource>>(mirror);
    return state ? state->original : nullptr;
+}
+
+// Of a mirror, not of its original
+template <typename OwnedResource, typename Resource>
+const MirrorState<Resource, OwnedResource>* FindStateOfMirror(Resource* mirror)
+{
+   Resource* original = FindOriginal(mirror);
+   if (!original)
+      return nullptr;
+   if (const auto* state = FindMirrorState<OwnedResource>(original); state && state->mirror.Get() == mirror)
+      return state;
+   const auto* scaled = FindScaledMirrorState<OwnedResource>(original);
+   return scaled && scaled->mirror.Get() == mirror ? scaled : nullptr;
 }
 
 template <typename Resource, typename GetFormatFn>

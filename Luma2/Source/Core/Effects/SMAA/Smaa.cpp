@@ -6,6 +6,7 @@ namespace Luma {
 namespace Effects {
 namespace SMAA {
 namespace {
+
 bool enabled = false;
 }
 

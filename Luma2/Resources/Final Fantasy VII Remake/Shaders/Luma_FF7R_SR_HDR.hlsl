@@ -2,37 +2,104 @@
 
 Texture2D<float4> SceneColorTex : register(t2);
 
-// Inf would stay in SR's history: the scene is clamped to FP16's range (max() already drops NaN)
-float3 LoadScene(float2 sv_pos, out float alpha)
+#ifdef LUMA_TEXTURE_SPACE
+Texture2D<float4> sr_output : register(t126, LUMA_TEXTURE_SPACE);
+#else
+Texture2D<float4> sr_output : register(t15);
+#endif
+
+int2 ToScenePixel(int2 px)
 {
-   const float4 c = SceneColorTex.Load(int3(sv_pos, 0));
+   return px + int2(LumaData.UE.ViewportRect.xy);
+}
+
+// Inf would stay in SR's history: the scene is clamped to FP16's range (max() already drops NaN)
+float3 LoadScene(int2 px, out float alpha)
+{
+   const float4 c = SceneColorTex.Load(int3(ToScenePixel(px), 0));
    alpha = c.a;
    return clamp(c.rgb, 0.0f, 65504.0f);
 }
 
-// The light materials emit up to ~1000x paper white (emissive intensity 30000-40000 times pre-exposure) on geometry thinner
-// than a render pixel: coverage changes of 1% swing a pixel by ~10x paper white, which SR can't settle (the game's TAA
-// hid it with 1/(1+luma) weights). Above the cap, the energy only feeds bloom (the display shows it as peak white), so it
-// is taken out of SR's input (SV_Target1, "ff7r_light_excess_raw") and the bloom downscale adds it back, blurred. The cap stays
-// well above the display's peak, so light cores look the same.
-float LightExcessCap()
+float LoadNeighborPeak(int2 px)
 {
-   return max(16.0f, 4.0f * LumaSettings.PeakWhiteNits / max(LumaSettings.GamePaperWhiteNits, 1.0f));
+   const float3 rgb = clamp(SceneColorTex.Load(int3(ToScenePixel(px), 0)).rgb, 0.0f, 65504.0f);
+   return max(rgb.r, max(rgb.g, rgb.b));
 }
 
-void main_cap(float4 sv_pos : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : SV_Target1)
+// Pre-SR NaN/Inf clamp, optional 3x3 hue-preserving spatial firefly clamp, and optional
+// C1-continuous hue-preserving unbounded log rolloff.
+// CustomData1: 1 when log rolloff compression is paired with post-SR main_decompress, 0 otherwise.
+// CustomData2: render size (x | y << 16).
+float4 main_cap(float4 sv_pos : SV_Position) : SV_Target0
 {
+   const int2 px = int2(sv_pos.xy);
    float alpha;
-   float3 rgb = LoadScene(sv_pos.xy, alpha);
-   const float m = max(rgb.r, max(rgb.g, rgb.b));
-   const float cap = LightExcessCap();
-   float3 excess = 0.0f;
-   if (m > cap)
+   float3 rgb = LoadScene(px, alpha);
+
+   const int2 size = int2(LumaData.CustomData2 & 0xffffu, LumaData.CustomData2 >> 16);
+   if (LumaSettings.GameSettings.sr_firefly_clamp != 0.0f && all(size > 0))
    {
-      const float3 capped = rgb * (cap / m);
-      excess = rgb - capped;
-      rgb = capped;
+      const int2 max_px = size - 1;
+      float first_max = 0.0f;
+      float second_max = 0.0f;
+
+      [unroll] for (int y = -1; y <= 1; ++y)
+      {
+         [unroll] for (int x = -1; x <= 1; ++x)
+         {
+            if (x == 0 && y == 0)
+               continue;
+            const float m = LoadNeighborPeak(clamp(px + int2(x, y), int2(0, 0), max_px));
+            if (m > first_max)
+            {
+               second_max = first_max;
+               first_max = m;
+            }
+            else if (m > second_max)
+            {
+               second_max = m;
+            }
+         }
+      }
+
+      const float center_m = max(rgb.r, max(rgb.g, rgb.b));
+      const float margin = max(LumaSettings.GameSettings.sr_firefly_margin, 1.0f);
+      const float limit = max(1.0f, second_max * margin);
+      if (center_m > limit)
+         rgb *= (limit / center_m);
    }
-   o0 = float4(rgb, alpha);
-   o1 = float4(excess, 0.0f);
+
+   if (LumaData.CustomData1 != 0 && LumaSettings.GameSettings.sr_log_rolloff != 0.0f)
+   {
+      const float knee = max(LumaSettings.GameSettings.sr_log_knee, 0.0f);
+      const float s = max(LumaSettings.GameSettings.sr_log_scale, 1e-4f);
+      const float m = max(rgb.r, max(rgb.g, rgb.b));
+      if (m > knee)
+      {
+         const float m_comp = knee + s * log(1.0f + (m - knee) / s);
+         rgb *= (m_comp / m);
+      }
+   }
+
+   return float4(rgb, alpha);
+}
+
+// Post-SR exact inverse of the C1-continuous hue-preserving log rolloff, clamped to avoid FP16 overflow.
+float4 main_decompress(float4 sv_pos : SV_Position) : SV_Target0
+{
+   const float4 c = sr_output.Load(int3(int2(sv_pos.xy), 0));
+   float3 rgb = max(c.rgb, 0.0f);
+   const float m_comp = max(rgb.r, max(rgb.g, rgb.b));
+   const float knee = max(LumaSettings.GameSettings.sr_log_knee, 0.0f);
+   const float s = max(LumaSettings.GameSettings.sr_log_scale, 1e-4f);
+   if (m_comp > knee)
+   {
+      const float t_max = log(max((65504.0f - knee) / s + 1.0f, 1.0f));
+      const float t = min((m_comp - knee) / s, t_max);
+      const float m = knee + s * (exp(t) - 1.0f);
+      rgb *= (m / m_comp);
+   }
+
+   return float4(rgb, c.a);
 }

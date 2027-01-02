@@ -12,6 +12,7 @@ namespace Luma {
 namespace Display {
 namespace Swapchain {
 namespace DXGI {
+
 // What a DXGI swapchain was created with: D3D12 presents through a queue
 using Presenter = std::variant<ID3D11Device*, ID3D12CommandQueue*>;
 

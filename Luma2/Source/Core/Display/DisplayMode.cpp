@@ -17,6 +17,7 @@ namespace Luma {
 namespace Display {
 namespace DisplayMode {
 namespace {
+
 bool managed = true;
 bool output_hdr = true;
 bool forced_shader_sdr = false;

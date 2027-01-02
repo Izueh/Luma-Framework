@@ -30,6 +30,7 @@ namespace Luma {
 namespace Resources {
 namespace Pool {
 namespace {
+
 constexpr uint64_t MIN_POOLED_BYTES = 64ull * 1024ull;
 constexpr uint64_t MAX_POOLED_BYTES = 1024ull * 1024ull * 1024ull;
 constexpr uint32_t PRESSURE_CHECK_INTERVAL_FRAMES = 30;
@@ -975,6 +976,7 @@ MemoryPressure CheckMemoryPressure(DevicePool& pool, ID3D12Device* device)
 } // namespace
 
 namespace D3D12 {
+
 Stats GetBackendStats()
 {
    Stats stats;

@@ -6,10 +6,12 @@
 
 namespace Luma {
 namespace Settings {
+
 struct Setting;
 struct Placement;
 
 namespace Storage {
+
 // A missing file is fine, values of the wrong type are skipped
 bool Load(const std::filesystem::path& path);
 // Applies this setting's value from the loaded document, including keys registered after startup.

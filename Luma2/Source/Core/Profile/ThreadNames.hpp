@@ -6,6 +6,7 @@
 namespace Luma {
 namespace Profile {
 namespace ThreadNames {
+
 // Safe under the loader lock. Development builds only; no-op elsewhere.
 // Translates legacy 0x406D1388 names to Windows thread descriptions for profilers.
 void Install();

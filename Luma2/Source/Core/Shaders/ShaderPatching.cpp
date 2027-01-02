@@ -51,7 +51,10 @@
 namespace Luma {
 namespace Shaders {
 namespace Patching {
+
 // The patch index in the cache, by patch key. Not in an anonymous namespace: glaze can't reflect types with internal linkage.
+constexpr uint32_t PATCH_INDEX_VERSION = 2;
+
 struct IndexBinding
 {
    std::string handle;
@@ -60,17 +63,53 @@ struct IndexBinding
    uint32_t space = 0;
 };
 
+struct IndexProbeResource
+{
+   std::string name;
+   std::string handle;
+   uint8_t binding_class = 0;
+   uint32_t slot = 0;
+   uint32_t space = 0;
+   uint8_t accessed_components = 0;
+   std::optional<uint8_t> dimension;
+   std::optional<uint8_t> return_type;
+   std::optional<uint32_t> structure_stride;
+   std::optional<uint8_t> semantic;
+   std::optional<uint8_t> interpolation;
+};
+
+struct IndexProbeImmediate
+{
+   std::string name;
+   std::vector<uint64_t> raw_values;
+   uint8_t type = 0;
+};
+
+struct IndexProbeMatch
+{
+   std::string recipe;
+   std::vector<IndexProbeResource> resources;
+   std::vector<IndexProbeImmediate> immediates;
+};
+
 struct IndexEntry
 {
    bool modified = false;
    std::vector<std::string> recipes;
    std::vector<IndexBinding> bindings;
+   std::vector<IndexProbeMatch> probes;
+};
+
+struct IndexFile
+{
+   uint32_t version = PATCH_INDEX_VERSION;
+   std::unordered_map<std::string, IndexEntry> entries;
 };
 
 namespace {
-// The env variable a recipe takes Luma's space from (DXP's docs/sm51_upgrade.md)
-constexpr std::string_view LUMA_SPACE = "LUMA_SPACE";
+
 Options options;
+ContainerPatcher engine_patcher = nullptr;
 // Written only by Game::Init, before Register.
 std::unordered_set<std::string> global_recipes;
 
@@ -78,12 +117,15 @@ struct RecipeOptions
 {
    std::optional<bool> default_enabled;
    Mode mode = Mode::Async;
+   RecipeFilter filter = nullptr;
 };
 
 std::unordered_map<std::string, RecipeOptions> recipe_options;
 bool has_sync_recipes = false;
 bool needed = false;
 std::atomic<bool> loaded = true;
+std::mutex probe_observers_mutex;
+std::vector<ProbeObserver> probe_observers;
 
 #if DEVELOPMENT || TEST
 std::string GetDumpName(const Database::Shader& shader)
@@ -191,6 +233,7 @@ struct Link
    ParsedRecipe recipe;
    dxp::PatchOptions options;
    std::string key; // What the recipe and its environment are, for the cache key
+   RecipeFilter filter = nullptr;
 };
 
 using Chain = std::vector<Link>;
@@ -411,7 +454,7 @@ void RegisterSettings(Recipe& recipe, std::vector<const Settings::Setting*>& add
    std::ranges::sort(env, {}, &std::pair<std::string, dxp::PrimitiveValue>::first);
    for (auto& [name, value] : env)
    {
-      if (name == LUMA_SPACE)
+      if (name == LUMA_SPACE || std::ranges::contains(ADDED_CBUFFERS, name, &std::pair<std::string_view, std::string_view>::first))
          continue;
       Recipe::Env& variable = recipe.env.emplace_back();
       variable.name = name;
@@ -427,6 +470,10 @@ void RegisterSettings(Recipe& recipe, std::vector<const Settings::Setting*>& add
             variable.tooltip = *tooltip->AsString();
          variable.visibility = ParseVisibility(described->Find("visibility"), recipe.visibility);
       }
+      // Dev-only env knobs land in Framework -> Recipes while a release recipe's own toggle is in Settings;
+      // prefix with the recipe name so the knob isn't orphaned without context.
+      if (variable.visibility == Settings::Visibility::Development && recipe.visibility != Settings::Visibility::Development)
+         variable.label = std::format("{}: {}", recipe.name, variable.label);
    }
    for (const Recipe::Env& variable : recipe.env)
    {
@@ -483,7 +530,7 @@ std::shared_ptr<const Chain> MakeChain(Api api)
    Chain chain;
    for (const Recipe& recipe : recipes)
    {
-      if (!recipe.parsed || !Settings::Get<bool>(recipe.key))
+      if (!recipe.parsed || Settings::Compatibility::GetEffectiveOption(recipe.key, Settings::Get<bool>(recipe.key) ? 1 : 0) == 0)
          continue;
       Link& link = chain.emplace_back();
       link.mode = recipe.mode;
@@ -492,6 +539,8 @@ std::shared_ptr<const Chain> MakeChain(Api api)
       link.stage = recipe.stage;
       link.recipe = *recipe.parsed;
       link.key = std::format("{}#{:016X}", recipe.identity, recipe.content);
+      if (const auto it = recipe_options.find(recipe.identity); it != recipe_options.end())
+         link.filter = it->second.filter;
       for (const Recipe::Env& variable : recipe.env)
       {
          const dxp::PrimitiveValue value = FromSetting(Settings::GetValue(variable.key).value_or(ToSetting(variable.default_value)), variable.default_value);
@@ -534,6 +583,51 @@ std::string_view GetKindName(dxp::BindingClass kind)
    }
 }
 
+ProbeBindingClass ToProbeBindingClass(uint8_t value)
+{
+   if (value <= uint8_t(ProbeBindingClass::Uav))
+      return ProbeBindingClass(value);
+   return ProbeBindingClass::Unknown;
+}
+
+std::vector<ProbeMatch> ToProbeMatches(const std::vector<IndexProbeMatch>& src)
+{
+   std::vector<ProbeMatch> out;
+   out.reserve(src.size());
+   for (const IndexProbeMatch& match : src)
+   {
+      ProbeMatch& dst = out.emplace_back();
+      dst.recipe = match.recipe;
+      dst.resources.reserve(match.resources.size());
+      for (const IndexProbeResource& res : match.resources)
+      {
+         dst.resources.push_back({
+            .name = res.name,
+            .handle = res.handle,
+            .binding_class = ToProbeBindingClass(res.binding_class),
+            .slot = res.slot,
+            .space = res.space,
+            .accessed_components = res.accessed_components,
+            .dimension = res.dimension,
+            .return_type = res.return_type,
+            .structure_stride = res.structure_stride,
+            .semantic = res.semantic,
+            .interpolation = res.interpolation,
+         });
+      }
+      dst.immediates.reserve(match.immediates.size());
+      for (const IndexProbeImmediate& imm : match.immediates)
+      {
+         dst.immediates.push_back({
+            .name = imm.name,
+            .raw_values = imm.raw_values,
+            .type = imm.type,
+         });
+      }
+   }
+   return out;
+}
+
 void LoadIndex()
 {
    std::scoped_lock lock(index_mutex);
@@ -542,12 +636,13 @@ void LoadIndex()
    index_loaded = true;
    if (const std::optional<std::string> text = Cache::ReadPatchIndex())
    {
-      if (auto parsed = Utils::Json::Read<decltype(index)>(*text))
-         index = std::move(*parsed);
+      if (auto parsed = Utils::Json::Read<IndexFile>(*text); parsed && parsed->version == PATCH_INDEX_VERSION)
+         index = std::move(parsed->entries);
       else
       {
-         Log::Warning("Shaders: the patch index in the cache doesn't read, patching again");
+         Log::Info("Shaders: the patch index format changed or doesn't read, rebuilding index");
          index.clear();
+         index_dirty = true;
       }
    }
 }
@@ -560,7 +655,7 @@ void SaveIndex()
       if (!index_dirty)
          return;
       index_dirty = false;
-      text = Utils::Json::Write(index);
+      text = Utils::Json::Write(IndexFile{.version = PATCH_INDEX_VERSION, .entries = index});
    }
    Cache::WritePatchIndex(text);
 }
@@ -586,6 +681,8 @@ ChainResult RunChain(const Database::Shader& shader, const Chain& chain, bool dx
    for (const Link& link : chain)
    {
       if (link.model != target_model || (link.stage && *link.stage != shader.stage))
+         continue;
+      if (link.filter && !link.filter(shader.stage, shader.bytecode))
          continue;
       if (sync && link.mode == Mode::Async)
       {
@@ -629,6 +726,8 @@ ChainResult RunChain(const Database::Shader& shader, const Chain& chain, bool dx
    for (const Link* link : links)
    {
       dxp::PatchOptions link_options = link->options;
+      for (const auto& [variable, handle] : ADDED_CBUFFERS)
+         link_options.SetEnv(std::string(variable), bindings.contains(std::string(handle)));
       link_options.logger = [identity = link->identity, hash = shader.hash](dxp::LogLevel level, const std::string& message) {
          if (level == dxp::LogLevel::Error)
             Log::Error("Shaders: recipe {} on 0x{:08X}: {}", identity, hash, message);
@@ -661,7 +760,40 @@ ChainResult RunChain(const Database::Shader& shader, const Chain& chain, bool dx
       }
 #endif
       if (!report->modified || report->output_bytes.empty())
+      {
+         if (!report->resource_usage.empty() || !report->immediate_values.empty())
+         {
+            IndexProbeMatch& probe = result.entry.probes.emplace_back();
+            probe.recipe = link->identity;
+            probe.resources.reserve(report->resource_usage.size());
+            for (const auto& [export_name, usage] : report->resource_usage)
+            {
+               probe.resources.push_back({
+                  .name = export_name,
+                  .handle = usage.handle,
+                  .binding_class = uint8_t(usage.binding_class),
+                  .slot = usage.register_index,
+                  .space = usage.space,
+                  .accessed_components = uint8_t(usage.accessed_components.to_ulong()),
+                  .dimension = usage.dimension ? std::optional(uint8_t(*usage.dimension)) : std::nullopt,
+                  .return_type = usage.return_type ? std::optional(uint8_t(*usage.return_type)) : std::nullopt,
+                  .structure_stride = usage.structure_stride,
+                  .semantic = usage.semantic ? std::optional(uint8_t(*usage.semantic)) : std::nullopt,
+                  .interpolation = usage.interpolation ? std::optional(uint8_t(*usage.interpolation)) : std::nullopt,
+               });
+            }
+            probe.immediates.reserve(report->immediate_values.size());
+            for (const auto& [export_name, imm] : report->immediate_values)
+            {
+               probe.immediates.push_back({
+                  .name = export_name,
+                  .raw_values = imm.raw_values,
+                  .type = uint8_t(imm.type),
+               });
+            }
+         }
          continue;
+      }
       code = std::move(report->output_bytes);
       result.entry.recipes.push_back(link->identity);
       for (auto& [handle, binding] : report->new_bindings)
@@ -791,10 +923,30 @@ Outcome Patch(const Database::Shader& shader, const Job& job)
    info.stage = shader.stage;
    if (shader.bytecode.empty())
       return outcome;
-   // The game's patches win over recipes. The sync one runs here too when everything is patched again (a load).
+   // The game's patches win over the engine's and recipes. The sync ones run here too when everything is patched again (a load).
    std::vector<uint8_t> bytecode;
-   if (options.patch_sync)
+   const auto apply_container = [&](ContainerPatcher patcher) {
+      const std::span<const uint8_t> code = Container::GetProgramCode(shader.bytecode);
+      if (code.empty())
+         return;
+      if (std::optional<PatchOutput> output = patcher(job.api, shader.stage, shader.hash, code, shader.bytecode))
+      {
+         bytecode = output->full_container ? std::move(output->bytecode) : Container::ReplaceProgramCode(shader.bytecode, output->bytecode);
+         if (bytecode.empty())
+            Log::Error("Shaders: the patch of 0x{:08X} isn't a valid shader container, it's ignored", shader.hash);
+         else
+         {
+            for (PatchBinding& binding : output->bindings)
+               info.bindings.push_back({std::move(binding.handle), std::move(binding.kind), binding.slot, binding.space});
+         }
+      }
+   };
+   if (options.patch_sync_container)
+      apply_container(options.patch_sync_container);
+   if (bytecode.empty() && options.patch_sync)
       bytecode = RunCallback(options.patch_sync, shader);
+   if (bytecode.empty() && engine_patcher)
+      apply_container(engine_patcher);
    if (bytecode.empty() && !job.sync && options.patch_async)
       bytecode = RunCallback(options.patch_async, shader);
    info.callback = !bytecode.empty();
@@ -809,6 +961,7 @@ Outcome Patch(const Database::Shader& shader, const Job& job)
       outcome.considered = result.ran;
       info.cached = result.cached;
       info.recipes = std::move(result.entry.recipes);
+      info.probes = ToProbeMatches(result.entry.probes);
       info.error = std::move(result.error);
       info.report = std::move(result.report);
       for (IndexBinding& binding : result.entry.bindings)
@@ -854,6 +1007,14 @@ System::Jobs::Outcome Publish(Store& store, Job& job)
       }
    }
 #endif
+   struct ProbeNotice
+   {
+      uint32_t hash = 0;
+      ShaderStage stage = ShaderStage::Pixel;
+      std::vector<ProbeMatch> probes;
+   };
+
+   std::vector<ProbeNotice> notices;
    {
       std::scoped_lock lock(state.patches_mutex);
       for (Outcome& outcome : job.outcomes)
@@ -879,6 +1040,11 @@ System::Jobs::Outcome Publish(Store& store, Job& job)
             removed.push_back(hash);
             failed += !outcome.info.error.empty();
          }
+         const auto prev_it = state.patches.find(hash);
+         const bool had_probes = prev_it != state.patches.end() && !prev_it->second.probes.empty();
+         const bool has_probes = !outcome.info.probes.empty();
+         if (has_probes || had_probes)
+            notices.push_back({hash, outcome.info.stage, outcome.info.probes});
          if (considered)
             state.patches.insert_or_assign(hash, std::move(outcome.info));
          else
@@ -887,6 +1053,19 @@ System::Jobs::Outcome Publish(Store& store, Job& job)
    }
    Variants::Update(store, Variants::Source::Patch, std::move(changed), removed);
    state.generation.fetch_add(1, std::memory_order_release);
+   if (!notices.empty())
+   {
+      std::vector<ProbeObserver> observers;
+      {
+         std::scoped_lock lock(probe_observers_mutex);
+         observers = probe_observers;
+      }
+      for (const ProbeObserver observer : observers)
+      {
+         for (const ProbeNotice& notice : notices)
+            observer(store, notice.hash, notice.stage, notice.probes);
+      }
+   }
    if (job.sync)
       return {};
    state.running = false;
@@ -980,6 +1159,11 @@ void SetOptions(const Options& set)
    options = set;
 }
 
+void SetEnginePatcher(ContainerPatcher patcher)
+{
+   engine_patcher = patcher;
+}
+
 const Options& GetOptions()
 {
    return options;
@@ -1005,6 +1189,11 @@ void SetRecipeMode(std::string_view identity, Mode mode)
    recipe_options[std::string(identity)].mode = mode;
 }
 
+void SetRecipeFilter(std::string_view identity, RecipeFilter filter)
+{
+   recipe_options[std::string(identity)].filter = filter;
+}
+
 void Register()
 {
 #if LUMA_USE_DXP
@@ -1019,7 +1208,7 @@ void Register()
    if (std::filesystem::exists(System::Paths::GetRecipes(), error) && !std::filesystem::is_empty(System::Paths::GetRecipes(), error))
       Log::Warning("Shaders: this build has no DXP (UseLumaDXP), the recipes are ignored");
 #endif
-   needed |= options.patch_sync != nullptr || options.patch_async != nullptr;
+   needed |= options.patch_sync != nullptr || options.patch_sync_container != nullptr || engine_patcher != nullptr || options.patch_async != nullptr;
    if (needed)
       Settings::AddChangeListener(&OnSettingChanged);
 }
@@ -1053,7 +1242,7 @@ void TrackShader(Store& store, const Database::Shader& shader)
          state.published.wait(lock, [&] { return creator == std::thread::id{}; });
       return;
    }
-   if (!loaded || (!options.patch_sync && !has_sync_recipes))
+   if (!loaded || (!options.patch_sync && !options.patch_sync_container && !engine_patcher && !has_sync_recipes))
    {
       state.created.push_back(&shader);
       state.pending.push_back(&shader);
@@ -1230,6 +1419,11 @@ std::vector<RecipeInfo> GetRecipes([[maybe_unused]] const Store* store)
          if (const auto it = std::ranges::find(list, identity, &RecipeInfo::identity); it != list.end() && patch.patched)
             it->matched++;
       }
+      for (const ProbeMatch& probe : patch.probes)
+      {
+         if (const auto it = std::ranges::find(list, probe.recipe, &RecipeInfo::identity); it != list.end())
+            it->matched++;
+      }
    }
 #endif
    return list;
@@ -1250,6 +1444,34 @@ std::optional<PatchInfo> FindPatch(const Store& store, uint32_t hash)
    std::scoped_lock lock(store.patching.patches_mutex);
    const auto it = store.patching.patches.find(hash);
    return it != store.patching.patches.end() ? std::optional(it->second) : std::nullopt;
+}
+
+void AddProbeObserver(ProbeObserver observer)
+{
+   if (!observer)
+      return;
+   std::scoped_lock lock(probe_observers_mutex);
+   if (!std::ranges::contains(probe_observers, observer))
+      probe_observers.push_back(observer);
+}
+
+std::vector<ProbeMatch> FindProbes(const Store& store, uint32_t hash)
+{
+   std::scoped_lock lock(store.patching.patches_mutex);
+   const auto it = store.patching.patches.find(hash);
+   return it != store.patching.patches.end() ? it->second.probes : std::vector<ProbeMatch>{};
+}
+
+std::vector<std::pair<uint32_t, std::vector<ProbeMatch>>> GetAllProbes(const Store& store)
+{
+   std::scoped_lock lock(store.patching.patches_mutex);
+   std::vector<std::pair<uint32_t, std::vector<ProbeMatch>>> list;
+   for (const auto& [hash, info] : store.patching.patches)
+   {
+      if (!info.probes.empty())
+         list.emplace_back(hash, info.probes);
+   }
+   return list;
 }
 } // namespace Patching
 } // namespace Shaders

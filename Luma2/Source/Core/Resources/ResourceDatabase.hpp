@@ -14,18 +14,21 @@
 #include <vector>
 
 #include "Common/Device.hpp"
+#include "Common/Math.hpp"
 #include "Common/ShaderStage.hpp"
 #include "Resources/Resources.hpp"
 #include "Shaders/ShaderTypes.hpp"
 #include "Utils/Hash.hpp"
 
 namespace Luma {
+
 struct DeviceData;
 }
 
 namespace Luma {
 namespace Resources {
 namespace Database {
+
 enum class Kind : uint8_t
 {
    Shader,
@@ -46,12 +49,19 @@ enum class Owner : uint8_t
    Game,
 };
 
+enum class RuntimeView : uint8_t
+{
+   Default,
+   Stencil, // Plane 1 of a typeless depth-stencil texture (X32_TYPELESS_G8X24_UINT / X24_TYPELESS_G8_UINT)
+};
+
 // What a constant buffer's contents are written for: the device of the context uploading them and its state, which the context
 // finds once (a write, at every draw with a Luma shader, looks nothing up)
 struct WriteTarget
 {
    Device device;
    const DeviceData* device_data = nullptr;
+   Math::float2 position_scale = {1.f, 1.f}; // Per draw
 };
 
 struct Entry
@@ -69,6 +79,7 @@ struct Entry
    uint64_t (*get_stamp)() = nullptr;
    // RuntimeTexture: when Core retires its managed GPU texture
    Invalidation invalidation = Invalidation::None;
+   RuntimeView runtime_view = RuntimeView::Default;
    // RuntimeTexture: whether one of Core's readers of the entry runs now (SetReader). A Tag::Copy is made only then; always for an
    // entry without (a game's own, which its shaders read).
    bool (*is_read)() = nullptr;
@@ -113,7 +124,7 @@ void UploadIfDirty(const Entry& entry, Upload& upload, std::vector<std::byte>& s
 }
 
 void RegisterRuntimeDefaults();
-// Init only, before any device. Null for duplicates, except Core replaces a game entry of the same name; Core wins in either order.
+// Init only except for new shader names registered by AddCustom. Core wins duplicate game names during init.
 std::optional<uint32_t> Register(Entry entry);
 std::optional<uint32_t> Find(uint64_t name_hash);
 // Init only, after the entry's registration: what says Core reads the entry now

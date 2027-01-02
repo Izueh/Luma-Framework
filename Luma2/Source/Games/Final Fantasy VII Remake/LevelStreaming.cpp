@@ -45,6 +45,7 @@
 namespace FF7R {
 namespace LevelStreaming {
 namespace {
+
 using SeData::FNameKey;
 using SeData::Vec3;
 

@@ -32,6 +32,7 @@ namespace Compatibility {
 namespace ReShade {
 namespace AddonEvents {
 namespace {
+
 constexpr size_t SLOT_COUNT = 256;
 constexpr size_t MAX_ADDON_MODULES = 64;
 

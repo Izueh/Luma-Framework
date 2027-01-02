@@ -15,12 +15,14 @@
 #include "Hooks/VtableSlots.h"
 #include "Hooks/DepthGuard.hpp"
 #include "Log/Log.hpp"
+#include "Profile/D3D12GpuTime.hpp"
 
 using Microsoft::WRL::ComPtr;
 
 namespace Luma {
 namespace Hooks {
 namespace {
+
 PFN_D3D12_CREATE_DEVICE original_create_device = nullptr;
 thread_local uint32_t create_depth = 0;
 std::atomic<bool> vtables_resolved = false;
@@ -255,7 +257,7 @@ ExecuteCommandListsFunction original_execute_command_lists = nullptr;
 void STDMETHODCALLTYPE ExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* command_lists)
 {
    Handlers::PreExecuteCommandLists(count, command_lists, _ReturnAddress());
-   original_execute_command_lists(queue, count, command_lists);
+   Profile::GpuTime::D3D12::Execute(queue, count, command_lists, original_execute_command_lists);
    Handlers::PostExecuteCommandLists(queue, count, command_lists);
 }
 

@@ -5,6 +5,7 @@
 namespace Luma {
 namespace Validation {
 namespace Keys {
+
 // Development builds: D3D11/D3D12 debug layer, from the game's next start
 inline constexpr Settings::Id<bool> DEBUG_LAYER = {"Development.Validation.DebugLayer"};
 

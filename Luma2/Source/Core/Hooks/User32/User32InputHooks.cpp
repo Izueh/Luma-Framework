@@ -27,6 +27,7 @@ namespace Hooks {
 namespace Input {
 namespace User32 {
 namespace {
+
 // What the game last asked for, so it can be given back when the overlay closes
 std::mutex cursor_mutex;
 RECT last_clip_cursor = {};

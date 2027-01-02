@@ -176,6 +176,8 @@ bool Draw(ID3D12GraphicsCommandList* command_list, const DrawOverrides& override
    }
    if (!HasRequiredInputs(inputs))
       return false;
+   if (!IsReactiveMaskEnabled())
+      inputs.bias_mask = nullptr;
    const std::optional<Prepared> prepared = PrepareDraw(record, device.Get(), overrides);
    if (!prepared)
       return false;

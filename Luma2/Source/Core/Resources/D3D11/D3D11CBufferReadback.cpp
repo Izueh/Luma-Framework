@@ -12,6 +12,7 @@ namespace Resources {
 namespace CBufferReadback {
 namespace D3D11 {
 namespace {
+
 using Microsoft::WRL::ComPtr;
 
 struct Staging

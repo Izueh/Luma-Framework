@@ -15,6 +15,7 @@ namespace Luma {
 namespace Resources {
 namespace Upgrade {
 namespace {
+
 Rules rules;
 bool set = false;
 

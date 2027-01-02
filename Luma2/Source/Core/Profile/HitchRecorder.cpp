@@ -30,27 +30,6 @@
 namespace Luma {
 namespace Profile {
 namespace HitchRecorder {
-namespace {
-int64_t GetFrequency()
-{
-   static const int64_t frequency = [] {
-      LARGE_INTEGER value;
-      QueryPerformanceFrequency(&value);
-      return value.QuadPart;
-   }();
-   return frequency;
-}
-
-double ToMs(int64_t ticks)
-{
-   return double(ticks) * 1000.0 / double(GetFrequency());
-}
-
-int64_t FromMs(double ms)
-{
-   return int64_t(ms * double(GetFrequency()) / 1000.0);
-}
-} // namespace
 
 int64_t GetTicks()
 {
@@ -59,8 +38,9 @@ int64_t GetTicks()
    return value.QuadPart;
 }
 
-#if DEVELOPMENT
 namespace {
+
+#if DEVELOPMENT
 constexpr size_t FRAME_HISTORY = 120;
 constexpr uint64_t WARMUP_FRAMES = 60;
 constexpr double HISTORY_SECONDS = 4.0;
@@ -202,6 +182,53 @@ int64_t last_present = 0;
 std::array<float, FRAME_HISTORY> frame_history = {};
 size_t frame_history_next = 0;
 size_t frame_history_count = 0;
+
+constexpr std::array SHADER_COMPILER_MODULES = {std::string_view("nvgpucomp64.dll"), std::string_view("amdxc64.dll"), std::string_view("igc64.dll"),
+   std::string_view("dxcompiler.dll"), std::string_view("d3dcompiler_47.dll"), std::string_view("d3dcompiler_43.dll")};
+constexpr std::array GPU_DRIVER_MODULES = {std::string_view("nvwgf2umx.dll"), std::string_view("nvwgf2um.dll"), std::string_view("amdxx64.dll"),
+   std::string_view("atidxx64.dll"), std::string_view("igd12umd64.dll"), std::string_view("igd10iumd64.dll"), std::string_view("d3d12core.dll"),
+   std::string_view("d3d11.dll")};
+constexpr std::array UPSCALER_MODULES = {std::string_view("nvngx_dlss.dll"), std::string_view("_nvngx.dll"), std::string_view("nvngx_dlssg.dll"),
+   std::string_view("libxess.dll"), std::string_view("libxess_dx11.dll"), std::string_view("amd_fidelityfx_dx12.dll"),
+   std::string_view("amd_fidelityfx_upscaler_dx12.dll"), std::string_view("amd_fidelityfx_framegeneration_dx12.dll")};
+constexpr std::array GPU_MEMORY_FUNCTIONS = {std::string_view("win32u.dll!NtGdiDdDDILock2"), std::string_view("win32u.dll!NtGdiDdDDIUnlock2"),
+   std::string_view("win32u.dll!NtGdiDdDDICreateAllocation"), std::string_view("win32u.dll!NtGdiDdDDIDestroyAllocation2"),
+   std::string_view("win32u.dll!NtGdiDdDDIMakeResident"), std::string_view("win32u.dll!NtGdiDdDDIEvict"),
+   std::string_view("win32u.dll!NtGdiDdDDIReclaimAllocations2"), std::string_view("win32u.dll!NtGdiDdDDIOfferAllocations")};
+constexpr std::array FILE_IO_FUNCTIONS = {std::string_view("ntdll.dll!NtReadFile"), std::string_view("ntdll.dll!NtCreateFile"),
+   std::string_view("ntdll.dll!NtOpenFile"), std::string_view("ntdll.dll!NtQueryAttributesFile"),
+   std::string_view("ntdll.dll!NtQueryFullAttributesFile"), std::string_view("ntdll.dll!NtWriteFile")};
+constexpr std::array LOCK_FUNCTIONS = {std::string_view("ntdll.dll!RtlEnterCriticalSection"), std::string_view("ntdll.dll!RtlAcquireSRWLockExclusive"),
+   std::string_view("ntdll.dll!RtlAcquireSRWLockShared")};
+constexpr std::array GPU_WAIT_FUNCTIONS = {std::string_view("win32u.dll!NtGdiDdDDIWaitForSynchronizationObjectFromCpu")};
+
+struct Finding
+{
+   std::string_view cause;
+   const ThreadReport* thread = nullptr;
+   float percent = 0.f;
+   std::string_view what;
+};
+
+int64_t GetFrequency()
+{
+   static const int64_t frequency = [] {
+      LARGE_INTEGER value;
+      QueryPerformanceFrequency(&value);
+      return value.QuadPart;
+   }();
+   return frequency;
+}
+
+double ToMs(int64_t ticks)
+{
+   return double(ticks) * 1000.0 / double(GetFrequency());
+}
+
+int64_t FromMs(double ms)
+{
+   return int64_t(ms * double(GetFrequency()) / 1000.0);
+}
 
 Config Clamp(Config config)
 {
@@ -499,25 +526,6 @@ std::vector<FunctionCount> TopCulprits(const std::unordered_map<std::string, Cul
    return result;
 }
 
-constexpr std::array SHADER_COMPILER_MODULES = {std::string_view("nvgpucomp64.dll"), std::string_view("amdxc64.dll"), std::string_view("igc64.dll"),
-   std::string_view("dxcompiler.dll"), std::string_view("d3dcompiler_47.dll"), std::string_view("d3dcompiler_43.dll")};
-constexpr std::array GPU_DRIVER_MODULES = {std::string_view("nvwgf2umx.dll"), std::string_view("nvwgf2um.dll"), std::string_view("amdxx64.dll"),
-   std::string_view("atidxx64.dll"), std::string_view("igd12umd64.dll"), std::string_view("igd10iumd64.dll"), std::string_view("d3d12core.dll"),
-   std::string_view("d3d11.dll")};
-constexpr std::array UPSCALER_MODULES = {std::string_view("nvngx_dlss.dll"), std::string_view("_nvngx.dll"), std::string_view("nvngx_dlssg.dll"),
-   std::string_view("libxess.dll"), std::string_view("libxess_dx11.dll"), std::string_view("amd_fidelityfx_dx12.dll"),
-   std::string_view("amd_fidelityfx_upscaler_dx12.dll"), std::string_view("amd_fidelityfx_framegeneration_dx12.dll")};
-constexpr std::array GPU_MEMORY_FUNCTIONS = {std::string_view("win32u.dll!NtGdiDdDDILock2"), std::string_view("win32u.dll!NtGdiDdDDIUnlock2"),
-   std::string_view("win32u.dll!NtGdiDdDDICreateAllocation"), std::string_view("win32u.dll!NtGdiDdDDIDestroyAllocation2"),
-   std::string_view("win32u.dll!NtGdiDdDDIMakeResident"), std::string_view("win32u.dll!NtGdiDdDDIEvict"),
-   std::string_view("win32u.dll!NtGdiDdDDIReclaimAllocations2"), std::string_view("win32u.dll!NtGdiDdDDIOfferAllocations")};
-constexpr std::array FILE_IO_FUNCTIONS = {std::string_view("ntdll.dll!NtReadFile"), std::string_view("ntdll.dll!NtCreateFile"),
-   std::string_view("ntdll.dll!NtOpenFile"), std::string_view("ntdll.dll!NtQueryAttributesFile"),
-   std::string_view("ntdll.dll!NtQueryFullAttributesFile"), std::string_view("ntdll.dll!NtWriteFile")};
-constexpr std::array LOCK_FUNCTIONS = {std::string_view("ntdll.dll!RtlEnterCriticalSection"), std::string_view("ntdll.dll!RtlAcquireSRWLockExclusive"),
-   std::string_view("ntdll.dll!RtlAcquireSRWLockShared")};
-constexpr std::array GPU_WAIT_FUNCTIONS = {std::string_view("win32u.dll!NtGdiDdDDIWaitForSynchronizationObjectFromCpu")};
-
 bool EqualsIgnoreCase(std::string_view a, std::string_view b)
 {
    return a.size() == b.size() && std::ranges::equal(a, b, [](char x, char y) { return std::tolower(uint8_t(x)) == std::tolower(uint8_t(y)); });
@@ -571,14 +579,6 @@ bool IsFrameThread(const ThreadReport& thread)
    return !thread.role.empty() || thread.name.find("Render") != std::string::npos || thread.name.find("RHI") != std::string::npos ||
       thread.name.find("GameThread") != std::string::npos;
 }
-
-struct Finding
-{
-   std::string_view cause;
-   const ThreadReport* thread = nullptr;
-   float percent = 0.f;
-   std::string_view what;
-};
 
 template <typename PercentOf>
 Finding FindMax(const Report& report, bool frame_threads_only, PercentOf&& percent_of)
@@ -969,8 +969,10 @@ void StopLocked()
    samples_per_second = 0;
    sampler_load = 0.f;
 }
+#endif
 } // namespace
 
+#if DEVELOPMENT
 void Start(const Config& config, const std::filesystem::path& folder)
 {
    std::scoped_lock lifecycle_lock(lifecycle_mutex);

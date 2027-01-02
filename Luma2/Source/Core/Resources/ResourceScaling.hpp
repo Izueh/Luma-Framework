@@ -11,9 +11,13 @@
 #include "Resources/ResourceUpgrades.hpp"
 #include "Resources/Resources.hpp"
 
+struct ID3D11Resource;
+struct ID3D12Resource;
+
 namespace Luma {
 namespace Resources {
 namespace Scaling {
+
 struct Viewport
 {
    float x = 0.f;
@@ -76,6 +80,12 @@ Hooks::D3D12::Functions GetD3D12Functions();
 
 void ResetFrame(Device device);
 void DestroyDeviceState(Device device);
+void Begin(Device device);
+void End(Device device);
+// Unique to each window between Begin and End. 0 when none is active on the calling thread.
+uint64_t GetActiveWindow(Device device);
+void SetTargetResolution(Device device, Math::uint2 size);
+bool IsAnyActive();
 bool IsActiveOnCurrentThread(Device device);
 // Returns true and counts an overlap if another thread currently holds the active scaling window
 bool CheckCrossThreadOverlap(Device device);
@@ -85,7 +95,7 @@ bool ShouldDeactivateAt(uint32_t shader_hash);
 
 // Returns true if render or output resolution changed since the last check (triggers scaled mirror invalidation)
 bool ConsumeResolutionChange(Device device, Math::uint2 render, Math::uint2 output);
-// Returns true if scaling was active last frame and is now inactive or disabled (triggers suspended rule mirror restore)
+// Returns true if scaling was active last frame and is now inactive or disabled (triggers scaled mirror invalidation)
 bool ConsumeScalingDeactivated(Device device);
 
 // ---- Pure scaling math helpers ----
@@ -97,6 +107,7 @@ Rect RescaleRect(const Rect& rect, Math::float2 scale);
 Box RescaleBox(const Box& box, Math::float2 scale);
 
 void CountScaledMirror(int32_t delta);
+bool HasScaledMirrors();
 void CountPoolSize(int32_t delta);
 void CountInvalidation();
 void CountViewportRescale();

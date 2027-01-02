@@ -24,6 +24,7 @@ void ReleaseDeviceObjects(ID3D11Device* device);
 void ClearFrameTags(ID3D11Device* device);
 
 namespace D3D11 {
+
 enum class BindError : uint8_t
 {
    MissingResource,

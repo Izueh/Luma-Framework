@@ -15,6 +15,7 @@
 // Keep reply structs in their tool's .cpp to avoid rebuilding unrelated glaze serializers.
 namespace Luma {
 namespace Mcp {
+
 // Request arguments. The bridge adds a "timeout_ms" to every call: it is never reported as ignored.
 std::vector<std::string> GetIgnoredArgs(const Request& request, std::initializer_list<std::string_view> taken);
 uint32_t GetTimeout(const Request& request);

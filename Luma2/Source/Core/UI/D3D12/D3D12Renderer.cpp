@@ -35,6 +35,7 @@ namespace Luma {
 namespace UI {
 namespace D3D12 {
 namespace {
+
 constexpr uint32_t SRV_DESCRIPTOR_COUNT = 64;
 
 struct Frame

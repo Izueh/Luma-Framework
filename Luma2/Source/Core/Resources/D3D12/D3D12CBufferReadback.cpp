@@ -11,6 +11,7 @@ namespace Resources {
 namespace CBufferReadback {
 namespace D3D12 {
 namespace {
+
 struct Upload
 {
    std::mutex mutex;

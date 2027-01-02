@@ -5,6 +5,7 @@
 namespace Luma {
 namespace Draw {
 namespace {
+
 Options recorded;
 } // namespace
 
@@ -44,6 +45,15 @@ Hooks::D3D11::Functions GetD3D11Functions()
          CSGetUnorderedAccessViews, OMGetRenderTargets, OMGetRenderTargetsAndUnorderedAccessViews});
    if (groups.Any() || groups.pipeline_state_readback)
       request({ClearState, FinishCommandList, ExecuteCommandList});
+   return functions;
+}
+
+Hooks::D3D12::Functions GetD3D12Functions()
+{
+   using enum Hooks::D3D12::Function;
+   Hooks::D3D12::Functions functions;
+   if (GetRecorded().viewports)
+      functions.set(size_t(SetFixedState));
    return functions;
 }
 } // namespace Draw

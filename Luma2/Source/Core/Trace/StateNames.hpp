@@ -8,6 +8,7 @@
 namespace Luma {
 namespace Trace {
 namespace StateNames {
+
 // These D3D11/D3D12 state enums share numeric values, so both captures use the same formatters.
 std::string GetBlendName(uint32_t value);
 std::string GetBlendOpName(uint32_t value);

@@ -19,6 +19,7 @@ namespace Luma {
 namespace Effects {
 namespace FG {
 namespace {
+
 namespace D3D12Interop = Display::D3D11::D3D12Interop;
 namespace D3D12Proxy = Display::D3D11::D3D12SwapchainProxy;
 using D3D12Interop::TextureSlot;

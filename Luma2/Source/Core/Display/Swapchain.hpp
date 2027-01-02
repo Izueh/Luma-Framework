@@ -8,10 +8,12 @@
 namespace Luma {
 namespace Display {
 namespace Swapchain {
+
 // Init only (Game::SetOptions)
 void SetOptions(const Options& options);
 const Options& GetOptions();
 void Register();
+void ApplyLaunchSettings();
 bool IsSupported();
 
 Mode GetMode();
@@ -22,6 +24,7 @@ bool AllowsTearing();
 // The game gets a proxy of the swapchain (Luma.Swapchain.Wrap, Test builds): Luma presents before every other tool's Present hook
 bool Wraps();
 bool IsCompatibilityMode();
+bool ForcesDpiAwareness();
 bool IsBorderless();
 // Focus-loss window messages hidden from the game's window so Alt-Tab doesn't pause it
 bool SuppressesFocusLoss();

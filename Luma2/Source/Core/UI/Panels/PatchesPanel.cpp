@@ -19,6 +19,7 @@ namespace Luma {
 namespace UI {
 namespace Panels {
 namespace {
+
 using Widgets::Tone;
 
 size_t selected_recipe = SIZE_MAX;

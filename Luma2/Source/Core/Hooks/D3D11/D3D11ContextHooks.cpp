@@ -24,6 +24,7 @@
 namespace Luma {
 namespace Hooks {
 namespace {
+
 using Detours::original;
 
 thread_local uint32_t context_depth = 0;

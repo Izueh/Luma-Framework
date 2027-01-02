@@ -13,6 +13,7 @@
 
 namespace FF7R {
 namespace SeData {
+
 using FNameKey = uint64_t; // comparison index (low 32 bits) | number (high 32 bits); 0 = None
 
 struct Vec3

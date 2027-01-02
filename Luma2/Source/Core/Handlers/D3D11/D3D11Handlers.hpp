@@ -10,6 +10,7 @@
 
 namespace Luma {
 namespace Handlers {
+
 // Detours enter a Luma scope. Pre may edit arguments; true skips the original. Post runs after success.
 // Pre calls the game first except binds/copies/clears (mirror swap first); Post calls Core first.
 // The draw callbacks get them as they are

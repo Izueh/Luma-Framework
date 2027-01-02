@@ -9,6 +9,7 @@ namespace Luma {
 namespace Hooks {
 namespace Vulkan {
 namespace {
+
 std::shared_mutex instance_mutex;
 std::unordered_map<const void*, std::shared_ptr<InstanceDispatch>> instances;
 

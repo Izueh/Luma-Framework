@@ -10,6 +10,7 @@ struct IDXGIOutput;
 namespace Luma {
 namespace System {
 namespace Display {
+
 // Windows' SDR reference white
 inline constexpr float SRGB_WHITE_NITS = 80.f;
 // BT.2408's reference white
@@ -45,6 +46,8 @@ bool SetHdrEnabled(HWND window, bool enabled);
 bool SetSdrWhiteLevel(HWND window, float nits);
 // The highest refresh rate (Hz) of the display `window` is on (the primary for none) at its current resolution, 0 when unknown. Enumerates modes: not for every frame.
 uint32_t GetMaxRefreshRate(HWND window);
+// Its current refresh rate (Hz), 0 when unknown
+uint32_t GetRefreshRate(HWND window);
 // Any thread
 std::string GetAdapterName(LUID luid);
 } // namespace Display

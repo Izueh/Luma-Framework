@@ -13,6 +13,7 @@
 namespace Luma {
 namespace UI {
 namespace Encoding {
+
 enum class Kind : uint8_t
 {
    Sdr, // As ImGui writes it

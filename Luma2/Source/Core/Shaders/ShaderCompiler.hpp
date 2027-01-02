@@ -16,6 +16,7 @@
 namespace Luma {
 namespace Shaders {
 namespace Compiler {
+
 struct DxcStatus
 {
    bool loaded = false;

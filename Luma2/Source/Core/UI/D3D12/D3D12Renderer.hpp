@@ -12,6 +12,7 @@ struct ImDrawData;
 namespace Luma {
 namespace UI {
 namespace D3D12 {
+
 // It exists, for another format or buffer count
 bool NeedsRecreation(const DXGI_SWAP_CHAIN_DESC& desc);
 // Before ImGui's frame, inside a Luma scope; creates the renderer on first use.

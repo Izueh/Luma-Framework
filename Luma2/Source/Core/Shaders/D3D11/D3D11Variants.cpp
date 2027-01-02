@@ -25,6 +25,7 @@ namespace Shaders {
 namespace Variants {
 namespace D3D11 {
 namespace {
+
 constexpr uint16_t NO_SOURCE = 0xF;
 
 std::atomic<uint32_t> stream_output_variants = 0;

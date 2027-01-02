@@ -1,6 +1,7 @@
 #include "Resources/D3D12/D3D12Descriptors.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <map>
 #include <memory>
@@ -16,8 +17,10 @@ namespace Resources {
 namespace Descriptors {
 namespace D3D12 {
 namespace {
+
 // A heap's descriptors, allocated a chunk at a time as they're written: a large shader-visible heap is mostly never read
 constexpr uint32_t CHUNK = 1024;
+constexpr size_t RESOURCE_SHARDS = 32;
 
 struct Heap
 {
@@ -52,29 +55,98 @@ struct HeapState
    }
 };
 
-// Never held with another lock
-std::shared_mutex resources_mutex;
-std::unordered_map<const void*, ResourceInfo> resources;
-std::map<uint64_t, const void*> buffers; // By GPU address
-std::atomic<uint64_t> next_id = 1;
+struct ResourceEntry
+{
+   ResourceInfo info;
+   // Held shared around AddRef in Acquire*, exclusively around orig_release in Release. Never held with shard or buffers mutex.
+   std::shared_mutex gate;
+   std::atomic<bool> dead = false;
+};
 
-// In the resource's private data: it's forgotten with it
+struct ResourceShard
+{
+   std::shared_mutex mutex;
+   std::unordered_map<const void*, std::shared_ptr<ResourceEntry>> entries;
+};
+
+// In the resource's private data: fallback tombstone if destroyed outside the Release hook
 struct ResourceState
 {
-   const void* resource = nullptr;
-   uint64_t id = 0;
+   std::shared_ptr<ResourceEntry> entry;
 
-   ~ResourceState()
-   {
-      std::scoped_lock lock(resources_mutex);
-      const auto it = resources.find(resource);
-      if (it == resources.end() || it->second.id != id)
-         return;
-      if (it->second.address)
-         buffers.erase(it->second.address);
-      resources.erase(it);
-   }
+   explicit ResourceState(std::shared_ptr<ResourceEntry> tracked) : entry(std::move(tracked)) {}
+
+   ~ResourceState();
 };
+
+std::array<ResourceShard, RESOURCE_SHARDS> resource_shards;
+// Never held with a shard mutex or entry gate
+std::shared_mutex buffers_mutex;
+std::map<uint64_t, std::shared_ptr<ResourceEntry>> buffers; // By GPU address
+std::atomic<uint64_t> next_id = 1;
+
+ResourceShard& GetResourceShard(const void* resource)
+{
+   return resource_shards[(reinterpret_cast<uintptr_t>(resource) >> 4) & (RESOURCE_SHARDS - 1)];
+}
+
+void EraseResourceEntry(const std::shared_ptr<ResourceEntry>& entry)
+{
+   entry->dead.store(true, std::memory_order_release);
+   {
+      ResourceShard& shard = GetResourceShard(entry->info.resource);
+      std::scoped_lock lock(shard.mutex);
+      const auto it = shard.entries.find(entry->info.resource);
+      if (it != shard.entries.end() && it->second->info.id == entry->info.id)
+         shard.entries.erase(it);
+   }
+   if (entry->info.address)
+   {
+      std::scoped_lock lock(buffers_mutex);
+      const auto it = buffers.find(entry->info.address);
+      if (it != buffers.end() && it->second->info.id == entry->info.id)
+         buffers.erase(it);
+   }
+}
+
+ResourceState::~ResourceState()
+{
+   if (entry)
+      EraseResourceEntry(entry);
+}
+
+std::shared_ptr<ResourceEntry> LookupEntry(const ID3D12Resource* resource)
+{
+   if (!resource)
+      return nullptr;
+   ResourceShard& shard = GetResourceShard(resource);
+   std::shared_lock lock(shard.mutex);
+   const auto it = shard.entries.find(resource);
+   return it != shard.entries.end() ? it->second : nullptr;
+}
+
+std::shared_ptr<ResourceEntry> LookupBufferEntry(D3D12_GPU_VIRTUAL_ADDRESS address)
+{
+   std::shared_lock lock(buffers_mutex);
+   auto it = buffers.upper_bound(address);
+   if (it == buffers.begin())
+      return nullptr;
+   --it;
+   const std::shared_ptr<ResourceEntry>& entry = it->second;
+   if (address >= entry->info.address + entry->info.desc.Width)
+      return nullptr;
+   return entry;
+}
+
+std::optional<LiveResource> AcquireEntry(const std::shared_ptr<ResourceEntry>& entry, uint64_t expected_id)
+{
+   if (!entry || (expected_id != 0 && entry->info.id != expected_id))
+      return std::nullopt;
+   std::shared_lock gate_lock(entry->gate);
+   if (entry->dead.load(std::memory_order_acquire))
+      return std::nullopt;
+   return LiveResource{.info = entry->info, .resource = entry->info.resource};
+}
 
 // The heap of `handle` among `heaps` sorted by `start`, under heaps_mutex
 Heap* FindHeap(const std::vector<std::shared_ptr<Heap>>& heaps, uint64_t handle, uint64_t Heap::* start)
@@ -109,11 +181,8 @@ Descriptor* GetSlot(Heap& heap, uint32_t index, bool allocate)
 
 uint64_t GetResourceId(const ID3D12Resource* resource)
 {
-   if (!resource)
-      return 0;
-   std::shared_lock lock(resources_mutex);
-   const auto it = resources.find(resource);
-   return it != resources.end() ? it->second.id : 0;
+   const std::shared_ptr<ResourceEntry> entry = LookupEntry(resource);
+   return entry && !entry->dead.load(std::memory_order_acquire) ? entry->info.id : 0;
 }
 } // namespace
 
@@ -121,45 +190,71 @@ void TrackResource(ID3D12Resource* resource)
 {
    if (!resource || Hooks::Lifetime::GetState<ResourceState>(resource))
       return;
-   ResourceInfo info = {.id = next_id++, .resource = resource, .desc = resource->GetDesc()};
+   auto entry = std::make_shared<ResourceEntry>();
+   entry->info = {.id = next_id++, .resource = resource, .desc = resource->GetDesc()};
    D3D12_HEAP_PROPERTIES properties = {};
    if (SUCCEEDED(resource->GetHeapProperties(&properties, nullptr)))
-      info.heap_type = properties.Type;
-   if (info.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
+      entry->info.heap_type = properties.Type;
+   if (entry->info.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
    {
-      info.address = resource->GetGPUVirtualAddress();
+      entry->info.address = resource->GetGPUVirtualAddress();
       // Mapping an upload heap buffer for good is allowed, and the game's own maps get the same address
       void* mapped = nullptr;
       const D3D12_RANGE nothing_read = {0, 0};
-      if (info.heap_type == D3D12_HEAP_TYPE_UPLOAD && SUCCEEDED(resource->Map(0, &nothing_read, &mapped)))
-         info.mapped = static_cast<const std::byte*>(mapped);
+      if (entry->info.heap_type == D3D12_HEAP_TYPE_UPLOAD && SUCCEEDED(resource->Map(0, &nothing_read, &mapped)))
+         entry->info.mapped = static_cast<const std::byte*>(mapped);
    }
-   if (!Hooks::Lifetime::SetState<ResourceState>(resource, resource, info.id))
+   if (!Hooks::Lifetime::SetState<ResourceState>(resource, entry))
       return;
-   std::scoped_lock lock(resources_mutex);
-   if (info.address)
-      buffers[info.address] = resource;
-   resources[resource] = info;
+   {
+      ResourceShard& shard = GetResourceShard(resource);
+      std::scoped_lock lock(shard.mutex);
+      shard.entries[resource] = entry;
+   }
+   if (entry->info.address)
+   {
+      std::scoped_lock lock(buffers_mutex);
+      buffers[entry->info.address] = entry;
+   }
 }
 
 std::optional<ResourceInfo> FindResource(const ID3D12Resource* resource)
 {
-   std::shared_lock lock(resources_mutex);
-   const auto it = resources.find(resource);
-   return it != resources.end() ? std::optional(it->second) : std::nullopt;
+   const std::shared_ptr<ResourceEntry> entry = LookupEntry(resource);
+   return entry && !entry->dead.load(std::memory_order_acquire) ? std::optional(entry->info) : std::nullopt;
 }
 
 std::optional<ResourceInfo> FindBuffer(D3D12_GPU_VIRTUAL_ADDRESS address)
 {
-   std::shared_lock lock(resources_mutex);
-   auto it = buffers.upper_bound(address);
-   if (it == buffers.begin())
-      return std::nullopt;
-   --it;
-   const ResourceInfo& info = resources.at(it->second);
-   if (address >= info.address + info.desc.Width)
-      return std::nullopt;
-   return info;
+   const std::shared_ptr<ResourceEntry> entry = LookupBufferEntry(address);
+   return entry && !entry->dead.load(std::memory_order_acquire) ? std::optional(entry->info) : std::nullopt;
+}
+
+std::optional<LiveResource> AcquireResource(const ID3D12Resource* resource, uint64_t expected_id)
+{
+   return AcquireEntry(LookupEntry(resource), expected_id);
+}
+
+std::optional<LiveResource> AcquireBuffer(D3D12_GPU_VIRTUAL_ADDRESS address)
+{
+   return AcquireEntry(LookupBufferEntry(address), 0);
+}
+
+ULONG Release(ID3D12Resource* resource, ULONG(STDMETHODCALLTYPE* orig_release)(ID3D12Resource*))
+{
+   const std::shared_ptr<ResourceEntry> entry = LookupEntry(resource);
+   if (!entry)
+      return orig_release(resource);
+   ULONG remaining = 0;
+   {
+      std::unique_lock gate_lock(entry->gate);
+      remaining = orig_release(resource);
+      if (remaining == 0)
+         entry->dead.store(true, std::memory_order_release);
+   }
+   if (remaining == 0)
+      EraseResourceEntry(entry);
+   return remaining;
 }
 
 void TrackHeap(ID3D12Device* device, ID3D12DescriptorHeap* heap, const D3D12_DESCRIPTOR_HEAP_DESC& desc)
@@ -252,8 +347,12 @@ Stats GetStats()
       for (const std::shared_ptr<Heap>& heap : by_cpu)
          stats.descriptors += heap->count;
    }
-   std::shared_lock lock(resources_mutex);
-   stats.resources = uint32_t(resources.size());
+   for (ResourceShard& shard : resource_shards)
+   {
+      std::shared_lock lock(shard.mutex);
+      stats.resources += uint32_t(shard.entries.size());
+   }
+   std::shared_lock lock(buffers_mutex);
    stats.buffers = uint32_t(buffers.size());
    return stats;
 }

@@ -12,6 +12,7 @@ namespace Luma {
 namespace Shaders {
 namespace Container {
 namespace {
+
 uint32_t Read32(std::span<const uint8_t> bytes, size_t offset)
 {
    uint32_t value = 0;

@@ -14,6 +14,7 @@ namespace Effects {
 namespace SMAA {
 namespace D3D11 {
 namespace {
+
 struct Samplers
 {
    Microsoft::WRL::ComPtr<ID3D11SamplerState> linear, point;

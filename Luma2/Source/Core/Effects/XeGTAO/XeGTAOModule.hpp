@@ -2,6 +2,7 @@
 #include "Effects/XeGTAO/XeGTAO.hpp"
 
 namespace Luma::Effects::XeGTAO {
+
 void SetEnabled(bool value);
 bool IsEnabled();
 void RegisterResources();

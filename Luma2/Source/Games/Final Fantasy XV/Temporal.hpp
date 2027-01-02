@@ -5,6 +5,7 @@
 #include <cstring>
 
 namespace Luma::Game {
+
 // Only the leading registers of PS b0 are needed on the CPU. The motion
 // decoder binds the complete game buffer, including its reprojection matrix.
 struct TemporalAA

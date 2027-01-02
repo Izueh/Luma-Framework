@@ -10,6 +10,7 @@ namespace Luma {
 namespace Shaders {
 namespace D3D11 {
 namespace {
+
 template <typename Shader, typename Method>
 ComPtr<ID3D11DeviceChild> Create(ID3D11Device* device, Method create, std::span<const uint8_t> bytecode, ID3D11ClassLinkage* linkage)
 {

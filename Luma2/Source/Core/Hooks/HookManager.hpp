@@ -17,6 +17,7 @@ struct ID3D12Device;
 
 namespace Luma {
 namespace Hooks {
+
 struct ExportTarget
 {
    const wchar_t* module;

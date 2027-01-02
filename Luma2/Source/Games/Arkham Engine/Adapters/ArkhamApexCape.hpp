@@ -6,10 +6,12 @@
 #include <wrl/client.h>
 
 namespace Luma::Engine::UE3 {
+
 struct ObjectVelocity;
 }
 
 namespace Luma::Game::Arkham::ApexCape {
+
 bool Install(const Engine::UE3::UE3Discovery&, uintptr_t draw_mesh);
 uint64_t PaletteKey(uintptr_t factory);
 void Observe(const D3D11::Call&);

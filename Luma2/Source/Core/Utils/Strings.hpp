@@ -7,6 +7,7 @@
 namespace Luma {
 namespace Utils {
 namespace Strings {
+
 // Doesn't throw on characters the ANSI code page can't represent, unlike path::string().
 std::string ToUtf8(const std::filesystem::path& path);
 std::string ToUtf8(std::wstring_view text);

@@ -8,6 +8,7 @@
 namespace Luma {
 namespace Hooks {
 namespace DXGI {
+
 // The swapchain functions hooked on request. Creation and the game's view of the swapchain are always hooked.
 enum class Function : uint32_t
 {
@@ -22,10 +23,12 @@ using Functions = std::bitset<size_t(Function::Count)>;
 } // namespace DXGI
 
 namespace D3D11 {
+
 using Functions = std::bitset<size_t(Function::Count)>;
 } // namespace D3D11
 
 namespace D3D12 {
+
 // The D3D12 functions hooked on request. Device creation, children's GetDevice and ExecuteCommandLists are always hooked. A
 // graphics and compute pair (Set*RootSignature) is one function.
 enum class Function : uint32_t
@@ -42,6 +45,7 @@ enum class Function : uint32_t
    GetResourceAllocationInfo, // Every version
    // ID3D12Resource
    GetResourceDesc, // GetDesc and GetDesc1
+   ReleaseResource, // Release (for descriptor lifetime gating)
    ResourcePool, // Release, Map, Unmap, GetGPUVirtualAddress
 
    // ID3D12GraphicsCommandList
@@ -68,6 +72,7 @@ using Functions = std::bitset<size_t(Function::Count)>;
 } // namespace D3D12
 
 namespace Vulkan {
+
 // The Vulkan functions hooked on request. Instance, surface, device, swapchain creation/destruction and QueuePresentKHR are always hooked.
 enum class Function : uint32_t
 {

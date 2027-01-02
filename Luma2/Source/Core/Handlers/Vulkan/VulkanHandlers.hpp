@@ -17,6 +17,7 @@
 namespace Luma {
 namespace Handlers {
 namespace Vulkan {
+
 void PostCreateDevice(VkDevice device, VkPhysicalDevice physical_device, const Hooks::Vulkan::InstanceDispatch* instance_dispatch);
 void OnDeviceDestroyed(VkDevice device);
 

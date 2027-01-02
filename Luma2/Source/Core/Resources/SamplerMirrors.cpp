@@ -16,6 +16,7 @@ namespace Luma {
 namespace Resources {
 namespace Samplers {
 namespace {
+
 Options options;
 std::atomic<bool> swapping = true;
 std::atomic<bool> custom_bias = false;

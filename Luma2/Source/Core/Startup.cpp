@@ -16,6 +16,9 @@
 #include "Effects/FrameGeneration/FrameGenerationModule.hpp"
 #include "Effects/SuperResolution/SuperResolutionModule.hpp"
 #include "Game/GameRegistry.hpp"
+#if LUMA_USE_UE
+#include "Engine/UE/UnrealEngine.hpp"
+#endif
 #include "Hooks/ThirdPartyModules.hpp"
 #include "Hooks/HookManager.hpp"
 #include "Hooks/DepthGuard.hpp"
@@ -63,6 +66,7 @@
 namespace Luma {
 namespace Startup {
 namespace {
+
 enum class Phase
 {
    Idle,
@@ -116,6 +120,7 @@ Hooks::D3D12::Functions GetCoreD3D12Functions()
    functions |= Resources::Scaling::GetD3D12Functions();
    functions |= Resources::Bindings::GetD3D12Functions();
    functions |= Resources::Pool::GetD3D12Functions();
+   functions |= Draw::GetD3D12Functions();
    functions |= Effects::SR::GetD3D12Functions();
    functions |= Game::Registry::GetRequestedD3D12Functions();
 #if DEVELOPMENT
@@ -218,6 +223,9 @@ void InitializeOnce(bool from_loader)
    Validation::Register();
    Compatibility::ReShade::Register();
    Game::Init();
+#if LUMA_USE_UE
+   Engine::UE::Install();
+#endif
    Game::Registry::LogDeclarations();
 #if !DEVELOPMENT && !TEST
    if (const Game::DevelopmentState state = Game::Registry::GetInfo().state;
@@ -265,6 +273,7 @@ void InitializeOnce(bool from_loader)
    else if (std::error_code error; !std::filesystem::exists(settings_path, error) && !Settings::Storage::Save(settings_path))
       Log::Warning("Core: {} couldn't be created", Utils::Strings::ToUtf8(settings_path));
    Settings::RecordLaunchValues();
+   Display::Swapchain::ApplyLaunchSettings();
    UI::SaveSettingsTo(settings_path);
    // LumaSettings with what the settings bound to it loaded, for the draws before the first present
    Resources::LumaCBuffers::MarkSettingsDirty();

@@ -26,6 +26,7 @@ namespace Luma {
 namespace Trace {
 namespace DebugDraw {
 namespace {
+
 using Internal::DIM_BIT_2D;
 using Internal::DIM_BIT_3D;
 using Internal::DIM_BIT_ARRAY;
@@ -332,6 +333,7 @@ void TryCaptureAddressOnCallD3D12(const Game::D3D12::Call& call, Shaders::StageS
 } // namespace
 
 namespace Internal {
+
 void ClearD3D12StateLocked()
 {
    active_snapshot.reset();

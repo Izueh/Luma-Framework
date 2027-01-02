@@ -24,6 +24,7 @@ namespace Luma {
 namespace Compatibility {
 namespace Ngx {
 namespace {
+
 using Result = NVSDK_NGX_Result;
 using Parameters = NVSDK_NGX_Parameter;
 using Handle = NVSDK_NGX_Handle;

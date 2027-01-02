@@ -5,6 +5,7 @@
 namespace Luma {
 namespace Resources {
 namespace Database {
+
 enum class Invalidation : uint8_t
 {
    None = 0,
@@ -34,10 +35,12 @@ constexpr bool HasInvalidation(Invalidation value, Invalidation flag)
 namespace Luma {
 namespace Resources {
 namespace Pool {
+
 // Opt-in resource pooling and deferred destruction (fixed in Game::Init).
 struct Options
 {
    bool enabled = false;
+   bool default_active = true;
    bool pool_upload_buffers = true;
    bool pool_readback_buffers = true;
    bool pool_default_buffers = false;

@@ -494,6 +494,9 @@ float4 main(
                 historyScale = outSize.x / max(CB1_125x, 1.0f);
               }
               const float historyBlend = saturate(_516 * rsqrt(max(dot(float3(_506, _507, _508), float3(_506, _507, _508)), 1e-8f)));
+              // Convert from previous frame's PreExposure (1 / PrevPreExposure = CB0_020y) to current PreExposure (CB1_128x)
+              // so cone filtering and highlight soft-clamping operate in exposed scene-linear units (1.0 = diffuse white).
+              const float exposureScale = CB0_020y * CB1_128x;
 #if SSR_CONE
               // Glossy footprint: a GGX lobe of width alpha (= roughness^2, _146) seen from the hit distance covers about
               // distance * alpha pixels. The game point-samples the hit, so a thin bright source (a tube light, a lit
@@ -523,22 +526,25 @@ float4 main(
                     continue;
                   const float3 history = T7.Load(int3(clamp(historyPx + int2(round(o * historyScale)), historyMin, historyMax), 0)).rgb;
                   const float3 scene = T8.Load(int3(clamp(int2(_636, _637) + int2(round(o)), sceneMin, sceneMax), 0)).rgb;
-                  const float3 sampleColor = lerp(min(scene, 65504.0f), min(history, 65504.0f), historyBlend) * CB0_020y;
-                  const float karis = w / (1.0f + SsrLuma(sampleColor));
-                  reflection += karis * sampleColor;
-                  weightSum += karis;
+                  float3 sampleColor = lerp(min(scene, 65504.0f), min(history, 65504.0f), historyBlend) * exposureScale;
+                  // Soft-clamp each tap's luminance in exposed units (knee 16, ceiling 32) before averaging so 1000x
+                  // emissives don't flicker in the tent without crushing bright light reflections against dark neighbors.
+                  const float tapLuma = SsrLuma(sampleColor);
+                  const float tapExcess = max(tapLuma - 16.0f, 0.0f);
+                  sampleColor *= min(1.0f, (16.0f + 16.0f * tapExcess / (16.0f + tapExcess)) / max(tapLuma, 1e-5f));
+                  reflection += w * sampleColor;
+                  weightSum += w;
                 }
               }
               reflection /= max(weightSum, 1e-8f);
 #else
                _638 = T7.Load(int3(historyPx, 0));
                _645 = T8.Load(int3(_636, _637, 0));
-              float3 reflection = lerp(min(_645.rgb, 65504.0f), min(_638.rgb, 65504.0f), historyBlend) * CB0_020y;
-#endif
-              // CB0_020y removes the source exposure. Compress luminance before applying this frame's PreExposure.
+              float3 reflection = lerp(min(_645.rgb, 65504.0f), min(_638.rgb, 65504.0f), historyBlend) * exposureScale;
               const float luma = SsrLuma(reflection);
               const float excess = max(luma - 16.0f, 0.0f);
               reflection *= min(1.0f, (16.0f + 16.0f * excess / (16.0f + excess)) / max(luma, 1e-5f));
+#endif
 
               // Fade over the last 8% of the reprojected viewport and near retroreflection.
               const float2 edge = saturate((1.0f - abs(float2(_599, _601))) / 0.16f);
@@ -548,7 +554,7 @@ float4 main(
               float _698 = _146 * _516;
               float _702 = min((1.0f / max((_698 * _698), 9.999999747378752e-06f)), 1.0f);
               float _717 = asfloat(select((((uint)(uint(mad(_28.w, 3.0f, 0.5f))) & 2) != 0), CB0_019y, CB0_019z)) * CB0_019x;
-              SV_Target = float4(reflection * CB1_128x, 1.0f) * (_717 * _702 * visibility * _451);
+              SV_Target = float4(reflection, 1.0f) * (_717 * _702 * visibility * _451);
               if (isHair)
                 SV_Target *= SSR_HAIR_WEIGHT;  // premultiplied: the captures fill the rest
             } else {

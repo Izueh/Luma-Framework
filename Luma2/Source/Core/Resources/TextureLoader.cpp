@@ -14,6 +14,7 @@ namespace Luma {
 namespace Resources {
 namespace Textures {
 namespace {
+
 Options options;
 
 bool IsDds(const std::filesystem::path& path)

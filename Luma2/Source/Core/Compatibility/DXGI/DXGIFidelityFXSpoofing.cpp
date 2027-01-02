@@ -19,6 +19,7 @@ namespace Compatibility {
 namespace FidelityFX {
 namespace Spoofing {
 namespace {
+
 constexpr UINT VENDOR_ID_AMD = 0x1002;
 constexpr UINT AMD_PRIVATE_DATA_SIZE = 608;
 constexpr size_t AMD_ASIC_FAMILY_INDEX = 12;

@@ -3,6 +3,7 @@
 namespace Luma {
 namespace UI {
 namespace Panels {
+
 #if DEVELOPMENT
 void DrawPatches();
 void DrawProfile();

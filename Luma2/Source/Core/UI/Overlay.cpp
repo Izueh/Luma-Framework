@@ -34,6 +34,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd, UINT mes
 namespace Luma {
 namespace UI {
 namespace {
+
 constexpr std::string_view LAYOUT_TABLE[] = {"Luma", "Overlay", "Layout"};
 constexpr Settings::Placement LAYOUT{LAYOUT_TABLE, "ImGui"};
 

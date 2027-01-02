@@ -1,0 +1,2504 @@
+# Early scaling: after UE's temporal AA the targets are output size, but the game's constants stay render size.
+# Scales SV_Position.xy back to render pixels with LumaData.PositionScale (1 for a draw that isn't scaled).
+# The Unreal plugin picks the shaders this runs on. The rules are one per opcode, operand and swizzle:
+# DXP can't override an operand of a captured instruction.
+version: 3
+upgrade_to_sm51: auto
+env:
+  LUMA_SPACE: 0
+meta:
+  name: UE Position Scale
+  description: Fixes post-process passes that read the pixel position when Luma upscales before them (motion blur, materials, lens dirt).
+  default_enabled: true
+  visibility: test
+steps:
+  - kind: apply_rule
+    name: probe_position
+    required: false
+    rewrite_mode: none
+    rule: { match: [{ opcode: dcl_input_ps_siv, operands: [{ type: input, decl: { semantic: position } }] }] }
+
+  - kind: add_resource
+    name: add_position_resources
+    required: true
+    condition: { is: probe_position }
+    temps: [position]
+
+  # Luma sets LUMA_DATA_ADDED when an earlier recipe of the chain declared LumaData
+  - kind: add_resource
+    name: add_luma_data
+    required: true
+    condition: { and: [{ is: probe_position }, { is: LUMA_DATA_ADDED, not: true }] }
+    cbuffers:
+      - { handle: LumaData, register_index: 12, space: LUMA_SPACE, elements: 3 }
+
+  # The register from the declaration: a handle only names what this recipe added, and DXP renumbers other spaces' registers.
+  # Luma's cbuffers follow the game's, each with the same size in every recipe.
+  - kind: apply_rule
+    name: find_luma_data
+    condition: { is: probe_position }
+    match_mode: last
+    rewrite_mode: none
+    rule: { match: [{ opcode: dcl_constant_buffer, operands: [{ type: constant_buffer, indices: [{ capture: luma_data }, { immediate_lo: 3 }] }] }] }
+
+  - kind: apply_rule
+    name: mul_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - &scale_position # Reads the position as xyyy, which no rule matches
+          opcode: mul
+          operands:
+            - { type: temp, handle: { name: position }, components: { selection_mode: mask, value: xy } }
+            - { type: input, capture: pos, components: { selection_mode: swizzle, value: xyyy } }
+            - { type: constant_buffer, indices: [{ capture: luma_data }, { immediate_lo: 2 }], components: { selection_mode: swizzle, value: zwzz } }
+        - { opcode: mul, saturate: false, operands: [{ capture: o0 }, &position { type: temp, handle: { name: position }, capture: pos }, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: mul_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: mul_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: mul_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: mul_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: mul_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: mul_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: mul_2_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: mul_2_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: mul_2_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: mul_2_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: mul_2_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: mul_2_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: mul_2_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: mul_sat_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: mul_sat_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: mul_sat_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: mul_sat_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: mul_sat_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: mul_sat_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: mul_sat_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: mul_sat_2_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: mul_sat_2_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: mul_sat_2_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: mul_sat_2_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: mul_sat_2_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: mul_sat_2_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: mul_sat_2_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mul, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mul, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: mad_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }, { any: true, capture: o2 }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }, { any: true, capture: o2 }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }, { any: true, capture: o2 }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }, { any: true, capture: o2 }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }, { any: true, capture: o2 }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }, { any: true, capture: o2 }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }, { any: true, capture: o2 }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_2_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_2_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_2_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_2_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_2_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_2_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_2_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_3_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { any: true, capture: o2 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, { capture: o2 }, *position] }
+
+  - kind: apply_rule
+    name: mad_3_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { any: true, capture: o2 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, { capture: o2 }, *position] }
+
+  - kind: apply_rule
+    name: mad_3_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { any: true, capture: o2 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, { capture: o2 }, *position] }
+
+  - kind: apply_rule
+    name: mad_3_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { any: true, capture: o2 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, { capture: o2 }, *position] }
+
+  - kind: apply_rule
+    name: mad_3_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { any: true, capture: o2 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, { capture: o2 }, *position] }
+
+  - kind: apply_rule
+    name: mad_3_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { any: true, capture: o2 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, { capture: o2 }, *position] }
+
+  - kind: apply_rule
+    name: mad_3_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { any: true, capture: o2 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, { capture: o2 }, *position] }
+
+  - kind: apply_rule
+    name: mad_sat_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }, { any: true, capture: o2 }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_sat_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }, { any: true, capture: o2 }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_sat_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }, { any: true, capture: o2 }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_sat_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }, { any: true, capture: o2 }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_sat_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }, { any: true, capture: o2 }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_sat_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }, { any: true, capture: o2 }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_sat_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }, { any: true, capture: o2 }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_sat_2_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_sat_2_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_sat_2_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_sat_2_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_sat_2_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_sat_2_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_sat_2_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }, { any: true, capture: o3 }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position, { capture: o3 }] }
+
+  - kind: apply_rule
+    name: mad_sat_3_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { any: true, capture: o2 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, { capture: o2 }, *position] }
+
+  - kind: apply_rule
+    name: mad_sat_3_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { any: true, capture: o2 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, { capture: o2 }, *position] }
+
+  - kind: apply_rule
+    name: mad_sat_3_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { any: true, capture: o2 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, { capture: o2 }, *position] }
+
+  - kind: apply_rule
+    name: mad_sat_3_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { any: true, capture: o2 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, { capture: o2 }, *position] }
+
+  - kind: apply_rule
+    name: mad_sat_3_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { any: true, capture: o2 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, { capture: o2 }, *position] }
+
+  - kind: apply_rule
+    name: mad_sat_3_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { any: true, capture: o2 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, { capture: o2 }, *position] }
+
+  - kind: apply_rule
+    name: mad_sat_3_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mad, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { any: true, capture: o2 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mad, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, { capture: o2 }, *position] }
+
+  - kind: apply_rule
+    name: add_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: add_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: add_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: add_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: add_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: add_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: add_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: false, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: add_2_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: add_2_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: add_2_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: add_2_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: add_2_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: add_2_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: add_2_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: false, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: false, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: add_sat_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: add_sat_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: add_sat_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: add_sat_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: add_sat_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: add_sat_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: add_sat_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: true, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: add_sat_2_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: add_sat_2_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: add_sat_2_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: add_sat_2_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: add_sat_2_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: add_sat_2_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: add_sat_2_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: add, saturate: true, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: add, saturate: true, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: ftou_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ftou, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ftou, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: ftou_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ftou, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ftou, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: ftou_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ftou, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ftou, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: ftou_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ftou, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ftou, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: ftou_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ftou, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ftou, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: ftou_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ftou, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ftou, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: ftou_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ftou, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ftou, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: ftoi_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ftoi, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ftoi, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: ftoi_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ftoi, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ftoi, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: ftoi_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ftoi, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ftoi, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: ftoi_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ftoi, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ftoi, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: ftoi_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ftoi, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ftoi, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: ftoi_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ftoi, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ftoi, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: ftoi_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ftoi, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ftoi, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: round_ni_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: round_ni, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: round_ni, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: round_ni_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: round_ni, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: round_ni, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: round_ni_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: round_ni, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: round_ni, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: round_ni_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: round_ni, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: round_ni, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: round_ni_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: round_ni, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: round_ni, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: round_ni_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: round_ni, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: round_ni, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: round_ni_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: round_ni, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: round_ni, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: round_z_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: round_z, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: round_z, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: round_z_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: round_z, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: round_z, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: round_z_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: round_z, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: round_z, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: round_z_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: round_z, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: round_z, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: round_z_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: round_z, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: round_z, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: round_z_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: round_z, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: round_z, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: round_z_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: round_z, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: round_z, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: mov_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mov, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mov, saturate: false, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: mov_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mov, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mov, saturate: false, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: mov_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mov, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mov, saturate: false, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: mov_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mov, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mov, saturate: false, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: mov_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mov, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mov, saturate: false, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: mov_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mov, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mov, saturate: false, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: mov_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mov, saturate: false, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mov, saturate: false, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: mov_sat_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mov, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mov, saturate: true, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: mov_sat_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mov, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mov, saturate: true, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: mov_sat_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mov, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mov, saturate: true, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: mov_sat_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mov, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mov, saturate: true, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: mov_sat_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mov, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mov, saturate: true, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: mov_sat_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mov, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mov, saturate: true, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: mov_sat_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: mov, saturate: true, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: mov, saturate: true, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: lt_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: lt, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: lt, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: lt_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: lt, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: lt, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: lt_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: lt, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: lt, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: lt_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: lt, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: lt, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: lt_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: lt, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: lt, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: lt_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: lt, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: lt, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: lt_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: lt, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: lt, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: lt_2_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: lt, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: lt, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: lt_2_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: lt, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: lt, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: lt_2_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: lt, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: lt, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: lt_2_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: lt, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: lt, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: lt_2_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: lt, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: lt, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: lt_2_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: lt, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: lt, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: lt_2_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: lt, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: lt, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: ge_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ge, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: ge, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: ge_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ge, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: ge, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: ge_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ge, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: ge, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: ge_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ge, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: ge, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: ge_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ge, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: ge, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: ge_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ge, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: ge, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: ge_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ge, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: ge, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: ge_2_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ge, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ge, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: ge_2_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ge, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ge, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: ge_2_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ge, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ge, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: ge_2_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ge, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ge, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: ge_2_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ge, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ge, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: ge_2_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ge, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ge, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: ge_2_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: ge, operands: [{ any: true, capture: o0 }, { any: true, capture: o1 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: ge, operands: [{ capture: o0 }, { capture: o1 }, *position] }
+
+  - kind: apply_rule
+    name: div_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: div, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: div, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: div_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: div, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: div, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: div_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: div, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: div, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: div_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: div, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: div, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: div_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: div, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: div, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: div_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: div, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: div, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: div_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: div, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: div, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: frc_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: frc, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: frc, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: frc_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: frc, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: frc, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: frc_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: frc, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: frc, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: frc_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: frc, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: frc, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: frc_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: frc, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: frc, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: frc_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: frc, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: frc, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: frc_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: frc, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }] }
+      emit:
+        - *scale_position
+        - { opcode: frc, operands: [{ capture: o0 }, *position] }
+
+  - kind: apply_rule
+    name: dp2_1_xyxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: dp2, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: dp2, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: dp2_1_xxxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: dp2, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: dp2, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: dp2_1_xyxy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: dp2, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xyxy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: dp2, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: dp2_1_xxyx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: dp2, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: dp2, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: dp2_1_xxyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: dp2, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxyy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: dp2, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: dp2_1_xxxx
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: dp2, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: xxxx }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: dp2, operands: [{ capture: o0 }, *position, { capture: o2 }] }
+
+  - kind: apply_rule
+    name: dp2_1_yyyy
+    required: false
+    condition: { is: probe_position }
+    match_mode: match_all
+    rewrite_mode: replace
+    rule:
+      match:
+        - { opcode: dp2, operands: [{ any: true, capture: o0 }, { type: input, decl: { semantic: position }, components: { selection_mode: swizzle, value: yyyy }, capture: pos }, { any: true, capture: o2 }] }
+      emit:
+        - *scale_position
+        - { opcode: dp2, operands: [{ capture: o0 }, *position, { capture: o2 }] }

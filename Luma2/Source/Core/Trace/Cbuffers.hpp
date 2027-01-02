@@ -10,6 +10,7 @@
 namespace Luma {
 namespace Trace {
 namespace Cbuffers {
+
 struct Field
 {
    std::string name;

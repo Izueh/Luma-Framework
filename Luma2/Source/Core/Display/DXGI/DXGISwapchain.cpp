@@ -37,6 +37,12 @@ namespace Display {
 namespace Swapchain {
 namespace DXGI {
 namespace {
+
+// Where ReShade and Special K keep a swapchain's color space, so they agree on it
+constexpr GUID COLOR_SPACE_GUID = {0x18b57e4, 0x1493, 0x4953, {0xad, 0xf2, 0xde, 0x6d, 0x99, 0xcc, 0x5, 0xe5}};
+// Luma's own: the format the color space was set for, which a resize to another format ends
+constexpr GUID COLOR_SPACE_FORMAT_GUID = {0x6f1c2a7e, 0x3d4b, 0x4c8a, {0x9b, 0x52, 0x1e, 0x7a, 0x60, 0x2d, 0x84, 0x31}};
+
 // What Luma made of the game's request at creation. A resize keeps all of it but the format.
 struct Real
 {
@@ -111,6 +117,8 @@ struct State
 };
 
 constexpr uint8_t COLOR_SPACE_PUBLISH_FRAMES = 2;
+std::mutex status_mutex;
+Status status;
 
 void ScheduleColorSpacePublish(State& state)
 {
@@ -127,9 +135,6 @@ bool ConsumeColorSpacePublish(State& state)
    }
    return false;
 }
-
-std::mutex status_mutex;
-Status status;
 
 State* Find(IDXGISwapChain* swapchain)
 {
@@ -966,13 +971,6 @@ bool SetColorSpace(IDXGISwapChain* swapchain, DXGI_COLOR_SPACE_TYPE color_space)
    ScheduleColorSpacePublish(*state);
    return true;
 }
-
-namespace {
-// Where ReShade and Special K keep a swapchain's color space, so they agree on it
-constexpr GUID COLOR_SPACE_GUID = {0x18b57e4, 0x1493, 0x4953, {0xad, 0xf2, 0xde, 0x6d, 0x99, 0xcc, 0x5, 0xe5}};
-// Luma's own: the format the color space was set for, which a resize to another format ends
-constexpr GUID COLOR_SPACE_FORMAT_GUID = {0x6f1c2a7e, 0x3d4b, 0x4c8a, {0x9b, 0x52, 0x1e, 0x7a, 0x60, 0x2d, 0x84, 0x31}};
-} // namespace
 
 void RecordColorSpace(IDXGISwapChain* swapchain, DXGI_COLOR_SPACE_TYPE color_space)
 {

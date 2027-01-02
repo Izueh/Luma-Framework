@@ -15,6 +15,7 @@ namespace Hooks {
 namespace Input {
 namespace DInput {
 namespace {
+
 // Never held while calling into DirectInput, the hooks' originals, Hooks::Declare or the log
 std::shared_mutex mutex;
 

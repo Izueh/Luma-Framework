@@ -9,6 +9,7 @@
 #include "Resources/D3D12/D3D12ResourceAllocator.hpp"
 #include "Resources/D3D12/D3D12ResourceDatabase.hpp"
 #include "Resources/ResourceMirrors.hpp"
+#include "Resources/ResourceScaling.hpp"
 #if DEVELOPMENT
 #include "Resources/D3D12/D3D12Descriptors.hpp"
 #endif
@@ -20,6 +21,7 @@ namespace Luma {
 namespace Display {
 namespace Swapchain {
 namespace D3D12 {
+
 ComPtr<ID3D12Resource> CreateBuffer(ID3D12Device* device, const DXGI::BufferDesc& desc, UINT index)
 {
    const D3D12_HEAP_PROPERTIES heap = {.Type = D3D12_HEAP_TYPE_DEFAULT};

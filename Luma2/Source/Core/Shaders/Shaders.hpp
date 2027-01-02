@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "Settings/Settings.hpp"
+#include "Common/Api.hpp"
 #include "Common/ShaderStage.hpp"
 
 struct ID3D11DeviceContext;
@@ -17,6 +18,7 @@ struct ID3D12GraphicsCommandList;
 namespace Luma {
 namespace Shaders {
 namespace Defines {
+
 // A game's own define. Its key ("Defines.<name>"), category and source are generated.
 struct Definition
 {
@@ -48,6 +50,7 @@ bool SetDefault(const Id<T>& define, U value)
 namespace Luma {
 namespace Shaders {
 namespace Database {
+
 // Init only: names game shaders in the dev tools. The span and string must outlive Luma (static arrays, literals).
 void SetDebugName(std::string_view name, std::span<const uint32_t> hashes);
 } // namespace Database
@@ -57,6 +60,7 @@ void SetDebugName(std::string_view name, std::span<const uint32_t> hashes);
 namespace Luma {
 namespace Shaders {
 namespace Files {
+
 // Init only: the hashes a "<name>_0x########.ps_5_0.hlsl" replacement file stands for. The span and string must outlive Luma.
 void AddRedirect(std::string_view name, std::span<const uint32_t> hashes);
 
@@ -70,7 +74,7 @@ struct CustomShader
    std::span<const std::pair<std::string_view, std::string_view>> defines = {};
 };
 
-// Init only, before Start. The strings are copied. Only what a game or module uses is worth registering: each one is compiled.
+// Any thread. Strings are copied. After Start, new programs compile asynchronously for live devices.
 void AddCustom(const CustomShader& shader);
 } // namespace Files
 } // namespace Shaders
@@ -79,6 +83,7 @@ void AddCustom(const CustomShader& shader);
 namespace Luma {
 namespace Shaders {
 namespace Variants {
+
 // The game's shader back on `stage` in place of its variant, until the game binds another. Nothing on a stage without a variant.
 void UseOriginal(ID3D11DeviceContext* context, ShaderStage stage);
 // D3D12 can't put one stage back: the game's whole pipeline is bound, until the game binds another
@@ -90,16 +95,38 @@ void UseOriginal(ID3D12GraphicsCommandList* command_list);
 namespace Luma {
 namespace Shaders {
 namespace Patching {
+
+struct PatchBinding
+{
+   std::string handle;
+   std::string kind; // "texture", "cbuffer"...
+   uint32_t slot = 0;
+   uint32_t space = 0;
+};
+
+struct PatchOutput
+{
+   std::vector<uint8_t> bytecode;
+   // True when `bytecode` is a complete DXBC container (e.g., upgraded SM5.1) instead of raw program instructions.
+   bool full_container = false;
+   std::vector<PatchBinding> bindings;
+};
+
 // A game's bytecode patch: `code` is the program's instructions
 // (Container::GetProgramCode), `container` the whole shader. The new instructions, or nothing to leave the shader as it is.
 // Luma puts them back in the container and signs it.
 using BytecodePatcher = std::optional<std::vector<uint8_t>> (*)(ShaderStage stage, uint32_t hash, std::span<const uint8_t> code, std::span<const uint8_t> container);
+using ContainerPatcher = std::optional<PatchOutput> (*)(Api api, ShaderStage stage, uint32_t hash, std::span<const uint8_t> code, std::span<const uint8_t> container);
+
+using RecipeFilter = bool (*)(ShaderStage stage, std::span<const uint8_t> container);
 
 // Game::Options::patching: fixed for the process
 struct Options
 {
    // In the game's creation call, so the patch is there before the shader's first bind
    BytecodePatcher patch_sync = nullptr;
+   // Optional API-aware sync patcher that can return a full container and resource bindings (preferred over patch_sync when set).
+   ContainerPatcher patch_sync_container = nullptr;
    // On a job, after the creation
    BytecodePatcher patch_async = nullptr;
 };
@@ -116,6 +143,8 @@ void UseGlobalRecipe(std::string_view identity);
 void SetRecipeDefaultEnabled(std::string_view identity, bool enabled);
 // Async by default. Sync runs at creation. Mixed chains run again in full order on a worker, as do reloads.
 void SetRecipeMode(std::string_view identity, Mode mode);
+// The recipe only runs on the shaders the filter accepts. Any thread.
+void SetRecipeFilter(std::string_view identity, RecipeFilter filter);
 } // namespace Patching
 } // namespace Shaders
 } // namespace Luma

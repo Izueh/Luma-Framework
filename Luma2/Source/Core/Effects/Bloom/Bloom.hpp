@@ -4,6 +4,7 @@
 #include <span>
 
 namespace Luma::Effects::Bloom {
+
 inline constexpr uint32_t MAX_MIPS = 14;
 
 struct Params

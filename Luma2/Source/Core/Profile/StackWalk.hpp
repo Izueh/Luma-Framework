@@ -9,6 +9,7 @@
 namespace Luma {
 namespace Profile {
 namespace StackWalk {
+
 constexpr size_t MAX_FRAMES = 96;
 
 struct Module

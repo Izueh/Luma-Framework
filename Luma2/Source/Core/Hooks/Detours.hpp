@@ -12,6 +12,7 @@
 namespace Luma {
 namespace Hooks {
 namespace Detours {
+
 template <auto Detour>
 inline decltype(Detour) original = nullptr;
 

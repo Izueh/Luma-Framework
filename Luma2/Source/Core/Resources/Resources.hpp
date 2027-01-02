@@ -23,7 +23,23 @@
 
 namespace Luma {
 namespace Resources {
+namespace Bindings {
+
+// Order matches HLSL s0 through s4 in Luma's D3D12 register space.
+enum class StaticSampler : uint32_t
+{
+   PointClamp,
+   LinearClamp,
+   LinearWrap,
+   AnisotropicWrap,
+   PointWrap,
+};
+
+inline constexpr uint32_t STATIC_SAMPLER_COUNT = uint32_t(StaticSampler::PointWrap) + 1;
+} // namespace Bindings
+
 namespace Database {
+
 // What a tag gives the entry's readers (SR in the game's call, FG at present, Luma's shaders). Only the game knows whether it writes
 // or moves the resource before a read: it picks per tag. A tag lasts until present.
 enum class Tag : uint8_t
@@ -38,11 +54,13 @@ enum class Tag : uint8_t
 
 // Scene inputs are shared by SR and FG; Sr/Fg inputs have one reader.
 namespace Scene {
+
 inline constexpr uint64_t DEPTH = "scene_depth"_h;
 inline constexpr uint64_t MOTION_VECTORS = "scene_motion_vectors"_h;
 } // namespace Scene
 
 namespace Sr {
+
 inline constexpr uint64_t COLOR = "sr_color"_h;
 inline constexpr uint64_t OUTPUT = "sr_output"_h;
 inline constexpr uint64_t EXPOSURE = "sr_exposure"_h;
@@ -52,12 +70,14 @@ inline constexpr uint64_t TRANSPARENCY = "sr_transparency"_h;
 
 // Optional: FG interpolates the back buffer without them
 namespace Fg {
+
 inline constexpr uint64_t HUDLESS = "fg_hudless"_h;
 inline constexpr uint64_t UI = "fg_ui"_h;
 } // namespace Fg
 
 // What an entry is now (FindResource): this frame's tag, or else Luma's own texture for it. Null without either.
 namespace D3D11 {
+
 struct EntryResource
 {
    Microsoft::WRL::ComPtr<ID3D11Resource> resource;
@@ -83,6 +103,7 @@ struct Texture
 } // namespace D3D11
 
 namespace D3D12 {
+
 struct EntryResource
 {
    Microsoft::WRL::ComPtr<ID3D12Resource> resource;
@@ -118,7 +139,8 @@ struct CustomData
    friend bool operator==(const CustomData&, const CustomData&) = default;
 };
 
-std::optional<uint32_t> RegisterRuntimeTexture(std::string_view name, Invalidation invalidation = Invalidation::SwapchainResize | Invalidation::RenderResolutionChange);
+std::optional<uint32_t> RegisterRuntimeTexture(std::string_view name, Invalidation invalidation = Invalidation::SwapchainResize | Invalidation::RenderResolutionChange,
+   bool stencil_view = false);
 
 // Changes with every build of Luma's shaders published to the device (a reload): temporal history drawn by older shaders is stale.
 // None for an unknown device.
@@ -145,6 +167,8 @@ std::optional<D3D11::Texture> GetTexture(ID3D11Device* device, uint64_t name_has
 // with the device).
 std::optional<D3D11::Texture> FindTexture(ID3D11Device* device, uint64_t name_hash);
 D3D11::EntryResource FindResource(ID3D11Device* device, uint64_t name_hash);
+// Cached per-device D3D11 sampler matching Luma's D3D12 static sampler presets.
+ID3D11SamplerState* GetSampler(ID3D11Device* device, Bindings::StaticSampler sampler);
 
 // `state` is the resource's on the list where it's tagged: a Reference's readers move it from there and back, a Copy reads it there.
 // The bound tags work it out from the binding (a shader resource, a render target, a writable depth stencil) unless given: give it when
@@ -174,6 +198,7 @@ bool ReadBoundCBuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage
 namespace Luma {
 namespace Resources {
 namespace Upgrade {
+
 enum class SizeFilters : uint32_t
 {
    // No bit: every size
@@ -276,6 +301,7 @@ void SetRules(const Rules& rules);
 namespace Luma {
 namespace Resources {
 namespace Scaling {
+
 enum class Mode : uint8_t
 {
    None,
@@ -288,18 +314,14 @@ enum class Mode : uint8_t
 struct Options
 {
    Mode mode = Mode::None;
-   // Optional declarative activation window by shader hash; games may also call Begin/End from draw callbacks
+   // Optional declarative activation window by shader hash; Core automatically drives scaling windows
    std::vector<uint32_t> activate_after_hashes;
    std::vector<uint32_t> deactivate_at_hashes;
    bool scale_viewports = true;
    bool scale_scissors = true;
 };
 
-// Per-device activation window (thread-affine: scoped to the thread that called Begin)
-void Begin(Device device);
-void End(Device device);
 bool IsActive(Device device);
-void SetTargetResolution(Device device, Math::uint2 size);
 // The viewport the game last bound at `index` on the list, before scaling. None while the viewports aren't tracked (Mode::None).
 std::optional<D3D12_VIEWPORT> GetViewport(ID3D12GraphicsCommandList* command_list, UINT index = 0);
 } // namespace Scaling
@@ -309,6 +331,7 @@ std::optional<D3D12_VIEWPORT> GetViewport(ID3D12GraphicsCommandList* command_lis
 namespace Luma {
 namespace Resources {
 namespace Chains {
+
 enum class Mode : uint8_t
 {
    None,
@@ -325,11 +348,17 @@ struct Seed
    std::vector<uint8_t> uav_slots;
    // When scaling is active this frame, the mirror created by this seed scales to output resolution
    bool scale = false;
+   // Optional chain mode override for the rest of the frame when this seed runs (highest priority wins; reset on Present)
+   Mode mode = Mode::None;
+   // Optional runtime profile check, evaluated only after a shader hash match.
+   bool (*enabled)() = nullptr;
 };
 
 struct Options
 {
    Mode mode = Mode::None;
+   // Opt-in when seeds are registered at runtime via AddSeed() after Init()
+   bool dynamic_seeds = false;
    std::unordered_map<uint32_t, Seed> seeds;
 };
 } // namespace Chains
@@ -339,6 +368,7 @@ struct Options
 namespace Luma {
 namespace Resources {
 namespace Bindings {
+
 struct Options
 {
    uint32_t d3d12_space = 100; // 0 falls back to space 0 at D3D11's slots
@@ -353,6 +383,7 @@ struct Options
 namespace Luma {
 namespace Resources {
 namespace Samplers {
+
 struct Options
 {
    bool upgrade = false;
@@ -368,6 +399,7 @@ void SetLodBias(Device device, std::optional<float> offset);
 namespace Luma {
 namespace Resources {
 namespace Textures {
+
 // Game::Options::textures: fixed for the process
 struct Options
 {
@@ -380,6 +412,7 @@ struct Options
 
 // The HLSL types the cbuffer structs below are written with, for their C++ side: Core's job, so the game's file holds only its structs
 namespace CB {
+
 using namespace Luma::Math;
 using uint = uint32_t;
 } // namespace CB
@@ -403,9 +436,11 @@ static_assert(offsetof(CB::LumaInstanceData, GameData) % 16 == 0, "LumaData's pa
 static_assert(alignof(CB::LumaGameSettings) == 4 && alignof(CB::LumaGameData) == 4, "A game's cbuffer part has 32 bit members only");
 
 namespace Luma {
+
 struct Resolutions;
 
 namespace Game {
+
 struct GameDeviceData;
 }
 } // namespace Luma
@@ -413,6 +448,7 @@ struct GameDeviceData;
 namespace Luma {
 namespace Resources {
 namespace LumaCBuffers {
+
 // The game's part of LumaData is filled on any recording thread. Use the same resolution snapshot as Core.
 // The context may have no game-owned device data.
 using UpdateLumaInstanceData = void (*)(CB::LumaInstanceData& data, const Game::GameDeviceData* game_data, const Resolutions& resolutions);

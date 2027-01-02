@@ -27,6 +27,7 @@ namespace UI {
 namespace Input {
 
 namespace {
+
 const std::array SETTINGS = {
    Settings::Setting{
       .key = UI::Keys::OVERLAY_KEY.key,

@@ -34,19 +34,15 @@
     <ProjectCapability Include="SourceItemsFromImports" />
   </ItemGroup>
 
-  <PropertyGroup>
-    <LumaDllFolder Condition="'$(LumaDllName)' == 'dxgi'">DXGI</LumaDllFolder>
-    <LumaDllFolder Condition="'$(LumaDllName)' == 'version'">Version</LumaDllFolder>
-    <LumaDllFolder Condition="'$(LumaDllName)' == 'vulkan-1'">Vulkan</LumaDllFolder>
-    <LumaDllFolder Condition="'$(LumaDllFolder)' == ''">$(LumaDllName)</LumaDllFolder>
-  </PropertyGroup>
-
   <!-- All of Core's object files in one folder, "Core\": one cl.exe call (and /MP pool) compiles every file with the same object folder, so a
        folder each ran them a folder at a time. Core's file names are unique (Check-Luma2Rules.ps1 rule 4). -->
   <ItemGroup>
     <ClInclude Include="$(MSBuildThisFileDirectory)**\*.hpp;$(MSBuildThisFileDirectory)**\*.h" />
     <!-- The exports of the system dll the project is built as ("LumaDllName"), the others left out -->
-    <ClCompile Include="$(MSBuildThisFileDirectory)**\*.cpp;$(MSBuildThisFileDirectory)**\*.c" Exclude="$(MSBuildThisFileDirectory)System\*\*Exports.cpp">
+    <ClCompile Include="$(MSBuildThisFileDirectory)**\*.cpp;$(MSBuildThisFileDirectory)**\*.c" Exclude="$(MSBuildThisFileDirectory)System\*\*Exports.cpp;$(MSBuildThisFileDirectory)Engine\UE\**\*.cpp;$(MSBuildThisFileDirectory)Engine\UE3\**\*.cpp">
+      <ObjectFileName>$(IntDir)Core\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Condition="'$(UseLumaUE)'=='true'" Include="$(MSBuildThisFileDirectory)Engine\UE\**\*.cpp;$(MSBuildThisFileDirectory)Engine\UE3\**\*.cpp">
       <ObjectFileName>$(IntDir)Core\</ObjectFileName>
     </ClCompile>
     <ClCompile Condition="'$(ConfigurationType)'=='DynamicLibrary'" Include="$(MSBuildThisFileDirectory)System\$(LumaDllFolder)\$(LumaDllFolder)Exports.cpp">

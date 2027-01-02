@@ -14,6 +14,7 @@ namespace Luma {
 namespace Profile {
 namespace StackWalk {
 namespace {
+
 constexpr std::array SYSTEM_MODULES = {
    std::string_view("ntdll.dll"),
    std::string_view("kernelbase.dll"),

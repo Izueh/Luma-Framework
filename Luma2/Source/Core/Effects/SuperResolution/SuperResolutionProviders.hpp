@@ -11,6 +11,7 @@ namespace Luma {
 namespace Effects {
 namespace SR {
 namespace Providers {
+
 // SDK initialization is the only operation whose arguments differ between SR backends.
 template <Type Kind, typename State, auto Initialize>
 struct Provider

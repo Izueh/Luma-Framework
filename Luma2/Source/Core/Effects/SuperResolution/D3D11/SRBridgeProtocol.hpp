@@ -7,6 +7,7 @@
 // Single outstanding request. The host publishes with the request event, the helper
 // replies with the completion event. All handle values refer to the host process.
 namespace Luma::Effects::SR::Bridge {
+
 inline constexpr uint32_t VERSION = 3;
 inline constexpr size_t TEXTURES = 7; // INPUT_BINDINGS order
 inline constexpr size_t PROVIDERS = 4; // SR::Type order

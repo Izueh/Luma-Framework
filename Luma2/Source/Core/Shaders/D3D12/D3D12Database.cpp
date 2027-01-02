@@ -8,6 +8,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "Game/GameRegistry.hpp"
 #include "Hooks/ObjectLifetime.hpp"
 #include "Resources/ResourceBindings.hpp"
 #include "Shaders/D3D12/D3D12RootSignatures.hpp"
@@ -24,6 +25,7 @@ namespace Shaders {
 namespace Database {
 namespace D3D12 {
 namespace {
+
 std::atomic<uint32_t> live_pipelines = 0;
 std::atomic<uint32_t> live_mesh_pipelines = 0;
 std::atomic<uint32_t> live_state_objects = 0;
@@ -854,7 +856,11 @@ const Pipeline* TrackPipeline(ID3D12Device* device, const PipelineDesc& desc, st
    for (size_t i = 0; i < desc.stages.size(); i++)
    {
       if (!desc.stages[i].empty())
-         tracked.shaders[i] = &Track(store.get(), ShaderStage(i), desc.stages[i]);
+      {
+         Shader& shader = Track(store.get(), ShaderStage(i), desc.stages[i]);
+         tracked.shaders[i] = &shader;
+         Game::Registry::CallBoth(Game::Registry::GetEngineD3D12Events().on_create_shader, Game::Registry::GetD3D12Events().on_create_shader, device, ShaderStage(i), shader.hash, desc.stages[i]);
+      }
    }
    uint64_t hash = 0xCBF29CE484222325ull;
    const auto mix = [&](uint64_t value) {

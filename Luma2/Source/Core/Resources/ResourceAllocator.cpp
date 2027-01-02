@@ -6,6 +6,7 @@ namespace Luma {
 namespace Resources {
 namespace Allocator {
 namespace Internal {
+
 Counters counters;
 } // namespace Internal
 

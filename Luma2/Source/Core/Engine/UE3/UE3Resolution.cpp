@@ -10,6 +10,7 @@ namespace Luma {
 namespace Engine {
 namespace UE3 {
 namespace {
+
 constexpr std::array<std::string_view, 5> QUALITY_LABELS = {"Native", "Quality", "Balanced", "Performance", "Ultra Performance"};
 constexpr std::array<float, QUALITY_LABELS.size()> PERCENTAGES = {100.f, 66.667f, 58.001f, 50.001f, 33.334f};
 

@@ -25,6 +25,7 @@ namespace Shaders {
 namespace PipelineLibrary {
 namespace D3D12 {
 namespace {
+
 // One library, for the first device that makes variants (a game has one device that draws; adapter checks make none)
 struct Library
 {

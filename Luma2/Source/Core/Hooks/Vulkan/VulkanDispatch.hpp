@@ -15,6 +15,7 @@
 namespace Luma {
 namespace Hooks {
 namespace Vulkan {
+
 // Vulkan loader dispatch key: the first pointer-sized word of every dispatchable handle
 inline const void* GetDispatchKey(const void* handle)
 {

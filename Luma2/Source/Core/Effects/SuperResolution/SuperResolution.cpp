@@ -10,6 +10,7 @@
 
 #include "Game/GameRegistry.hpp"
 #include "Resources/LumaCBuffers.hpp"
+#include "Resources/ResourceScaling.hpp"
 #include "Resources/SamplerMirrors.hpp"
 #include "Settings/Settings.hpp"
 #include "Settings/SettingsRegistry.hpp"
@@ -21,6 +22,7 @@ namespace Luma {
 namespace Effects {
 namespace SR {
 namespace {
+
 Options options;
 std::mutex runtime_info_mutex; // Never held with another
 RuntimeInfo runtime_info;
@@ -30,6 +32,76 @@ constexpr std::array<std::string_view, 6> PROVIDER_LABELS = {"Off", "Auto", "DLS
 constexpr std::array<std::string_view, 7> DLSS_PRESET_LABELS = {"Default", "E (CNN)", "F (CNN)", "J", "K", "L", "M"};
 constexpr std::array<uint32_t, 7> DLSS_PRESET_VALUES = {0u, 5u, 6u, 10u, 11u, 12u, 13u};
 constexpr std::array<std::string_view, 3> AUTO_EXPOSURE_LABELS = {"Default", "Force Off", "Force On"};
+
+std::optional<std::string> GetUnavailableReason(Type type);
+
+template <::FidelityFX::Fsr4Model model>
+std::optional<std::string> GetFsr4ModelUnavailableReason();
+
+constexpr std::array RULES = {
+   Settings::Compatibility::Rule{.id = "sr.auto-unavailable",
+      .setting = Effects::SR::Keys::SR_PROVIDER.key,
+      .option = int32_t(Provider::Auto),
+      .check = []() -> std::optional<std::string> {
+         if (GetAutoProvider(GetRuntimeInfo().backends) != Type::None)
+            return std::nullopt;
+         return "No super resolution backend loaded here (see Luma.log)";
+      }},
+   Settings::Compatibility::Rule{
+      .id = "sr.dlss-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Dlss), .check = [] { return GetUnavailableReason(Type::Dlss); }, .fallback = int32_t(Provider::Auto)},
+   Settings::Compatibility::Rule{
+      .id = "sr.fsr3-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Fsr3), .check = [] { return GetUnavailableReason(Type::Fsr3); }, .fallback = int32_t(Provider::Auto)},
+   Settings::Compatibility::Rule{
+      .id = "sr.fsr4-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Fsr4), .check = [] { return GetUnavailableReason(Type::Fsr4); }, .fallback = int32_t(Provider::Auto)},
+   Settings::Compatibility::Rule{
+      .id = "sr.xess-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::XeSS), .check = [] { return GetUnavailableReason(Type::XeSS); }, .fallback = int32_t(Provider::Auto)},
+   Settings::Compatibility::Rule{.id = "sr.fsr4-fp8-unavailable",
+      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
+      .option = int32_t(::FidelityFX::Fsr4Model::FP8),
+      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::FP8>,
+      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
+   Settings::Compatibility::Rule{.id = "sr.fsr4-int8-unavailable",
+      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
+      .option = int32_t(::FidelityFX::Fsr4Model::Int8),
+      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8>,
+      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
+   Settings::Compatibility::Rule{.id = "sr.fsr4-int8-rdna2-unavailable",
+      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
+      .option = int32_t(::FidelityFX::Fsr4Model::Int8Rdna2),
+      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8Rdna2>,
+      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
+   Settings::Compatibility::Rule{.id = "sr.fsr4-int8-lite-unavailable",
+      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
+      .option = int32_t(::FidelityFX::Fsr4Model::Int8Lite),
+      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8Lite>,
+      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
+};
+
+// Compatibility rules. Known once the device's backends have loaded.
+std::optional<std::string> GetUnavailableReason(Type type)
+{
+   const RuntimeInfo info = GetRuntimeInfo();
+   if (info.backends[size_t(type)].supported)
+      return std::nullopt;
+   switch (type)
+   {
+   case Type::Dlss: return "Needs an NVIDIA GPU, and NGX (see Luma.log)";
+   case Type::Fsr4: return "Didn't load on this GPU (see Luma.log)";
+   case Type::Fsr3:
+   case Type::XeSS: return "Didn't load (see Luma.log)";
+   case Type::None:
+   case Type::Count: break;
+   }
+   return std::nullopt;
+}
+
+template <::FidelityFX::Fsr4Model model>
+std::optional<std::string> GetFsr4ModelUnavailableReason()
+{
+   const uint32_t supported = GetRuntimeInfo().backends[size_t(Type::Fsr4)].fsr4_supported_models;
+   return ::FidelityFX::SupportsFsr4Model(supported, model) ? std::nullopt : std::optional<std::string>("Unavailable on this GPU with the loaded FidelityFX runtime");
+}
+
 } // namespace
 
 bool SettingsData::operator==(const SettingsData& other) const
@@ -91,7 +163,12 @@ SettingsData BuildSettingsData(const Options& opts, const Resolutions& resolutio
 {
    const Math::uint2 output = overrides.output_size.value_or(resolutions.output);
    const Math::uint2 render = overrides.render_size.value_or(resolutions.render);
-   const RenderSizeRange range = resolutions.render_range.value_or(RenderSizeRange{render, render});
+   RenderSizeRange range = resolutions.render_range.value_or(RenderSizeRange{render, render});
+   // Keep the active frame's render size inside the range (an in-flight frame can lag a CVar change by 1 frame).
+   range.min.x = std::min(range.min.x, render.x);
+   range.min.y = std::min(range.min.y, render.y);
+   range.max.x = std::max(range.max.x, render.x);
+   range.max.y = std::max(range.max.y, render.y);
    SettingsData data;
    data.output_width = std::max(1u, output.x);
    data.output_height = std::max(1u, output.y);
@@ -149,72 +226,6 @@ const Options& GetOptions()
    return options;
 }
 
-namespace {
-// Compatibility rules. Known once the device's backends have loaded.
-std::optional<std::string> GetUnavailableReason(Type type)
-{
-   const RuntimeInfo info = GetRuntimeInfo();
-   if (info.backends[size_t(type)].supported)
-      return std::nullopt;
-   switch (type)
-   {
-   case Type::Dlss: return "Needs an NVIDIA GPU, and NGX (see Luma.log)";
-   case Type::Fsr4: return "Didn't load on this GPU (see Luma.log)";
-   case Type::Fsr3:
-   case Type::XeSS: return "Didn't load (see Luma.log)";
-   case Type::None:
-   case Type::Count: break;
-   }
-   return std::nullopt;
-}
-
-template <::FidelityFX::Fsr4Model model>
-std::optional<std::string> GetFsr4ModelUnavailableReason()
-{
-   const uint32_t supported = GetRuntimeInfo().backends[size_t(Type::Fsr4)].fsr4_supported_models;
-   return ::FidelityFX::SupportsFsr4Model(supported, model) ? std::nullopt : std::optional<std::string>("Unavailable on this GPU with the loaded FidelityFX runtime");
-}
-
-constexpr std::array RULES = {
-   Settings::Compatibility::Rule{.id = "sr.auto-unavailable",
-      .setting = Effects::SR::Keys::SR_PROVIDER.key,
-      .option = int32_t(Provider::Auto),
-      .check = []() -> std::optional<std::string> {
-         if (GetAutoProvider(GetRuntimeInfo().backends) != Type::None)
-            return std::nullopt;
-         return "No super resolution backend loaded here (see Luma.log)";
-      }},
-   Settings::Compatibility::Rule{
-      .id = "sr.dlss-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Dlss), .check = [] { return GetUnavailableReason(Type::Dlss); }, .fallback = int32_t(Provider::Auto)},
-   Settings::Compatibility::Rule{
-      .id = "sr.fsr3-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Fsr3), .check = [] { return GetUnavailableReason(Type::Fsr3); }, .fallback = int32_t(Provider::Auto)},
-   Settings::Compatibility::Rule{
-      .id = "sr.fsr4-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::Fsr4), .check = [] { return GetUnavailableReason(Type::Fsr4); }, .fallback = int32_t(Provider::Auto)},
-   Settings::Compatibility::Rule{
-      .id = "sr.xess-unavailable", .setting = Effects::SR::Keys::SR_PROVIDER.key, .option = int32_t(Provider::XeSS), .check = [] { return GetUnavailableReason(Type::XeSS); }, .fallback = int32_t(Provider::Auto)},
-   Settings::Compatibility::Rule{.id = "sr.fsr4-fp8-unavailable",
-      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
-      .option = int32_t(::FidelityFX::Fsr4Model::FP8),
-      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::FP8>,
-      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
-   Settings::Compatibility::Rule{.id = "sr.fsr4-int8-unavailable",
-      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
-      .option = int32_t(::FidelityFX::Fsr4Model::Int8),
-      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8>,
-      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
-   Settings::Compatibility::Rule{.id = "sr.fsr4-int8-rdna2-unavailable",
-      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
-      .option = int32_t(::FidelityFX::Fsr4Model::Int8Rdna2),
-      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8Rdna2>,
-      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
-   Settings::Compatibility::Rule{.id = "sr.fsr4-int8-lite-unavailable",
-      .setting = Effects::SR::Keys::SR_FSR4_MODEL.key,
-      .option = int32_t(::FidelityFX::Fsr4Model::Int8Lite),
-      .check = &GetFsr4ModelUnavailableReason<::FidelityFX::Fsr4Model::Int8Lite>,
-      .fallback = int32_t(::FidelityFX::Fsr4Model::Auto)},
-};
-} // namespace
-
 void Register()
 {
    const std::array settings = {
@@ -255,6 +266,14 @@ void Register()
          .range = Settings::Range{0.f, 1.f},
          .format = "%.2f",
          .is_visible = []() { return options.enable && GetRuntimeInfo().active_provider == Type::Fsr3; },
+      },
+      Settings::Setting{
+         .key = Effects::SR::Keys::SR_USE_REACTIVE_MASK.key,
+         .label = "Use Reactive Mask",
+         .tooltip = "Passes the engine's reactive / responsive AA mask to Super Resolution when available.",
+         .section = Settings::Section::SuperResolution,
+         .default_value = true,
+         .is_visible = []() { return options.enable && GetRuntimeInfo().active_provider != Type::None; },
       },
       Settings::Setting{
          .key = Effects::SR::Keys::SR_DEBUG_VIEW.key,
@@ -316,6 +335,11 @@ float GetFsrVelocityFactor()
    return std::clamp(Settings::Get(Effects::SR::Keys::SR_VELOCITY_FACTOR), 0.f, 1.f);
 }
 
+bool IsReactiveMaskEnabled()
+{
+   return Settings::Get(Effects::SR::Keys::SR_USE_REACTIVE_MASK);
+}
+
 bool IsDebugViewEnabled()
 {
 #if DEVELOPMENT
@@ -341,7 +365,7 @@ Hooks::D3D12::Functions GetD3D12Functions()
       return functions;
    using enum Hooks::D3D12::Function;
    for (const Hooks::D3D12::Function fn : {CreateResource, CreateDescriptorHeap, CreateView, CopyDescriptors, SetDescriptorHeaps, SetRootSignature,
-           SetRootArguments, SetPipelineState, OMSetRenderTargets, ResourceBarrier, Reset, ClearState})
+           SetRootArguments, SetPipelineState, OMSetRenderTargets, ResourceBarrier, Reset, ClearState, ReleaseResource})
       functions.set(size_t(fn));
    return functions;
 }
@@ -412,6 +436,25 @@ std::optional<Prepared> PrepareDraw(const Record& record, Device device, const D
    Prepared prepared = {BuildSettingsData(GetOptions(), frame.resolutions, overrides), BuildDrawParams(frame.resolutions, frame.camera, frame.timing, overrides)};
    if (record.active_provider == Type::Fsr4)
       prepared.settings.fsr4_model = ::FidelityFX::GetFsr4Model(uint32_t(Settings::Get(Effects::SR::Keys::SR_FSR4_MODEL)));
+   if (record.active_provider == Type::Dlss && prepared.settings.dynamic_resolution)
+   {
+      // NGX DLSS dynamic-resolution modes cover [50%, 100%] of output:
+      // - At >= 50%, size the DRS feature to full output (matching FSR 3/4) so live MaxScale changes never fail an in-flight frame.
+      // - Below 50%, use an exact custom-ratio feature at the current render size so NGX never rejects InRenderSubrectDimensions.
+      const bool below_half = prepared.params.render_width * 2u < prepared.settings.output_width ||
+         prepared.params.render_height * 2u < prepared.settings.output_height;
+      if (below_half)
+      {
+         prepared.settings.dynamic_resolution = false;
+         prepared.settings.render_width = prepared.settings.max_render_width = prepared.params.render_width;
+         prepared.settings.render_height = prepared.settings.max_render_height = prepared.params.render_height;
+      }
+      else
+      {
+         prepared.settings.max_render_width = prepared.settings.output_width;
+         prepared.settings.max_render_height = prepared.settings.output_height;
+      }
+   }
    prepared.params.reset |= record.force_reset;
    const uint32_t min_res = record.capabilities[size_t(record.active_provider)].min_resolution;
    if (prepared.settings.output_width < min_res || prepared.settings.output_height < min_res || prepared.params.render_width < min_res ||
@@ -433,6 +476,13 @@ void FinishDraw(Record& record, Device device, const Prepared& prepared, bool su
    record.last_draw = prepared.params;
    if (DeviceData* data = Devices::Find(device))
       data->MarkPass(PassMarker::Sr);
+   const Math::uint2 render_size = {prepared.params.render_width, prepared.params.render_height};
+   const Math::uint2 output_size = {prepared.settings.output_width, prepared.settings.output_height};
+   if (Resources::Scaling::GetOptions().mode == Resources::Scaling::Mode::ViewportsOnly && Resources::Scaling::IsEnabled() && render_size != output_size)
+   {
+      Resources::Scaling::SetTargetResolution(device, output_size);
+      Resources::Scaling::Begin(device);
+   }
    PublishRecord(record);
 }
 

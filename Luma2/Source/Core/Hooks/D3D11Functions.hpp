@@ -5,6 +5,7 @@
 namespace Luma {
 namespace Hooks {
 namespace D3D11 {
+
 // Requesting a base function also hooks its versioned variants (UpdateSubresource1...).
 enum class Function : uint32_t
 {

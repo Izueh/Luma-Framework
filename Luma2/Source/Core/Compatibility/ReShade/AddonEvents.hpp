@@ -10,6 +10,7 @@ namespace Luma {
 namespace Compatibility {
 namespace ReShade {
 namespace AddonEvents {
+
 void Install(HMODULE reshade, bool registered_before_luma);
 
 void OnModuleLoaded(std::wstring_view name, const void* base, size_t size);

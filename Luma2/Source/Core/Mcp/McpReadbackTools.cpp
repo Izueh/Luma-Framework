@@ -24,8 +24,10 @@
 
 namespace Luma {
 namespace Mcp {
+
 // In a named namespace: glaze can't reflect types with internal linkage
 namespace Replies {
+
 struct ReadResource
 {
    bool ok = true;
@@ -78,6 +80,7 @@ struct ReadCbuffer
 } // namespace Replies
 
 namespace {
+
 // The call a readback targets: by "index" from the last capture (its primary shader, and that shader's instance in the frame), or by
 // "hash" and "instance" (the n-th call of that shader in a frame). A Luma pass by index: its name and its run in the frame.
 struct CallTarget
@@ -169,6 +172,7 @@ std::string HexDwords(const std::vector<std::byte>& contents)
 } // namespace
 
 namespace Tools {
+
 std::string ReadResource(const Request& request)
 {
    Replies::ReadResource reply;

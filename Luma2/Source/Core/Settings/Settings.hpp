@@ -13,6 +13,7 @@
 
 namespace Luma {
 namespace Settings {
+
 // A keyboard key, as a Windows virtual key code
 struct Key
 {
@@ -41,6 +42,7 @@ enum class Visibility : uint8_t
 };
 
 namespace Sources {
+
 // Nothing: read it with Get<T>() or a change listener
 struct Value
 {
@@ -93,8 +95,8 @@ enum class Section : uint8_t
    SuperResolution,
    FrameGeneration,
    Display,
-   UnrealEngine,
    Game,
+   UnrealEngine,
    Overlay,
    System,
    Swapchain,
@@ -111,7 +113,7 @@ enum class Section : uint8_t
 
 using FormatFunction = std::string (*)(const Value& value);
 
-// Declare as static arrays: the registry doesn't copy the strings. The value lives in the registry.
+// Descriptor passed to Settings::Register. The registry copies its strings and enum labels at registration.
 struct Setting
 {
    // Unique across categories. Core keys start with "Luma." or "Development.", and defines with "Defines.". In the file, the
@@ -237,6 +239,7 @@ bool IsEnabled();
 namespace Luma {
 namespace Settings {
 namespace Core {
+
 // Everything Luma does to the image, at once (Settings::IsEnabled)
 inline constexpr Id<bool> ENABLED = {"Luma.Enabled"};
 // Development and Test: asserts as toasts instead of a message box (Notifications::Options)
@@ -249,6 +252,7 @@ inline constexpr Id<int32_t> WORKER_THREADS = {"Luma.System.WorkerThreads"};
 
 namespace Shaders {
 namespace Defines {
+
 // One of Luma's shader defines: its setting and the name it's compiled with. Its key is "Defines.<name>", as a game's.
 template <typename T>
 struct Id : Settings::Id<T>
@@ -262,6 +266,7 @@ struct Id : Settings::Id<T>
 namespace Luma {
 namespace Settings {
 namespace Compatibility {
+
 struct Rule
 {
    std::string_view id;

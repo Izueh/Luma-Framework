@@ -11,6 +11,7 @@ namespace Luma {
 namespace Shaders {
 namespace Signatures {
 namespace {
+
 using Container::Element;
 
 // D3D_NAME values the device generates instead of the previous stage: a replacement may read them when its original didn't

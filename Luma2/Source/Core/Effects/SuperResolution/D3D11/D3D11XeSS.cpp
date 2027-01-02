@@ -27,9 +27,11 @@ namespace Effects {
 namespace SR {
 namespace D3D11 {
 namespace XeSS {
+
 namespace D3D12Interop = Display::D3D11::D3D12Interop;
 #if defined(LUMA_USE_XESS) && LUMA_USE_XESS && defined(LUMA_USE_D3D12_INTEROP) && LUMA_USE_D3D12_INTEROP
 namespace {
+
 constexpr UINT VENDOR_ID_INTEL = 0x8086;
 constexpr const wchar_t* XESS_DLL = L"libxess.dll";
 constexpr const wchar_t* XESS_DX11_DLL = L"libxess_dx11.dll";

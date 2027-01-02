@@ -8,6 +8,7 @@ namespace Luma {
 namespace Resources {
 namespace CBufferReadback {
 namespace D3D12 {
+
 // Forward on_map and on_unmap for selected upload buffers. Resource private data owns the shadow.
 // While mapped, readers must coordinate with the game's CPU writes. After Unmap only captured ranges are available.
 // For a bound CBV by stage and slot see Database::ReadBoundCBuffer and Bindings::Options::track_cbuffers.

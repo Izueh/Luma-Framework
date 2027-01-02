@@ -6,6 +6,9 @@
 
 #include "Common/Api.hpp"
 #include "DeviceData/DeviceData.hpp"
+#if LUMA_USE_UE
+#include "Engine/UE/UnrealEngine.hpp"
+#endif
 #include "Game/GameRegistry.hpp"
 #include "Handlers/DXGI/DXGIHandlers.hpp"
 #include "Hooks/DeviceProxy.hpp"
@@ -23,6 +26,7 @@
 
 namespace Luma {
 namespace Handlers {
+
 template <Api api, typename Device, typename StartValidationFn, typename CreateCoreFn>
 void HandlePostCreateDevice(Device* device, std::string_view details, StartValidationFn&& start_validation, CreateCoreFn&& create_core_objects)
 {
@@ -32,11 +36,15 @@ void HandlePostCreateDevice(Device* device, std::string_view details, StartValid
    else
       Log::Info("{}: device {} created ({}, {} live)", GetName(api), static_cast<void*>(device), details, Hooks::DeviceProxy::GetCount());
    DeviceData* device_data = Devices::Create(device);
+#if LUMA_USE_UE
+   if (device_data)
+      Engine::UE::CreateDeviceState(*device_data);
+#endif
    Game::Registry::CreateDeviceData(device);
    Shaders::CreateStore(device, api);
    create_core_objects();
    if (device_data)
-      Game::Registry::Call(Game::Registry::GetEvents().on_init_device, *device_data);
+      Game::Registry::CallBoth(Game::Registry::GetEngineEvents().on_init_device, Game::Registry::GetEvents().on_init_device, *device_data);
 }
 
 template <Api api, typename Device, typename ReleaseCoreFn, typename StopValidationFn>
@@ -44,8 +52,12 @@ void HandleOnDeviceDestroyed(Device* device, ReleaseCoreFn&& release_core_object
 {
    Log::Info("{}: device {} released by the game ({} live)", GetName(api), static_cast<void*>(device), Hooks::DeviceProxy::GetCount());
    if (DeviceData* device_data = Devices::Find(device))
-      Game::Registry::Call(Game::Registry::GetEvents().on_destroy_device, *device_data);
+      Game::Registry::CallBoth(Game::Registry::GetEvents().on_destroy_device, Game::Registry::GetEngineEvents().on_destroy_device, *device_data);
    Game::Registry::DestroyDeviceData(device);
+#if LUMA_USE_UE
+   if (DeviceData* device_data = Devices::Find(device))
+      Engine::UE::DestroyDeviceState(*device_data);
+#endif
    if constexpr (api == Api::D3D11 || api == Api::D3D12)
    {
       UI::DXGI::DetachFromDevice(device);

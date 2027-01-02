@@ -16,6 +16,7 @@ namespace Luma {
 namespace Shaders {
 namespace Variants {
 namespace D3D12 {
+
 struct Built
 {
    std::array<std::shared_ptr<const CompiledShader>, STAGE_COUNT> compiled; // Null for the game's stage

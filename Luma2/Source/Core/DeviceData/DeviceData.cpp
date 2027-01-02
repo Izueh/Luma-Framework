@@ -9,9 +9,11 @@
 #include "Hooks/DeviceProxy.hpp"
 #include "Resources/LumaCBuffers.hpp"
 #include "Resources/ResourceDatabase.hpp"
+#include "Resources/ResourceScaling.hpp"
 
 namespace Luma {
 namespace {
+
 int64_t GetQpcFrequency()
 {
    static const int64_t FREQUENCY = [] {
@@ -75,8 +77,12 @@ void DeviceData::SetCamera(const Camera& camera)
 
 void DeviceData::MarkPass(PassMarker marker)
 {
-   const std::unique_lock lock(frame_mutex);
-   passes[static_cast<uint32_t>(marker)] = true;
+   {
+      const std::unique_lock lock(frame_mutex);
+      passes[static_cast<uint32_t>(marker)] = true;
+   }
+   if (marker == PassMarker::MainPostProcessing && Resources::Scaling::GetOptions().mode == Resources::Scaling::Mode::ViewportsOnly)
+      Resources::Scaling::End(device);
 }
 
 void DeviceData::MarkPass(uint64_t hash)
@@ -168,6 +174,7 @@ void DeviceData::AdvanceFrame()
 }
 
 namespace Devices {
+
 DeviceData* Create(Device device)
 {
    return device_table.Emplace(Hooks::DeviceProxy::GetDeviceKey(device), device, DefaultResolutions());

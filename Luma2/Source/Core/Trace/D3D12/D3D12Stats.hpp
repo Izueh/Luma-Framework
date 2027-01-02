@@ -12,6 +12,7 @@ namespace Luma {
 namespace Trace {
 namespace Stats {
 namespace D3D12 {
+
 enum class Bind : uint8_t
 {
    RootSignature = 1,

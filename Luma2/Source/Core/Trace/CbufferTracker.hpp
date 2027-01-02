@@ -15,6 +15,7 @@
 namespace Luma {
 namespace Trace {
 namespace Track {
+
 struct Target
 {
    uint32_t hash = 0;

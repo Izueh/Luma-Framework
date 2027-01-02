@@ -12,6 +12,7 @@
 namespace Luma {
 namespace Shaders {
 namespace Defines {
+
 void Register();
 std::vector<Compiler::Define> Collect();
 // Presenting thread, after a build publishes.

@@ -16,6 +16,7 @@
 namespace Luma {
 namespace Shaders {
 namespace D3D11 {
+
 // What a bind reads: the object and the compiled shader it was made from (its requests), replaced together
 struct Live
 {

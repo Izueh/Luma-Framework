@@ -14,6 +14,7 @@
 namespace Luma {
 namespace Compatibility {
 namespace FidelityFX {
+
 bool UseMirror(void*& resource)
 {
    if (!resource)
@@ -26,6 +27,7 @@ bool UseMirror(void*& resource)
 }
 
 namespace {
+
 PfnFfxCreateContext original_create_context = nullptr;
 PfnFfxConfigure original_configure = nullptr;
 PfnFfxDispatch original_dispatch = nullptr;

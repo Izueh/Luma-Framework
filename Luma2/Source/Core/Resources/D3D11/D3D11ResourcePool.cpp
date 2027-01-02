@@ -28,6 +28,7 @@ namespace Luma {
 namespace Resources {
 namespace Pool {
 namespace {
+
 constexpr uint64_t MIN_POOLED_BYTES = 4096ull;
 constexpr uint64_t MIN_DEFERRED_RELEASE_BYTES = 64ull * 1024ull;
 constexpr uint64_t MAX_POOLED_BYTES = 512ull * 1024ull * 1024ull;
@@ -518,6 +519,7 @@ void TrackCreatedResource(ID3D11Device* device, IUnknown* resource, ResourceCate
 } // namespace
 
 namespace D3D11 {
+
 Stats GetBackendStats()
 {
    Stats stats;

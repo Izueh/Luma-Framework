@@ -11,6 +11,7 @@
 namespace Luma {
 namespace Log {
 namespace {
+
 std::mutex mutex;
 std::FILE* file = nullptr;
 std::vector<std::string> pending_lines;

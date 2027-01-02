@@ -27,8 +27,10 @@ namespace Effects {
 namespace FG {
 namespace D3D12 {
 namespace FfxFg {
+
 #if defined(LUMA_USE_FSR_FG) && LUMA_USE_FSR_FG
 namespace {
+
 constexpr wchar_t LOADER_DLL[] = L"amd_fidelityfx_loader_dx12.dll";
 constexpr wchar_t FG_DLL[] = L"amd_fidelityfx_framegeneration_dx12.dll";
 

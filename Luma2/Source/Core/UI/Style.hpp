@@ -8,6 +8,7 @@ namespace Luma {
 namespace UI {
 namespace Style {
 namespace Colors {
+
 inline constexpr ImVec4 WINDOW = {0.067f, 0.071f, 0.082f, 1.f};
 inline constexpr ImVec4 PANEL = {0.098f, 0.106f, 0.122f, 1.f};
 inline constexpr ImVec4 CONTROL = {0.153f, 0.165f, 0.188f, 1.f};
@@ -41,6 +42,7 @@ inline constexpr ImVec4 INJECTED = {0.631f, 0.475f, 0.961f, 1.f};
 // ---- Hash chips by shader stage ----
 
 namespace Stages {
+
 inline constexpr ImVec4 VERTEX = {0.353f, 0.784f, 0.980f, 1.f};
 inline constexpr ImVec4 PIXEL = {0.957f, 0.451f, 0.710f, 1.f};
 inline constexpr ImVec4 COMPUTE = {0.243f, 0.835f, 0.710f, 1.f};
@@ -50,6 +52,7 @@ inline constexpr ImVec4 OTHER = {0.984f, 0.663f, 0.243f, 1.f};
 // ---- Semantic trace list row colors ----
 
 namespace Trace {
+
 inline constexpr ImVec4 VERTEX = {0.580f, 0.820f, 0.960f, 1.f};
 inline constexpr ImVec4 PIXEL = {0.902f, 0.914f, 0.933f, 1.f};
 inline constexpr ImVec4 COMPUTE = {0.420f, 0.855f, 0.765f, 1.f};
@@ -63,6 +66,7 @@ inline constexpr ImVec4 HIGHLIGHT_RW_BOTH = {0.960f, 0.290f, 0.310f, 1.f}; // Re
 } // namespace Trace
 
 namespace Brands {
+
 inline constexpr ImVec4 KOFI = {1.f, 0.369f, 0.357f, 1.f};
 inline constexpr ImVec4 BUY_ME_A_COFFEE = {1.f, 0.867f, 0.f, 1.f};
 inline constexpr ImVec4 DISCORD = {0.345f, 0.396f, 0.949f, 1.f};
@@ -74,6 +78,7 @@ inline constexpr ImVec4 INTEL = {0.f, 0.443f, 0.773f, 1.f};
 } // namespace Colors
 
 namespace Sizes {
+
 inline constexpr float UNIT = 4.f;
 inline constexpr float CONTROL_ROUNDING = 4.f;
 inline constexpr float PANEL_ROUNDING = 6.f;

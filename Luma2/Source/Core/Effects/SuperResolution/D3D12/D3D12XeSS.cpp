@@ -24,8 +24,10 @@ namespace Effects {
 namespace SR {
 namespace D3D12 {
 namespace XeSS {
+
 #if defined(LUMA_USE_XESS) && LUMA_USE_XESS
 namespace {
+
 constexpr UINT VENDOR_ID_INTEL = 0x8086;
 constexpr const wchar_t* XESS_DLL = L"libxess.dll";
 

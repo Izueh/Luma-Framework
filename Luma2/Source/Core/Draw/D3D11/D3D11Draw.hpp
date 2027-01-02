@@ -5,6 +5,7 @@
 namespace Luma {
 namespace Draw {
 namespace D3D11 {
+
 // What the game bound last on a context, in the groups recorded (Draw::GetRecorded). Calls made inside a Luma scope (Luma's own,
 // a draw callback's) aren't seen: a pass restoring what it changed keeps it true.
 struct RecordedContextBindings

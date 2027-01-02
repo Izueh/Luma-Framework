@@ -17,6 +17,7 @@
 
 namespace Luma::Effects::SR::Bridge {
 namespace {
+
 using Microsoft::WRL::ComPtr;
 namespace Wrappers = Microsoft::WRL::Wrappers;
 using Handle = Wrappers::HandleT<Wrappers::HandleTraits::HANDLETraits>;

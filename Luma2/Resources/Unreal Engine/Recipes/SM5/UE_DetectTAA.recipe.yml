@@ -1,0 +1,628 @@
+# Detects Unreal Engine Gen4 TAA / TAAU shaders (PS or CS)
+# and exports their resource slots for Luma Super Resolution (no bytecode modification).
+version: 4
+steps:
+  - kind: check_opcode_count
+    name: count_ops
+    opcodes: [loop, min, max]
+
+  - kind: check_resource_count
+    name: resource_counts
+
+  # Match UE's DecodeVelocityFromTexture factor (1 / (0.499 * 0.5) = 4.008016109466552734375)
+  # across all 6 two-component channel pairs (mad or add+mul).
+  - kind: apply_rule
+    name: vel_decode_xy
+    required: false
+    condition:
+      and:
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mad
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ capture: vel_temp_xy }]
+            - type: immediate32
+              immediates_f32: [4.008016109466552734375, 4.008016109466552734375, 0.0, 0.0]
+            - any: true
+
+  - kind: apply_rule
+    name: vel_decode_yz
+    required: false
+    condition:
+      and:
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
+        - { is: vel_decode_xy, not: true }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mad
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ capture: vel_temp_yz }]
+            - type: immediate32
+              immediates_f32: [0.0, 4.008016109466552734375, 4.008016109466552734375, 0.0]
+            - any: true
+
+  - kind: apply_rule
+    name: vel_decode_zw
+    required: false
+    condition:
+      and:
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
+        - { is: vel_decode_xy, not: true }
+        - { is: vel_decode_yz, not: true }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mad
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ capture: vel_temp_zw }]
+            - type: immediate32
+              immediates_f32: [0.0, 0.0, 4.008016109466552734375, 4.008016109466552734375]
+            - any: true
+
+  - kind: apply_rule
+    name: vel_decode_xz
+    required: false
+    condition:
+      and:
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
+        - { is: vel_decode_xy, not: true }
+        - { is: vel_decode_yz, not: true }
+        - { is: vel_decode_zw, not: true }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mad
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ capture: vel_temp_xz }]
+            - type: immediate32
+              immediates_f32: [4.008016109466552734375, 0.0, 4.008016109466552734375, 0.0]
+            - any: true
+
+  - kind: apply_rule
+    name: vel_decode_yw
+    required: false
+    condition:
+      and:
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
+        - { is: vel_decode_xy, not: true }
+        - { is: vel_decode_yz, not: true }
+        - { is: vel_decode_zw, not: true }
+        - { is: vel_decode_xz, not: true }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mad
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ capture: vel_temp_yw }]
+            - type: immediate32
+              immediates_f32: [0.0, 4.008016109466552734375, 0.0, 4.008016109466552734375]
+            - any: true
+
+  - kind: apply_rule
+    name: vel_decode_xw
+    required: false
+    condition:
+      and:
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
+        - { is: vel_decode_xy, not: true }
+        - { is: vel_decode_yz, not: true }
+        - { is: vel_decode_zw, not: true }
+        - { is: vel_decode_xz, not: true }
+        - { is: vel_decode_yw, not: true }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mad
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ capture: vel_temp_xw }]
+            - type: immediate32
+              immediates_f32: [4.008016109466552734375, 0.0, 0.0, 4.008016109466552734375]
+            - any: true
+
+  # Fallback for older UE4 compilers that emit `add` + `mul` instead of `mad`.
+  - kind: apply_rule
+    name: vel_decode_mul_xy
+    required: false
+    condition:
+      and:
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
+        - { is: vel_decode_xy, not: true }
+        - { is: vel_decode_yz, not: true }
+        - { is: vel_decode_zw, not: true }
+        - { is: vel_decode_xz, not: true }
+        - { is: vel_decode_yw, not: true }
+        - { is: vel_decode_xw, not: true }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ capture: vel_temp_mul_xy }]
+            - type: immediate32
+              immediates_f32: [4.008016109466552734375, 4.008016109466552734375, 0.0, 0.0]
+
+  - kind: apply_rule
+    name: vel_decode_mul_yz
+    required: false
+    condition:
+      and:
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
+        - { is: vel_decode_xy, not: true }
+        - { is: vel_decode_yz, not: true }
+        - { is: vel_decode_zw, not: true }
+        - { is: vel_decode_xz, not: true }
+        - { is: vel_decode_yw, not: true }
+        - { is: vel_decode_xw, not: true }
+        - { is: vel_decode_mul_xy, not: true }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ capture: vel_temp_mul_yz }]
+            - type: immediate32
+              immediates_f32: [0.0, 4.008016109466552734375, 4.008016109466552734375, 0.0]
+
+  - kind: apply_rule
+    name: vel_decode_mul_zw
+    required: false
+    condition:
+      and:
+        - { gte: { lhs: resource_counts.textures, rhs: 4 } }
+        - { lt: { lhs: resource_counts.uavs, rhs: 4 } }
+        - { eq: { lhs: count_ops.loop, rhs: 0 } }
+        - { gte: { lhs: count_ops.min, rhs: 8 } }
+        - { gte: { lhs: count_ops.max, rhs: 8 } }
+        - { is: vel_decode_xy, not: true }
+        - { is: vel_decode_yz, not: true }
+        - { is: vel_decode_zw, not: true }
+        - { is: vel_decode_xz, not: true }
+        - { is: vel_decode_yw, not: true }
+        - { is: vel_decode_xw, not: true }
+        - { is: vel_decode_mul_xy, not: true }
+        - { is: vel_decode_mul_yz, not: true }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ capture: vel_temp_mul_zw }]
+            - type: immediate32
+              immediates_f32: [0.0, 0.0, 4.008016109466552734375, 4.008016109466552734375]
+
+  # Main-TAA guard (rejects DOF TAA and non-TAA temporal passes):
+  # require Karis HDR tone (`add/mad ..., 4.0` -> `rcp`) OR bicubic Catmull-Rom (`1.5` & `2.5`).
+  - kind: apply_rule
+    name: check_bicubic_1_5
+    required: false
+    condition:
+      or:
+        - is: vel_decode_xy
+        - is: vel_decode_yz
+        - is: vel_decode_zw
+        - is: vel_decode_xz
+        - is: vel_decode_yw
+        - is: vel_decode_xw
+        - is: vel_decode_mul_xy
+        - is: vel_decode_mul_yz
+        - is: vel_decode_mul_zw
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - any: true
+            - any: true
+            - type: immediate32
+              immediates_f32: [1.5]
+
+  - kind: apply_rule
+    name: check_bicubic_2_5
+    required: false
+    condition: { is: check_bicubic_1_5 }
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: add
+          operands:
+            - any: true
+            - any: true
+            - type: immediate32
+              immediates_f32: [-2.5]
+
+  - kind: apply_rule
+    name: check_hdr_tone_add
+    required: false
+    condition:
+      or:
+        - is: vel_decode_xy
+        - is: vel_decode_yz
+        - is: vel_decode_zw
+        - is: vel_decode_xz
+        - is: vel_decode_yw
+        - is: vel_decode_xw
+        - is: vel_decode_mul_xy
+        - is: vel_decode_mul_yz
+        - is: vel_decode_mul_zw
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: add
+          operands:
+            - type: temp
+              indices: [{ capture: tone_add_temp }]
+            - any: true
+            - type: immediate32
+              immediates_f32: [4.0]
+        - opcode: rcp
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ match_capture: tone_add_temp }]
+
+  - kind: apply_rule
+    name: check_hdr_tone_mad
+    required: false
+    condition:
+      or:
+        - is: vel_decode_xy
+        - is: vel_decode_yz
+        - is: vel_decode_zw
+        - is: vel_decode_xz
+        - is: vel_decode_yw
+        - is: vel_decode_xw
+        - is: vel_decode_mul_xy
+        - is: vel_decode_mul_yz
+        - is: vel_decode_mul_zw
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: mad
+          operands:
+            - type: temp
+              indices: [{ capture: tone_mad_temp }]
+            - any: true
+            - any: true
+            - type: immediate32
+              immediates_f32: [4.0]
+        - opcode: rcp
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ match_capture: tone_mad_temp }]
+
+  # Optional: stencil responsive AA mask (t# with uint return type read before `and ..., l(8)`).
+  - kind: apply_rule
+    name: find_stencil_srv
+    required: false
+    condition:
+      or:
+        - is: check_bicubic_2_5
+        - is: check_hdr_tone_add
+        - is: check_hdr_tone_mad
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: ld
+          operands:
+            - type: temp
+              indices: [{ capture: stencil_temp }]
+            - any: true
+            - type: resource
+              decl:
+                dimension: texture2d
+                return_type: [uint, uint, uint, uint]
+              capture: stencil_tex
+              export_as: stencil_srv
+        - opcode: and
+          operands:
+            - any: true
+            - type: temp
+              indices: [{ match_capture: stencil_temp }]
+            - type: immediate32
+              immediates_u32: [8]
+
+  # Velocity SRV via sample_l (Gen4 TAA/TAAU).
+  - kind: apply_rule
+    name: find_velocity_srv_xy_sample
+    required: false
+    condition:
+      and:
+        - { is: vel_decode_xy }
+        - or:
+            - is: check_bicubic_2_5
+            - is: check_hdr_tone_add
+            - is: check_hdr_tone_mad
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: sample_l
+          operands:
+            - type: temp
+              indices: [{ match_capture: vel_temp_xy }]
+            - any: true
+            - type: resource
+              decl:
+                dimension: texture2d
+                return_type: [float, float, float, float]
+              capture: vel_tex_xy_sample
+              export_as: velocity_srv
+            - any: true
+            - any: true
+
+  - kind: apply_rule
+    name: find_velocity_srv_yz_sample
+    required: false
+    condition:
+      and:
+        - { is: vel_decode_yz }
+        - or:
+            - is: check_bicubic_2_5
+            - is: check_hdr_tone_add
+            - is: check_hdr_tone_mad
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: sample_l
+          operands:
+            - type: temp
+              indices: [{ match_capture: vel_temp_yz }]
+            - any: true
+            - type: resource
+              decl:
+                dimension: texture2d
+                return_type: [float, float, float, float]
+              capture: vel_tex_yz_sample
+              export_as: velocity_srv_yz
+            - any: true
+            - any: true
+
+  - kind: apply_rule
+    name: find_velocity_srv_zw_sample
+    required: false
+    condition:
+      and:
+        - { is: vel_decode_zw }
+        - or:
+            - is: check_bicubic_2_5
+            - is: check_hdr_tone_add
+            - is: check_hdr_tone_mad
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: sample_l
+          operands:
+            - type: temp
+              indices: [{ match_capture: vel_temp_zw }]
+            - any: true
+            - type: resource
+              decl:
+                dimension: texture2d
+                return_type: [float, float, float, float]
+              capture: vel_tex_zw_sample
+              export_as: velocity_srv_zw
+            - any: true
+            - any: true
+
+  - kind: apply_rule
+    name: find_velocity_srv_xz_sample
+    required: false
+    condition:
+      and:
+        - { is: vel_decode_xz }
+        - or:
+            - is: check_bicubic_2_5
+            - is: check_hdr_tone_add
+            - is: check_hdr_tone_mad
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: sample_l
+          operands:
+            - type: temp
+              indices: [{ match_capture: vel_temp_xz }]
+            - any: true
+            - type: resource
+              decl:
+                dimension: texture2d
+                return_type: [float, float, float, float]
+              capture: vel_tex_xz_sample
+              export_as: velocity_srv_xz
+            - any: true
+            - any: true
+
+  - kind: apply_rule
+    name: find_velocity_srv_yw_sample
+    required: false
+    condition:
+      and:
+        - { is: vel_decode_yw }
+        - or:
+            - is: check_bicubic_2_5
+            - is: check_hdr_tone_add
+            - is: check_hdr_tone_mad
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: sample_l
+          operands:
+            - type: temp
+              indices: [{ match_capture: vel_temp_yw }]
+            - any: true
+            - type: resource
+              decl:
+                dimension: texture2d
+                return_type: [float, float, float, float]
+              capture: vel_tex_yw_sample
+              export_as: velocity_srv_yw
+            - any: true
+            - any: true
+
+  - kind: apply_rule
+    name: find_velocity_srv_xw_sample
+    required: false
+    condition:
+      and:
+        - { is: vel_decode_xw }
+        - or:
+            - is: check_bicubic_2_5
+            - is: check_hdr_tone_add
+            - is: check_hdr_tone_mad
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: sample_l
+          operands:
+            - type: temp
+              indices: [{ match_capture: vel_temp_xw }]
+            - any: true
+            - type: resource
+              decl:
+                dimension: texture2d
+                return_type: [float, float, float, float]
+              capture: vel_tex_xw_sample
+              export_as: velocity_srv_xw
+            - any: true
+            - any: true
+
+  # Fallback if velocity is loaded via ld.
+  - kind: apply_rule
+    name: find_velocity_srv_xy_ld
+    required: false
+    condition:
+      and:
+        - { is: vel_decode_xy }
+        - { is: find_velocity_srv_xy_sample, not: true }
+        - or:
+            - is: check_bicubic_2_5
+            - is: check_hdr_tone_add
+            - is: check_hdr_tone_mad
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: ld
+          operands:
+            - type: temp
+              indices: [{ match_capture: vel_temp_xy }]
+              components: { selection_mode: mask, value: xy }
+            - any: true
+            - type: resource
+              decl:
+                dimension: texture2d
+                return_type: [float, float, float, float]
+              capture: vel_tex_xy_ld
+              export_as: velocity_srv_ld
+
+  # View uniform buffer (last declared constant buffer).
+  - kind: apply_rule
+    name: find_view_cb
+    required: false
+    condition:
+      or:
+        - is: check_bicubic_2_5
+        - is: check_hdr_tone_add
+        - is: check_hdr_tone_mad
+    match_mode: last
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: dcl_constant_buffer
+          operands:
+            - type: constant_buffer
+              capture: view_cb_op
+              export_as: view_cb
+
+  # Output UAV (for compute TAA/TAAU).
+  - kind: apply_rule
+    name: find_output_uav
+    required: false
+    condition:
+      or:
+        - is: check_bicubic_2_5
+        - is: check_hdr_tone_add
+        - is: check_hdr_tone_mad
+    match_mode: last
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: store_uav_typed
+          operands:
+            - type: unordered_access_view
+              capture: output_uav_op
+              export_as: output_uav
+            - any: true
+            - any: true
+
+  # Output RTV (for pixel TAA/TAAU).
+  - kind: apply_rule
+    name: find_output_rtv
+    required: false
+    condition:
+      and:
+        - { is: find_output_uav, not: true }
+        - or:
+            - is: check_bicubic_2_5
+            - is: check_hdr_tone_add
+            - is: check_hdr_tone_mad
+    match_mode: last
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: dcl_output
+          operands:
+            - type: output
+              capture: output_rtv_op
+              export_as: output_rtv

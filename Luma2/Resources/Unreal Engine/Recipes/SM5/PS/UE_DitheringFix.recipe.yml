@@ -1,0 +1,1093 @@
+# Replaces Unreal Engine 4 screen-space dithering with 128x128x64 Spatiotemporal Blue Noise (fast_noise.dds).
+# Covers UE4's predominant dithering sources:
+#   1. InterleavedGradientNoise (IGN, temporal and static) — Random.ush, Deferred/Clustered lighting,
+#      Volumetrics, SSR, Subsurface, AO, Motion Blur. Uses pure screen-space STBN.
+#   2. 5-value TAA dither:
+#      - MATERIAL_DITHER_OPACITY_MASK (MaterialTemplate.ush)
+#      - DitherTemporalAA Material Function (integer mod-5 + 64x64 noise texture)
+#      Uses STBN offset per triangle via an xxHash32 avalanche of SV_PrimitiveID (when layered_dither=true),
+#      so overlapping hair/foliage/fabric layers get independent thresholds (like FF7R/FFXV) while staying
+#      consistent across depth prepass / velocity / base pass.
+#   3. ClipLODTransition / DitheredTransitionStencil (cos hash) — MaterialTemplate.ush, DitheredTransitionStencil.usf.
+#      Uses pure screen-space STBN (no SV_PrimitiveID offset) so LOD N and LOD N+1 crossfades stay complementary.
+#
+# Noise texels in [0, 1] are mapped strictly inside the original generator's range:
+#   - IGN / ClipLODTransition: (0, 1) via x * 255/256 + 1/512
+#   - 5-value TAA dithers (MATERIAL_DITHER_OPACITY_MASK / DitherTemporalAA): original (Dither5*5 + Noise)/6
+#     outputs [0, 5/6) = [0, 0.833333), NOT [0, 1). Matching (0, 5/6) via x * (5/6 * 255/256) + (5/6 * 1/512)
+#     prevents opacity=0 hair card borders from leaking through (0 + dither - 0.8333 >= 0).
+version: 3
+# D3D12: Luma sets LUMA_SPACE to its register space, and the patched shader becomes SM5.1 to name it. D3D11 keeps SM5.0.
+upgrade_to_sm51: auto
+env:
+  LUMA_SPACE: 0
+  # true = per-triangle SV_PrimitiveID offset on material opacity/PDO dithers; false = pure screen-space STBN
+  layered_dither: true
+meta:
+  name: UE Dithering Fix (Experimental)
+  description: Replaces UE4 screen-space dithering (IGN, 5-value TAA dither, LOD transitions) with spatiotemporal blue noise.
+  default_enabled: true
+  visibility: release
+  env:
+    layered_dither:
+      label: Layered Dithering (SV_PrimitiveID)
+      tooltip: "Offsets material opacity/PDO blue noise per triangle using SV_PrimitiveID so overlapping hair/foliage layers stay uncorrelated."
+
+steps:
+  # ---------------------------------------------------------------------------
+  # 0. Capture SV_Position input register (used by DitherTemporalAA where the
+  #    matched instructions only hold viewport/frame-shifted coordinates).
+  # ---------------------------------------------------------------------------
+  - kind: apply_rule
+    name: probe_sv_position
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: dcl_input_ps_siv
+          operands:
+            - type: input
+              decl: { semantic: position }
+              capture: sv_pos_input
+
+  # ---------------------------------------------------------------------------
+  # 1. Probes (non-mutating) for all UE4 dithering families
+  # ---------------------------------------------------------------------------
+
+  # 1a. InterleavedGradientNoise (temporal, Random.ush)
+  - kind: apply_rule
+    name: probe_ign_temporal
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - &ign_temporal_mad
+          opcode: mad
+          operands:
+            - type: temp
+              indices: [{ capture: ign_t_uv_reg }]
+            - any: true
+            - type: immediate32
+              immediates_f32: [32.665001, 11.815000, 0.0, 0.0]
+            - any: true
+              capture: ign_t_pos
+        - &ign_temporal_dp2
+          opcode: dp2
+          operands:
+            - type: temp
+              indices: [{ capture: ign_t_dot_reg }]
+            - type: temp
+              indices: [{ match_capture: ign_t_uv_reg }]
+            - type: immediate32
+              immediates_f32: [0.06711056, 0.00583715, 0.0, 0.0]
+        - &ign_temporal_frc1
+          opcode: frc
+          operands:
+            - type: temp
+              indices: [{ capture: ign_t_frc1_reg }]
+            - type: temp
+              indices: [{ match_capture: ign_t_dot_reg }]
+        - &ign_temporal_mul
+          opcode: mul
+          operands:
+            - type: temp
+              indices: [{ capture: ign_t_mul_reg }]
+            - type: temp
+              indices: [{ match_capture: ign_t_frc1_reg }]
+            - type: immediate32
+              immediates_f32: [52.9829189]
+        - &ign_temporal_frc2
+          opcode: frc
+          operands:
+            - type: temp
+              capture: ign_t_dst
+            - type: temp
+              indices: [{ match_capture: ign_t_mul_reg }]
+
+  # 1b. InterleavedGradientNoise (static / no FrameId, e.g. PostProcessAmbientOcclusion.usf)
+  - kind: apply_rule
+    name: probe_ign_static
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - &ign_static_dp2
+          opcode: dp2
+          operands:
+            - type: temp
+              indices: [{ capture: ign_s_dot_reg }]
+            - any: true
+              capture: ign_s_pos
+            - type: immediate32
+              immediates_f32: [0.06711056, 0.00583715, 0.0, 0.0]
+        - &ign_static_frc1
+          opcode: frc
+          operands:
+            - type: temp
+              indices: [{ capture: ign_s_frc1_reg }]
+            - type: temp
+              indices: [{ match_capture: ign_s_dot_reg }]
+        - &ign_static_mul
+          opcode: mul
+          operands:
+            - type: temp
+              indices: [{ capture: ign_s_mul_reg }]
+            - type: temp
+              indices: [{ match_capture: ign_s_frc1_reg }]
+            - type: immediate32
+              immediates_f32: [52.9829189]
+        - &ign_static_frc2
+          opcode: frc
+          operands:
+            - type: temp
+              capture: ign_s_dst
+            - type: temp
+              indices: [{ match_capture: ign_s_mul_reg }]
+
+  # 1c. MATERIAL_DITHER_OPACITY_MASK — split frc + mul (1/6)
+  - kind: apply_rule
+    name: probe_dither_mask_split_mul
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - &dm_mad2
+          opcode: mad
+          operands:
+            - type: temp
+            - any: true
+            - type: immediate32
+              immediates_f32: [2.0]
+            - any: true
+        - &dm_add_frame
+          opcode: add
+        - &dm_add_bias
+          opcode: add
+          operands:
+            - type: temp
+            - type: temp
+            - type: immediate32
+              immediates_f32: [-1.5]
+        - &dm_mul_div5
+          opcode: mul
+          operands:
+            - type: temp
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.2]
+        - &dm_frc_d5
+          opcode: frc
+        - &dm_dp2_noise_s1
+          opcode: dp2
+          operands:
+            - type: temp
+            - type: immediate32
+              immediates_f32: [2.4084507, 3.2535211, 0.0, 0.0]
+            - any: true
+              capture: dm_sm_pos
+        - &dm_frc_noise
+          opcode: frc
+        - &dm_mad_combine
+          opcode: mad
+          operands:
+            - type: temp
+            - type: temp
+            - type: immediate32
+              immediates_f32: [5.0]
+            - type: temp
+        - &dm_mul_div6_s1
+          opcode: mul
+          operands:
+            - type: temp
+              capture: dm_sm_dst
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.16666667]
+
+  # 1d. MATERIAL_DITHER_OPACITY_MASK — split frc + mad (1/6, -0.5)
+  - kind: apply_rule
+    name: probe_dither_mask_split_mad
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - *dm_mad2
+        - *dm_add_frame
+        - *dm_add_bias
+        - *dm_mul_div5
+        - *dm_frc_d5
+        - &dm_dp2_noise_s2
+          opcode: dp2
+          operands:
+            - type: temp
+            - type: immediate32
+              immediates_f32: [2.4084507, 3.2535211, 0.0, 0.0]
+            - any: true
+              capture: dm_sa_pos
+        - *dm_frc_noise
+        - *dm_mad_combine
+        - &dm_mad_div6_s2
+          opcode: mad
+          operands:
+            - type: temp
+              capture: dm_sa_dst
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.16666667]
+            - type: immediate32
+              immediates_f32: [-0.5]
+
+  # 1e. MATERIAL_DITHER_OPACITY_MASK — vectorized frc + mul (1/6)
+  - kind: apply_rule
+    name: probe_dither_mask_vec_mul
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - *dm_mad2
+        - *dm_add_frame
+        - *dm_add_bias
+        - *dm_mul_div5
+        - &dm_dp2_noise_v1
+          opcode: dp2
+          operands:
+            - type: temp
+            - type: immediate32
+              immediates_f32: [2.4084507, 3.2535211, 0.0, 0.0]
+            - any: true
+              capture: dm_vm_pos
+        - &dm_frc_vec
+          opcode: frc
+        - *dm_mad_combine
+        - &dm_mul_div6_v1
+          opcode: mul
+          operands:
+            - type: temp
+              capture: dm_vm_dst
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.16666667]
+
+  # 1f. MATERIAL_DITHER_OPACITY_MASK — vectorized frc + mad (1/6, -0.5)
+  - kind: apply_rule
+    name: probe_dither_mask_vec_mad
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - *dm_mad2
+        - *dm_add_frame
+        - *dm_add_bias
+        - *dm_mul_div5
+        - &dm_dp2_noise_v2
+          opcode: dp2
+          operands:
+            - type: temp
+            - type: immediate32
+              immediates_f32: [2.4084507, 3.2535211, 0.0, 0.0]
+            - any: true
+              capture: dm_va_pos
+        - *dm_frc_vec
+        - *dm_mad_combine
+        - &dm_mad_div6_v2
+          opcode: mad
+          operands:
+            - type: temp
+              capture: dm_va_dst
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.16666667]
+            - type: immediate32
+              immediates_f32: [-0.5]
+
+  # 1g. DitherTemporalAA Material Function — integer mod-5 block. The compiler schedules the noise texture
+  #     sample and the math after it differently per pass, only this block stays contiguous.
+  - kind: apply_rule
+    name: probe_dither_taa
+    required: false
+    rewrite_mode: none
+    condition: { is: probe_sv_position }
+    rule:
+      match:
+        - &dtaa_ftou
+          opcode: ftou
+        - &dtaa_ishl
+          opcode: ishl
+          operands:
+            - type: temp
+            - type: temp
+            - type: immediate32
+              immediates_u32: [1]
+        - &dtaa_iadd
+          opcode: iadd
+        - &dtaa_udiv
+          opcode: udiv
+          operands:
+            - type: null
+            - type: temp
+            - type: temp
+            - type: immediate32
+              immediates_u32: [5]
+        - &dtaa_utof
+          opcode: utof
+          operands:
+            - type: temp
+              capture: dtaa_dst
+            - type: temp
+
+  # 1h. ClipLODTransition / DitheredTransitionStencil (cos hash)
+  - kind: apply_rule
+    name: probe_clip_lod
+    required: false
+    rewrite_mode: none
+    rule:
+      match:
+        - &clod_round
+          opcode: round_ni
+          operands:
+            - type: temp
+              indices: [{ capture: clod_floor_reg }]
+            - any: true
+              capture: clod_pos
+        - &clod_dp2
+          opcode: dp2
+          operands:
+            - type: temp
+              indices: [{ capture: clod_arg_reg }]
+            - type: temp
+              indices: [{ match_capture: clod_floor_reg }]
+            - type: immediate32
+              immediates_f32: [347.83451793, 3343.28371963, 0.0, 0.0]
+        - &clod_sincos
+          opcode: sincos
+          operands:
+            - type: null
+            - type: temp
+              indices: [{ capture: clod_cos_reg }]
+            - type: temp
+              indices: [{ match_capture: clod_arg_reg }]
+        - &clod_mul1000
+          opcode: mul
+          operands:
+            - type: temp
+              indices: [{ capture: clod_mul_reg }]
+            - type: temp
+              indices: [{ match_capture: clod_cos_reg }]
+            - type: immediate32
+              immediates_f32: [1000.0]
+        - &clod_frc
+          opcode: frc
+          operands:
+            - type: temp
+              capture: clod_dst
+            - type: temp
+              indices: [{ match_capture: clod_mul_reg }]
+
+  # ---------------------------------------------------------------------------
+  # 2. Resource declarations (only when at least one dither pattern matched)
+  # ---------------------------------------------------------------------------
+  - kind: add_resource
+    name: add_stbn_resources
+    required: true
+    condition: &any_dither
+      or:
+        - { is: probe_ign_temporal }
+        - { is: probe_ign_static }
+        - { is: probe_dither_mask_split_mul }
+        - { is: probe_dither_mask_split_mad }
+        - { is: probe_dither_mask_vec_mul }
+        - { is: probe_dither_mask_vec_mad }
+        - { is: probe_dither_taa }
+        - { is: probe_clip_lod }
+    temps: [stbn_coord, stbn_val]
+    textures:
+      - handle: fast_noise
+        reverse_bind: true
+        dimension: texture2darray
+        space: LUMA_SPACE
+
+  # Luma sets LUMA_SETTINGS_ADDED when an earlier recipe of the chain declared LumaSettings
+  - kind: add_resource
+    name: add_luma_settings
+    required: true
+    condition:
+      and:
+        - *any_dither
+        - { is: LUMA_SETTINGS_ADDED, not: true }
+    cbuffers:
+      - handle: LumaSettings
+        register_index: 13
+        elements: 4
+        space: LUMA_SPACE
+
+  # The register from the declaration: a handle only names what this recipe added, and DXP renumbers other spaces' registers.
+  # Luma's cbuffers follow the game's, each with the same size in every recipe.
+  - kind: apply_rule
+    name: find_luma_settings
+    condition: *any_dither
+    match_mode: last
+    rewrite_mode: none
+    rule:
+      match:
+        - opcode: dcl_constant_buffer
+          operands:
+            - type: constant_buffer
+              indices: [{ capture: luma_settings }, { immediate_lo: 4 }]
+
+  # SV_PrimitiveID is only added for material opacity/PDO dithers (layered_dither=true),
+  # never for fullscreen IGN or complementary ClipLODTransition shaders.
+  - kind: add_resource
+    name: add_layer_resources
+    required: false
+    update_metadata: true
+    condition:
+      and:
+        - { is: layered_dither }
+        - or:
+            - { is: probe_dither_mask_split_mul }
+            - { is: probe_dither_mask_split_mad }
+            - { is: probe_dither_mask_vec_mul }
+            - { is: probe_dither_mask_vec_mad }
+            - { is: probe_dither_taa }
+    temps: [layer_hash]
+    inputs:
+      - { handle: layer_primitive, semantic_name: SV_PrimitiveID }
+
+  # ---------------------------------------------------------------------------
+  # 3. Rewrites — IGN (pure screen-space STBN)
+  # ---------------------------------------------------------------------------
+  - kind: apply_rule
+    name: replace_ign_temporal
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace
+    condition: { is: probe_ign_temporal }
+    rule:
+      match:
+        - *ign_temporal_mad
+        - *ign_temporal_dp2
+        - *ign_temporal_frc1
+        - *ign_temporal_mul
+        - *ign_temporal_frc2
+      emit:
+        - opcode: ftou
+          operands:
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: mask, value: xy }
+            - capture: ign_t_pos
+        - &stbn_frame_z
+          opcode: mov
+          operands:
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: mask, value: z }
+            - type: constant_buffer
+              indices: [{ capture: luma_settings }, { immediate_lo: 3 }]
+              components: { selection_mode: select, value: y }
+        - &stbn_wrap_xyz
+          opcode: and
+          operands:
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: mask, value: xyz }
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: swizzle, value: xyzx }
+            - type: immediate32
+              immediates_u32: [127, 127, 63, 0]
+        - &stbn_clear_w
+          opcode: mov
+          operands:
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: mask, value: w }
+            - type: immediate32
+              immediates_u32: [0]
+        - &stbn_ld_vec
+          opcode: ld
+          extended_opcodes:
+            - type: resource_dim
+              resource_dim: { dimension: 8, structure_stride: 0 }
+            - type: resource_type
+              resource_return_type: [5, 5, 5, 5]
+          operands:
+            - type: temp
+              handle: { name: stbn_val }
+              components: { selection_mode: mask, value: xyzw }
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: swizzle, value: xyzw }
+            - type: resource
+              handle: { name: fast_noise }
+              components: { selection_mode: swizzle, value: xyzw }
+        - opcode: mad
+          operands:
+            - capture: ign_t_dst
+            - type: temp
+              handle: { name: stbn_val }
+              components: { selection_mode: swizzle, value: xyzw }
+            - type: immediate32
+              immediates_f32: [0.99609375, 0.99609375, 0.99609375, 0.99609375]
+            - type: immediate32
+              immediates_f32: [0.001953125, 0.001953125, 0.001953125, 0.001953125]
+
+  - kind: apply_rule
+    name: replace_ign_static
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace
+    condition:
+      and:
+        - { is: probe_ign_static }
+        - { is: probe_sv_position }
+    rule:
+      match:
+        - *ign_static_dp2
+        - *ign_static_frc1
+        - *ign_static_mul
+        - *ign_static_frc2
+      emit:
+        - opcode: ftou
+          operands:
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: mask, value: xy }
+            - capture: sv_pos_input
+              components: { selection_mode: swizzle, value: xyxx }
+        - *stbn_frame_z
+        - *stbn_wrap_xyz
+        - *stbn_clear_w
+        - *stbn_ld_vec
+        - opcode: mad
+          operands:
+            - capture: ign_s_dst
+            - type: temp
+              handle: { name: stbn_val }
+              components: { selection_mode: swizzle, value: xyzw }
+            - type: immediate32
+              immediates_f32: [0.99609375, 0.99609375, 0.99609375, 0.99609375]
+            - type: immediate32
+              immediates_f32: [0.001953125, 0.001953125, 0.001953125, 0.001953125]
+
+  # ---------------------------------------------------------------------------
+  # 4. Rewrites — MATERIAL_DITHER_OPACITY_MASK (STBN + SV_PrimitiveID marker)
+  # ---------------------------------------------------------------------------
+  - kind: apply_rule
+    name: replace_dither_mask_split_mul
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace
+    condition: { is: probe_dither_mask_split_mul }
+    rule:
+      match:
+        - *dm_mad2
+        - *dm_add_frame
+        - *dm_add_bias
+        - *dm_mul_div5
+        - *dm_frc_d5
+        - *dm_dp2_noise_s1
+        - *dm_frc_noise
+        - *dm_mad_combine
+        - *dm_mul_div6_s1
+      emit:
+        - opcode: ftou
+          operands:
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: mask, value: xy }
+            - capture: dm_sm_pos
+        - *stbn_frame_z
+        - &stbn_layer_marker
+          opcode: mov
+          operands:
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: mask, value: w }
+            - type: immediate32
+              immediates_u32: [1280658753]
+        - &stbn_ld
+          opcode: ld
+          extended_opcodes:
+            - type: resource_dim
+              resource_dim: { dimension: 8, structure_stride: 0 }
+            - type: resource_type
+              resource_return_type: [5, 5, 5, 5]
+          operands:
+            - type: temp
+              handle: { name: stbn_val }
+              components: { selection_mode: mask, value: x }
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: swizzle, value: xyzw }
+            - type: resource
+              handle: { name: fast_noise }
+              components: { selection_mode: swizzle, value: xyzw }
+        - opcode: mad
+          operands:
+            - capture: dm_sm_dst
+            - type: temp
+              handle: { name: stbn_val }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_f32: [0.830078125]
+            - type: immediate32
+              immediates_f32: [0.0016276042]
+
+  - kind: apply_rule
+    name: replace_dither_mask_split_mad
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace
+    condition: { is: probe_dither_mask_split_mad }
+    rule:
+      match:
+        - *dm_mad2
+        - *dm_add_frame
+        - *dm_add_bias
+        - *dm_mul_div5
+        - *dm_frc_d5
+        - *dm_dp2_noise_s2
+        - *dm_frc_noise
+        - *dm_mad_combine
+        - *dm_mad_div6_s2
+      emit:
+        - opcode: ftou
+          operands:
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: mask, value: xy }
+            - capture: dm_sa_pos
+        - *stbn_frame_z
+        - *stbn_layer_marker
+        - *stbn_ld
+        - opcode: mad
+          operands:
+            - capture: dm_sa_dst
+            - type: temp
+              handle: { name: stbn_val }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_f32: [0.830078125]
+            - type: immediate32
+              immediates_f32: [-0.4983723958]
+
+  - kind: apply_rule
+    name: replace_dither_mask_vec_mul
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace
+    condition: { is: probe_dither_mask_vec_mul }
+    rule:
+      match:
+        - *dm_mad2
+        - *dm_add_frame
+        - *dm_add_bias
+        - *dm_mul_div5
+        - *dm_dp2_noise_v1
+        - *dm_frc_vec
+        - *dm_mad_combine
+        - *dm_mul_div6_v1
+      emit:
+        - opcode: ftou
+          operands:
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: mask, value: xy }
+            - capture: dm_vm_pos
+        - *stbn_frame_z
+        - *stbn_layer_marker
+        - *stbn_ld
+        - opcode: mad
+          operands:
+            - capture: dm_vm_dst
+            - type: temp
+              handle: { name: stbn_val }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_f32: [0.830078125]
+            - type: immediate32
+              immediates_f32: [0.0016276042]
+
+  - kind: apply_rule
+    name: replace_dither_mask_vec_mad
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace
+    condition: { is: probe_dither_mask_vec_mad }
+    rule:
+      match:
+        - *dm_mad2
+        - *dm_add_frame
+        - *dm_add_bias
+        - *dm_mul_div5
+        - *dm_dp2_noise_v2
+        - *dm_frc_vec
+        - *dm_mad_combine
+        - *dm_mad_div6_v2
+      emit:
+        - opcode: ftou
+          operands:
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: mask, value: xy }
+            - capture: dm_va_pos
+        - *stbn_frame_z
+        - *stbn_layer_marker
+        - *stbn_ld
+        - opcode: mad
+          operands:
+            - capture: dm_va_dst
+            - type: temp
+              handle: { name: stbn_val }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_f32: [0.830078125]
+            - type: immediate32
+              immediates_f32: [-0.4983723958]
+
+  # ---------------------------------------------------------------------------
+  # 5. Rewrites — DitherTemporalAA Material Function (STBN + SV_PrimitiveID marker)
+  #    The game computes (mod5 + noise * scale) / 6: mod5 becomes STBN in (0, 5) and noise 0, the rest is kept.
+  #    Every pass of a material must match, or their pixel depth offsets differ and the depth test rejects pixels.
+  # ---------------------------------------------------------------------------
+  - kind: apply_rule
+    name: replace_dither_taa
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace
+    condition: { is: probe_dither_taa }
+    rule:
+      match:
+        - *dtaa_ftou
+        - *dtaa_ishl
+        - *dtaa_iadd
+        - *dtaa_udiv
+        - *dtaa_utof
+      emit:
+        - opcode: ftou
+          operands:
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: mask, value: xy }
+            - capture: sv_pos_input
+              components: { selection_mode: swizzle, value: xyxx }
+        - *stbn_frame_z
+        - *stbn_layer_marker
+        - *stbn_ld
+        - opcode: mad
+          operands:
+            - capture: dtaa_dst
+            - type: temp
+              handle: { name: stbn_val }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_f32: [4.98046875]
+            - type: immediate32
+              immediates_f32: [0.009765625]
+
+  # The 64x64 noise sample, one rule per register pair the compiler can put its UV in
+  - kind: apply_rule
+    name: remove_dither_taa_noise_xy
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace_range
+    range_start_offset: 1
+    range_end_offset: 1
+    condition: { is: probe_dither_taa }
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - type: temp
+              indices: [{ capture: dtaa_uv_reg }]
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.015625, 0.015625, 0.0, 0.0]
+        - &dtaa_sample_b
+          opcode: sample_b
+          operands:
+            - type: temp
+              capture: dtaa_noise_dst
+            - type: temp
+              indices: [{ match_capture: dtaa_uv_reg }]
+            - any: true
+            - any: true
+            - any: true
+      emit:
+        - &dtaa_noise_zero
+          opcode: mov
+          operands:
+            - capture: dtaa_noise_dst
+            - type: immediate32
+              immediates_f32: [0.0]
+
+  - kind: apply_rule
+    name: remove_dither_taa_noise_xz
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace_range
+    range_start_offset: 1
+    range_end_offset: 1
+    condition: { is: probe_dither_taa }
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - type: temp
+              indices: [{ capture: dtaa_uv_reg }]
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.015625, 0.0, 0.015625, 0.0]
+        - *dtaa_sample_b
+      emit:
+        - *dtaa_noise_zero
+
+  - kind: apply_rule
+    name: remove_dither_taa_noise_xw
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace_range
+    range_start_offset: 1
+    range_end_offset: 1
+    condition: { is: probe_dither_taa }
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - type: temp
+              indices: [{ capture: dtaa_uv_reg }]
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.015625, 0.0, 0.0, 0.015625]
+        - *dtaa_sample_b
+      emit:
+        - *dtaa_noise_zero
+
+  - kind: apply_rule
+    name: remove_dither_taa_noise_yz
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace_range
+    range_start_offset: 1
+    range_end_offset: 1
+    condition: { is: probe_dither_taa }
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - type: temp
+              indices: [{ capture: dtaa_uv_reg }]
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.0, 0.015625, 0.015625, 0.0]
+        - *dtaa_sample_b
+      emit:
+        - *dtaa_noise_zero
+
+  - kind: apply_rule
+    name: remove_dither_taa_noise_yw
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace_range
+    range_start_offset: 1
+    range_end_offset: 1
+    condition: { is: probe_dither_taa }
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - type: temp
+              indices: [{ capture: dtaa_uv_reg }]
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.0, 0.015625, 0.0, 0.015625]
+        - *dtaa_sample_b
+      emit:
+        - *dtaa_noise_zero
+
+  - kind: apply_rule
+    name: remove_dither_taa_noise_zw
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace_range
+    range_start_offset: 1
+    range_end_offset: 1
+    condition: { is: probe_dither_taa }
+    rule:
+      match:
+        - opcode: mul
+          operands:
+            - type: temp
+              indices: [{ capture: dtaa_uv_reg }]
+            - type: temp
+            - type: immediate32
+              immediates_f32: [0.0, 0.0, 0.015625, 0.015625]
+        - *dtaa_sample_b
+      emit:
+        - *dtaa_noise_zero
+
+  # ---------------------------------------------------------------------------
+  # 6. Rewrites — ClipLODTransition / DitheredTransitionStencil (pure screen-space)
+  # ---------------------------------------------------------------------------
+  - kind: apply_rule
+    name: replace_clip_lod
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace
+    condition: { is: probe_clip_lod }
+    rule:
+      match:
+        - *clod_round
+        - *clod_dp2
+        - *clod_sincos
+        - *clod_mul1000
+        - *clod_frc
+      emit:
+        - opcode: ftou
+          operands:
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: mask, value: xy }
+            - capture: clod_pos
+        - *stbn_frame_z
+        - *stbn_wrap_xyz
+        - *stbn_clear_w
+        - *stbn_ld
+        - opcode: mad
+          operands:
+            - capture: clod_dst
+            - type: temp
+              handle: { name: stbn_val }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_f32: [0.99609375]
+            - type: immediate32
+              immediates_f32: [0.001953125]
+
+  # ---------------------------------------------------------------------------
+  # 7. Expand layer marker: xxHash32 avalanche of SV_PrimitiveID -> (x, y, z)
+  #    offset, wrapped to (127, 127, 63), then w = 0.
+  # ---------------------------------------------------------------------------
+  - kind: apply_rule
+    name: expand_layer_hash
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace
+    condition: { is: add_layer_resources }
+    rule:
+      match:
+        - *stbn_layer_marker
+      emit:
+        - opcode: imad
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: x }
+            - type: input
+              handle: { name: layer_primitive }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_u32: [1597334677]
+            - type: immediate32
+              immediates_u32: [2654435769]
+        - &fin_shr16
+          opcode: ushr
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: y }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_u32: [16]
+        - &fin_xor
+          opcode: xor
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: x }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: select, value: x }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: select, value: y }
+        - opcode: imad
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: x }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_u32: [2246822519]
+            - type: immediate32
+              immediates_u32: [0]
+        - opcode: ushr
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: y }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_u32: [13]
+        - *fin_xor
+        - opcode: imad
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: x }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: select, value: x }
+            - type: immediate32
+              immediates_u32: [3266489917]
+            - type: immediate32
+              immediates_u32: [0]
+        - *fin_shr16
+        - *fin_xor
+        - opcode: ushr
+          operands:
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: mask, value: xyz }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: swizzle, value: xxxx }
+            - type: immediate32
+              immediates_u32: [0, 7, 14, 0]
+        - opcode: iadd
+          operands:
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: mask, value: xyz }
+            - type: temp
+              handle: { name: stbn_coord }
+              components: { selection_mode: swizzle, value: xyzx }
+            - type: temp
+              handle: { name: layer_hash }
+              components: { selection_mode: swizzle, value: xyzx }
+        - *stbn_wrap_xyz
+        - *stbn_clear_w
+
+  # Fallback when layered_dither=false: wrap (x, y, z) without SV_PrimitiveID offset and clear w = 0
+  - kind: apply_rule
+    name: expand_screen_only
+    required: false
+    match_mode: match_all
+    rewrite_mode: replace
+    condition:
+      and:
+        - { is: add_stbn_resources }
+        - { is: add_layer_resources, not: true }
+    rule:
+      match:
+        - *stbn_layer_marker
+      emit:
+        - *stbn_wrap_xyz
+        - *stbn_clear_w

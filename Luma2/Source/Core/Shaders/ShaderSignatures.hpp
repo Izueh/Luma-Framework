@@ -13,6 +13,7 @@
 namespace Luma {
 namespace Shaders {
 namespace Signatures {
+
 // Compilation misses cross-stage register mismatches: D3D12 refuses the PSO; D3D11 can read wrong data.
 // One difference per line; empty if compatible.
 std::vector<std::string> Compare(ShaderStage stage, Api api, const Container::Signature& original, const Container::Signature& replacement);

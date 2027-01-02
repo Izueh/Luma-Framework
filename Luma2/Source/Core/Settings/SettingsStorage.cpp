@@ -13,6 +13,7 @@ namespace Luma {
 namespace Settings {
 namespace Storage {
 namespace {
+
 using Utils::Toml::Table;
 using TomlValue = Utils::Toml::Value;
 

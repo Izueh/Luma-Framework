@@ -15,6 +15,7 @@ namespace Luma {
 namespace Hooks {
 namespace Lifetime {
 namespace D3D12 {
+
 // A Luma object command lists may bind (a variant, a mirror, a cbuffer), replaceable from another thread while lists
 // that bound it are still recording. Only use it through Replace and Reference.
 struct RetainedObject

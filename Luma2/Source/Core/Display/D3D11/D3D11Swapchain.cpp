@@ -7,10 +7,12 @@
 
 #include "Display/D3D11/D3D11Composition.hpp"
 #include "Hooks/ObjectLifetime.hpp"
+#include "Profile/D3D11GpuTime.hpp"
 #include "Resources/D3D11/D3D11Mirrors.hpp"
 #include "Resources/D3D11/D3D11ResourceAllocator.hpp"
 #include "Resources/D3D11/D3D11ResourceDatabase.hpp"
 #include "Resources/ResourceMirrors.hpp"
+#include "Resources/ResourceScaling.hpp"
 #include "Utils/DXGI/DXGIFormat.hpp"
 #include "Utils/Hash.hpp"
 #include "Log/Log.hpp"
@@ -22,6 +24,7 @@ namespace Display {
 namespace Swapchain {
 namespace D3D11 {
 namespace {
+
 // The allocator's keys, one pair per composition (a device can present several swapchains)
 void SetKeys(ID3D11Device* device, Composition& composition)
 {
@@ -180,6 +183,8 @@ bool Compose(IDXGISwapChain* swapchain, ID3D11Device* device, ID3D11Texture2D* g
    }
    else
       view = GetView(device, source, source_desc.Format, composition);
+   if (game_buffer)
+      Profile::GpuTime::D3D11::SkipBackBufferWait(device, context.Get(), target.Get());
    if (view && Display::Composition::D3D11::Compose(context.Get(), view, target.Get(), pass))
       return true;
    if (game_buffer)

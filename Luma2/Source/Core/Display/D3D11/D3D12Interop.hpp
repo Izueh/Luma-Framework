@@ -12,6 +12,7 @@ namespace Luma {
 namespace Display {
 namespace D3D11 {
 namespace D3D12Interop {
+
 constexpr size_t COMMAND_ALLOCATORS_COUNT = 4;
 
 enum class TextureSlot : size_t

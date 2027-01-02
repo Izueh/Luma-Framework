@@ -17,9 +17,11 @@
 
 namespace Luma {
 namespace Shaders {
+
 struct Store;
 
 namespace Variants {
+
 enum class Source : uint8_t
 {
    File, // A "Name_0x########.ps_5_0.hlsl" replacement

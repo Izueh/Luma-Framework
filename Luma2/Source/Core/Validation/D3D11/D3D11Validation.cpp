@@ -9,6 +9,7 @@ namespace Luma {
 namespace Validation {
 namespace D3D11 {
 namespace {
+
 InfoQueueStore<ID3D11Device, ID3D11InfoQueue> store;
 } // namespace
 

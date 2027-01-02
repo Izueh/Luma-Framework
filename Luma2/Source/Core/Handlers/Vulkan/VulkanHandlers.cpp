@@ -22,6 +22,7 @@
 namespace Luma {
 namespace Handlers {
 namespace Vulkan {
+
 void PostCreateDevice(VkDevice device, VkPhysicalDevice physical_device, const Hooks::Vulkan::InstanceDispatch* instance_dispatch)
 {
    std::string details;
@@ -79,7 +80,7 @@ void PostCreateSwapchain(const Hooks::Vulkan::DeviceDispatch& dispatch, const Di
       LUMA_UNIMPLEMENTED("Display::Vulkan::Swapchain");
 
    if (DeviceData* data = Devices::Find(info.device))
-      Game::Registry::Call(Game::Registry::GetEvents().on_init_swapchain, *data, nullptr, resize);
+      Game::Registry::CallBoth(Game::Registry::GetEngineEvents().on_init_swapchain, Game::Registry::GetEvents().on_init_swapchain, *data, nullptr, resize);
 }
 
 void OnDestroySwapchain(VkSwapchainKHR swapchain)
@@ -106,7 +107,7 @@ VkSemaphore PrePresent(const Hooks::Vulkan::DeviceDispatch& dispatch, VkQueue qu
    Shaders::CountFrame(info->device);
    if (DeviceData* data = Devices::Find(info->device))
    {
-      Game::Registry::Call(Game::Registry::GetEvents().on_present, *data, nullptr);
+      Game::Registry::CallBoth(Game::Registry::GetEngineEvents().on_present, Game::Registry::GetEvents().on_present, *data, nullptr);
       data->AdvanceFrame();
    }
 

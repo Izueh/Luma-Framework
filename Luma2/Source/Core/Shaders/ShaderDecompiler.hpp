@@ -12,6 +12,7 @@
 namespace Luma {
 namespace Shaders {
 namespace Decompiler {
+
 enum class State : uint8_t
 {
    Idle,

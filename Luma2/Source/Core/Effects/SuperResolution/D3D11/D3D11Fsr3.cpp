@@ -21,8 +21,10 @@ namespace Effects {
 namespace SR {
 namespace D3D11 {
 namespace Fsr3 {
+
 #if defined(LUMA_USE_FSR) && LUMA_USE_FSR
 namespace {
+
 FfxResource MakeResource(ID3D11Resource* resource, FfxResourceDescription desc, const wchar_t* name)
 {
    FfxResource out = {};

@@ -8,6 +8,7 @@
 
 #include <d3d11_4.h>
 
+#include "Common/Math.hpp"
 #include "Common/ShaderStage.hpp"
 #include "Resources/ResourceChains.hpp"
 #include "Resources/ResourceMirrors.hpp"
@@ -16,6 +17,7 @@
 namespace Luma {
 namespace Resources {
 namespace Mirrors {
+
 // GetDesc: the game's desc of a texture upgraded in place, when the rules spoof it
 void SpoofDesc(ID3D11Resource* texture, D3D11_TEXTURE1D_DESC& desc);
 void SpoofDesc(ID3D11Resource* texture, D3D11_TEXTURE2D_DESC& desc);
@@ -24,17 +26,19 @@ void SpoofDesc(ID3D11Resource* texture, D3D11_TEXTURE3D_DESC& desc);
 void SpoofDesc(ID3D11Resource* texture, D3D11_TEXTURE3D_DESC1& desc);
 // What the game asked for and what the texture became, none if it isn't upgraded
 std::optional<Upgrade::UpgradeInfo> FindUpgrade(ID3D11Resource* resource);
-// Borrowed pointers; mirrors live with their original resources.
+// Borrowed pointers; mirrors live with their original resources. The scaled one while its content is live (in the scaling window that
+// wrote it, on its thread), else the one bound at any time.
 ID3D11Resource* FindMirror(ID3D11Resource* resource);
 ID3D11Resource* FindOriginal(ID3D11Resource* mirror);
 ID3D11Resource* GetEffectiveResource(ID3D11Resource* resource);
 DXGI_FORMAT FindBufferFormat(ID3D11Resource* resource);
+// Of a mirror, or of the one in use for an original
 std::optional<MirrorSummary> FindMirrorSummary(ID3D11Resource* resource);
 // Presenting thread, inside a Luma scope: creates mirrors queued by deferred contexts.
 void FlushFrame(ID3D11Device* device);
-void InvalidateScaledMirrors(ID3D11Device* device, bool restore_rules = true);
+void InvalidateScaledMirrors(ID3D11Device* device);
 // For a replacement that only knows it can seed scaling after running (e.g. SR with a native MRT fallback).
-// Returns the borrowed scaled view, leaving the native render targets bound.
+// Opens the scaling window and returns the borrowed scaled view to write, leaving the native render targets bound.
 ID3D11RenderTargetView* SeedScaledTarget(ID3D11Device* device, ID3D11RenderTargetView* target, uint32_t shader_hash);
 void ReleaseDeviceObjects(ID3D11Device* device);
 
@@ -44,10 +48,13 @@ void PrepareDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch);
 void FinishDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch);
 
 namespace D3D11 {
+
 struct ContextScalingSnapshot
 {
    bool viewports_scaled = false;
+   Math::float2 viewport_scale = {1.f, 1.f}; // While viewports_scaled
    bool scissors_scaled = false;
+   Math::float2 scissor_scale = {1.f, 1.f}; // While scissors_scaled
    UINT game_viewport_count = 0;
    std::array<D3D11_VIEWPORT, D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE> game_viewports = {};
    UINT game_scissor_count = 0;
@@ -81,12 +88,10 @@ const D3D11_RENDER_TARGET_VIEW_DESC1* UpgradeView(ID3D11Device* device, ID3D11Re
 const D3D11_UNORDERED_ACCESS_VIEW_DESC1* UpgradeView(ID3D11Device* device, ID3D11Resource* resource, const D3D11_UNORDERED_ACCESS_VIEW_DESC1* desc, ID3D11UnorderedAccessView* view, D3D11_UNORDERED_ACCESS_VIEW_DESC1& game_desc);
 const D3D11_DEPTH_STENCIL_VIEW_DESC* UpgradeView(ID3D11Device* device, ID3D11Resource* resource, const D3D11_DEPTH_STENCIL_VIEW_DESC* desc, ID3D11DepthStencilView* view, D3D11_DEPTH_STENCIL_VIEW_DESC& game_desc);
 // Binds, while swapping: each view of a mirrored texture in the detour's copy of the array replaced by its mirror's
-void SwapViews(ID3D11ShaderResourceView** views, UINT count);
 void SwapViews(ID3D11DeviceContext* context, ShaderStage stage, UINT start, ID3D11ShaderResourceView** views, UINT count);
-void SwapViews(ID3D11RenderTargetView** views, UINT count);
-void SwapViews(ID3D11UnorderedAccessView** views, UINT count);
+// Scaled targets are bound without the depth stencil: it's never scaled
+void SwapTargets(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView** views, ID3D11DepthStencilView*& depth_stencil);
 void SwapViews(ID3D11DeviceContext* context, ShaderStage stage, UINT start, ID3D11UnorderedAccessView** views, UINT count);
-void SwapView(ID3D11DepthStencilView*& view);
 ID3D11View* FindMirrorView(ID3D11View* view);
 ID3D11ShaderResourceView* FindMirrorView(ID3D11ShaderResourceView* view);
 ID3D11RenderTargetView* FindMirrorView(ID3D11RenderTargetView* view);
@@ -139,6 +144,8 @@ uint32_t GetUnhandledResolves();
 
 void ForgetContextState(ID3D11DeviceContext* context);
 std::optional<ContextScalingSnapshot> GetContextScalingSnapshot(ID3D11DeviceContext* context);
+// The game's pixels per bound viewport pixel, 1 when the viewports aren't scaled
+Math::float2 GetPositionScale(ID3D11DeviceContext* context);
 } // namespace D3D11
 } // namespace Mirrors
 } // namespace Resources

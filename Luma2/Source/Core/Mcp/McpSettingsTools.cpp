@@ -12,8 +12,10 @@
 
 namespace Luma {
 namespace Mcp {
+
 // In a named namespace: glaze can't reflect types with internal linkage
 namespace Replies {
+
 struct DisabledOption
 {
    std::string option;
@@ -64,6 +66,7 @@ struct SetSetting
 } // namespace Replies
 
 namespace {
+
 Utils::Json::Value ToJson(const Settings::Setting& setting, const Settings::Value& value)
 {
    Utils::Json::Value json;
@@ -104,6 +107,7 @@ std::string_view GetSourceName(const Settings::Source& source)
 } // namespace
 
 namespace Tools {
+
 std::string GetSettings(const Request& request)
 {
    Replies::Settings reply;

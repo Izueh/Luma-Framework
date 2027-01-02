@@ -8,6 +8,7 @@
 // Not in an anonymous namespace: glaze can't reflect types with internal linkage
 namespace Luma {
 namespace Trace {
+
 #if DEVELOPMENT
 inline constexpr bool ENABLED = true;
 #else

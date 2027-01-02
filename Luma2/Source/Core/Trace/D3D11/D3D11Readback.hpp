@@ -11,6 +11,7 @@ namespace Luma {
 namespace Trace {
 namespace Readback {
 namespace D3D11 {
+
 // While armed, after the call's events and fulfil step (inside a Luma scope): at the armed call, runs it unless it was already handled
 // (run, skipped or replaced by a callback) and copies the view. Whether the call was handled.
 bool ReadAfterCall(const Game::D3D11::Call& call, Shaders::StageSet stages, bool handled);

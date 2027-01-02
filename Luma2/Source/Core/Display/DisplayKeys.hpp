@@ -5,6 +5,7 @@
 namespace Luma {
 namespace Display {
 namespace Keys {
+
 // Zero in TOML follows the current display.
 inline constexpr Settings::Id<float> PEAK_WHITE = {"Luma.Display.PeakWhite"};
 
@@ -56,6 +57,9 @@ inline constexpr Settings::Id<bool> HDR_METADATA = {"Luma.Display.HdrMetadata"};
 
 // Focus-loss messages hidden from the game's window so Alt-Tab doesn't pause it
 inline constexpr Settings::Id<bool> SUPPRESS_FOCUS_LOSS = {"Luma.Display.SuppressFocusLoss"};
+
+// Process-level Per-Monitor V2 DPI awareness so Windows does not scale the game window
+inline constexpr Settings::Id<bool> SWAPCHAIN_FORCE_DPI_AWARE = {"Luma.Swapchain.ForceDpiAware"};
 
 // Test builds: Display::Swapchain::Mode (the game's choice first), from the game's next swapchain
 inline constexpr Settings::Id<int32_t> SWAPCHAIN_MODE = {"Luma.Swapchain.Mode"};

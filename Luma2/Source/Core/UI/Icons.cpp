@@ -18,6 +18,7 @@ namespace Luma {
 namespace UI {
 namespace Fonts {
 namespace {
+
 std::span<const std::byte> GetResource(const wchar_t* name)
 {
    const HMODULE module = System::Modules::GetSelf();

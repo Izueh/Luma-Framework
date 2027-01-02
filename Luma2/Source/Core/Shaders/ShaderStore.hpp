@@ -10,6 +10,7 @@
 
 namespace Luma {
 namespace Shaders {
+
 // What a device's work made of the shaders, built for its API and released with it. Plain data: a job holds it weakly and
 // publishes only while the device lives.
 struct Store

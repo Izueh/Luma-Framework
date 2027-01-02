@@ -13,6 +13,7 @@ namespace Game {
 namespace DrawEvents {
 namespace D3D12 {
 namespace {
+
 using List = ID3D12GraphicsCommandList;
 using Shaders::Variants::D3D12::BoundPipeline;
 

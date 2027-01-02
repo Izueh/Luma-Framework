@@ -24,11 +24,13 @@
 #include "System/Modules.hpp"
 
 namespace Luma {
+
 using Microsoft::WRL::ComPtr;
 
 namespace Hooks {
 namespace SwapchainProxy {
 namespace {
+
 // On the real swapchain: the proxy the game holds (weak), cleared when the proxy goes
 constexpr GUID PROXY_GUID = {0x4c554d41, 0x5357, 0x5052, {0x4f, 0x58, 0x59, 0x00, 0x00, 0x00, 0x00, 0x01}};
 constexpr GUID ABOVE_RESHADE_GUID = {0x4c554d41, 0x5357, 0x5052, {0x4f, 0x58, 0x59, 0x00, 0x00, 0x00, 0x00, 0x02}};

@@ -11,6 +11,7 @@
 namespace Luma {
 namespace Resources {
 namespace Upgrade {
+
 enum class Dimension : uint8_t
 {
    Texture1D,

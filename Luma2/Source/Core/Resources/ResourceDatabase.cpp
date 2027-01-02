@@ -16,7 +16,9 @@ namespace Luma {
 namespace Resources {
 namespace Database {
 namespace {
-// Written while Core initializes, read without a lock after. A deque: Get's references stay valid.
+
+// Late shader registration only appends. References into the deque remain valid.
+std::shared_mutex entries_mutex;
 std::deque<Entry> entries;
 } // namespace
 
@@ -68,7 +70,7 @@ bool IsRead(const Entry& entry)
    return !entry.is_read || entry.is_read();
 }
 
-std::optional<uint32_t> RegisterRuntimeTexture(std::string_view name, Invalidation invalidation)
+std::optional<uint32_t> RegisterRuntimeTexture(std::string_view name, Invalidation invalidation, bool stencil_view)
 {
    return Register({
       .name_hash = Utils::Hash::Name(name),
@@ -76,20 +78,23 @@ std::optional<uint32_t> RegisterRuntimeTexture(std::string_view name, Invalidati
       .kind = Kind::RuntimeTexture,
       .owner = Owner::Game,
       .invalidation = invalidation,
+      .runtime_view = stencil_view ? RuntimeView::Stencil : RuntimeView::Default,
    });
 }
 
 std::optional<uint32_t> Register(Entry entry)
 {
-   if (const std::optional<uint32_t> existing = Find(entry.name_hash))
+   std::unique_lock lock(entries_mutex);
+   const auto found = std::ranges::find(entries, entry.name_hash, &Entry::name_hash);
+   if (found != entries.end())
    {
-      Entry& registered = entries[*existing];
+      Entry& registered = *found;
       if (registered.owner == Owner::Game && entry.owner == Owner::Core)
       {
          ASSERT_ONCE_MSG(false, "A game registered a Resources::Database name Core owns");
          Log::Error("Resources: the game's \"{}\" is replaced by Core's, whose entries are read-only", entry.name);
          registered = std::move(entry);
-         return *existing;
+         return uint32_t(found - entries.begin());
       }
       if (registered.owner == Owner::Core && entry.owner == Owner::Game)
       {
@@ -106,12 +111,14 @@ std::optional<uint32_t> Register(Entry entry)
 
 std::optional<uint32_t> Find(uint64_t name_hash)
 {
+   std::shared_lock lock(entries_mutex);
    const auto it = std::ranges::find(entries, name_hash, &Entry::name_hash);
    return it != entries.end() ? std::optional(uint32_t(it - entries.begin())) : std::nullopt;
 }
 
 const Entry& Get(uint32_t index)
 {
+   std::shared_lock lock(entries_mutex);
    return entries[index];
 }
 
@@ -123,6 +130,7 @@ std::string_view GetName(uint64_t name_hash)
 
 uint32_t GetCount()
 {
+   std::shared_lock lock(entries_mutex);
    return uint32_t(entries.size());
 }
 
@@ -147,7 +155,8 @@ void PublishShaders(Shaders::Store& store, std::vector<std::pair<uint32_t, Shade
       std::scoped_lock lock(shaders.mutex);
       for (auto& [index, state] : published)
       {
-         ASSERT_ONCE(index < shaders.by_entry.size());
+         if (index >= shaders.by_entry.size())
+            shaders.by_entry.resize(size_t(index) + 1);
          ShaderState& current = shaders.by_entry[index];
          // The same bytes as before are the same compiled shader: nothing is recreated from it
          if (current.compiled && (state.failed || (state.compiled && state.compiled->bytecode == current.compiled->bytecode)))

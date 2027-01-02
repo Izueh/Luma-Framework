@@ -33,6 +33,7 @@ LUMA_VULKAN_FUNCTION(vkGetDeviceProcAddr, 8)
 LUMA_VULKAN_FUNCTION(vkGetInstanceProcAddr, 8)
 
 namespace {
+
 constexpr std::string_view STUBS_DLL = "vulkan-1.dll"; // As the import library names it
 constexpr const wchar_t* VULKAN_DLL = L"vulkan-1.dll";
 

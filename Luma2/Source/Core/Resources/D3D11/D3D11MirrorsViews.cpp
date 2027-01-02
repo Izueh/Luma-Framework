@@ -27,22 +27,38 @@ namespace Resources {
 namespace Mirrors {
 namespace D3D11 {
 namespace {
+
 using Internal::ContextChainState;
 using Internal::OwnedResource;
 using Internal::ResourceMirrorState;
+using Internal::ResourceScaledMirrorState;
+
+struct OriginalViewState
+{
+   ID3D11View* original = nullptr;
+};
 
 struct ViewState
 {
    ComPtr<ID3D11View> mirror;
    ID3D11Resource* mirror_resource = nullptr;
-   uint64_t generation = 0;
 
-   ~ViewState() { CountView(-1); }
+   ViewState(ComPtr<ID3D11View>&& view, ID3D11Resource* resource) : mirror(std::move(view)), mirror_resource(resource) { CountView(1); }
+
+   ViewState(const ViewState&) = delete;
+   ViewState& operator=(const ViewState&) = delete;
+
+   ~ViewState()
+   {
+      Hooks::Lifetime::RemoveState<OriginalViewState>(mirror.Get());
+      CountView(-1);
+   }
 };
 
-struct OriginalViewState
+// Of the scaled mirror, which can be replaced by another
+struct ScaledViewState : ViewState
 {
-   ID3D11View* original = nullptr;
+   using ViewState::ViewState;
 };
 
 struct ResourceViewList
@@ -176,10 +192,9 @@ DXGI_FORMAT MapInPlaceViewFormat(ID3D11Resource* resource, std::optional<Desc>& 
    return game_format;
 }
 
-template <typename Desc, typename View>
-View* CreateMirroredView(ID3D11Device* device, ID3D11Resource* resource, const Desc* desc, View* view)
+template <typename State, typename Desc, typename View>
+View* CreateMirroredView(ID3D11Device* device, const ResourceMirrorState* state, const Desc* desc, View* view)
 {
-   const ResourceMirrorState* state = FindMirrorState<OwnedResource>(resource);
    if (!state || !view)
       return nullptr;
    std::optional<Desc> mirror_desc;
@@ -199,19 +214,13 @@ View* CreateMirroredView(ID3D11Device* device, ID3D11Resource* resource, const D
    View* raw = static_cast<View*>(mirror_view.Get());
    Hooks::Lifetime::SetState<OriginalViewState>(mirror_view.Get(), static_cast<ID3D11View*>(view));
    RegisterViewResource(state->mirror.Get(), mirror_view.Get());
-   CountView(1);
-   Hooks::Lifetime::SetState<ViewState>(view, std::move(mirror_view), state->mirror.Get(), state->generation);
-   return raw;
+   return Hooks::Lifetime::SetState<State>(view, std::move(mirror_view), state->mirror.Get()) ? raw : nullptr;
 }
 
-template <typename View>
-View* CreateMirrorViewLazily(View* view)
+template <typename State, typename View>
+View* CreateMirrorViewLazily(View* view, const ResourceMirrorState* state)
 {
-   if (!view)
-      return nullptr;
-   ID3D11Resource* resource = GetViewResource(view);
-   const ResourceMirrorState* state = FindMirrorState<OwnedResource>(resource);
-   if (!state)
+   if (!view || !state)
       return nullptr;
    ComPtr<ID3D11Device> device;
    view->GetDevice(&device);
@@ -221,25 +230,25 @@ View* CreateMirrorViewLazily(View* view)
    {
       D3D11_SHADER_RESOURCE_VIEW_DESC desc;
       view->GetDesc(&desc);
-      return CreateMirroredView(device.Get(), resource, &desc, view);
+      return CreateMirroredView<State>(device.Get(), state, &desc, view);
    }
    else if constexpr (std::is_same_v<View, ID3D11RenderTargetView>)
    {
       D3D11_RENDER_TARGET_VIEW_DESC desc;
       view->GetDesc(&desc);
-      return CreateMirroredView(device.Get(), resource, &desc, view);
+      return CreateMirroredView<State>(device.Get(), state, &desc, view);
    }
    else if constexpr (std::is_same_v<View, ID3D11UnorderedAccessView>)
    {
       D3D11_UNORDERED_ACCESS_VIEW_DESC desc;
       view->GetDesc(&desc);
-      return CreateMirroredView(device.Get(), resource, &desc, view);
+      return CreateMirroredView<State>(device.Get(), state, &desc, view);
    }
    else if constexpr (std::is_same_v<View, ID3D11DepthStencilView>)
    {
       D3D11_DEPTH_STENCIL_VIEW_DESC desc;
       view->GetDesc(&desc);
-      return CreateMirroredView(device.Get(), resource, &desc, view);
+      return CreateMirroredView<State>(device.Get(), state, &desc, view);
    }
    else
    {
@@ -248,72 +257,56 @@ View* CreateMirrorViewLazily(View* view)
 }
 
 template <typename View>
-View* FindMirrorViewImpl(View* view)
+View* FindUnscaledMirrorViewImpl(View* view)
 {
    if (!view)
       return nullptr;
-   const bool scaled_mirrors_needed = Scaling::IsNeeded() && Scaling::GetOptions().mode == Scaling::Mode::ResourcesAndViewports;
-   const ViewState* state = Hooks::Lifetime::GetState<ViewState>(view);
-   if (state)
-   {
-      // Verify the underlying mirror wasn't invalidated/recreated (only possible when scaling is active)
-      if (!scaled_mirrors_needed)
-         return static_cast<View*>(state->mirror.Get());
-      ID3D11Resource* resource = GetViewResource(view);
-      const ResourceMirrorState* mirror = FindMirrorState<OwnedResource>(resource);
-      if (mirror && mirror->mirror.Get() == state->mirror_resource && mirror->generation == state->generation)
-         return static_cast<View*>(state->mirror.Get());
-      if (!mirror)
-      {
-         if (Internal::HasSuspendedRuleMirrors())
-         {
-            ComPtr<ID3D11Device> device;
-            view->GetDevice(&device);
-            if (device && !Scaling::IsActive(device.Get()) && Internal::TryRestoreSuspendedRuleMirror(device.Get(), resource))
-               return CreateMirrorViewLazily(view);
-         }
-         return nullptr;
-      }
-      return CreateMirrorViewLazily(view);
-   }
-   if (scaled_mirrors_needed && Internal::HasSuspendedRuleMirrors())
-   {
-      ID3D11Resource* resource = GetViewResource(view);
-      if (!FindMirrorState<OwnedResource>(resource))
-      {
-         ComPtr<ID3D11Device> device;
-         view->GetDevice(&device);
-         if (device && !Scaling::IsActive(device.Get()))
-            Internal::TryRestoreSuspendedRuleMirror(device.Get(), resource);
-      }
-   }
-   if (Chains::IsNeeded() || scaled_mirrors_needed)
-      return CreateMirrorViewLazily(view);
-   return nullptr;
+   if (const ViewState* state = Hooks::Lifetime::GetState<ViewState>(view))
+      return static_cast<View*>(state->mirror.Get());
+   return Chains::IsNeeded() ? CreateMirrorViewLazily<ViewState>(view, FindMirrorState<OwnedResource>(GetViewResource(view))) : nullptr;
 }
 
 template <typename View>
-bool Swap(View** views, UINT count)
+View* FindScaledMirrorViewImpl(View* view, const ResourceScaledMirrorState* mirror)
 {
-   if (!views || (!HasAnyMirrors() && !Internal::HasSuspendedRuleMirrors()))
-      return false;
-   bool any = false;
+   if (!view || !mirror)
+      return nullptr;
+   if (const ScaledViewState* state = Hooks::Lifetime::GetState<ScaledViewState>(view); state && state->mirror_resource == mirror->mirror.Get())
+      return static_cast<View*>(state->mirror.Get());
+   return CreateMirrorViewLazily<ScaledViewState>(view, mirror);
+}
+
+template <typename View>
+View* FindMirrorViewImpl(View* view)
+{
+   if (view && Scaling::IsAnyActive() && Scaling::HasScaledMirrors())
+   {
+      if (View* scaled = FindScaledMirrorViewImpl(view, FindLiveScaledMirrorState<OwnedResource>(GetViewResource(view))))
+         return scaled;
+   }
+   return FindUnscaledMirrorViewImpl(view);
+}
+
+bool IsUniform(UINT count, ID3D11RenderTargetView* const* views)
+{
+   Math::uint2 size = {};
    for (UINT i = 0; i < count; i++)
    {
-      if (View* mirror = FindMirrorViewImpl(views[i]))
-      {
-         views[i] = mirror;
-         any = true;
-      }
+      const std::optional<Upgrade::TextureInfo> info = Internal::DescribeResource(GetViewResource(views[i]));
+      if (!info)
+         continue;
+      if (size.x != 0 && size != Math::uint2{info->width, info->height})
+         return false;
+      size = {info->width, info->height};
    }
-   return any;
+   return true;
 }
 
 template <typename Desc, typename View>
 const Desc* UpgradeCreatedView(ID3D11Device* device, ID3D11Resource* resource, const Desc* desc, View* view, Desc& game_desc)
 {
    RegisterViewResource(resource, view);
-   CreateMirroredView(device, resource, desc, view);
+   CreateMirroredView<ViewState>(device, FindMirrorState<OwnedResource>(resource), desc, view);
    const DXGI_FORMAT format = std::exchange(game_view_format, DXGI_FORMAT_UNKNOWN);
    if (!desc || format == DXGI_FORMAT_UNKNOWN)
       return desc;
@@ -388,21 +381,16 @@ const D3D11_DEPTH_STENCIL_VIEW_DESC* UpgradeView(ID3D11Device* device, ID3D11Res
    return UpgradeCreatedView(device, resource, desc, view, game_desc);
 }
 
-void SwapViews(ID3D11ShaderResourceView** views, UINT count)
-{
-   Swap(views, count);
-}
-
 void SwapViews(ID3D11DeviceContext* context, ShaderStage stage, UINT start, ID3D11ShaderResourceView** views, UINT count)
 {
    if (!views)
       return;
-   const bool track_indirect = Chains::GetMode() >= Chains::Mode::DirectAndIndirect && (stage == ShaderStage::Pixel || stage == ShaderStage::Compute);
+   const bool track_indirect = Chains::TracksIndirect() && (stage == ShaderStage::Pixel || stage == ShaderStage::Compute);
    ContextChainState* state = track_indirect ? Hooks::Lifetime::GetOrCreateStateCached<ContextChainState>(context) : nullptr;
    for (UINT i = 0; i < count; i++)
    {
       bool upgraded = false;
-      if (HasAnyMirrors() || Internal::HasSuspendedRuleMirrors())
+      if (HasAnyMirrors())
       {
          if (ID3D11ShaderResourceView* mirror = FindMirrorView(views[i]))
          {
@@ -427,83 +415,78 @@ void SwapViews(ID3D11DeviceContext* context, ShaderStage stage, UINT start, ID3D
    }
 }
 
-void SwapViews(ID3D11RenderTargetView** views, UINT count)
+void SwapTargets(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView** views, ID3D11DepthStencilView*& depth_stencil)
 {
-   if (!views || (!HasAnyMirrors() && !Internal::HasSuspendedRuleMirrors()))
+   const bool scaling = Scaling::IsNeeded();
+   if (!scaling && !HasAnyMirrors())
       return;
-   if (count > 1 && Scaling::IsNeeded() && Scaling::GetOptions().mode == Scaling::Mode::ResourcesAndViewports)
+   ContextChainState* state = scaling ? Hooks::Lifetime::GetOrCreateStateCached<ContextChainState>(context) : nullptr;
+   if (state)
    {
-      std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> candidates = {};
-      std::array<bool, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> is_scaled_mirror = {};
-      const UINT clamped = std::min<UINT>(count, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT);
-      bool any_scaled = false;
-      bool mixed = false;
-      Math::uint2 ref_size = {};
-      for (UINT i = 0; i < clamped; i++)
-      {
-         if (!views[i])
-            continue;
-         ID3D11RenderTargetView* mirror = FindMirrorViewImpl(views[i]);
-         candidates[i] = mirror ? mirror : views[i];
-         ID3D11Resource* res = GetViewResource(views[i]);
-         const ResourceMirrorState* ms = mirror ? FindMirrorState<OwnedResource>(res) : nullptr;
-         Math::uint2 sz = {};
-         if (ms)
-         {
-            sz = {ms->info.width, ms->info.height};
-            if (ms->is_scaled)
-            {
-               is_scaled_mirror[i] = true;
-               any_scaled = true;
-            }
-         }
-         else if (const std::optional<Upgrade::TextureInfo> info = Internal::DescribeResource(res))
-         {
-            sz = {info->width, info->height};
-         }
-         if (sz.x != 0 && sz.y != 0)
-         {
-            if (ref_size.x == 0)
-               ref_size = sz;
-            else if (sz != ref_size)
-               mixed = true;
-         }
-      }
-      if (any_scaled && mixed)
-      {
-         // Skip swapping scaled RTVs so PrepareDrawOrDispatch handles MRT scaling atomically
-         for (UINT i = 0; i < clamped; i++)
-         {
-            if (candidates[i] && !is_scaled_mirror[i])
-               views[i] = candidates[i];
-         }
-         return;
-      }
-      for (UINT i = 0; i < clamped; i++)
-      {
-         if (candidates[i])
-            views[i] = candidates[i];
-      }
-      return;
+      ComPtr<ID3D11Device> device;
+      if (Scaling::IsAnyActive())
+         context->GetDevice(&device);
+      state->target_window = Scaling::GetActiveWindow(device.Get());
+      state->target_scale = {1.f, 1.f};
+      state->detached_depth.Reset();
    }
-   Swap(views, count);
-}
-
-void SwapViews(ID3D11UnorderedAccessView** views, UINT count)
-{
-   Swap(views, count);
+   if (!HasAnyMirrors())
+      return;
+   if (ID3D11DepthStencilView* mirror = FindUnscaledMirrorViewImpl(depth_stencil))
+   {
+      if (state)
+         state->target_scale = GetMirrorScale(FindMirrorState<OwnedResource>(GetViewResource(depth_stencil)));
+      depth_stencil = mirror;
+   }
+   count = views ? std::min<UINT>(count, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT) : 0;
+   std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targets = {};
+   std::array<const ResourceMirrorState*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> mirrors = {};
+   bool any_live = false;
+   for (UINT i = 0; i < count; i++)
+   {
+      ID3D11RenderTargetView* mirror = FindMirrorViewImpl(views[i]);
+      targets[i] = mirror ? mirror : views[i];
+      if (!state || !mirror || !Scaling::HasScaledMirrors())
+         continue;
+      mirrors[i] = FindStateOfMirror<OwnedResource>(GetViewResource(mirror));
+      any_live |= mirrors[i] && mirrors[i] == FindLiveScaledMirrorState<OwnedResource>(GetViewResource(views[i]));
+   }
+   if (any_live && !IsUniform(count, targets.data()))
+   {
+      // Scaled or not together, by PrepareDrawOrDispatch
+      any_live = false;
+      for (UINT i = 0; i < count; i++)
+      {
+         ID3D11RenderTargetView* mirror = FindUnscaledMirrorViewImpl(views[i]);
+         targets[i] = mirror ? mirror : views[i];
+         mirrors[i] = nullptr;
+      }
+   }
+   std::copy_n(targets.begin(), count, views);
+   if (!state)
+      return;
+   for (UINT i = 0; i < count; i++)
+   {
+      if (mirrors[i] && mirrors[i]->is_scaled)
+      {
+         state->target_scale = GetMirrorScale(mirrors[i]);
+         break;
+      }
+   }
+   if (any_live && depth_stencil)
+      state->detached_depth = std::exchange(depth_stencil, nullptr);
 }
 
 void SwapViews(ID3D11DeviceContext* context, ShaderStage stage, UINT start, ID3D11UnorderedAccessView** views, UINT count)
 {
    if (!views)
       return;
-   const bool track_indirect = Chains::GetMode() >= Chains::Mode::DirectAndIndirect && (stage == ShaderStage::Pixel || stage == ShaderStage::Compute);
+   const bool track_indirect = Chains::TracksIndirect() && (stage == ShaderStage::Pixel || stage == ShaderStage::Compute);
    ContextChainState* state = track_indirect ? Hooks::Lifetime::GetOrCreateStateCached<ContextChainState>(context) : nullptr;
    for (UINT i = 0; i < count; i++)
    {
       bool upgraded = false;
-      if (HasAnyMirrors() || Internal::HasSuspendedRuleMirrors())
+      if (HasAnyMirrors())
       {
          if (ID3D11UnorderedAccessView* mirror = FindMirrorView(views[i]))
          {
@@ -528,12 +511,19 @@ void SwapViews(ID3D11DeviceContext* context, ShaderStage stage, UINT start, ID3D
    }
 }
 
-void SwapView(ID3D11DepthStencilView*& view)
+ID3D11RenderTargetView* Internal::FindScaledMirrorView(ID3D11RenderTargetView* view)
 {
-   if (!HasAnyMirrors())
-      return;
-   if (ID3D11DepthStencilView* mirror = FindMirrorView(view))
-      view = mirror;
+   return view ? FindScaledMirrorViewImpl(view, FindScaledMirrorState<OwnedResource>(GetViewResource(view))) : nullptr;
+}
+
+ID3D11UnorderedAccessView* Internal::FindScaledMirrorView(ID3D11UnorderedAccessView* view)
+{
+   return view ? FindScaledMirrorViewImpl(view, FindScaledMirrorState<OwnedResource>(GetViewResource(view))) : nullptr;
+}
+
+ID3D11RenderTargetView* Internal::FindUnscaledMirrorView(ID3D11RenderTargetView* view)
+{
+   return FindUnscaledMirrorViewImpl(view);
 }
 
 ID3D11ShaderResourceView* FindMirrorView(ID3D11ShaderResourceView* view)

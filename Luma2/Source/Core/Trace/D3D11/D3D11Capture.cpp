@@ -32,6 +32,7 @@ namespace Trace {
 namespace Capture {
 namespace D3D11 {
 namespace {
+
 struct Pending
 {
    Added event;
@@ -63,6 +64,12 @@ constexpr size_t MAX_TRACKED_COPIES = 8;
 std::mutex tracked_mutex;
 std::vector<TrackedCopy> tracked;
 
+// Never held with another lock
+std::mutex pending_mutex;
+std::vector<Pending> pending;
+constexpr uint64_t MAX_COPIED_BYTES = 64ull << 20;
+std::atomic<uint64_t> copied_bytes = 0;
+
 void QueueTrackedCopy(TrackedCopy copy)
 {
    std::scoped_lock lock(tracked_mutex);
@@ -70,12 +77,6 @@ void QueueTrackedCopy(TrackedCopy copy)
    if (tracked.size() > MAX_TRACKED_COPIES)
       tracked.erase(tracked.begin());
 }
-
-// Never held with another lock
-std::mutex pending_mutex;
-std::vector<Pending> pending;
-constexpr uint64_t MAX_COPIED_BYTES = 64ull << 20;
-std::atomic<uint64_t> copied_bytes = 0;
 
 Resource DescribeOwn(ID3D11Resource* resource)
 {
@@ -138,7 +139,7 @@ Resource DescribeResource(ID3D11Resource* resource)
       if (upgrade->resized)
          described.in_place_game_size = std::array<uint32_t, 4>{game.width, game.height, game.depth_or_layers, game.levels};
    }
-   if (const std::optional<Resources::Mirrors::MirrorSummary> summary = Resources::Mirrors::FindMirrorSummary(target))
+   if (const std::optional<Resources::Mirrors::MirrorSummary> summary = Resources::Mirrors::FindMirrorSummary(resource))
    {
       const auto& mi = summary->mirror_info;
       const auto& oi = summary->original_info;
@@ -596,11 +597,9 @@ Recording BeginGameCall(ID3D11DeviceContext* context, EventType type, Shaders::S
    DescribeState(recording, main_stage, true);
    return recording;
 }
-} // namespace
 
 // ---- Event capture ----
 
-namespace {
 void SetDrawArguments(Event& event, const Game::D3D11::DrawCall& draw)
 {
    using Function = Hooks::D3D11::Function;
@@ -612,6 +611,12 @@ void SetDrawArguments(Event& event, const Game::D3D11::DrawCall& draw)
    event.indexed = draw.function == Function::DrawIndexed || draw.function == Function::DrawIndexedInstanced || draw.function == Function::DrawIndexedInstancedIndirect;
    event.indirect = draw.arguments != nullptr;
 }
+
+Event MakeResourceEvent(ID3D11DeviceContext* context, EventType type, std::string_view name)
+{
+   return {.type = type, .thread = GetCurrentThreadId(), .deferred = context->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED, .name = std::string(name)};
+}
+
 } // namespace
 
 Recording BeginDraw(ID3D11DeviceContext* context, const Game::D3D11::DrawCall& draw)
@@ -673,13 +678,6 @@ void End(Recording recording, Outcome outcome)
    for (auto& [constant_buffer, copy] : recording.copies)
       pending.push_back({added, constant_buffer, std::move(copy), recording.context});
 }
-
-namespace {
-Event MakeResourceEvent(ID3D11DeviceContext* context, EventType type, std::string_view name)
-{
-   return {.type = type, .thread = GetCurrentThreadId(), .deferred = context->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED, .name = std::string(name)};
-}
-} // namespace
 
 void AddCopy(ID3D11DeviceContext* context, std::string_view name, ID3D11Resource* destination, ID3D11Resource* source, const Copy& copy)
 {

@@ -8,6 +8,7 @@ namespace Luma {
 namespace Settings {
 namespace Compatibility {
 namespace {
+
 // Lock order: never held with another lock, and no rule is checked with it held (a check may read settings)
 std::shared_mutex mutex;
 std::vector<Rule> rules;

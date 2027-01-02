@@ -15,6 +15,7 @@ namespace Luma {
 namespace Display {
 namespace Swapchain {
 namespace DXGI {
+
 // What the game's back buffers are (as it asked, after its own on_create_swapchain)
 struct BufferDesc
 {

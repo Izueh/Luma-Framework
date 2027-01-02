@@ -11,8 +11,16 @@
 
 namespace Luma {
 namespace Game {
+
 struct GameDeviceData;
 }
+
+namespace Engine {
+namespace UE {
+
+struct State;
+}
+} // namespace Engine
 
 struct RenderSizeRange
 {
@@ -81,6 +89,7 @@ struct DeviceData
 {
    Device device;
    Game::GameDeviceData* game = nullptr;
+   Engine::UE::State* ue = nullptr;
 
    DeviceData(Device device, const Resolutions& resolutions);
 
@@ -114,6 +123,7 @@ private:
 };
 
 namespace Devices {
+
 // Before Core's objects; resolutions start at the screen size until a swapchain supplies them.
 DeviceData* Create(Device device);
 void Destroy(Device device);

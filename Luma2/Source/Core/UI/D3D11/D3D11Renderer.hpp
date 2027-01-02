@@ -10,6 +10,7 @@ struct ImDrawData;
 namespace Luma {
 namespace UI {
 namespace D3D11 {
+
 // Never: one renderer serves every swapchain of the device
 bool NeedsRecreation(const DXGI_SWAP_CHAIN_DESC& desc);
 // Before ImGui's frame; creates the renderer on first use.

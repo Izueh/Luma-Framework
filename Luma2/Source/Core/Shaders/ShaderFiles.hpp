@@ -13,6 +13,7 @@
 namespace Luma {
 namespace Shaders {
 namespace Files {
+
 enum class Kind : uint8_t
 {
    // "Name_0x12345678.ps_5_0.hlsl": replaces the game shaders of its hashes
@@ -50,6 +51,9 @@ struct File
    std::vector<Hash> hashes; // Replacements
    std::vector<Declaration> declarations; // Custom: none for a file without programs (an include, a sample)
 };
+
+// Internal registration and compilation are serialized with Start.
+void RegisterCustom(File file);
 
 struct Redirect
 {

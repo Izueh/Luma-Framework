@@ -5,6 +5,7 @@
 #include <optional>
 
 namespace Luma::Engine::UE3 {
+
 struct FrameView
 {
    Engine::UE3::ShaderMatrix reprojection = Engine::UE3::SHADER_IDENTITY;
@@ -42,6 +43,7 @@ struct Overrides
 };
 
 namespace UE3RendererHooks {
+
 bool Install(const Overrides&);
 Math::uint2 BeginFrame(Math::uint2 output, bool evaluated, float percentage);
 Phase CurrentPhase();

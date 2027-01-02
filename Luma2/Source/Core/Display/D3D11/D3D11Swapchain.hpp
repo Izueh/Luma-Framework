@@ -12,6 +12,7 @@ namespace Luma {
 namespace Display {
 namespace Swapchain {
 namespace D3D11 {
+
 // What composition keeps between presents: the view of the game's buffer it reads, and the allocator's keys of the texture it reads
 // through when the source can't be read directly (in place, or a multisampled buffer) and of frame generation's composed hudless image.
 // Its textures are released with it.

@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cwctype>
 #include <format>
+#include <mutex>
 #include <system_error>
 #include <unordered_set>
 
@@ -15,6 +16,7 @@ namespace Luma {
 namespace Shaders {
 namespace Files {
 namespace {
+
 constexpr std::string_view EXTENSION = ".hlsl";
 constexpr std::string_view LUMA_PREFIX = "Luma_";
 constexpr std::string_view REDIRECTED_HASH = "########";
@@ -44,6 +46,7 @@ bool IsValidTarget(std::string_view target)
 
 // Written while Init runs, read without a lock after
 std::vector<Redirect> redirects;
+std::mutex customs_mutex;
 std::vector<std::pair<std::string, Declaration>> customs;
 
 std::optional<uint32_t> ParseHash(std::string_view text)
@@ -79,7 +82,15 @@ void AddCustom(const CustomShader& shader)
    Declaration declaration = {.name = std::string(shader.name), .target = std::string(shader.target), .entry = std::string(shader.entry)};
    for (const auto& [name, value] : shader.defines)
       declaration.defines.emplace_back(name, value);
-   customs.emplace_back(std::string(shader.file), std::move(declaration));
+   File file{.path = std::string(shader.file), .kind = Kind::Custom};
+   {
+      std::scoped_lock lock(customs_mutex);
+      if (std::ranges::any_of(customs, [&](const auto& item) { return item.second.name == declaration.name; }))
+         return;
+      customs.emplace_back(file.path, declaration);
+   }
+   file.declarations.push_back(std::move(declaration));
+   RegisterCustom(std::move(file));
 }
 
 std::optional<File> Parse(std::string_view path, std::span<const Redirect> declared)
@@ -166,17 +177,21 @@ std::vector<File> Scan(std::span<const std::filesystem::path> roots, std::vector
             continue;
          }
          std::optional<File> file = Parse(Utils::Strings::ToUtf8(std::wstring_view(relative)), redirects);
-         if (!file)
-            continue;
-         if (file->kind == Kind::Custom)
+         if (!file || file->kind == Kind::Custom)
          {
+            const auto path = Utils::Strings::ToUtf8(std::wstring_view(relative));
+            std::scoped_lock lock(customs_mutex);
             for (const auto& [custom_path, declaration] : customs)
             {
-               if (EqualsIgnoreCase(custom_path, file->path))
-                  file->declarations.push_back(declaration);
+               if (!EqualsIgnoreCase(custom_path, path))
+                  continue;
+               if (!file)
+                  file = File{.path = path, .kind = Kind::Custom};
+               file->declarations.push_back(declaration);
             }
          }
-         files.push_back(std::move(*file));
+         if (file)
+            files.push_back(std::move(*file));
       }
    }
    std::ranges::sort(files, {}, &File::path);

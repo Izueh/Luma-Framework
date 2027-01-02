@@ -43,6 +43,7 @@ namespace Luma {
 namespace Draw {
 namespace D3D12 {
 namespace {
+
 std::atomic<uint32_t> cached_rtv_increment = 0;
 
 struct RecordedGraphicsBindings
@@ -77,6 +78,65 @@ struct CopyState
    std::shared_ptr<const Shaders::CompiledShader> scale_vs;
    std::shared_ptr<const Shaders::CompiledShader> scale_ps;
    std::vector<CopyPipelineEntry> pipelines;
+};
+
+struct FullscreenPsoKey
+{
+   ID3D12RootSignature* root_sig = nullptr;
+   uint64_t vs_hash = 0;
+   uint64_t ps_hash = 0;
+   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+   DXGI_FORMAT second_format = DXGI_FORMAT_UNKNOWN;
+   uint64_t generation = 0;
+
+   bool operator==(const FullscreenPsoKey&) const = default;
+};
+
+struct FullscreenPsoKeyHash
+{
+   size_t operator()(const FullscreenPsoKey& k) const noexcept
+   {
+      size_t h = reinterpret_cast<uintptr_t>(k.root_sig);
+      h ^= k.vs_hash + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+      h ^= k.ps_hash + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+      h ^= size_t(k.format) * 0x517cc1b727220a95ULL;
+      h ^= size_t(k.second_format) * 0x94d049bb133111ebULL;
+      h ^= k.generation;
+      return h;
+   }
+};
+
+struct FullscreenCachedPso
+{
+   Hooks::Lifetime::D3D12::RetainedObject pso;
+   ComPtr<ID3D12RootSignature> root_signature;
+   std::vector<uint32_t> entries;
+   uint32_t table = Luma::Resources::Database::D3D12::NO_TABLE;
+};
+
+struct FullscreenPsoCache
+{
+   std::mutex mutex; // Before a retained PSO mutex.
+   uint64_t generation = 0;
+   std::unordered_map<FullscreenPsoKey, std::shared_ptr<FullscreenCachedPso>, FullscreenPsoKeyHash> psos;
+};
+
+constexpr UINT COMPUTE_OUTPUTS = std::tuple_size_v<decltype(ComputePass::outputs)>;
+
+struct ComputeCachedPso
+{
+   std::shared_ptr<const Shaders::CompiledShader> shader;
+   Hooks::Lifetime::D3D12::RetainedObject pso;
+   std::vector<uint32_t> entries;
+   uint32_t table = Luma::Resources::Database::D3D12::NO_TABLE;
+};
+
+struct ComputeCache
+{
+   std::mutex mutex; // Before a retained PSO mutex.
+   ComPtr<ID3D12RootSignature> root;
+   bool root_failed = false;
+   std::unordered_map<uint64_t, std::shared_ptr<ComputeCachedPso>> psos;
 };
 
 CopyState* GetOrCreateCopyState(ID3D12Device* device)
@@ -214,8 +274,12 @@ bool DrawTextureCopy(ID3D12GraphicsCommandList* command_list, ID3D12Resource* de
       device->CreateRenderTargetView(destination, &view, handle);
       command_list->OMSetRenderTargets(1, &handle, FALSE, nullptr);
    }
-   const D3D12_VIEWPORT viewport = {0.f, 0.f, float(dst_width), float(dst_height), 0.f, 1.f};
-   const D3D12_RECT scissor = {0, 0, LONG(dst_width), LONG(dst_height)};
+   const UINT vp_x = options.viewport_origin.x;
+   const UINT vp_y = options.viewport_origin.y;
+   const UINT vp_w = options.viewport_size.x ? options.viewport_size.x : dst_width;
+   const UINT vp_h = options.viewport_size.y ? options.viewport_size.y : dst_height;
+   const D3D12_VIEWPORT viewport = {float(vp_x), float(vp_y), float(vp_w), float(vp_h), 0.f, 1.f};
+   const D3D12_RECT scissor = {LONG(vp_x), LONG(vp_y), LONG(vp_x + vp_w), LONG(vp_y + vp_h)};
    command_list->RSSetViewports(1, &viewport);
    command_list->RSSetScissorRects(1, &scissor);
    command_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
@@ -235,6 +299,40 @@ bool DrawTextureCopy(ID3D12GraphicsCommandList* command_list, ID3D12Resource* de
    Restore(command_list);
    return true;
 }
+
+// The outputs' UAV table at parameter 0, then Luma's parameters, as a game's signature Luma extended
+ID3D12RootSignature* GetComputeRoot(ID3D12Device* device, ComputeCache& cache)
+{
+   if (cache.root || cache.root_failed)
+      return cache.root.Get();
+   cache.root_failed = true;
+   const HMODULE module = GetModuleHandleW(L"d3d12.dll");
+   const auto serialize = module ? reinterpret_cast<PFN_D3D12_SERIALIZE_ROOT_SIGNATURE>(GetProcAddress(module, "D3D12SerializeRootSignature")) : nullptr;
+   const D3D12_DESCRIPTOR_RANGE range = {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, COMPUTE_OUTPUTS, 0, 0, 0};
+   D3D12_ROOT_PARAMETER parameter = {};
+   parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+   parameter.DescriptorTable = {1, &range};
+   parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+   const D3D12_ROOT_SIGNATURE_DESC desc = {1, &parameter, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
+   ComPtr<ID3DBlob> blob;
+   if (!serialize || FAILED(serialize(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr)))
+      return nullptr;
+   const std::span game_blob(static_cast<const uint8_t*>(blob->GetBufferPointer()), blob->GetBufferSize());
+   const Shaders::RootSignatures::D3D12::Extended extended = Shaders::RootSignatures::D3D12::Extend(game_blob);
+   if (extended.blob.empty() || !extended.table)
+      return nullptr;
+   ComPtr<ID3D12RootSignature> root;
+   {
+      Hooks::Scope::Guard scope;
+      if (FAILED(device->CreateRootSignature(0, extended.blob.data(), extended.blob.size(), IID_PPV_ARGS(&root))))
+         return nullptr;
+   }
+   Shaders::Database::D3D12::TrackRootSignature(game_blob, root.Get(), extended.luma_parameter, extended.table, extended.static_samplers);
+   cache.root = std::move(root);
+   cache.root_failed = false;
+   return cache.root.Get();
+}
+
 } // namespace
 
 void RecordRootSignature(ID3D12GraphicsCommandList* command_list, ID3D12RootSignature* root_signature)
@@ -299,6 +397,14 @@ void ForgetList(ID3D12GraphicsCommandList* command_list)
       *state = {};
 }
 
+std::optional<D3D12_VIEWPORT> GetViewport(ID3D12GraphicsCommandList* command_list, UINT index)
+{
+   const RecordedGraphicsBindings* state = command_list ? Hooks::Lifetime::GetState<RecordedGraphicsBindings>(command_list) : nullptr;
+   if (!state || index >= state->viewport_count)
+      return std::nullopt;
+   return state->viewports[index];
+}
+
 void Restore(ID3D12GraphicsCommandList* command_list)
 {
    if (!command_list)
@@ -326,100 +432,6 @@ bool Scale(ID3D12GraphicsCommandList* command_list, ID3D12Resource* destination,
 {
    return DrawTextureCopy(command_list, destination, source, options, true);
 }
-
-namespace {
-struct FullscreenPsoKey
-{
-   ID3D12RootSignature* root_sig = nullptr;
-   uint64_t vs_hash = 0;
-   uint64_t ps_hash = 0;
-   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
-   DXGI_FORMAT second_format = DXGI_FORMAT_UNKNOWN;
-   uint64_t generation = 0;
-
-   bool operator==(const FullscreenPsoKey&) const = default;
-};
-
-struct FullscreenPsoKeyHash
-{
-   size_t operator()(const FullscreenPsoKey& k) const noexcept
-   {
-      size_t h = reinterpret_cast<uintptr_t>(k.root_sig);
-      h ^= k.vs_hash + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-      h ^= k.ps_hash + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-      h ^= size_t(k.format) * 0x517cc1b727220a95ULL;
-      h ^= size_t(k.second_format) * 0x94d049bb133111ebULL;
-      h ^= k.generation;
-      return h;
-   }
-};
-
-struct FullscreenCachedPso
-{
-   Hooks::Lifetime::D3D12::RetainedObject pso;
-   ComPtr<ID3D12RootSignature> root_signature;
-   std::vector<uint32_t> entries;
-   uint32_t table = Luma::Resources::Database::D3D12::NO_TABLE;
-};
-
-struct FullscreenPsoCache
-{
-   std::mutex mutex; // Before a retained PSO mutex.
-   uint64_t generation = 0;
-   std::unordered_map<FullscreenPsoKey, std::shared_ptr<FullscreenCachedPso>, FullscreenPsoKeyHash> psos;
-};
-
-constexpr UINT COMPUTE_OUTPUTS = std::tuple_size_v<decltype(ComputePass::outputs)>;
-
-struct ComputeCachedPso
-{
-   std::shared_ptr<const Shaders::CompiledShader> shader;
-   Hooks::Lifetime::D3D12::RetainedObject pso;
-   std::vector<uint32_t> entries;
-   uint32_t table = Luma::Resources::Database::D3D12::NO_TABLE;
-};
-
-struct ComputeCache
-{
-   std::mutex mutex; // Before a retained PSO mutex.
-   ComPtr<ID3D12RootSignature> root;
-   bool root_failed = false;
-   std::unordered_map<uint64_t, std::shared_ptr<ComputeCachedPso>> psos;
-};
-
-// The outputs' UAV table at parameter 0, then Luma's parameters, as a game's signature Luma extended
-ID3D12RootSignature* GetComputeRoot(ID3D12Device* device, ComputeCache& cache)
-{
-   if (cache.root || cache.root_failed)
-      return cache.root.Get();
-   cache.root_failed = true;
-   const HMODULE module = GetModuleHandleW(L"d3d12.dll");
-   const auto serialize = module ? reinterpret_cast<PFN_D3D12_SERIALIZE_ROOT_SIGNATURE>(GetProcAddress(module, "D3D12SerializeRootSignature")) : nullptr;
-   const D3D12_DESCRIPTOR_RANGE range = {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, COMPUTE_OUTPUTS, 0, 0, 0};
-   D3D12_ROOT_PARAMETER parameter = {};
-   parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-   parameter.DescriptorTable = {1, &range};
-   parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-   const D3D12_ROOT_SIGNATURE_DESC desc = {1, &parameter, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
-   ComPtr<ID3DBlob> blob;
-   if (!serialize || FAILED(serialize(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr)))
-      return nullptr;
-   const std::span game_blob(static_cast<const uint8_t*>(blob->GetBufferPointer()), blob->GetBufferSize());
-   const Shaders::RootSignatures::D3D12::Extended extended = Shaders::RootSignatures::D3D12::Extend(game_blob);
-   if (extended.blob.empty() || !extended.table)
-      return nullptr;
-   ComPtr<ID3D12RootSignature> root;
-   {
-      Hooks::Scope::Guard scope;
-      if (FAILED(device->CreateRootSignature(0, extended.blob.data(), extended.blob.size(), IID_PPV_ARGS(&root))))
-         return nullptr;
-   }
-   Shaders::Database::D3D12::TrackRootSignature(game_blob, root.Get(), extended.luma_parameter, extended.table, extended.static_samplers);
-   cache.root = std::move(root);
-   cache.root_failed = false;
-   return cache.root.Get();
-}
-} // namespace
 
 void ReleaseDeviceObjects(ID3D12Device* device)
 {

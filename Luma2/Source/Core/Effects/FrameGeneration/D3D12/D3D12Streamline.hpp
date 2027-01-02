@@ -10,6 +10,7 @@ namespace Effects {
 namespace FG {
 namespace D3D12 {
 namespace Streamline {
+
 struct Api
 {
    PFun_slInit* init = nullptr;

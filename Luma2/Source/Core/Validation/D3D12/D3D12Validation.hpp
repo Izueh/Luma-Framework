@@ -5,6 +5,7 @@
 namespace Luma {
 namespace Validation {
 namespace D3D12 {
+
 void EnableDebugLayer();
 void WatchDeviceMessages(ID3D12Device* device);
 // At every present

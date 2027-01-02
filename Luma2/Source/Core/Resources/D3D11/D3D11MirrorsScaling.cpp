@@ -5,9 +5,11 @@
 #include <array>
 #include <cstring>
 #include <optional>
+#include <utility>
 
 #include <wrl/client.h>
 
+#include "DeviceData/DeviceData.hpp"
 #include "Hooks/ObjectLifetime.hpp"
 #include "Resources/ResourceChains.hpp"
 #include "Resources/ResourceMirrors.hpp"
@@ -22,12 +24,32 @@ namespace Luma {
 namespace Resources {
 namespace Mirrors {
 namespace {
+
 using namespace D3D11;
 using Internal::ContextChainState;
 using Internal::OwnedResource;
 using Internal::ResourceMirrorState;
+using Internal::ResourceScaledMirrorState;
 
 constexpr Math::float2 NO_SCALE = {1.f, 1.f};
+
+struct BoundTargets
+{
+   UINT count = 0;
+   std::array<ComPtr<ID3D11RenderTargetView>, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> bound;
+   // The game's
+   std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> views = {};
+   ComPtr<ID3D11DepthStencilView> depth_stencil;
+};
+
+struct ChainPlan
+{
+   const std::optional<Chains::Seed>& seed;
+   const ResourceMirrorState* source = nullptr;
+   Chains::Origin origin = {};
+   Upgrade::FrameState frame_state = {};
+   bool can_scale = false;
+};
 
 void ApplyViewportsOnlyExpansion(ID3D11DeviceContext* context, ContextChainState& state, ID3D11Device* device)
 {
@@ -66,6 +88,7 @@ void ApplyViewportsOnlyExpansion(ID3D11DeviceContext* context, ContextChainState
             std::copy_n(current, count, state.scaling.game_viewports.begin());
             context->RSSetViewports(1, &full);
             state.scaling.viewports_scaled = true;
+            state.scaling.viewport_scale = {full.Width / std::max(current[0].Width, 1.f), full.Height / std::max(current[0].Height, 1.f)};
             Scaling::CountViewportRescale();
          }
       }
@@ -92,59 +115,54 @@ void ApplyViewportsOnlyExpansion(ID3D11DeviceContext* context, ContextChainState
    }
 }
 
-void RescaleBoundViewportsAndScissors(ID3D11DeviceContext* context, ContextChainState& state, Math::float2 scale)
+// The game's viewports and scissors at the scale of the bound targets, or as they were once those aren't scaled
+void ApplyTargetScale(ID3D11DeviceContext* context, ContextChainState& state)
 {
-   if (Scaling::GetOptions().scale_viewports && !state.scaling.viewports_scaled)
+   ContextScalingSnapshot& scaling = state.scaling;
+   const Math::float2 scale = state.target_scale;
+   const bool scaled = scale != NO_SCALE;
+   if (Scaling::GetOptions().scale_viewports && (scaling.viewports_scaled ? scaling.viewport_scale : NO_SCALE) != scale)
    {
-      UINT count = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
-      D3D11_VIEWPORT viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
-      context->RSGetViewports(&count, viewports);
-      if (count > 0)
+      if (!scaling.viewports_scaled)
       {
-         state.scaling.game_viewport_count = count;
-         std::copy_n(viewports, count, state.scaling.game_viewports.begin());
-         bool changed = false;
-         for (UINT i = 0; i < count; i++)
-         {
-            if (viewports[i].Width == 0.f || viewports[i].Height == 0.f)
-               continue;
-            const Scaling::Viewport scaled = Scaling::RescaleViewport(
-               {viewports[i].TopLeftX, viewports[i].TopLeftY, viewports[i].Width, viewports[i].Height, viewports[i].MinDepth, viewports[i].MaxDepth}, scale);
-            viewports[i] = {scaled.x, scaled.y, scaled.width, scaled.height, scaled.min_depth, scaled.max_depth};
-            changed = true;
-         }
-         if (changed)
-         {
-            context->RSSetViewports(count, viewports);
-            Scaling::CountViewportRescale();
-         }
-         state.scaling.viewports_scaled = true;
+         scaling.game_viewport_count = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+         context->RSGetViewports(&scaling.game_viewport_count, scaling.game_viewports.data());
+      }
+      std::array<D3D11_VIEWPORT, D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE> viewports = scaling.game_viewports;
+      for (UINT i = 0; scaled && i < scaling.game_viewport_count; i++)
+      {
+         const D3D11_VIEWPORT& game = scaling.game_viewports[i];
+         const Scaling::Viewport rescaled = Scaling::RescaleViewport({game.TopLeftX, game.TopLeftY, game.Width, game.Height, game.MinDepth, game.MaxDepth}, scale);
+         viewports[i] = {rescaled.x, rescaled.y, rescaled.width, rescaled.height, rescaled.min_depth, rescaled.max_depth};
+      }
+      if (scaling.game_viewport_count > 0)
+      {
+         context->RSSetViewports(scaling.game_viewport_count, viewports.data());
+         scaling.viewports_scaled = scaled;
+         scaling.viewport_scale = scale;
+         Scaling::CountViewportRescale();
       }
    }
-   if (Scaling::GetOptions().scale_scissors && !state.scaling.scissors_scaled)
+   if (Scaling::GetOptions().scale_scissors && (scaling.scissors_scaled ? scaling.scissor_scale : NO_SCALE) != scale)
    {
-      UINT count = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
-      D3D11_RECT rects[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
-      context->RSGetScissorRects(&count, rects);
-      if (count > 0)
+      if (!scaling.scissors_scaled)
       {
-         state.scaling.game_scissor_count = count;
-         std::copy_n(rects, count, state.scaling.game_scissors.begin());
-         bool changed = false;
-         for (UINT i = 0; i < count; i++)
-         {
-            if (rects[i].left == rects[i].right && rects[i].top == rects[i].bottom)
-               continue;
-            const Scaling::Rect scaled = Scaling::RescaleRect({rects[i].left, rects[i].top, rects[i].right, rects[i].bottom}, scale);
-            rects[i] = {scaled.left, scaled.top, scaled.right, scaled.bottom};
-            changed = true;
-         }
-         if (changed)
-         {
-            context->RSSetScissorRects(count, rects);
-            Scaling::CountScissorRescale();
-         }
-         state.scaling.scissors_scaled = true;
+         scaling.game_scissor_count = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+         context->RSGetScissorRects(&scaling.game_scissor_count, scaling.game_scissors.data());
+      }
+      std::array<D3D11_RECT, D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE> rects = scaling.game_scissors;
+      for (UINT i = 0; scaled && i < scaling.game_scissor_count; i++)
+      {
+         const D3D11_RECT& game = scaling.game_scissors[i];
+         const Scaling::Rect rescaled = Scaling::RescaleRect({game.left, game.top, game.right, game.bottom}, scale);
+         rects[i] = {rescaled.left, rescaled.top, rescaled.right, rescaled.bottom};
+      }
+      if (scaling.game_scissor_count > 0)
+      {
+         context->RSSetScissorRects(scaling.game_scissor_count, rects.data());
+         scaling.scissors_scaled = scaled;
+         scaling.scissor_scale = scale;
+         Scaling::CountScissorRescale();
       }
    }
 }
@@ -254,110 +272,306 @@ void OnGameScissors(ID3D11DeviceContext* context, UINT count, const D3D11_RECT* 
    state->scissor_scale = NO_SCALE;
 }
 
-// Stencil-only post passes build masks on the enlarged grid. Never use
-// the native depth surface alongside a larger RTV or sample its depth as
-// if it had been rendered at the new size.
-ID3D11DepthStencilView* ScalePostStencil(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11DepthStencilView* view, const Upgrade::TextureInfo& color)
+const Upgrade::TextureInfo* GetInfo(const ResourceMirrorState* mirror)
 {
-   ComPtr<ID3D11Resource> resource;
-   view->GetResource(&resource);
-   const auto info = Internal::DescribeResource(resource.Get());
-   if (!info || (info->width == color.width && info->height == color.height))
-      return view;
-   ComPtr<ID3D11DepthStencilState> state;
-   context->OMGetDepthStencilState(&state, nullptr);
-   D3D11_DEPTH_STENCIL_DESC desc{};
-   if (state) state->GetDesc(&desc);
-   D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};
-   view->GetDesc(&dsv);
-   if (desc.DepthEnable || !desc.StencilEnable || dsv.ViewDimension != D3D11_DSV_DIMENSION_TEXTURE2D || dsv.Texture2D.MipSlice ||
-      (dsv.Flags & D3D11_DSV_READ_ONLY_STENCIL) || FindOriginal(resource.Get()))
-      return nullptr;
-   if (auto* mirror = FindMirrorView(view)) return mirror;
-   auto scaled = *info;
-   scaled.width = color.width;
-   scaled.height = color.height;
-   if (!Internal::MaterializeChainMirror(device, resource.Get(), *info, scaled, {Chains::OriginKind::IndirectChain}))
-      return nullptr;
-   auto* mirror = FindMirrorView(view);
-   if (mirror) context->ClearDepthStencilView(mirror, D3D11_CLEAR_STENCIL, 1.f, 0);
-   return mirror;
+   return mirror ? &mirror->info : nullptr;
 }
 
-bool CanScaleSameFormat(const Upgrade::TextureInfo& source, const Upgrade::TextureInfo& target)
+bool IsOutputSized(const ResourceMirrorState& mirror, const Upgrade::FrameState& frame_state)
 {
-   return target.format == source.format && target.gpu_only && target.depth_or_layers == 1 && !target.cube && target.samples == 1 && !target.depth_stencil;
+   return mirror.is_scaled || (mirror.info.width == frame_state.output.x && mirror.info.height == frame_state.output.y);
 }
+
+// The output merger's UAVs are kept
+void BindTargets(ID3D11DeviceContext* context, UINT count, ID3D11RenderTargetView* const* views, ID3D11DepthStencilView* depth_stencil)
+{
+   context->OMSetRenderTargetsAndUnorderedAccessViews(count, views, depth_stencil, 0, D3D11_KEEP_UNORDERED_ACCESS_VIEWS, nullptr, nullptr);
+}
+
+BoundTargets GetBoundTargets(ID3D11DeviceContext* context, const ContextChainState& state)
+{
+   BoundTargets targets;
+   context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targets.bound[0].GetAddressOf(), &targets.depth_stencil);
+   for (UINT i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; i++)
+   {
+      if (!targets.bound[i])
+         continue;
+      targets.count = i + 1;
+      ID3D11RenderTargetView* original = FindOriginalView(targets.bound[i].Get());
+      targets.views[i] = original ? original : targets.bound[i].Get();
+   }
+   if (state.detached_depth)
+      targets.depth_stencil = state.detached_depth;
+   if (ID3D11DepthStencilView* original = FindOriginalView(targets.depth_stencil.Get()))
+      targets.depth_stencil = original;
+   return targets;
+}
+
+// As if the game bound its targets now
+void SwapBoundTargets(ID3D11DeviceContext* context, const BoundTargets& targets)
+{
+   std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> views = targets.views;
+   ID3D11DepthStencilView* depth_stencil = targets.depth_stencil.Get();
+   SwapTargets(context, targets.count, views.data(), depth_stencil);
+   if (!std::ranges::equal(views, targets.bound, {}, {}, &ComPtr<ID3D11RenderTargetView>::Get))
+      BindTargets(context, targets.count, views.data(), depth_stencil);
+}
+
+// Whether a draw into the target keeps some of what it held
+bool KeepsTargetContent(ID3D11DeviceContext* context, UINT target)
+{
+   ComPtr<ID3D11BlendState> state;
+   context->OMGetBlendState(&state, nullptr, nullptr);
+   if (!state)
+      return false;
+   D3D11_BLEND_DESC desc;
+   state->GetDesc(&desc);
+   const D3D11_RENDER_TARGET_BLEND_DESC& blend = desc.RenderTarget[desc.IndependentBlendEnable ? target : 0];
+   return blend.BlendEnable || blend.RenderTargetWriteMask != D3D11_COLOR_WRITE_ENABLE_ALL;
+}
+
+void BeginWindow(ID3D11Device* device, const Upgrade::FrameState& frame_state)
+{
+   if (Scaling::IsActiveOnCurrentThread(device))
+      return;
+   Scaling::SetTargetResolution(device, frame_state.output);
+   Scaling::Begin(device);
+}
+
+// The best mirror among those the shader reads
+const ResourceMirrorState* FindChainSource(ID3D11DeviceContext* context, const ContextChainState& state, bool is_dispatch)
+{
+   const auto priority = [](const ResourceMirrorState& mirror) {
+      return (Utils::Format::DXGI::IsRgba(mirror.info.format, true) ? 3 : 1) + (mirror.is_scaled ? 1 : 0);
+   };
+   const auto& upgraded = is_dispatch ? state.cs_srvs_upgraded : state.ps_srvs_upgraded;
+   const ResourceMirrorState* source = nullptr;
+   for (UINT i = 0; i < D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT; i++)
+   {
+      if (!upgraded[i])
+         continue;
+      ComPtr<ID3D11ShaderResourceView> srv;
+      if (is_dispatch)
+         context->CSGetShaderResources(i, 1, &srv);
+      else
+         context->PSGetShaderResources(i, 1, &srv);
+      if (!srv)
+         continue;
+      ID3D11Resource* resource = GetViewResource(srv.Get());
+      ID3D11Resource* original = FindOriginal(resource);
+      const ResourceMirrorState* candidate = FindActiveMirrorState<OwnedResource>(original);
+      if (candidate && candidate->mirror.Get() == resource && (!source || priority(*candidate) > priority(*source)))
+         source = candidate;
+   }
+   return source;
+}
+
+// True: some target got a mirror
+bool ChainRenderTargets(ID3D11DeviceContext* context, ID3D11Device* device, ContextChainState& state, const ChainPlan& chain)
+{
+   struct Target
+   {
+      ID3D11Resource* resource = nullptr;
+      Upgrade::TextureInfo info;
+      std::optional<Upgrade::TextureInfo> mirror; // To write in, none as it's bound now
+      Math::uint2 size = {};
+      bool live = false;
+      bool scaled = false;
+   };
+
+   const BoundTargets bound = GetBoundTargets(context, state);
+   std::array<Target, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targets = {};
+   Math::uint2 scaled_size = {};
+   bool any_live = false;
+   bool any_planned = false;
+   for (UINT i = 0; i < bound.count; i++)
+   {
+      ID3D11Resource* resource = GetViewResource(bound.views[i]);
+      const std::optional<Upgrade::TextureInfo> info = Internal::DescribeResource(resource);
+      if (!info)
+         continue;
+      Target& target = targets[i];
+      target = {.resource = resource, .info = *info, .size = {info->width, info->height}};
+      if (FindInPlace(resource))
+         continue;
+      const ResourceMirrorState* existing = FindMirrorState<OwnedResource>(resource);
+      if (existing)
+         target.size = {existing->info.width, existing->info.height};
+      if (const ResourceScaledMirrorState* live = FindLiveScaledMirrorState<OwnedResource>(resource))
+      {
+         target.mirror = live->info;
+         target.live = target.scaled = any_live = true;
+      }
+      else if (chain.source || std::ranges::contains(chain.seed->rtv_slots, uint8_t(i)))
+      {
+         target.mirror = PlanMirror(*info, GetInfo(existing), GetInfo(chain.source), chain.can_scale, chain.frame_state);
+         target.scaled = target.mirror && (target.mirror->width != info->width || target.mirror->height != info->height);
+         any_planned |= target.mirror.has_value();
+      }
+      if (target.mirror)
+         target.size = {target.mirror->width, target.mirror->height};
+      if (target.scaled && scaled_size.x == 0)
+         scaled_size = target.size;
+   }
+   if (!any_live && !any_planned)
+      return false;
+
+   // Render targets bound together have the same size: the others are scaled too, in their own format, or none is
+   bool scaled = scaled_size.x != 0;
+   for (UINT i = 0; i < bound.count && scaled; i++)
+   {
+      Target& target = targets[i];
+      if (!target.resource || target.size == scaled_size)
+         continue;
+      const Upgrade::TextureInfo& info = target.info;
+      if (chain.can_scale && !target.scaled && info.gpu_only && info.depth_or_layers == 1 && !info.cube && info.samples == 1 && !FindInPlace(target.resource) &&
+         ShouldScaleToOutput(info, chain.frame_state))
+      {
+         const ResourceMirrorState* existing = FindMirrorState<OwnedResource>(target.resource);
+         target.mirror = ScaleToOutput(existing ? existing->info : target.mirror.value_or(info), chain.frame_state);
+         target.size = {target.mirror->width, target.mirror->height};
+         target.scaled = true;
+      }
+      scaled = target.size == scaled_size;
+   }
+   for (UINT i = 0; i < bound.count && scaled; i++)
+   {
+      const Target& target = targets[i];
+      if (target.scaled && !target.live)
+         scaled = Internal::RequestChainMirror(context, device, target.resource, target.info, *target.mirror, chain.origin) &&
+            Internal::FindScaledMirrorView(bound.views[i]);
+   }
+   for (UINT i = 0; i < bound.count; i++)
+   {
+      Target& target = targets[i];
+      if (!target.mirror || target.live || (scaled && target.scaled))
+         continue;
+      // At the game's size, when it isn't there already
+      target.mirror->width = target.info.width;
+      target.mirror->height = target.info.height;
+      if (target.mirror->format != target.info.format)
+         Internal::RequestChainMirror(context, device, target.resource, target.info, *target.mirror, chain.origin);
+   }
+   if (scaled)
+   {
+      BeginWindow(device, chain.frame_state);
+      for (UINT i = 0; i < bound.count; i++)
+      {
+         const Target& target = targets[i];
+         if (!target.scaled || target.live)
+            continue;
+         const ResourceScaledMirrorState* mirror = FindScaledMirrorState<OwnedResource>(target.resource);
+         if (KeepsTargetContent(context, i))
+         {
+            const ResourceMirrorState* unscaled = FindMirrorState<OwnedResource>(target.resource);
+            Internal::ConvertingCopy(context, mirror->mirror.Get(), unscaled ? unscaled->mirror.Get() : target.resource);
+         }
+         mirror->content->MarkWritten();
+      }
+   }
+   SwapBoundTargets(context, bound);
+   return any_planned;
+}
+
+void SwapBoundUnorderedAccess(ID3D11DeviceContext* context)
+{
+   ComPtr<ID3D11UnorderedAccessView> uavs[D3D11_PS_CS_UAV_REGISTER_COUNT];
+   context->CSGetUnorderedAccessViews(0, D3D11_PS_CS_UAV_REGISTER_COUNT, uavs[0].GetAddressOf());
+   for (UINT i = 0; i < D3D11_PS_CS_UAV_REGISTER_COUNT; i++)
+   {
+      ID3D11UnorderedAccessView* view = FindOriginalView(uavs[i].Get());
+      if (!view)
+         continue;
+      if (ID3D11UnorderedAccessView* mirror = FindMirrorView(view))
+         view = mirror;
+      if (view != uavs[i].Get())
+         context->CSSetUnorderedAccessViews(i, 1, &view, nullptr);
+   }
+}
+
+bool ChainUnorderedAccess(ID3D11DeviceContext* context, ID3D11Device* device, const ChainPlan& chain)
+{
+   ComPtr<ID3D11UnorderedAccessView> uavs[D3D11_PS_CS_UAV_REGISTER_COUNT];
+   context->CSGetUnorderedAccessViews(0, D3D11_PS_CS_UAV_REGISTER_COUNT, uavs[0].GetAddressOf());
+   bool any = false;
+   for (UINT i = 0; i < D3D11_PS_CS_UAV_REGISTER_COUNT; i++)
+   {
+      if (!uavs[i] || (chain.seed && !std::ranges::contains(chain.seed->uav_slots, uint8_t(i))))
+         continue;
+      ID3D11UnorderedAccessView* original = FindOriginalView(uavs[i].Get());
+      ID3D11UnorderedAccessView* view = original ? original : uavs[i].Get();
+      ID3D11Resource* resource = GetViewResource(view);
+      const std::optional<Upgrade::TextureInfo> info = Internal::DescribeResource(resource);
+      if (!info || FindInPlace(resource) || FindLiveScaledMirrorState<OwnedResource>(resource))
+         continue;
+      const std::optional<Upgrade::TextureInfo> mirror =
+         PlanMirror(*info, GetInfo(FindMirrorState<OwnedResource>(resource)), GetInfo(chain.source), chain.can_scale, chain.frame_state);
+      if (!mirror || !Internal::RequestChainMirror(context, device, resource, *info, *mirror, chain.origin))
+         continue;
+      if (mirror->width != info->width || mirror->height != info->height)
+      {
+         if (!Internal::FindScaledMirrorView(view))
+            continue;
+         BeginWindow(device, chain.frame_state);
+         FindScaledMirrorState<OwnedResource>(resource)->content->MarkWritten();
+      }
+      if (ID3D11UnorderedAccessView* mirror_view = FindMirrorView(view))
+      {
+         context->CSSetUnorderedAccessViews(i, 1, &mirror_view, nullptr);
+         any = true;
+      }
+   }
+   return any;
+}
+
 } // namespace
 
 ID3D11RenderTargetView* SeedScaledTarget(ID3D11Device* device, ID3D11RenderTargetView* target, uint32_t shader_hash)
 {
-   if (!device || !target || !IsSwapping() || Chains::GetMode() != Chains::Mode::DirectAndIndirect || Scaling::GetOptions().mode != Scaling::Mode::ResourcesAndViewports ||
-      !Scaling::IsEnabled() || !Scaling::IsActiveOnCurrentThread(device))
+   if (!device || !target || !IsSwapping() || Chains::GetMode() == Chains::Mode::None ||
+      Scaling::GetOptions().mode != Scaling::Mode::ResourcesAndViewports || !Scaling::IsEnabled() || Scaling::CheckCrossThreadOverlap(device))
       return nullptr;
-   ComPtr<ID3D11Resource> resource;
-   target->GetResource(&resource);
-   const auto info = Internal::DescribeResource(resource.Get());
+   if (ID3D11RenderTargetView* original = FindOriginalView(target))
+      target = original;
+   ID3D11Resource* resource = GetViewResource(target);
+   const auto info = Internal::DescribeResource(resource);
    const auto frame = Internal::GetFrameState(device);
-   if (!info || FindOriginal(resource.Get()) || FindMirror(resource.Get()) ||
-      !Scaling::ShouldScaleTexture(*info, frame, {.active = true, .from_output_sized_source = true, .aspect_ratio_pixel_threshold = Upgrade::GetRules().aspect_ratio_pixel_threshold}))
+   const ResourceMirrorState* existing = FindMirrorState<OwnedResource>(resource);
+   if (!info || (existing && existing->is_scaled) || !ShouldScaleToOutput(*info, frame))
       return nullptr;
-   auto scaled = *info;
-   const auto size = Scaling::ComputeScaledSize({info->width, info->height}, frame.render, frame.output);
-   scaled.width = size.x;
-   scaled.height = size.y;
-   if (!Internal::MaterializeChainMirror(device, resource.Get(), *info, scaled, {Chains::OriginKind::Seed, shader_hash}))
+   const Upgrade::TextureInfo scaled = ScaleToOutput(existing ? existing->info : *info, frame);
+   if (!Internal::MaterializeChainMirror(device, resource, *info, scaled, {Chains::OriginKind::Seed, shader_hash}))
       return nullptr;
-   return D3D11::FindMirrorView(target);
+   ID3D11RenderTargetView* view = Internal::FindScaledMirrorView(target);
+   if (!view)
+      return nullptr;
+   BeginWindow(device, frame);
+   Chains::OnSeedTriggered(Chains::Mode::DirectAndIndirect);
+   FindScaledMirrorState<OwnedResource>(resource)->content->MarkWritten();
+   return view;
 }
 
 namespace D3D11 {
 namespace Internal {
+
 void TryPropagateDirectChain(ID3D11DeviceContext* context, ID3D11Resource* destination, ID3D11Resource* source)
 {
-   if (Chains::GetMode() < Chains::Mode::Direct || !destination || !source)
+   if (Chains::GetMode() < Chains::Mode::Direct || !destination || !source || FindLiveScaledMirrorState<OwnedResource>(destination))
       return;
-   const ResourceMirrorState* existing_dst = FindMirrorState<OwnedResource>(destination);
-   if (existing_dst && existing_dst->is_scaled)
+   const ResourceMirrorState* source_mirror = FindActiveMirrorState<OwnedResource>(source);
+   const std::optional<Upgrade::TextureInfo> info = source_mirror ? DescribeResource(destination) : std::nullopt;
+   if (!info)
       return;
-   const ResourceMirrorState* source_mirror = FindMirrorState<OwnedResource>(source);
-   if (!source_mirror)
-      return;
-   const std::optional<Upgrade::TextureInfo> dst_info = DescribeResource(destination);
-   if (!dst_info)
-      return;
-   const Upgrade::Rules& rules = Upgrade::GetRules();
    ComPtr<ID3D11Device> device;
    context->GetDevice(&device);
-   Upgrade::TextureInfo mirror_info = *dst_info;
-   mirror_info.format = Chains::GetPropagatedFormat(source_mirror->info.format, existing_dst ? existing_dst->info.format : dst_info->format);
    const Upgrade::FrameState frame_state = GetFrameState(device.Get());
-   const bool source_at_output = source_mirror->is_scaled || (source_mirror->info.width == frame_state.output.x && source_mirror->info.height == frame_state.output.y);
-   if (Scaling::IsEnabled() && Scaling::GetOptions().mode == Scaling::Mode::ResourcesAndViewports &&
-      Scaling::ShouldScaleTexture(mirror_info, frame_state,
-         {.active = Scaling::IsActiveOnCurrentThread(device.Get()), .from_output_sized_source = source_at_output, .aspect_ratio_pixel_threshold = rules.aspect_ratio_pixel_threshold}))
-   {
-      const Math::uint2 scaled = Scaling::ComputeScaledSize({mirror_info.width, mirror_info.height}, frame_state.render, frame_state.output);
-      mirror_info.width = scaled.x;
-      mirror_info.height = scaled.y;
-   }
-   // A same-format copy still needs a mirror when the source was enlarged.
-   const bool resized = mirror_info.width != dst_info->width || mirror_info.height != dst_info->height;
-   if (existing_dst && !resized)
+   const bool can_scale = Scaling::IsEnabled() && Scaling::GetOptions().mode == Scaling::Mode::ResourcesAndViewports &&
+      Scaling::IsActiveOnCurrentThread(device.Get()) && IsOutputSized(*source_mirror, frame_state);
+   const std::optional<Upgrade::TextureInfo> mirror = PlanMirror(*info, GetInfo(FindMirrorState<OwnedResource>(destination)), GetInfo(source_mirror), can_scale, frame_state);
+   if (!mirror || !RequestChainMirror(context, device.Get(), destination, *info, *mirror, {.kind = Chains::OriginKind::DirectChain}))
       return;
-   if (!(resized && CanScaleSameFormat(source_mirror->info, *dst_info)) &&
-      !Chains::CanPropagate(source_mirror->info, *dst_info, rules.aspect_ratio_pixel_threshold))
-      return;
-   const Chains::Origin origin = {.kind = Chains::OriginKind::DirectChain};
-   if (context->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE)
-   {
-      if (MaterializeChainMirror(device.Get(), destination, *dst_info, mirror_info, origin))
-         Chains::CountDirectPropagation();
-   }
-   else
-   {
-      QueueDeferredChainMirror(device.Get(), destination, *dst_info, mirror_info, origin);
-   }
+   if (mirror->width != info->width || mirror->height != info->height)
+      FindScaledMirrorState<OwnedResource>(destination)->content->MarkWritten();
 }
 } // namespace Internal
 } // namespace D3D11
@@ -450,491 +664,30 @@ void PrepareDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch)
    if (scaling_active && Scaling::CheckCrossThreadOverlap(device.Get()))
       state->scaling.cross_thread_overlap = true;
 
-   const Chains::Seed* seed = chains_active && shader_hash != 0 ? Chains::FindSeed(shader_hash) : nullptr;
-   const bool indirect = chains_active && !seed && Chains::GetMode() >= Chains::Mode::DirectAndIndirect &&
+   const std::optional<Chains::Seed> seed = chains_active && shader_hash != 0 ? Chains::FindSeed(shader_hash) : std::nullopt;
+   if (seed && seed->mode != Chains::Mode::None)
+      Chains::OnSeedTriggered(seed->mode);
+   const bool indirect = chains_active && !seed && Chains::IsIndirectActive() &&
       (is_dispatch ? (state->any_cs_srvs_upgraded || state->any_cs_uavs_upgraded) : (state->any_ps_srvs_upgraded || state->any_ps_uavs_upgraded));
 
-   const bool is_immediate = context->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE;
-   const Upgrade::FrameState frame_state = Internal::GetFrameState(device.Get());
-   const Upgrade::Rules& rules = Upgrade::GetRules();
+   // The game doesn't always bind again what it writes when the scaling window begins or ends
+   const uint64_t window = Scaling::GetActiveWindow(device.Get());
+   if (!is_dispatch && state->target_window != window)
+      SwapBoundTargets(context, GetBoundTargets(context, *state));
+   else if (is_dispatch && std::exchange(state->unordered_access_window, window) != window)
+      SwapBoundUnorderedAccess(context);
 
-   if (seed || indirect)
+   const bool window_active = window != 0 && scaling_active;
+   if (const ResourceMirrorState* source = indirect || (seed && window_active) ? FindChainSource(context, *state, is_dispatch) : nullptr; seed || source)
    {
-      const ResourceMirrorState* source_mirror = nullptr;
-      if (indirect)
-      {
-         auto priority = [](const ResourceMirrorState& ms) -> int {
-            const bool rgba = Utils::Format::DXGI::IsRgba(ms.info.format, true);
-            if (ms.is_scaled && rgba)
-               return 4;
-            if (rgba)
-               return 3;
-            if (ms.is_scaled)
-               return 2;
-            return 1;
-         };
-         int best_priority = 0;
-         const auto& srvs_flags = is_dispatch ? state->cs_srvs_upgraded : state->ps_srvs_upgraded;
-         for (UINT i = 0; i < D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT; i++)
-         {
-            if (!srvs_flags[i])
-               continue;
-            ComPtr<ID3D11ShaderResourceView> srv;
-            if (is_dispatch)
-               context->CSGetShaderResources(i, 1, &srv);
-            else
-               context->PSGetShaderResources(i, 1, &srv);
-            if (!srv)
-               continue;
-            ComPtr<ID3D11Resource> res;
-            srv->GetResource(&res);
-            ID3D11Resource* orig = FindOriginal(res.Get());
-            const ResourceMirrorState* candidate = FindMirrorState<OwnedResource>(orig ? orig : res.Get());
-            if (!candidate)
-               continue;
-            const int p = priority(*candidate);
-            if (p > best_priority)
-            {
-               best_priority = p;
-               source_mirror = candidate;
-               if (p == 4)
-                  break;
-            }
-         }
-      }
-
-      if (seed || source_mirror)
-      {
-         const bool can_scale_here = scaling_active && Scaling::GetOptions().mode == Scaling::Mode::ResourcesAndViewports && Scaling::IsActiveOnCurrentThread(device.Get()) &&
-            (seed ? seed->scale
-                  : (source_mirror &&
-                       (source_mirror->is_scaled || (source_mirror->info.width == frame_state.output.x && source_mirror->info.height == frame_state.output.y))));
-
-         if (!is_dispatch)
-         {
-            ComPtr<ID3D11RenderTargetView> rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
-            ComPtr<ID3D11DepthStencilView> dsv;
-            context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs[0].GetAddressOf(), &dsv);
-
-            struct RtvPlan
-            {
-               bool valid = false;
-               ComPtr<ID3D11RenderTargetView> orig_rtv;
-               ComPtr<ID3D11Resource> orig_res;
-               Upgrade::TextureInfo orig_info;
-               Upgrade::TextureInfo target_info;
-               const ResourceMirrorState* existing = nullptr;
-               bool needs_materialize = false;
-               bool will_scale = false;
-               bool is_seed = false;
-               bool is_mrt_coscale = false;
-               Math::uint2 final_size = {};
-            };
-            std::array<RtvPlan, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> plans = {};
-            UINT max_rtv = 0;
-            UINT bound_count = 0;
-            bool any_scaled = false;
-            Math::uint2 planned_scaled_size = {};
-
-            for (UINT i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; i++)
-            {
-               if (!rtvs[i])
-                  continue;
-               max_rtv = i + 1;
-               bound_count++;
-               RtvPlan& p = plans[i];
-               p.valid = true;
-               ID3D11RenderTargetView* orig_rtv = FindOriginalView(rtvs[i].Get());
-               p.orig_rtv = orig_rtv ? orig_rtv : rtvs[i].Get();
-               ComPtr<ID3D11Resource> res;
-               rtvs[i]->GetResource(&res);
-               ID3D11Resource* orig_res = FindOriginal(res.Get());
-               p.orig_res = orig_res ? orig_res : res.Get();
-               if (!p.orig_res)
-                  continue;
-               const std::optional<Upgrade::TextureInfo> info = Internal::DescribeResource(p.orig_res.Get());
-               if (!info)
-                  continue;
-               p.orig_info = *info;
-               p.target_info = *info;
-               p.final_size = {info->width, info->height};
-
-               if (const InPlaceState* ip = FindInPlace(p.orig_res.Get()))
-               {
-                  p.final_size = {ip->info.width, ip->info.height};
-                  continue;
-               }
-
-               p.existing = FindMirrorState<OwnedResource>(p.orig_res.Get());
-               if (p.existing && p.existing->is_scaled)
-               {
-                  p.target_info = p.existing->info;
-                  p.final_size = {p.existing->info.width, p.existing->info.height};
-                  p.will_scale = true;
-                  any_scaled = true;
-                  if (planned_scaled_size.x == 0)
-                     planned_scaled_size = p.final_size;
-                  continue;
-               }
-
-               const bool is_seed_slot = seed && std::ranges::find(seed->rtv_slots, uint8_t(i)) != seed->rtv_slots.end();
-               if (is_seed_slot)
-               {
-                  p.is_seed = true;
-                  if (!p.existing)
-                  {
-                     const std::optional<Upgrade::UpgradeInfo> upgrade =
-                        Upgrade::GetUpgradeInfo(*info, frame_state, {.allow_writable_sr = true, .force_format = true, .mirror = true});
-                     if (!upgrade)
-                        continue;
-                     p.target_info = upgrade->upgraded;
-                     p.needs_materialize = true;
-                  }
-                  else
-                  {
-                     p.target_info = p.existing->info;
-                  }
-                  if (can_scale_here &&
-                     Scaling::ShouldScaleTexture(p.target_info, frame_state,
-                        {.active = true, .from_output_sized_source = true, .aspect_ratio_pixel_threshold = rules.aspect_ratio_pixel_threshold}))
-                  {
-                     const Math::uint2 scaled = Scaling::ComputeScaledSize({p.target_info.width, p.target_info.height}, frame_state.render, frame_state.output);
-                     if (scaled.x != info->width || scaled.y != info->height)
-                     {
-                        p.target_info.width = scaled.x;
-                        p.target_info.height = scaled.y;
-                        p.final_size = scaled;
-                        p.will_scale = true;
-                        p.needs_materialize = true;
-                        any_scaled = true;
-                        if (planned_scaled_size.x == 0)
-                           planned_scaled_size = scaled;
-                     }
-                  }
-               }
-               else if (indirect && source_mirror)
-               {
-                  const bool scale_same_format = can_scale_here && CanScaleSameFormat(source_mirror->info, *info) &&
-                     Scaling::ShouldScaleTexture(*info, frame_state,
-                        {.active = true, .from_output_sized_source = true, .aspect_ratio_pixel_threshold = rules.aspect_ratio_pixel_threshold});
-                  const bool can_prop = Chains::CanPropagate(source_mirror->info, *info, rules.aspect_ratio_pixel_threshold);
-                  if (!p.existing)
-                  {
-                     if (!scale_same_format && !can_prop)
-                        continue;
-                     p.target_info.format = Chains::GetPropagatedFormat(source_mirror->info.format, info->format);
-                     p.needs_materialize = true;
-                  }
-                  else
-                  {
-                     p.target_info = p.existing->info;
-                     if (!scale_same_format && !can_prop)
-                        continue;
-                  }
-                  if (can_scale_here &&
-                     Scaling::ShouldScaleTexture(p.target_info, frame_state,
-                        {.active = true, .from_output_sized_source = true, .aspect_ratio_pixel_threshold = rules.aspect_ratio_pixel_threshold}))
-                  {
-                     const Math::uint2 scaled = Scaling::ComputeScaledSize({p.target_info.width, p.target_info.height}, frame_state.render, frame_state.output);
-                     if (scaled.x != info->width || scaled.y != info->height)
-                     {
-                        p.target_info.width = scaled.x;
-                        p.target_info.height = scaled.y;
-                        p.final_size = scaled;
-                        p.will_scale = true;
-                        p.needs_materialize = true;
-                        any_scaled = true;
-                        if (planned_scaled_size.x == 0)
-                           planned_scaled_size = scaled;
-                     }
-                  }
-               }
-               else if (p.existing)
-               {
-                  p.target_info = p.existing->info;
-               }
-            }
-
-            // MRT co-scaling: co-bound non-upgraded RTVs scale in their own format if eligible and matching the scaled size.
-            if (any_scaled && bound_count > 1 && can_scale_here)
-            {
-               for (UINT i = 0; i < max_rtv; i++)
-               {
-                  RtvPlan& p = plans[i];
-                  if (!p.valid || p.will_scale || !p.orig_res || FindInPlace(p.orig_res.Get()))
-                     continue;
-                  const Upgrade::TextureInfo& info = p.orig_info;
-                  if (!info.gpu_only || info.depth_or_layers != 1 || info.cube || info.samples != 1 || info.depth_stencil)
-                     continue;
-                  if (!Scaling::ShouldScaleTexture(info, frame_state,
-                         {.active = true, .from_output_sized_source = true, .aspect_ratio_pixel_threshold = rules.aspect_ratio_pixel_threshold}))
-                     continue;
-                  const Math::uint2 scaled = Scaling::ComputeScaledSize({info.width, info.height}, frame_state.render, frame_state.output);
-                  if (scaled == planned_scaled_size && (scaled.x != info.width || scaled.y != info.height))
-                  {
-                     p.target_info.format = p.existing ? p.existing->info.format : info.format;
-                     p.target_info.width = scaled.x;
-                     p.target_info.height = scaled.y;
-                     p.final_size = scaled;
-                     p.will_scale = true;
-                     p.needs_materialize = true;
-                     p.is_mrt_coscale = true;
-                  }
-               }
-            }
-
-            // Uniformity check: all non-null bound RTVs must share the exact same final (width, height).
-            if (any_scaled && bound_count > 1)
-            {
-               bool uniform = true;
-               Math::uint2 ref_size = {};
-               for (UINT i = 0; i < max_rtv; i++)
-               {
-                  if (!plans[i].valid)
-                     continue;
-                  if (ref_size.x == 0)
-                     ref_size = plans[i].final_size;
-                  else if (plans[i].final_size != ref_size)
-                  {
-                     uniform = false;
-                     break;
-                  }
-               }
-               if (!uniform)
-               {
-                  for (UINT i = 0; i < max_rtv; i++)
-                  {
-                     RtvPlan& p = plans[i];
-                     if (!p.valid || !p.will_scale)
-                        continue;
-                     p.will_scale = false;
-                     p.target_info.width = p.orig_info.width;
-                     p.target_info.height = p.orig_info.height;
-                     p.final_size = {p.orig_info.width, p.orig_info.height};
-                     if (p.is_mrt_coscale || p.existing)
-                        p.needs_materialize = false;
-                  }
-                  any_scaled = false;
-               }
-            }
-
-            // Materialize all planned mirrors.
-            for (UINT i = 0; i < max_rtv; i++)
-            {
-               RtvPlan& p = plans[i];
-               if (!p.valid || !p.needs_materialize)
-                  continue;
-               const Chains::Origin origin = p.is_seed ? Chains::Origin{Chains::OriginKind::Seed, shader_hash}
-                                                       : Chains::Origin{Chains::OriginKind::IndirectChain, shader_hash};
-               if (is_immediate)
-               {
-                  if (Internal::MaterializeChainMirror(device.Get(), p.orig_res.Get(), p.orig_info, p.target_info, origin))
-                  {
-                     if (p.is_seed)
-                        state->scaling.chain_seed = true;
-                     else
-                     {
-                        state->scaling.chain_propagated = true;
-                        Chains::CountIndirectPropagation();
-                     }
-                  }
-               }
-               else
-               {
-                  Internal::QueueDeferredChainMirror(device.Get(), p.orig_res.Get(), p.orig_info, p.target_info, origin);
-                  if (p.is_seed)
-                     state->scaling.chain_seed = true;
-                  else
-                     state->scaling.chain_propagated = true;
-               }
-            }
-
-            // Choose final RTVs and verify uniformity against actual bound mirrors.
-            std::array<ComPtr<ID3D11RenderTargetView>, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> chosen_rtvs = {};
-            Math::uint2 check_size = {};
-            bool all_match = true;
-            for (UINT i = 0; i < max_rtv; i++)
-            {
-               RtvPlan& p = plans[i];
-               if (!p.valid)
-                  continue;
-               chosen_rtvs[i] = rtvs[i];
-               if (any_scaled)
-               {
-                  if (ID3D11RenderTargetView* mirror_rtv = FindMirrorView(p.orig_rtv.Get()))
-                     chosen_rtvs[i] = mirror_rtv;
-               }
-               else if (p.existing && p.existing->is_scaled)
-               {
-                  chosen_rtvs[i] = p.orig_rtv;
-               }
-               else if (p.needs_materialize && is_immediate)
-               {
-                  if (ID3D11RenderTargetView* mirror_rtv = FindMirrorView(p.orig_rtv.Get()))
-                     chosen_rtvs[i] = mirror_rtv;
-               }
-               ComPtr<ID3D11Resource> chosen_res;
-               chosen_rtvs[i]->GetResource(&chosen_res);
-               if (const auto ci = Internal::DescribeResource(chosen_res.Get()))
-               {
-                  const Math::uint2 sz = {ci->width, ci->height};
-                  if (check_size.x == 0)
-                     check_size = sz;
-                  else if (sz != check_size)
-                     all_match = false;
-               }
-            }
-            if (any_scaled && !all_match)
-            {
-               for (UINT i = 0; i < max_rtv; i++)
-               {
-                  if (!plans[i].valid)
-                     continue;
-                  const ResourceMirrorState* ms = FindMirrorState<OwnedResource>(plans[i].orig_res.Get());
-                  chosen_rtvs[i] = (ms && ms->is_scaled) ? plans[i].orig_rtv : rtvs[i];
-               }
-            }
-
-            bool rebind = false;
-            for (UINT i = 0; i < max_rtv; i++)
-            {
-               if (plans[i].valid && chosen_rtvs[i].Get() != rtvs[i].Get())
-               {
-                  rtvs[i] = chosen_rtvs[i];
-                  rebind = true;
-               }
-            }
-            if (rebind)
-            {
-               if (dsv && can_scale_here && any_scaled && all_match)
-               {
-                  for (UINT i = 0; i < max_rtv; i++)
-                  {
-                     if (!plans[i].valid)
-                        continue;
-                     ComPtr<ID3D11Resource> chosen_res;
-                     rtvs[i]->GetResource(&chosen_res);
-                     if (ID3D11Resource* orig = FindOriginal(chosen_res.Get()))
-                     {
-                        if (const auto* mirror = FindMirrorState<OwnedResource>(orig); mirror && mirror->is_scaled)
-                        {
-                           dsv = ScalePostStencil(device.Get(), context, dsv.Get(), mirror->info);
-                           break;
-                        }
-                     }
-                  }
-               }
-               ID3D11RenderTargetView* raw[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
-               for (UINT i = 0; i < max_rtv; i++)
-                  raw[i] = rtvs[i].Get();
-               context->OMSetRenderTargets(max_rtv, raw, dsv.Get());
-            }
-         }
-         else
-         {
-            const auto try_upgrade_uav = [&](ID3D11Resource* resource) -> bool {
-               if (!resource)
-                  return false;
-               if (ID3D11Resource* orig = FindOriginal(resource))
-                  resource = orig;
-               const ResourceMirrorState* existing = FindMirrorState<OwnedResource>(resource);
-               if (existing && existing->is_scaled)
-                  return false;
-               const std::optional<Upgrade::TextureInfo> info = Internal::DescribeResource(resource);
-               if (!info)
-                  return false;
-               Upgrade::TextureInfo target = *info;
-               if (seed)
-               {
-                  if (!existing)
-                  {
-                     const std::optional<Upgrade::UpgradeInfo> upgrade =
-                        Upgrade::GetUpgradeInfo(*info, frame_state, {.allow_writable_sr = true, .force_format = true, .mirror = true});
-                     if (!upgrade)
-                        return false;
-                     target = upgrade->upgraded;
-                  }
-                  else
-                  {
-                     target = existing->info;
-                  }
-               }
-               else
-               {
-                  const bool scale_same_format = can_scale_here && CanScaleSameFormat(source_mirror->info, *info) &&
-                     Scaling::ShouldScaleTexture(*info, frame_state,
-                        {.active = true, .from_output_sized_source = true, .aspect_ratio_pixel_threshold = rules.aspect_ratio_pixel_threshold});
-                  if (!scale_same_format && !Chains::CanPropagate(source_mirror->info, *info, rules.aspect_ratio_pixel_threshold))
-                     return false;
-                  target.format = Chains::GetPropagatedFormat(source_mirror->info.format, existing ? existing->info.format : info->format);
-               }
-               if (can_scale_here &&
-                  Scaling::ShouldScaleTexture(target, frame_state,
-                     {.active = true, .from_output_sized_source = true, .aspect_ratio_pixel_threshold = rules.aspect_ratio_pixel_threshold}))
-               {
-                  const Math::uint2 scaled = Scaling::ComputeScaledSize({target.width, target.height}, frame_state.render, frame_state.output);
-                  target.width = scaled.x;
-                  target.height = scaled.y;
-               }
-               if (existing && target.width == info->width && target.height == info->height)
-                  return false;
-               const Chains::Origin origin = seed ? Chains::Origin{Chains::OriginKind::Seed, shader_hash} : Chains::Origin{Chains::OriginKind::IndirectChain, shader_hash};
-               if (is_immediate)
-               {
-                  if (Internal::MaterializeChainMirror(device.Get(), resource, *info, target, origin))
-                  {
-                     if (seed)
-                        state->scaling.chain_seed = true;
-                     else
-                     {
-                        state->scaling.chain_propagated = true;
-                        Chains::CountIndirectPropagation();
-                     }
-                     return true;
-                  }
-               }
-               else
-               {
-                  Internal::QueueDeferredChainMirror(device.Get(), resource, *info, target, origin);
-                  if (seed)
-                     state->scaling.chain_seed = true;
-                  else
-                     state->scaling.chain_propagated = true;
-               }
-               return false;
-            };
-
-            ComPtr<ID3D11UnorderedAccessView> uavs[D3D11_PS_CS_UAV_REGISTER_COUNT];
-            context->CSGetUnorderedAccessViews(0, D3D11_PS_CS_UAV_REGISTER_COUNT, uavs[0].GetAddressOf());
-            bool rebind = false;
-            for (UINT i = 0; i < D3D11_PS_CS_UAV_REGISTER_COUNT; i++)
-            {
-               if (!uavs[i])
-                  continue;
-               if (seed && std::ranges::find(seed->uav_slots, uint8_t(i)) == seed->uav_slots.end())
-                  continue;
-               ComPtr<ID3D11Resource> res;
-               uavs[i]->GetResource(&res);
-               ID3D11View* orig_view = FindOriginalView(uavs[i].Get());
-               ID3D11UnorderedAccessView* orig_uav = orig_view ? static_cast<ID3D11UnorderedAccessView*>(orig_view) : uavs[i].Get();
-               if (try_upgrade_uav(res.Get()))
-               {
-                  if (ID3D11UnorderedAccessView* mirror_uav = FindMirrorView(orig_uav))
-                  {
-                     uavs[i] = mirror_uav;
-                     rebind = true;
-                  }
-               }
-            }
-            if (rebind)
-            {
-               ID3D11UnorderedAccessView* raw[D3D11_PS_CS_UAV_REGISTER_COUNT] = {};
-               for (UINT i = 0; i < D3D11_PS_CS_UAV_REGISTER_COUNT; i++)
-                  raw[i] = uavs[i].Get();
-               context->CSSetUnorderedAccessViews(0, D3D11_PS_CS_UAV_REGISTER_COUNT, raw, nullptr);
-            }
-         }
-      }
+      const Upgrade::FrameState frame_state = Internal::GetFrameState(device.Get());
+      // A seed always scales what it draws from a scaled mirror
+      const bool can_scale = scaling_active && Scaling::GetOptions().mode == Scaling::Mode::ResourcesAndViewports &&
+         ((seed && seed->scale && !state->scaling.cross_thread_overlap) || (window_active && source && IsOutputSized(*source, frame_state)));
+      const ChainPlan chain = {seed, seed ? nullptr : source, {seed ? Chains::OriginKind::Seed : Chains::OriginKind::IndirectChain, shader_hash}, frame_state, can_scale};
+      const bool chained = is_dispatch ? ChainUnorderedAccess(context, device.Get(), chain) : ChainRenderTargets(context, device.Get(), *state, chain);
+      state->scaling.chain_seed = seed && chained;
+      state->scaling.chain_propagated = !seed && chained;
    }
 
    if (is_dispatch || !scaling_active)
@@ -946,65 +699,23 @@ void PrepareDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch)
       return;
    }
 
-   // Rescale each viewport/scissor binding once for a scaled mirror; the next game bind resets its scaled flag.
-   if (!HasAnyMirrors() || (state->scaling.viewports_scaled && state->scaling.scissors_scaled))
-      return;
-   ComPtr<ID3D11RenderTargetView> rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
-   ComPtr<ID3D11DepthStencilView> dsv;
-   context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs[0].GetAddressOf(), &dsv);
-   for (UINT i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; i++)
-   {
-      if (!rtvs[i])
-         continue;
-      ComPtr<ID3D11Resource> res;
-      rtvs[i]->GetResource(&res);
-      ID3D11Resource* orig = FindOriginal(res.Get());
-      if (!orig)
-         continue;
-      if (const ResourceMirrorState* mirror = FindMirrorState<OwnedResource>(orig); mirror && mirror->is_scaled)
-      {
-         const Math::float2 scale = {
-            float(mirror->info.width) / float(std::max(mirror->original_info.width, 1u)),
-            float(mirror->info.height) / float(std::max(mirror->original_info.height, 1u)),
-         };
-         RescaleBoundViewportsAndScissors(context, *state, scale);
-         return;
-      }
-   }
-   if (dsv)
-   {
-      ComPtr<ID3D11Resource> res;
-      dsv->GetResource(&res);
-      ID3D11Resource* orig = FindOriginal(res.Get());
-      if (orig)
-      {
-         if (const ResourceMirrorState* mirror = FindMirrorState<OwnedResource>(orig); mirror && mirror->is_scaled)
-         {
-            const Math::float2 scale = {
-               float(mirror->info.width) / float(std::max(mirror->original_info.width, 1u)),
-               float(mirror->info.height) / float(std::max(mirror->original_info.height, 1u)),
-            };
-            RescaleBoundViewportsAndScissors(context, *state, scale);
-         }
-      }
-   }
+   ApplyTargetScale(context, *state);
 }
 
 void FinishDrawOrDispatch(ID3D11DeviceContext* context, bool is_dispatch)
 {
    if (!Scaling::IsNeeded() || !Scaling::IsEnabled())
       return;
-   const Shaders::Variants::D3D11::BoundShaders* bound = Shaders::Variants::D3D11::GetBoundShaders(context);
-   if (!bound)
-      return;
-   const ShaderStage stage = is_dispatch ? ShaderStage::Compute : ShaderStage::Pixel;
-   if (!bound->shaders[size_t(stage)])
-      return;
-   if (Scaling::ShouldActivateAfter(bound->shaders[size_t(stage)]->hash))
+   if (const Shaders::Variants::D3D11::BoundShaders* bound = Shaders::Variants::D3D11::GetBoundShaders(context))
    {
-      ComPtr<ID3D11Device> device;
-      context->GetDevice(&device);
-      Scaling::Begin(device.Get());
+      const ShaderStage stage = is_dispatch ? ShaderStage::Compute : ShaderStage::Pixel;
+      if (bound->shaders[size_t(stage)] && Scaling::ShouldActivateAfter(bound->shaders[size_t(stage)]->hash))
+      {
+         ComPtr<ID3D11Device> device;
+         context->GetDevice(&device);
+         Scaling::Begin(device.Get());
+         return;
+      }
    }
 }
 
@@ -1021,6 +732,14 @@ std::optional<D3D11::ContextScalingSnapshot> D3D11::GetContextScalingSnapshot(ID
    if (const ContextChainState* state = Hooks::Lifetime::GetState<ContextChainState>(context))
       return state->scaling;
    return std::nullopt;
+}
+
+Math::float2 D3D11::GetPositionScale(ID3D11DeviceContext* context)
+{
+   const ContextChainState* state = Scaling::IsNeeded() ? Hooks::Lifetime::GetOrCreateStateCached<ContextChainState>(context) : nullptr;
+   if (!state || !state->scaling.viewports_scaled)
+      return NO_SCALE;
+   return {1.f / state->scaling.viewport_scale.x, 1.f / state->scaling.viewport_scale.y};
 }
 } // namespace Mirrors
 } // namespace Resources

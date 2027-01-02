@@ -9,6 +9,7 @@ struct ImFont;
 namespace Luma {
 namespace UI {
 namespace Icons {
+
 inline constexpr const char* SETTINGS = ICON_FA_GEAR;
 inline constexpr const char* INFO = ICON_FA_CIRCLE_INFO;
 inline constexpr const char* HELP = ICON_FA_CIRCLE_QUESTION;
@@ -67,6 +68,7 @@ inline constexpr const char* GITHUB = ICON_FA_GITHUB;
 } // namespace Icons
 
 namespace Fonts {
+
 // After the ImGui context exists; merges Solid/Brands into Segoe UI (fallback: ImGui's font).
 void Load();
 // Consolas when available, otherwise the text font.

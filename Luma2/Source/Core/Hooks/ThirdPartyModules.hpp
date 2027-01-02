@@ -9,6 +9,7 @@
 namespace Luma {
 namespace Hooks {
 namespace ThirdPartyModules {
+
 // From the loader notification, under the loader lock: logs a known tool the first time it loads
 void OnModuleLoaded(std::wstring_view name, const void* base, size_t size);
 void OnModuleUnloaded(const void* base);

@@ -10,6 +10,7 @@
 
 namespace Luma::Effects::XeGTAO::D3D11 {
 namespace {
+
 using Microsoft::WRL::ComPtr;
 
 struct Scratch

@@ -19,6 +19,7 @@
 namespace FF7R {
 namespace D3D12QueryPool {
 namespace {
+
 // Verified FF7R Steam (ff7remake_.exe, End / UE 4.18 D3D12Query.cpp) RVAs
 constexpr uintptr_t RVA_QUERY_END_BATCH_START = 0x1F7CE90; // FD3D12QueryHeap::EndQueryBatchAndResolveQueryData
 constexpr uintptr_t RVA_QUERY_END_BATCH_END = 0x1F7D3A0;

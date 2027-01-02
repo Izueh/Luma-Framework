@@ -9,6 +9,7 @@
 namespace Luma {
 namespace Hooks {
 namespace SwapchainProxy {
+
 // What ReShade's calls on the game's swapchain get. Its wrapper forwards the game's calls and its own reads from the same module, so a call from it is ReShade's own read only inside a window on the thread that creates, resizes or presents the swapchain:
 // the init window, from the proxy's creation, ResizeBuffers(1) or SetColorSpace1 returning to ReShade to its init_effect_runtime event (any other proxy method, Present and the next creation or resize close it; a read in it counts only when the code calling ReShade's is ReShade's too);
 // the present window, from its present event to Luma's Present (D3D12 reads the buffer index each frame).

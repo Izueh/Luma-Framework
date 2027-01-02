@@ -37,12 +37,15 @@
 namespace Luma {
 namespace Shaders {
 namespace {
+
 std::atomic<uint64_t> frame = 0;
 
 // Decided by Start, before the hooks
 bool started = false;
 bool needed = false;
-bool builds = false;
+std::atomic<bool> builds = false;
+std::mutex registration_mutex;
+std::atomic<uint64_t> custom_revision = 0;
 // Replacement file hashes, added by each scan. Never held with another lock.
 std::mutex replaced_mutex;
 std::unordered_set<uint32_t> replaced;
@@ -296,11 +299,12 @@ void AddReplaced(const std::vector<Files::File>& files)
 }
 
 // Worker threads (all shaders in parallel via System::Jobs). Stops when the device is released.
-Build Run(std::vector<Compiler::Define> defines, Api build_api, const std::weak_ptr<Store>& store, System::Jobs::Concurrency concurrency)
+Build Run(std::vector<Compiler::Define> defines, Api build_api, const std::weak_ptr<Store>& store, System::Jobs::Concurrency concurrency, const Files::File* custom = nullptr)
 {
    const std::span<const std::filesystem::path> roots = System::Paths::GetShaderRoots();
-   const std::vector<Files::File> files = Files::Scan(roots);
-   AddReplaced(files);
+   const auto files = custom ? std::vector<Files::File>{*custom} : Files::Scan(roots);
+   if (!custom)
+      AddReplaced(files);
    Build build;
 
    struct Task
@@ -349,7 +353,6 @@ Build Run(std::vector<Compiler::Define> defines, Api build_api, const std::weak_
       }
       for (const Files::Declaration& declared : file.declarations)
       {
-         // Registered by Start: a program declared since needs a restart
          const std::optional<uint32_t> entry = Resources::Database::Find(Utils::Hash::Name(declared.name));
          if (!entry)
             continue;
@@ -455,9 +458,11 @@ std::optional<Build> FindProcessBuild(Api api, const std::vector<Compiler::Defin
    return std::nullopt;
 }
 
-void StoreProcessBuild(Api api, const std::vector<Compiler::Define>& defines, const Build& build)
+void StoreProcessBuild(Api api, const std::vector<Compiler::Define>& defines, const Build& build, uint64_t revision)
 {
    std::scoped_lock lock(process_builds_mutex);
+   if (revision != custom_revision)
+      return;
    for (ProcessBuildEntry& entry : process_builds)
    {
       if (entry.api == api && entry.defines == defines)
@@ -525,6 +530,23 @@ System::Jobs::Outcome Publish(const std::shared_ptr<Store>& alive, Build build, 
    return outcome;
 }
 
+void AddApiDefines(std::vector<Compiler::Define>& defines, Api api)
+{
+   // The registers of Luma's cbuffers depend on the API, and D3D12 has its own (LUMA_TEXTURE_SPACE)
+   for (const Compiler::Define& register_define : Resources::LumaCBuffers::GetDefines(api))
+   {
+      const auto it = std::ranges::find(defines, register_define.name, &Compiler::Define::name);
+      if (it != defines.end())
+         it->value = register_define.value;
+      else
+         defines.push_back(register_define);
+   }
+   // "#if _D3D12" in shaders of games that run on multiple APIs
+   defines.push_back({"_D3D11", api == Api::D3D11 ? "1" : "0"});
+   defines.push_back({"_D3D12", api == Api::D3D12 ? "1" : "0"});
+   defines.push_back({"_VULKAN", api == Api::Vulkan ? "1" : "0"});
+}
+
 // The presenting thread, or a creation before the store is shared
 void StartBuild(const std::shared_ptr<Store>& shared, BuildMode mode)
 {
@@ -542,19 +564,8 @@ void StartBuild(const std::shared_ptr<Store>& shared, BuildMode mode)
    store.building = true;
    std::vector<Compiler::Define> defines = Defines::Collect();
    std::vector<Compiler::Define> compiled_defines = defines;
-   // The registers of Luma's cbuffers depend on the API, and D3D12 has its own (LUMA_TEXTURE_SPACE)
-   for (const Compiler::Define& register_define : Resources::LumaCBuffers::GetDefines(store.api))
-   {
-      const auto it = std::ranges::find(defines, register_define.name, &Compiler::Define::name);
-      if (it != defines.end())
-         it->value = register_define.value;
-      else
-         defines.push_back(register_define);
-   }
-   // "#if _D3D12" in shaders of games that run on multiple APIs
-   defines.push_back({"_D3D11", store.api == Api::D3D11 ? "1" : "0"});
-   defines.push_back({"_D3D12", store.api == Api::D3D12 ? "1" : "0"});
-   defines.push_back({"_VULKAN", store.api == Api::Vulkan ? "1" : "0"});
+   AddApiDefines(defines, store.api);
+   const auto revision = custom_revision.load();
    std::weak_ptr<Store> weak = shared;
    // Reuse a completed process-wide build for this (api, defines) on device creation (0 ms for subsequent devices)
    if (mode != BuildMode::Async)
@@ -569,7 +580,7 @@ void StartBuild(const std::shared_ptr<Store>& shared, BuildMode mode)
    {
       Build completed = Run(defines, store.api, weak, System::Jobs::Concurrency::Burst);
       if (!weak.expired())
-         StoreProcessBuild(store.api, defines, completed);
+         StoreProcessBuild(store.api, defines, completed, revision);
       Publish(shared, std::move(completed), compiled_defines);
       return;
    }
@@ -577,10 +588,10 @@ void StartBuild(const std::shared_ptr<Store>& shared, BuildMode mode)
    active_builds.fetch_add(1, std::memory_order_acq_rel);
    System::Jobs::Queue(
       "Compiling shaders",
-      [build, defines, api = store.api, weak] {
+      [build, defines, api = store.api, weak, revision] {
          *build = Run(defines, api, weak, System::Jobs::Concurrency::Background);
          if (!weak.expired())
-            StoreProcessBuild(api, defines, *build);
+            StoreProcessBuild(api, defines, *build, revision);
       },
       [build, compiled_defines = std::move(compiled_defines), weak] {
          active_builds.fetch_sub(1, std::memory_order_acq_rel);
@@ -636,8 +647,40 @@ void Register()
    Settings::AddChangeListener(&OnSettingChanged);
 }
 
+void Files::RegisterCustom(File file)
+{
+   std::scoped_lock lock(registration_mutex);
+   if (!started)
+      return;
+   const auto& declaration = file.declarations.front();
+   const auto hash = Utils::Hash::Name(declaration.name);
+   // Start may have already picked up this registration in its scan.
+   if (Resources::Database::Find(hash) ||
+      !Resources::Database::Register({.name_hash = hash, .name = declaration.name, .kind = Resources::Database::Kind::Shader, .stage = GetStage(declaration.target), .file = file.path}))
+      return;
+   builds = true;
+   ++custom_revision;
+   ClearProcessBuilds();
+   for (const auto& store : GetStores())
+   {
+      if (store->api == Api::Vulkan)
+         continue;
+      auto defines = Defines::Collect();
+      AddApiDefines(defines, store->api);
+      auto build = std::make_shared<Build>();
+      std::weak_ptr<Store> weak = store;
+      ++active_builds;
+      System::Jobs::Queue("Compiling " + declaration.name, [weak, build, defines = std::move(defines), api = store->api, file] { *build = Run(defines, api, weak, System::Jobs::Concurrency::Background, &file); }, [weak, build] {
+            --active_builds;
+            if (auto alive = weak.lock())
+               Resources::Database::PublishShaders(*alive, std::move(build->luma_shaders));
+            return System::Jobs::Outcome{build->info.failed != 0, build->info.errors}; });
+   }
+}
+
 void Start()
 {
+   std::scoped_lock registration_lock(registration_mutex);
    ClearProcessBuilds();
    std::vector<std::string> overridden;
    const std::vector<Files::File> files = Files::Scan(System::Paths::GetShaderRoots(), &overridden);
@@ -718,6 +761,7 @@ Hooks::D3D12::Functions GetD3D12Functions()
 
 void CreateStore(Device device, Api api)
 {
+   std::scoped_lock registration_lock(registration_mutex);
    auto store = std::make_shared<Store>(api);
    if (!device_stores.Emplace(Hooks::DeviceProxy::GetDeviceKey(device), store))
       return;

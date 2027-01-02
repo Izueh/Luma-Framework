@@ -9,18 +9,22 @@
 namespace Luma {
 namespace Compatibility {
 namespace Ngx {
+
 void OnModuleLoaded(std::wstring_view name, void* base);
 }
 
 namespace Streamline {
+
 void OnModuleLoaded(std::wstring_view name, void* base);
 }
 
 namespace FidelityFX {
+
 void OnModuleLoaded(std::wstring_view name, void* base);
 }
 
 namespace XeSS {
+
 void OnModuleLoaded(std::wstring_view name, void* base);
 }
 
@@ -48,10 +52,12 @@ void RecordHdrOverride();
 
 // Luma's mirror standing in for a resource the game passes (null without one, or while mirrors aren't swapped in)
 namespace D3D11 {
+
 void* FindMirrorResource(void* resource);
 } // namespace D3D11
 
 namespace D3D12 {
+
 void* FindMirrorResource(void* resource);
 } // namespace D3D12
 } // namespace Compatibility

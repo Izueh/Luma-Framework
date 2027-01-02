@@ -6,6 +6,7 @@
 
 namespace Luma {
 namespace Log {
+
 enum class Level
 {
    Verbose,

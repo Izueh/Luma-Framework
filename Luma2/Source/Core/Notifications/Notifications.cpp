@@ -16,6 +16,7 @@
 namespace Luma {
 namespace Notifications {
 namespace {
+
 using Clock = std::chrono::steady_clock;
 
 std::atomic<bool> silent_asserts = false;

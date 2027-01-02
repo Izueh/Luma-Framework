@@ -11,6 +11,7 @@ namespace Luma {
 namespace Hooks {
 namespace Input {
 namespace {
+
 std::atomic<bool> open = false;
 std::atomic<bool> detached = false;
 std::atomic<HWND> detached_window = nullptr;

@@ -9,6 +9,7 @@
 namespace Luma {
 namespace Hooks {
 namespace DXGI {
+
 struct PresentFrame
 {
    IDXGISwapChain* swapchain;

@@ -46,6 +46,7 @@
 namespace Luma {
 namespace UI {
 namespace {
+
 using Widgets::Tone;
 
 enum class Tab : uint8_t
@@ -430,15 +431,12 @@ void DrawSettingsTab(SettingsTab tab, Api api, DeviceData* device_data)
          ResetLayout();
    }
 #if DEVELOPMENT
-   else if (tab == SettingsTab::Development && Game::Registry::GetEvents().on_draw_development)
+   else if (tab == SettingsTab::Development && (Game::Registry::GetEngineEvents().on_draw_development || Game::Registry::GetEvents().on_draw_development))
    {
       if (force_open)
          Widgets::SetNextSectionOpen(*force_open);
-      if (Widgets::Section("Game Development", true))
-      {
-         CallDrawEvent(Game::Registry::GetEvents().on_draw_development, device_data);
-         Widgets::EndSection();
-      }
+      CallDrawEvent(Game::Registry::GetEngineEvents().on_draw_development, device_data);
+      CallDrawEvent(Game::Registry::GetEvents().on_draw_development, device_data);
    }
 #endif
 }
@@ -462,6 +460,7 @@ void DrawAbout(bool default_open, DeviceData* device_data)
       return;
    if (!info.description.empty())
       Widgets::Paragraph(info.description);
+   CallDrawEvent(Game::Registry::GetEngineEvents().on_draw_about, device_data);
    CallDrawEvent(Game::Registry::GetEvents().on_draw_about, device_data);
    if (!info.credits.empty())
       DrawCredits(info.credits);
@@ -682,7 +681,7 @@ bool IsTabVisible(Tab tab)
    case Tab::Framework: return !CollectSettingsSections(SettingsTab::Framework).empty();
    case Tab::Overlay: return true;
 #if DEVELOPMENT
-   case Tab::Development: return !CollectSettingsSections(SettingsTab::Development).empty() || Game::Registry::GetEvents().on_draw_development != nullptr;
+   case Tab::Development: return !CollectSettingsSections(SettingsTab::Development).empty() || Game::Registry::GetEngineEvents().on_draw_development != nullptr || Game::Registry::GetEvents().on_draw_development != nullptr;
    case Tab::Shaders: return Shaders::IsSupported();
    case Tab::Patches: return Shaders::Patching::IsSupported();
    case Tab::Resources: return Resources::Mirrors::IsSupported();

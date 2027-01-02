@@ -21,6 +21,30 @@
 namespace Luma {
 namespace Shaders {
 namespace Database {
+
+// Declared space0 register masks populated in all builds so runtime lookups skip undeclared/stale slots.
+struct DeclaredSlots
+{
+   static constexpr uint32_t SRV_COUNT = 128;
+   static constexpr uint32_t UAV_COUNT = 64;
+   static constexpr uint32_t CBV_COUNT = 16;
+
+   std::bitset<SRV_COUNT> srvs;
+   std::bitset<UAV_COUNT> uavs;
+   std::bitset<CBV_COUNT> cbvs;
+   bool found = false;
+   // True when the shader declares an unbounded/overflowing range or bindless heap indexing for that class.
+   bool any_srv = false;
+   bool any_uav = false;
+   bool any_cbv = false;
+
+   bool HasSRV(uint32_t slot) const { return !found || any_srv || (slot < SRV_COUNT && srvs.test(slot)); }
+
+   bool HasUAV(uint32_t slot) const { return !found || any_uav || (slot < UAV_COUNT && uavs.test(slot)); }
+
+   bool HasCBV(uint32_t slot) const { return !found || any_cbv || (slot < CBV_COUNT && cbvs.test(slot)); }
+};
+
 #if DEVELOPMENT
 // The slots a shader uses, from its reflection data, else from its disassembly. All of them when neither
 // tells (`found` false).
@@ -42,6 +66,7 @@ struct Shader
    uint32_t hash = 0;
    ShaderStage stage = ShaderStage::Pixel;
    std::string target; // "ps_5_0", empty if the bytecode doesn't say
+   DeclaredSlots declared;
 #if DEVELOPMENT
    // What a replacement must link like (Signatures::Check)
    Container::Signature signature;
@@ -50,7 +75,7 @@ struct Shader
 #endif
    uint32_t size = 0;
    std::string_view name; // SetDebugName
-   bool draw_callback = false; // A game's on_shader_draw named it
+   bool draw_callback = false; // A game's or the engine's on_shader_draw named it
    std::atomic<uint32_t> objects = 0;
    // Kept for dumping (Development and Test builds) and patching (Shaders::Patching, which patches again after a change)
    Bytecode bytecode;

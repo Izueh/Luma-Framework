@@ -6,6 +6,7 @@
 
 namespace Luma {
 namespace Notifications {
+
 enum class Kind : uint8_t
 {
    Info,

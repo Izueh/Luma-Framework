@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "DeviceData/DeviceData.hpp"
 #include "Draw/D3D12/D3D12Draw.hpp"
 #include "Hooks/HookScope.hpp"
 #include "Log/Log.hpp"
@@ -28,10 +29,12 @@ namespace Resources {
 namespace Mirrors {
 namespace D3D12 {
 namespace {
+
 using Internal::InPlaceTarget;
 using Internal::NO_SCALE;
 using Internal::OwnedResource;
 using Internal::ResourceMirrorState;
+using Internal::ResourceScaledMirrorState;
 using Internal::Slot;
 
 DXGI_FORMAT GetFormat(ID3D12Resource* resource)
@@ -137,69 +140,62 @@ bool SwapHandle(D3D12_CPU_DESCRIPTOR_HANDLE& handle, UINT rect_count = 0, const 
    if (!slot || slot->sampler)
       return false;
    handle.ptr = SIZE_T(slot->handle);
-   if (rects && *rects && rect_count > 0 && slot->original_resource)
+   if (rects && *rects && rect_count > 0 && slot->scale != NO_SCALE)
    {
-      if (const ResourceMirrorState* ms = FindMirrorState<OwnedResource>(slot->original_resource); ms && ms->is_scaled)
+      thread_local std::vector<D3D12_RECT> scaled_rects;
+      scaled_rects.clear();
+      scaled_rects.reserve(rect_count);
+      for (UINT i = 0; i < rect_count; i++)
       {
-         const Math::float2 scale = {
-            float(ms->info.width) / float(std::max(ms->original_info.width, 1u)),
-            float(ms->info.height) / float(std::max(ms->original_info.height, 1u)),
-         };
-         thread_local std::vector<D3D12_RECT> scaled_rects;
-         scaled_rects.clear();
-         scaled_rects.reserve(rect_count);
-         for (UINT i = 0; i < rect_count; i++)
-         {
-            const Scaling::Rect r = Scaling::RescaleRect({(*rects)[i].left, (*rects)[i].top, (*rects)[i].right, (*rects)[i].bottom}, scale);
-            scaled_rects.push_back({r.left, r.top, r.right, r.bottom});
-         }
-         *rects = scaled_rects.data();
-         Scaling::CountClearRectRescale();
+         const Scaling::Rect r = Scaling::RescaleRect({(*rects)[i].left, (*rects)[i].top, (*rects)[i].right, (*rects)[i].bottom}, slot->scale);
+         scaled_rects.push_back({r.left, r.top, r.right, r.bottom});
       }
+      *rects = scaled_rects.data();
+      Scaling::CountClearRectRescale();
    }
    return true;
 }
 
 bool SwapCopy(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& destination, ID3D12Resource*& source, CopyRegion& region)
 {
-   Internal::TryQueueDirectChain(command_list, destination, source);
+   Internal::TryPropagateDirectChain(command_list, destination, source);
    const CopyPlan<ID3D12Resource> plan = PlanCopy(destination, source, &FindMirror, &GetFormat);
    if (plan.action == CopyAction::Original)
       return false;
-   const bool same_size = SameDimensions2D(plan.destination, plan.source);
+   // The game's region in the mirrors' sizes
+   CopyRegion scaled_region = region;
+   const Math::float2 source_scale = GetMirrorScale(FindActiveMirrorState<OwnedResource>(source));
+   const Math::float2 destination_scale = GetMirrorScale(FindActiveMirrorState<OwnedResource>(destination));
+   thread_local D3D12_BOX scaled_box;
+   if (region.box && source_scale != NO_SCALE)
+   {
+      const Scaling::Box rescaled =
+         Scaling::RescaleBox({region.box->left, region.box->top, region.box->front, region.box->right, region.box->bottom, region.box->back}, source_scale);
+      scaled_box = {rescaled.left, rescaled.top, rescaled.front, rescaled.right, rescaled.bottom, rescaled.back};
+      scaled_region.box = &scaled_box;
+      Scaling::CountCopyBoxRescale();
+   }
+   scaled_region.offset[0] = UINT(std::lround(double(region.offset[0]) * double(destination_scale.x)));
+   scaled_region.offset[1] = UINT(std::lround(double(region.offset[1]) * double(destination_scale.y)));
+   const bool same_size = region.whole_resource ? SameDimensions2D(plan.destination, plan.source) : source_scale == destination_scale;
    if (plan.action == CopyAction::DirectMirrorCopy && same_size)
    {
-      const ResourceMirrorState* src_mirror = FindMirrorState<OwnedResource>(source);
-      const ResourceMirrorState* dst_mirror = FindMirrorState<OwnedResource>(destination);
-      if (src_mirror && src_mirror->is_scaled && region.box)
-      {
-         const Math::float2 scale = {
-            float(src_mirror->info.width) / float(std::max(src_mirror->original_info.width, 1u)),
-            float(src_mirror->info.height) / float(std::max(src_mirror->original_info.height, 1u)),
-         };
-         const Scaling::Box rescaled =
-            Scaling::RescaleBox({region.box->left, region.box->top, region.box->front, region.box->right, region.box->bottom, region.box->back}, scale);
-         thread_local D3D12_BOX scaled_box;
-         scaled_box = {rescaled.left, rescaled.top, rescaled.front, rescaled.right, rescaled.bottom, rescaled.back};
-         region.box = &scaled_box;
-         Scaling::CountCopyBoxRescale();
-      }
-      if (dst_mirror && dst_mirror->is_scaled && (region.offset[0] != 0 || region.offset[1] != 0))
-      {
-         const Math::float2 scale = {
-            float(dst_mirror->info.width) / float(std::max(dst_mirror->original_info.width, 1u)),
-            float(dst_mirror->info.height) / float(std::max(dst_mirror->original_info.height, 1u)),
-         };
-         region.offset[0] = UINT(std::lround(double(region.offset[0]) * double(scale.x)));
-         region.offset[1] = UINT(std::lround(double(region.offset[1]) * double(scale.y)));
-      }
+      region = scaled_region;
       destination = plan.destination;
       source = plan.source;
       return false;
    }
+   // The game's copy leaves it out of date
+   const auto invalidate_scaled = [&] {
+      if (const ResourceScaledMirrorState* scaled = FindScaledMirrorState<OwnedResource>(destination))
+         scaled->content->Invalidate();
+   };
    if (!source || !destination)
+   {
+      invalidate_scaled();
       return false;
-   if (region.convertible && ConvertingCopy(command_list, plan.destination, plan.source, region))
+   }
+   if (region.convertible && ConvertingCopy(command_list, plan.destination, plan.source, scaled_region))
    {
       Internal::converted_copies++;
       return true;
@@ -208,6 +204,7 @@ bool SwapCopy(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& destinat
       Log::Warning("Mirrors: a copy between a {} mirror and a {} texture without one couldn't run through Luma's copy pass on D3D12, the game's textures are copied",
          Utils::Format::GetName(GetFormat(plan.destination_mirrored ? plan.destination : plan.source)),
          Utils::Format::GetName(GetFormat(plan.destination_mirrored ? source : destination)));
+   invalidate_scaled();
    return false;
 }
 
@@ -216,7 +213,7 @@ bool SwapResolve(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& desti
 {
    if (!command_list || !destination || !source)
       return false;
-   Internal::TryQueueDirectChain(command_list, destination, source);
+   Internal::TryPropagateDirectChain(command_list, destination, source);
    const CopyPlan<ID3D12Resource> plan = PlanCopy(destination, source, &FindMirror, &GetFormat);
    if (plan.action == CopyAction::Original)
       return false;
@@ -273,8 +270,7 @@ bool SwapResolve(ID3D12GraphicsCommandList* command_list, ID3D12Resource*& desti
 
 void SwapClearUnorderedAccess(ID3D12GraphicsCommandList* command_list, D3D12_GPU_DESCRIPTOR_HANDLE& gpu, D3D12_CPU_DESCRIPTOR_HANDLE& cpu, ID3D12Resource*& resource)
 {
-   ID3D12Resource* mirror = FindMirror(resource);
-   if (!mirror)
+   if (!FindMirror(resource))
       return;
    const std::shared_ptr<Slot> slot = Internal::FindSlot(cpu.ptr);
    ID3D12DescriptorHeap* heap = Database::D3D12::GetBoundHeap(command_list);
@@ -291,7 +287,7 @@ void SwapClearUnorderedAccess(ID3D12GraphicsCommandList* command_list, D3D12_GPU
    }
    gpu = range->gpu;
    cpu.ptr = SIZE_T(slot->handle);
-   resource = mirror;
+   resource = slot->mirror_resource;
    Internal::uav_clears++;
 }
 

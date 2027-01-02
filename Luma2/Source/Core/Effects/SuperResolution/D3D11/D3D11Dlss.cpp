@@ -18,6 +18,7 @@ namespace Effects {
 namespace SR {
 namespace D3D11 {
 namespace Dlss {
+
 bool Init([[maybe_unused]] State& state, [[maybe_unused]] ID3D11Device* device)
 {
    Deinit(state);
@@ -120,8 +121,8 @@ bool UpdateSettings([[maybe_unused]] State& state, [[maybe_unused]] ID3D11Device
    NVSDK_NGX_DLSS_Create_Params create_params = {};
    create_params.Feature.InTargetWidth = settings.output_width;
    create_params.Feature.InTargetHeight = settings.output_height;
-   create_params.Feature.InWidth = settings.render_width;
-   create_params.Feature.InHeight = settings.render_height;
+   create_params.Feature.InWidth = settings.dynamic_resolution ? std::max(settings.max_render_width, settings.render_width) : settings.render_width;
+   create_params.Feature.InHeight = settings.dynamic_resolution ? std::max(settings.max_render_height, settings.render_height) : settings.render_height;
    create_params.Feature.InPerfQualityValue = static_cast<NVSDK_NGX_PerfQuality_Value>(quality_mode);
    create_params.InFeatureCreateFlags = DlssCommon::BuildCreateFlags(settings);
 
@@ -172,7 +173,15 @@ bool Evaluate([[maybe_unused]] State& state, [[maybe_unused]] ID3D11DeviceContex
    eval.InMVScaleY = params.mvs_scale.y;
    eval.InJitterOffsetX = params.jitter_x;
    eval.InJitterOffsetY = params.jitter_y;
-   return NVSDK_NGX_SUCCEED(NGX_D3D11_EVALUATE_DLSS_EXT(context, state.feature, state.runtime_params, &eval));
+   const NVSDK_NGX_Result result = NGX_D3D11_EVALUATE_DLSS_EXT(context, state.feature, state.runtime_params, &eval);
+   if (NVSDK_NGX_FAILED(result))
+   {
+      if (state.logged_errors++ < 10)
+         Log::Error("SR: D3D11 DLSS evaluate failed (0x{:08X}, render={}x{}, target={}x{})", uint32_t(result),
+            eval.InRenderSubrectDimensions.Width, eval.InRenderSubrectDimensions.Height, state.settings.output_width, state.settings.output_height);
+      return false;
+   }
+   return true;
 #else
    return false;
 #endif

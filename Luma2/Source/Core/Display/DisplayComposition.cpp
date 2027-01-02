@@ -19,6 +19,7 @@ namespace Luma {
 namespace Display {
 namespace Composition {
 namespace {
+
 Options options;
 
 // Written on the presenting thread before each composition, read by its cbuffer's write (the same thread, inside the draw)

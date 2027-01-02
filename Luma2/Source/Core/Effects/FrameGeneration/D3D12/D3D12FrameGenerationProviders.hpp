@@ -13,6 +13,7 @@ namespace Effects {
 namespace FG {
 namespace D3D12 {
 namespace Providers {
+
 struct FrameRequest
 {
    Config config;

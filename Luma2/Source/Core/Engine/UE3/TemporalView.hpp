@@ -8,6 +8,7 @@
 #include "Common/Math.hpp"
 
 namespace Luma::Engine::UE3 {
+
 // Row vectors. Keep the translated camera math in double precision, even on a float32 renderer.
 using Matrix = std::array<std::array<double, 4>, 4>;
 using ShaderMatrix = std::array<Math::float4, 4>;

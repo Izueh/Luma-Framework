@@ -15,6 +15,7 @@ namespace Luma {
 namespace Trace {
 namespace Readback {
 namespace D3D12 {
+
 // SRVs need a recorded transition to establish their state; depth, stencil and MSAA textures are unsupported.
 // While armed, after the call's events and the variant's requests (inside a Luma scope): at the armed call, runs it unless it was
 // already handled and records the copy. Whether the call was handled.

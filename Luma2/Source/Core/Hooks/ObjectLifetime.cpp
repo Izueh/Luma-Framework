@@ -14,6 +14,7 @@ namespace Luma {
 namespace Hooks {
 namespace Lifetime {
 namespace {
+
 constexpr GUID TRACKER_GUID = {0x19be01c2, 0xfb6f, 0x421a, {0xbf, 0x5b, 0x38, 0x15, 0xaf, 0xb2, 0x46, 0x5d}};
 
 std::atomic<uint64_t> destroyed_count = 0;

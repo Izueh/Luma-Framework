@@ -11,6 +11,7 @@
 namespace Luma {
 namespace Mcp {
 namespace Tools {
+
 struct BackendReply
 {
    std::string name;
@@ -67,6 +68,7 @@ struct SrCaptureReply
 };
 
 namespace {
+
 std::string ProviderName(Effects::SR::Provider type)
 {
    switch (type)

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 
@@ -23,6 +24,7 @@ void ReleaseDeviceObjects(ID3D12Device* device);
 void ClearFrameTags(ID3D12Device* device);
 
 namespace D3D12 {
+
 using TextureEntriesBySlot = std::array<uint32_t, Bindings::D3D12_TEXTURE_REGISTERS>;
 inline constexpr uint32_t NO_TABLE = UINT32_MAX;
 
@@ -33,6 +35,21 @@ struct Stats
    uint32_t textures = 0;
    uint32_t tables = 0;
    uint32_t view_tables = 0;
+};
+
+struct BoundSRV
+{
+   Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+   std::optional<D3D12_SHADER_RESOURCE_VIEW_DESC> desc;
+};
+
+struct BoundCBuffer
+{
+   D3D12_GPU_VIRTUAL_ADDRESS address = 0;
+   Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+   uint64_t offset = 0;
+   uint32_t size = 0; // Bound CBV size, or remaining buffer width for a root CBV
+   const std::byte* mapped = nullptr; // Non-null when backed by a mapped upload heap buffer
 };
 
 // Any thread; returns NO_TABLE when the layout registry is full
@@ -55,6 +72,23 @@ void RestoreListState(ID3D12GraphicsCommandList* command_list);
 void SetPassRootSignature(ID3D12GraphicsCommandList* command_list, bool compute, ID3D12RootSignature* root_signature);
 void NamePipeline(ID3D12PipelineState* pipeline, uint64_t name_hash);
 ID3D12DescriptorHeap* GetBoundHeap(ID3D12GraphicsCommandList* command_list);
+
+// ---- Bound-slot inspection and temporary SRV substitution ----
+
+std::optional<BoundSRV> FindBoundSRV(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot);
+Microsoft::WRL::ComPtr<ID3D12Resource> FindBoundRTV(ID3D12GraphicsCommandList* command_list, UINT slot);
+Microsoft::WRL::ComPtr<ID3D12Resource> FindBoundUAV(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot);
+std::optional<BoundCBuffer> FindBoundCBuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot);
+// The 2D textures in the descriptor tables of `stage`'s declared SRVs or UAVs, as the game bound them (not their mirrors)
+void ForEachBoundTexture(ID3D12GraphicsCommandList* command_list, ShaderStage stage, D3D12_DESCRIPTOR_RANGE_TYPE type,
+   const std::function<void(UINT slot, ID3D12Resource* resource)>& visit);
+// Copies up to destination.size() bytes from the mapped upload heap CBV bound at (stage, slot, space 0). Returns bytes copied (0 on failure).
+size_t ReadBoundCBuffer(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot, std::span<std::byte> destination, bool allow_partial);
+// Clones the descriptor table covering (stage, SRV, space 0, slot) into the bound heap's Luma ring, replaces `slot`, and rebinds that root parameter.
+bool OverrideBoundSRV(ID3D12GraphicsCommandList* command_list, ShaderStage stage, UINT slot, D3D12_CPU_DESCRIPTOR_HANDLE replacement_srv);
+// The compute tables with a UAV of the `written` textures, bound before their scaled mirrors were live, cloned with those for the scaling
+// `window`, and the game's back in any other. False: a table couldn't be cloned, the bound ones stay.
+bool SwapUnorderedAccessTables(ID3D12GraphicsCommandList* command_list, uint64_t window, std::span<ID3D12Resource* const> written);
 
 // ---- Managed texture lifetime and state ----
 

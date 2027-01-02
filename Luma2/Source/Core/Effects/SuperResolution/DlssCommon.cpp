@@ -13,17 +13,26 @@ namespace Luma {
 namespace Effects {
 namespace SR {
 namespace DlssCommon {
+
 int SelectPerfQualityMode([[maybe_unused]] NVSDK_NGX_Parameter* capabilities, [[maybe_unused]] const SettingsData& settings)
 {
 #if defined(LUMA_USE_NGX) && LUMA_USE_NGX
    constexpr int NUM_PERF_QUALITY_MODES = 6;
    int quality_mode = int(NVSDK_NGX_PerfQuality_Value_Balanced);
    uint32_t best_delta = (std::numeric_limits<uint32_t>::max)();
+   // Under dynamic resolution, range.min can drop below 50% (e.g. UE TSR); clamp the mode-selection
+   // target to >= 50% so we select a DRS-capable mode (MaxPerf/Balanced/MaxQuality) instead of falling
+   // out of range, and avoid DLAA unless the entire DRS range is native (>= output).
+   const uint32_t target_w = settings.dynamic_resolution ? std::max(settings.render_width, settings.output_width / 2u) : settings.render_width;
+   const uint32_t target_h = settings.dynamic_resolution ? std::max(settings.render_height, settings.output_height / 2u) : settings.render_height;
    for (int i = 0; i < NUM_PERF_QUALITY_MODES; ++i)
    {
       unsigned int optimal_w = 0, optimal_h = 0, min_w = 0, max_w = 0, min_h = 0, max_h = 0;
       float sharpness = 0.f;
       const auto value = static_cast<NVSDK_NGX_PerfQuality_Value>(i);
+      if (settings.dynamic_resolution && value == NVSDK_NGX_PerfQuality_Value_DLAA &&
+         (settings.render_width < settings.output_width || settings.render_height < settings.output_height))
+         continue;
       const NVSDK_NGX_Result res =
          NGX_DLSS_GET_OPTIMAL_SETTINGS(capabilities, settings.output_width, settings.output_height, value, &optimal_w, &optimal_h, &max_w, &max_h, &min_w, &min_h, &sharpness);
       if (NVSDK_NGX_SUCCEED(res) && optimal_w != 0 && optimal_h != 0)
@@ -38,8 +47,8 @@ int SelectPerfQualityMode([[maybe_unused]] NVSDK_NGX_Parameter* capabilities, [[
             max_w = optimal_w;
             max_h = optimal_h;
          }
-         const uint32_t delta = uint32_t(std::abs(int(settings.render_width) - int(optimal_w)) + std::abs(int(settings.render_height) - int(optimal_h)));
-         const bool in_range = settings.render_width >= min_w && settings.render_width <= max_w && settings.render_height >= min_h && settings.render_height <= max_h;
+         const uint32_t delta = uint32_t(std::abs(int(target_w) - int(optimal_w)) + std::abs(int(target_h) - int(optimal_h)));
+         const bool in_range = target_w >= min_w && target_w <= max_w && target_h >= min_h && target_h <= max_h;
          if (!settings.dynamic_resolution && optimal_w == settings.render_width && optimal_h == settings.render_height)
          {
             quality_mode = i;

@@ -6,6 +6,7 @@
 namespace Luma {
 namespace UI {
 namespace Vulkan {
+
 // Matches ImGui's loc0 color, loc1 UV and set0/binding0 texture ABI.
 // Encodings avoid double gamma for sRGB views and use 203-nit paper white for scRGB/HDR10.
 inline constexpr std::array<uint32_t, 484> FRAG_SRGB_TO_LINEAR_SPV = {

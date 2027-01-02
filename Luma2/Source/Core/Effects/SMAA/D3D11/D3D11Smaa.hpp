@@ -8,6 +8,7 @@ namespace Luma {
 namespace Effects {
 namespace SMAA {
 namespace D3D11 {
+
 // Optional T2x passes. The game provides the phase-dependent weights and velocity-aware blend shaders,
 // keeps the two color targets and resolves them after Draw. The velocity is bound at t2 in the blend.
 struct TemporalInputs

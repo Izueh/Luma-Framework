@@ -16,8 +16,10 @@
 
 namespace Luma {
 namespace Mcp {
+
 // In a named namespace: glaze can't reflect types with internal linkage
 namespace Replies {
+
 struct PatchEnv
 {
    std::string name;
@@ -92,6 +94,7 @@ struct ReloadPatches
 } // namespace Replies
 
 namespace {
+
 Replies::PatchShader ToReply(const Shaders::Patching::PatchInfo& info, bool detail)
 {
    Replies::PatchShader shader;
@@ -130,6 +133,7 @@ std::optional<std::string> WaitForPatches(uint64_t previous_generation, uint32_t
 } // namespace
 
 namespace Tools {
+
 // The recipes, and the shaders a patch changed or failed on (`include_unmatched` adds those a recipe ran on and left as they were)
 std::string PatchState(const Request& request)
 {

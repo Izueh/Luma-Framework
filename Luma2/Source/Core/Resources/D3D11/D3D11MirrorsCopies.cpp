@@ -5,10 +5,12 @@
 #include <atomic>
 #include <cmath>
 #include <optional>
+#include <type_traits>
 #include <vector>
 
 #include <wrl/client.h>
 
+#include "DeviceData/DeviceData.hpp"
 #include "Draw/D3D11/D3D11Draw.hpp"
 #include "Hooks/ObjectLifetime.hpp"
 #include "Resources/D3D11/D3D11ResourceAllocator.hpp"
@@ -25,9 +27,11 @@ namespace Resources {
 namespace Mirrors {
 namespace D3D11 {
 namespace {
+
 using namespace Utils::Format::DXGI;
 using Internal::OwnedResource;
 using Internal::ResourceMirrorState;
+using Internal::ResourceScaledMirrorState;
 
 std::atomic<uint32_t> unhandled_resolves = 0;
 
@@ -226,11 +230,6 @@ bool ConvertingCopySubresourceRegion(ID3D11DeviceContext* context, ID3D11Resourc
    if (write != destination_texture)
       context->CopySubresourceRegion(destination_texture.Get(), destination_subresource, x, y, 0, write.Get(), 0, nullptr);
    return true;
-}
-
-bool ConvertingCopy(ID3D11DeviceContext* context, ID3D11Resource* destination, ID3D11Resource* source)
-{
-   return ConvertingCopySubresourceRegion(context, destination, 0, 0, 0, 0, source, 0, nullptr);
 }
 
 DXGI_FORMAT GetFormat(ID3D11Resource* resource)
@@ -440,6 +439,8 @@ struct MappedMirrors
 
 void WriteToMirror(ID3D11DeviceContext* context, ID3D11Resource* resource, UINT subresource, const D3D11_BOX* box, const void* data, UINT row_pitch, UINT depth_pitch)
 {
+   if (const ResourceScaledMirrorState* scaled = FindScaledMirrorState<OwnedResource>(resource))
+      scaled->content->Invalidate();
    const ResourceMirrorState* state = FindMirrorState<OwnedResource>(resource);
    if (!state || !data)
       return;
@@ -517,7 +518,33 @@ bool WriteInPlace(ID3D11DeviceContext* context, ID3D11Resource* resource, UINT s
    context->UpdateSubresource(resource, subresource, box, converted->bytes.data(), converted->row_pitch, converted->depth_pitch);
    return true;
 }
+
+template <typename View, typename Clear>
+bool ClearMirror(View* view, Clear&& clear)
+{
+   if (!IsSwapping())
+      return false;
+   View* mirror = FindMirrorView(view);
+   if constexpr (!std::is_same_v<View, ID3D11DepthStencilView>)
+   {
+      // A draw may enlarge the cleared texture next
+      if (Scaling::IsAnyActive())
+      {
+         if (View* scaled = Internal::FindScaledMirrorView(view); scaled && scaled != mirror)
+            clear(scaled);
+      }
+   }
+   if (!mirror)
+      return false;
+   clear(mirror);
+   return true;
+}
 } // namespace
+
+bool Internal::ConvertingCopy(ID3D11DeviceContext* context, ID3D11Resource* destination, ID3D11Resource* source)
+{
+   return ConvertingCopySubresourceRegion(context, destination, 0, 0, 0, 0, source, 0, nullptr);
+}
 
 void PrepareCopyTargets(ID3D11DeviceContext* context, ID3D11Resource*& destination, ID3D11Resource*& source)
 {
@@ -542,7 +569,7 @@ bool RedirectCopy(ID3D11DeviceContext* context, ID3D11Resource* destination, ID3
       context->CopyResource(plan.destination, plan.source);
       return true;
    }
-   if (ConvertingCopy(context, plan.destination, plan.source))
+   if (Internal::ConvertingCopy(context, plan.destination, plan.source))
       return true;
    ASSERT_ONCE_MSG(false, "A copy between a mirror and a texture of another format couldn't be converted: the game's textures are copied, the mirror is stale");
    return false;
@@ -557,41 +584,48 @@ bool RedirectCopyRegion(ID3D11DeviceContext* context, ID3D11Resource* destinatio
    const CopyPlan<ID3D11Resource> plan = PlanCopy(destination, source, &FindMirror, &GetFormat);
    if (plan.action == CopyAction::Original)
       return RedirectInPlaceCopyRegion(context, destination, destination_subresource, x, y, z, source, source_subresource, box);
-   const bool same_size = SameDimensions2D(plan.destination, plan.source);
-   if (plan.action == CopyAction::DirectMirrorCopy && same_size)
+   const ResourceMirrorState* source_mirror = FindActiveMirrorState<OwnedResource>(source);
+   const ResourceMirrorState* destination_mirror = FindActiveMirrorState<OwnedResource>(destination);
+   const Math::float2 source_scale = GetMirrorScale(source_mirror);
+   const Math::float2 destination_scale = GetMirrorScale(destination_mirror);
+   Math::uint2 target_size = {};
+   D3D11_BOX scaled_box = {};
+   const D3D11_BOX* use_box = box;
+   UINT use_x = x;
+   UINT use_y = y;
+   if (source_scale != Math::float2{1.f, 1.f} || destination_scale != Math::float2{1.f, 1.f})
    {
-      D3D11_BOX scaled_box = {};
-      const D3D11_BOX* use_box = box;
-      const ResourceMirrorState* src_mirror = FindMirrorState<OwnedResource>(source);
-      const ResourceMirrorState* dst_mirror = FindMirrorState<OwnedResource>(destination);
-      if (src_mirror && src_mirror->is_scaled && box)
+      const Upgrade::TextureInfo source_info = Internal::DescribeResource(source).value_or(Upgrade::TextureInfo{});
+      const Upgrade::TextureInfo destination_info = Internal::DescribeResource(plan.destination).value_or(Upgrade::TextureInfo{});
+      const uint32_t source_level = source_subresource % std::max(source_info.levels, 1u);
+      const uint32_t destination_level = destination_subresource % std::max(destination_info.levels, 1u);
+      const uint32_t width = Upgrade::GetMipSize(destination_info.width, destination_level);
+      const uint32_t height = Upgrade::GetMipSize(destination_info.height, destination_level);
+      if (box && source_mirror)
       {
-         const Math::float2 scale = {
-            float(src_mirror->info.width) / float(std::max(src_mirror->original_info.width, 1u)),
-            float(src_mirror->info.height) / float(std::max(src_mirror->original_info.height, 1u)),
-         };
-         const Scaling::Box rescaled = Scaling::RescaleBox({box->left, box->top, box->front, box->right, box->bottom, box->back}, scale);
-         scaled_box = {rescaled.left, rescaled.top, rescaled.front, rescaled.right, rescaled.bottom, rescaled.back};
+         scaled_box = ClampBoxToMip(Scaling::RescaleBox({box->left, box->top, box->front, box->right, box->bottom, box->back}, source_scale),
+            Upgrade::GetMipSize(source_mirror->info.width, source_level), Upgrade::GetMipSize(source_mirror->info.height, source_level));
          use_box = &scaled_box;
-         Scaling::CountCopyBoxRescale();
       }
-      if (dst_mirror && dst_mirror->is_scaled && (x != 0 || y != 0))
-      {
-         const Math::float2 scale = {
-            float(dst_mirror->info.width) / float(std::max(dst_mirror->original_info.width, 1u)),
-            float(dst_mirror->info.height) / float(std::max(dst_mirror->original_info.height, 1u)),
-         };
-         x = UINT(std::lround(double(x) * double(scale.x)));
-         y = UINT(std::lround(double(y) * double(scale.y)));
-      }
+      use_x = std::min(UINT(std::lround(double(x) * double(destination_scale.x))), width - 1u);
+      use_y = std::min(UINT(std::lround(double(y) * double(destination_scale.y))), height - 1u);
+      const uint32_t game_width = box ? box->right - box->left : Upgrade::GetMipSize(source_info.width, source_level);
+      const uint32_t game_height = box ? box->bottom - box->top : Upgrade::GetMipSize(source_info.height, source_level);
+      target_size = {std::clamp(uint32_t(std::lround(double(game_width) * double(destination_scale.x))), 1u, width - use_x),
+         std::clamp(uint32_t(std::lround(double(game_height) * double(destination_scale.y))), 1u, height - use_y)};
+      Scaling::CountCopyBoxRescale();
+   }
+   if (plan.action == CopyAction::DirectMirrorCopy && source_scale == destination_scale)
+   {
       ComPtr<ID3D11DeviceContext1> context1;
       if (copy_flags && SUCCEEDED(context->QueryInterface(IID_PPV_ARGS(&context1))))
-         context1->CopySubresourceRegion1(plan.destination, destination_subresource, x, y, z, plan.source, source_subresource, use_box, copy_flags);
+         context1->CopySubresourceRegion1(plan.destination, destination_subresource, use_x, use_y, z, plan.source, source_subresource, use_box, copy_flags);
       else
-         context->CopySubresourceRegion(plan.destination, destination_subresource, x, y, z, plan.source, source_subresource, use_box);
+         context->CopySubresourceRegion(plan.destination, destination_subresource, use_x, use_y, z, plan.source, source_subresource, use_box);
       return true;
    }
-   if (ConvertingCopySubresourceRegion(context, plan.destination, destination_subresource, x, y, z, plan.source, source_subresource, box))
+   if (ConvertingCopySubresourceRegion(context, plan.destination, destination_subresource, use_x, use_y, z, plan.source, source_subresource, use_box,
+          {.target_size = target_size}))
       return true;
    ASSERT_ONCE_MSG(false, "A region copy between a mirror and a texture of another format couldn't be converted: the game's textures are copied, the mirror is stale");
    return false;
@@ -611,7 +645,7 @@ bool RedirectResolve(ID3D11DeviceContext* context, ID3D11Resource* destination, 
    // ResolveSubresource requires source and destination to share the same typeless format family (stricter than CopyResource,
    // which allows cross-family copies of equal-bit-size formats). When a mirror crosses families, resolve into a temporary
    // single-sample texture of the source's family and blit-convert into the destination.
-   if (GetTypeless(destination_format) != GetTypeless(source_format) || destination_format == DXGI_FORMAT_UNKNOWN)
+   if (GetTypeless(destination_format) != GetTypeless(source_format) || destination_format == DXGI_FORMAT_UNKNOWN || !SameDimensions2D(plan.destination, plan.source))
    {
       const DXGI_FORMAT resolve_format = GetResolveFormat(format, GetFormat(source), source_format);
       if (ConvertingCopySubresourceRegion(context, plan.destination, destination_subresource, 0, 0, 0, plan.source, source_subresource, nullptr,
@@ -628,46 +662,22 @@ bool RedirectResolve(ID3D11DeviceContext* context, ID3D11Resource* destination, 
 
 bool RedirectClear(ID3D11DeviceContext* context, ID3D11RenderTargetView* view, const FLOAT color[4])
 {
-   if (!IsSwapping())
-      return false;
-   ID3D11RenderTargetView* mirror = FindMirrorView(view);
-   if (!mirror)
-      return false;
-   context->ClearRenderTargetView(mirror, color);
-   return true;
+   return ClearMirror(view, [&](ID3D11RenderTargetView* target) { context->ClearRenderTargetView(target, color); });
 }
 
 bool RedirectClear(ID3D11DeviceContext* context, ID3D11DepthStencilView* view, UINT flags, FLOAT depth, UINT8 stencil)
 {
-   if (!IsSwapping())
-      return false;
-   ID3D11DepthStencilView* mirror = FindMirrorView(view);
-   if (!mirror)
-      return false;
-   context->ClearDepthStencilView(mirror, flags, depth, stencil);
-   return true;
+   return ClearMirror(view, [&](ID3D11DepthStencilView* target) { context->ClearDepthStencilView(target, flags, depth, stencil); });
 }
 
 bool RedirectClear(ID3D11DeviceContext* context, ID3D11UnorderedAccessView* view, const UINT values[4])
 {
-   if (!IsSwapping())
-      return false;
-   ID3D11UnorderedAccessView* mirror = FindMirrorView(view);
-   if (!mirror)
-      return false;
-   context->ClearUnorderedAccessViewUint(mirror, values);
-   return true;
+   return ClearMirror(view, [&](ID3D11UnorderedAccessView* target) { context->ClearUnorderedAccessViewUint(target, values); });
 }
 
 bool RedirectClear(ID3D11DeviceContext* context, ID3D11UnorderedAccessView* view, const FLOAT values[4])
 {
-   if (!IsSwapping())
-      return false;
-   ID3D11UnorderedAccessView* mirror = FindMirrorView(view);
-   if (!mirror)
-      return false;
-   context->ClearUnorderedAccessViewFloat(mirror, values);
-   return true;
+   return ClearMirror(view, [&](ID3D11UnorderedAccessView* target) { context->ClearUnorderedAccessViewFloat(target, values); });
 }
 
 bool RedirectClearView(ID3D11DeviceContext* context, ID3D11View* view, const FLOAT color[4], const D3D11_RECT* rects, UINT rect_count)
@@ -700,12 +710,9 @@ bool RedirectClearView(ID3D11DeviceContext* context, ID3D11View* view, const FLO
    if (rects && rect_count > 0)
    {
       ID3D11Resource* res = GetViewResource(view);
-      if (const ResourceMirrorState* state = FindMirrorState<OwnedResource>(res); state && state->is_scaled)
+      if (const ResourceMirrorState* state = FindActiveMirrorState<OwnedResource>(res); state && state->is_scaled)
       {
-         const Math::float2 scale = {
-            float(state->info.width) / float(std::max(state->original_info.width, 1u)),
-            float(state->info.height) / float(std::max(state->original_info.height, 1u)),
-         };
+         const Math::float2 scale = GetMirrorScale(state);
          scaled_rects.reserve(rect_count);
          for (UINT i = 0; i < rect_count; i++)
          {

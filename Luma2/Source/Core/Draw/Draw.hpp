@@ -17,6 +17,7 @@
 namespace Luma {
 namespace Game {
 namespace D3D11 {
+
 struct Call;
 } // namespace D3D11
 } // namespace Game
@@ -25,6 +26,7 @@ struct Call;
 namespace Luma {
 namespace Game {
 namespace D3D12 {
+
 struct Call;
 } // namespace D3D12
 } // namespace Game
@@ -32,6 +34,7 @@ struct Call;
 
 namespace Luma {
 namespace Draw {
+
 struct Range
 {
    uint32_t first = 0;
@@ -140,6 +143,7 @@ void RunOriginal(const Game::D3D12::Call& call);
 
 namespace Luma {
 namespace Draw {
+
 struct FullscreenShaders
 {
    std::string_view name; // In trace
@@ -153,6 +157,7 @@ struct FullscreenShaders
 namespace Luma {
 namespace Draw {
 namespace D3D11 {
+
 struct StageState
 {
    Microsoft::WRL::ComPtr<ID3D11DeviceChild> shader;
@@ -200,6 +205,7 @@ struct FullscreenPass
    ID3D11ShaderResourceView* source = nullptr;
    ID3D11RenderTargetView* target = nullptr;
    ID3D11RenderTargetView* second_target = nullptr; // Optional
+   Math::uint2 viewport_origin;
    Math::uint2 viewport_size; // Zero: the whole target
    ID3D11SamplerState* sampler = nullptr; // Optional
    ID3D11BlendState* blend = nullptr; // Null for the default states
@@ -216,6 +222,8 @@ struct CopyOptions
    StateMask state_mask = FULLSCREEN_PASS;
    // Also while Luma is off (copies of textures upgraded in place, which stay upgraded)
    bool while_off = false;
+   Math::uint2 viewport_origin;
+   Math::uint2 viewport_size; // Zero: the whole target
 };
 
 // Inside a Luma scope, as everything Luma calls on a context
@@ -250,6 +258,7 @@ bool DispatchCompute(ID3D11DeviceContext* context, const ComputePass& pass);
 namespace Luma {
 namespace Draw {
 namespace D3D12 {
+
 struct FullscreenTarget
 {
    uint64_t entry = 0; // A Resources::Database render target: "name"_h
@@ -274,6 +283,8 @@ struct CopyOptions
    UINT source_subresource = 0;
    D3D12_RESOURCE_STATES destination_state = D3D12_RESOURCE_STATE_COPY_DEST;
    D3D12_RESOURCE_STATES source_state = D3D12_RESOURCE_STATE_COPY_SOURCE;
+   Math::uint2 viewport_origin;
+   Math::uint2 viewport_size; // Zero: the whole target
 };
 
 // False, drawing nothing, when a shader isn't compiled, a target isn't registered or the game's root signature isn't known.

@@ -20,6 +20,7 @@ namespace Luma {
 namespace Shaders {
 namespace Database {
 namespace D3D12 {
+
 struct RootParameter
 {
    D3D12_ROOT_PARAMETER_TYPE type = D3D12_ROOT_PARAMETER_TYPE_CBV;

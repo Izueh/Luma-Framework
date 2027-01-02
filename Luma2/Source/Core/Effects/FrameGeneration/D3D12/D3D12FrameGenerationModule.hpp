@@ -19,6 +19,7 @@ void UpdateAtPresent(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain);
 void SetComposedHudless(ID3D12Device* device, ID3D12Resource* hudless);
 
 namespace D3D12 {
+
 // The real swapchain an FG backend creates in place of DXGI, for the game's D3D12 queue or the D3D11 proxy's
 struct SwapchainRequest
 {

@@ -23,6 +23,7 @@ namespace Luma {
 namespace Validation {
 namespace D3D12 {
 namespace {
+
 std::atomic<bool> device_created = false;
 InfoQueueStore<ID3D12Device, ID3D12InfoQueue> store;
 // Errors logged as they happen, with their stack: the first ones of each kind explain the rest, and one noisy kind doesn't use up the others'

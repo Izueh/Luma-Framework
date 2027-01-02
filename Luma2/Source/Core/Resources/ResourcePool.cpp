@@ -14,17 +14,20 @@ namespace Luma {
 namespace Resources {
 namespace Pool {
 namespace {
+
 Options g_options;
 std::atomic<bool> g_options_enabled{false};
 std::atomic<bool> g_active{true};
+std::atomic<bool> g_hooked{false};
 
 constexpr std::array<std::string_view, 2> RESOURCE_TABLE = {"Luma", "Resources"};
 const Settings::Setting RESOURCE_POOL_DESCRIPTOR = {
    .label = "Resource Pool",
    .tooltip = "Pools staging/dynamic buffers and streaming textures and defers resource destruction off the hot path to reduce streaming hitches.",
    .section = Settings::Section::Resources,
-   .visibility = Settings::Visibility::Test,
-   .is_visible = [] { return IsSupported() && IsNeeded(); },
+   .visibility = Settings::Visibility::Release,
+   .requires_restart = &Settings::ChangedSinceLaunch,
+   .is_visible = [] { return IsSupported() && g_options_enabled.load(std::memory_order_relaxed); },
 };
 
 const std::array SETTINGS = {
@@ -63,6 +66,8 @@ void SetOptions(const Options& options)
 {
    g_options = options;
    g_options_enabled.store(options.enabled, std::memory_order_release);
+   g_active.store(options.default_active, std::memory_order_relaxed);
+   Settings::SetDefault(Keys::RESOURCE_POOL, options.default_active);
 }
 
 const Options& GetOptions()
@@ -77,7 +82,7 @@ bool IsSupported()
 
 bool IsNeeded()
 {
-   return g_options_enabled.load(std::memory_order_relaxed);
+   return g_options_enabled.load(std::memory_order_relaxed) && g_hooked.load(std::memory_order_relaxed);
 }
 
 bool IsActive()
@@ -88,8 +93,9 @@ bool IsActive()
 Hooks::D3D11::Functions GetD3D11Functions()
 {
    Hooks::D3D11::Functions functions;
-   if (!IsNeeded())
+   if (!g_options_enabled.load(std::memory_order_relaxed) || !g_active.load(std::memory_order_relaxed))
       return functions;
+   g_hooked.store(true, std::memory_order_release);
    functions.set(size_t(Hooks::D3D11::Function::ResourcePool));
    if (g_options.pool_upload_buffers || g_options.pool_readback_buffers || g_options.pool_default_buffers || g_options.throttle_releases)
       functions.set(size_t(Hooks::D3D11::Function::CreateBuffer));
@@ -101,8 +107,9 @@ Hooks::D3D11::Functions GetD3D11Functions()
 Hooks::D3D12::Functions GetD3D12Functions()
 {
    Hooks::D3D12::Functions functions;
-   if (!IsNeeded())
+   if (!g_options_enabled.load(std::memory_order_relaxed) || !g_active.load(std::memory_order_relaxed))
       return functions;
+   g_hooked.store(true, std::memory_order_release);
    functions.set(size_t(Hooks::D3D12::Function::CreateResource));
    functions.set(size_t(Hooks::D3D12::Function::ResourcePool));
    if (g_options.pool_upload_buffers || g_options.pool_readback_buffers || g_options.pool_default_buffers || g_options.pool_streaming_textures)
@@ -121,9 +128,9 @@ Hooks::D3D12::Functions GetD3D12Functions()
 Stats GetStats()
 {
    Stats stats;
-   stats.enabled = IsNeeded();
+   stats.enabled = g_options_enabled.load(std::memory_order_relaxed);
    stats.active = IsActive();
-   if (!stats.enabled)
+   if (!IsNeeded())
       return stats;
    AccumulateStats(stats, D3D11::GetBackendStats());
    AccumulateStats(stats, D3D12::GetBackendStats());

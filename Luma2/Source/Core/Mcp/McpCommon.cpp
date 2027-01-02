@@ -13,8 +13,10 @@
 
 namespace Luma {
 namespace Mcp {
+
 // In a named namespace: glaze can't reflect types with internal linkage
 namespace Replies {
+
 struct Error
 {
    bool ok = false;
@@ -23,6 +25,7 @@ struct Error
 } // namespace Replies
 
 namespace {
+
 // Mirrored by "TIMEOUT_MS" in "Luma2/Scripts/luma_mcp.py"
 constexpr uint32_t DEFAULT_TIMEOUT_MS = 15000;
 

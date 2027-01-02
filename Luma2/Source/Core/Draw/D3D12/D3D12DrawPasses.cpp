@@ -15,6 +15,7 @@
 
 namespace Luma::Draw {
 namespace {
+
 using Microsoft::WRL::ComPtr;
 namespace Lifetime = Hooks::Lifetime::D3D12;
 

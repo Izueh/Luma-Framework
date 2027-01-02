@@ -27,6 +27,7 @@ struct Luma::Game::GameDeviceData
 using namespace Luma;
 
 namespace {
+
 // ### Update mod identity ###
 constexpr std::string_view DESCRIPTION = "Luma for \"$projectname$\". Describe what the mod does here.";
 constexpr std::array<std::string_view, 5> CREDITS = {
@@ -46,8 +47,10 @@ constexpr std::array<Game::Link, 1> LINKS = {{
 
 // API reference (compiled only when LUMA_EXAMPLES=1; delete once you know what you need).
 namespace Examples {
+
 #if LUMA_EXAMPLES
 namespace {
+
 using Game::GameDeviceData;
 using Resources::LumaCBuffers::cb_luma_global_settings;
 using Settings::Key;
@@ -257,15 +260,8 @@ Game::DrawResult OnExampleDrawD3D11(const Game::D3D11::Call& call)
             [[maybe_unused]] ID3D11ShaderResourceView* noise_srv = noise->srv.Get(); // Held by "noise".
          }
       }
-      if (call.device && call.device_data && !Resources::Scaling::IsActive(call.device))
-      {
-         Resources::Scaling::SetTargetResolution(call.device, call.device_data->GetResolutions().output);
-         Resources::Scaling::Begin(call.device);
-      }
       Resources::Database::BindShader(call.context, "Example_PS"_h, {.custom_data_3 = 1.f});
       Draw::RunOriginal(call);
-      if (call.device)
-         Resources::Scaling::End(call.device);
       return Game::DrawResult::Replaced;
    }
    Shaders::Variants::UseOriginal(call.context, ShaderStage::Pixel);
@@ -297,6 +293,7 @@ Game::DrawResult OnDrawOrDispatch(const Call&)
 // ---- D3D11 events ----
 
 namespace D3D11Events {
+
 void OnCreateShader(ID3D11Device* /*device*/, ShaderStage /*stage*/, uint32_t /*hash*/, std::span<const uint8_t> /*bytecode*/, ID3D11DeviceChild* /*shader*/) {}
 
 void OnCreateBuffer(ID3D11Device*, D3D11_BUFFER_DESC& /*desc*/, const D3D11_SUBRESOURCE_DATA*& /*initial_data*/) {}
@@ -370,12 +367,14 @@ bool OnExecuteCommandList(ID3D11DeviceContext*, ID3D11CommandList* /*command_lis
 // ---- D3D12 events ----
 
 namespace D3D12Events {
+
 void OnPresent(IDXGISwapChain* /*swapchain*/, ID3D12CommandQueue* /*queue*/) {}
 } // namespace D3D12Events
 
 // ---- Optional D3D11 events ----
 
 namespace D3D11Events {
+
 void OnCreateBlendState(ID3D11Device*, D3D11_BLEND_DESC1& /*desc*/) {}
 
 void OnBindVertexBuffers(ID3D11DeviceContext*, UINT /*start*/, UINT /*count*/, ID3D11Buffer* const* /*buffers*/, const UINT* /*strides*/, const UINT* /*offsets*/) {}

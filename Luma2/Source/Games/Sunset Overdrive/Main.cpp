@@ -45,6 +45,7 @@ struct Luma::Game::GameDeviceData
 };
 
 namespace {
+
 using Game::DrawResult;
 using Game::D3D11::Call;
 using Math::uint2;
